@@ -353,6 +353,35 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                         ))
                         .with_notes(notes)
                     }
+                    IllegalCtxAccessKind::EventFunction { name, non_const_dominator } => {
+                        let notes = if ctx == BodyCtx::Conditional {
+                            vec![
+                                "help: the simulator monitors an event function at every time point"
+                                    .to_owned(),
+                                "help: event functions are only allowed in non-conditional behaviour"
+                                    .to_owned(),
+                            ]
+                        } else {
+                            vec!["help: event functions are only allowed in the main-analog block"
+                                .to_owned()]
+                        };
+
+                        res.labels.extend(non_const_dominator.iter().map(|expr| {
+                            let FileSpan { range, file } = self.expr_src(*expr);
+                            Label {
+                                style: LabelStyle::Secondary,
+                                file_id: file,
+                                range: range.into(),
+                                message: "help: this condition is not a constant".to_owned(),
+                            }
+                        }));
+
+                        res.with_message(format!(
+                            "event function '{}' is not allowed in {}",
+                            name, ctx
+                        ))
+                        .with_notes(notes)
+                    }
                     IllegalCtxAccessKind::AnalysisFun { name } => res.with_message(format!(
                         "analysis function '{}' is not allowed in constants",
                         name

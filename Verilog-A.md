@@ -30,6 +30,7 @@ Verilog-A constructs that do not introduce hidden state
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - module instantiation (via flattening)
 - `$discontinuity`
+- monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
 
 Verilog-A constructs that introduce hidden state
 -------------------------------------------------------
@@ -50,6 +51,7 @@ OSDI API features
 - `$discontinuity` API
 - simplification of the nature/discipline API
 - Jacobian entry constness API
+- monitored events API
 
 Compilation of Verilog-A modules
 ================================
@@ -58,6 +60,28 @@ Models are by default compiled without hidden state support. This is appropriate
 To compile a device with hidden state support the command line option `-s` (`--hidden-state`) must be given. To inspect the list of hidden states of a model after the compilation is finished, pass the `--dump-hs` command line option. For Verilog-A constructs that introduce hidden state to work properly you must compile with `-s` and use a simulator that properly supports it (VACASK at this point). 
 
 See the tests and demos in VACASK to find out more. 
+
+Monitored events
+================
+The event functions `cross()`, `above()`, `timer()`, and `absdelta()` are accepted in event expressions, alone or in a list separated by `or` or `,`, also together with `initial_step` and `final_step`:
+```verilog
+@(cross(V(clk) - vth, +1, ttol)) held = V(in);
+@(initial_step or timer(0, period)) n = n + 1;
+```
+The compiler describes a monitored event, the simulator schedules it. The compiled module does not detect events and does not control the timestep, so a simulator is free in how it finds a crossing and places the timepoint, and can change that without the models being compiled again.
+
+Every call of an event function is one entry (`OsdiEvent`) of the events table in the descriptor (`event_count`, `events`), in the order of the source:
+- `kind` is the event function (`EVENT_CROSS`, `EVENT_ABOVE`, `EVENT_TIMER`, `EVENT_ABSDELTA`).
+- `args_offset` is the offset of `num_args` doubles in the instance data. Every `eval()` stores the arguments of the event function there, in the order of the Verilog-AMS LRM. Bit i of `args_given` is set if argument i was given in the source. An argument that was not given is stored as 0 and the simulator applies the default of the LRM.
+- `trigger_offset` is the offset of an integer in the instance data that only the simulator writes. `eval()` executes the statement of an event control if the trigger of one of its events is nonzero (or one of its global events is active).
+
+The simulator decides when an event occurs: it detects it, places a timepoint within the tolerances, sets the trigger for the evaluations of that timepoint, and clears it afterwards. It must clear the triggers before the first evaluation and should keep them unchanged during the NR iterations of a timepoint. It may set a trigger while it solves the timepoint or only for one more evaluation of the solved timepoint before `accept()`. A simulator that does not schedule the events of some kind must not simulate a module that uses it, because its events would never occur.
+
+Monitored events do not need hidden state and work with and without `-s`. Without `-s` a variable assigned in the statement of an event is not kept for the next evaluation and global events are always active, but an event with an empty statement still asks the simulator for a timepoint.
+
+Like an analog operator, an event function must be reached in every evaluation: it is not allowed under a condition that is not constant nor in the statement of another event. Named events and null arguments (`cross(expr, , ttol)`) are not supported.
+
+Open question: `above()` also occurs in the operating point and in DC analyses if its expression is not negative. There the trigger would depend on the solution that is being computed. Whether the simulator or the compiled module should decide that case is not settled.
 
 Random generators
 =================

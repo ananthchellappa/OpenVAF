@@ -5,7 +5,8 @@ use ahash::{AHashMap, AHashSet};
 use bitset::HybridBitSet;
 pub use callbacks::{CallBackKind, NoiseTable, ParamInfoKind, RandomGen, RetFlag};
 use hir::{
-    Branch, BranchWrite, CompilationDB, Module, Node, ParamSysFun, Parameter, Type, Variable,
+    Branch, BranchWrite, CompilationDB, Module, MonitoredEvent, Node, ParamSysFun, Parameter, Type,
+    Variable,
 };
 use indexmap::IndexMap;
 use lasso::Rodeo;
@@ -97,6 +98,16 @@ pub enum HiddenStateKey {
     /// Generator state of the random number generator with site id `i`
     /// (`$random()`, `$arandom()`, `$arandom(constant)`)
     Random(u32),
+}
+
+/// A monitored event: the call site of an event function in an event expression.
+/// The compiler only describes it (kind and arguments), the simulator decides
+/// when it occurs and says so with its trigger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EventSite {
+    pub kind: MonitoredEvent,
+    /// Bit `i` is set if argument `i` of the event function was given
+    pub args_given: u32,
 }
 
 /// Slot of a `transition()` call site written by eval
@@ -200,6 +211,9 @@ pub enum ParamKind {
     HiddenState(HiddenStateKey),
     /// Output of the `i`-th `transition()` call site, written by the simulator
     TransitionOutput(u32),
+    /// Trigger (integer) of the `i`-th monitored event, written by the simulator:
+    /// nonzero in an evaluation in which the event occurs
+    EventTrigger(u32),
     ImplicitUnknown(ImplicitEquation),
 }
 
@@ -222,6 +236,7 @@ impl ParamKind {
                 | ParamKind::EnableIntegration
                 | ParamKind::HiddenState(_)
                 | ParamKind::TransitionOutput(_)
+                | ParamKind::EventTrigger(_)
                 | ParamKind::PrevState(_)
                 | ParamKind::NewState(_)
                 | ParamKind::EnableLim
@@ -302,6 +317,9 @@ pub enum PlaceKind {
     LastCrossingOutput(u32, CrossingSlot),
     /// Slot of the `i`-th `transition()` call site written by eval
     Transition(u32, TransitionSlot),
+    /// Argument `arg` of the `i`-th monitored event `(i, arg)`, stored by eval
+    /// for the simulator
+    EventArg(u32, u32),
     /// New generator state of the random number generator with site id `i`,
     /// stored in the pending slot of its hidden state
     RandomOutput(u32),
@@ -325,7 +343,8 @@ impl PlaceKind {
             | PlaceKind::AbsDelayMax(_)
             | PlaceKind::SlewOutput(_)
             | PlaceKind::LastCrossingOutput(..)
-            | PlaceKind::Transition(..) => Type::Real,
+            | PlaceKind::Transition(..)
+            | PlaceKind::EventArg(..) => Type::Real,
             PlaceKind::ParamMin(param) | PlaceKind::ParamMax(param) | PlaceKind::Param(param) => {
                 param.ty(db)
             }
@@ -382,6 +401,8 @@ pub struct HirInterner {
     pub absdelay_equations: Vec<(ImplicitEquation, ImplicitEquation, bool)>,
     /// Per indirect branch assignment slot: the free unknown's implicit equation.
     pub indirect_branch_equations: Vec<ImplicitEquation>,
+    /// Monitored events in the order of the source
+    pub events: Vec<EventSite>,
 }
 
 pub type LiveParams<'a> = FilterMap<
@@ -401,6 +422,7 @@ impl Default for HirInterner {
             lim_state: TiMap::default(),
             absdelay_equations: Vec::default(),
             indirect_branch_equations: Vec::default(),
+            events: Vec::default(),
         }
     }
 }

@@ -396,6 +396,8 @@ impl CodegenCtx<'_, '_> {
                     | ParamKind::TransitionOutput(_)
                     | ParamKind::PrevState(_)
                     | ParamKind::NewState(_) => codegen.builder.cx.const_real(0.0),
+                    // no simulator schedules events: they never occur
+                    ParamKind::EventTrigger(_) => codegen.builder.cx.const_int(0),
                     ParamKind::EnableIntegration | ParamKind::EnableLim => {
                         codegen.builder.cx.const_bool(false)
                     }
@@ -748,6 +750,8 @@ impl CodegenCtx<'_, '_> {
                     | ParamKind::TransitionOutput(_)
                     | ParamKind::PrevState(_)
                     | ParamKind::NewState(_) => builder.cx.const_real(0.0),
+                    // no simulator schedules events: they never occur
+                    ParamKind::EventTrigger(_) => builder.cx.const_int(0),
                     ParamKind::EnableIntegration | ParamKind::EnableLim => {
                         builder.cx.const_bool(false)
                     }

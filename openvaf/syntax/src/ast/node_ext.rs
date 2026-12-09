@@ -6,8 +6,8 @@ use std::iter::successors;
 use stdx::impl_debug;
 
 use super::{
-    AnalogBehaviour, ArgListOwner, Assign, AstChildTokens, AstChildren, Constraint, EventStmt,
-    Expr, ForStmt, Function, ModulePortKind, Path, PortFlow, Range, Stmt, StrLit,
+    AnalogBehaviour, ArgListOwner, Assign, AstChildTokens, AstChildren, Constraint, Event,
+    EventStmt, Expr, ForStmt, Function, ModulePortKind, Path, PortFlow, Range, Stmt, StrLit,
 };
 use crate::ast::{self, support, AstNode};
 use crate::SyntaxKind::{IDENT, ROOT_KW};
@@ -243,6 +243,13 @@ impl ForStmt {
 }
 
 impl EventStmt {
+    /// The events of the event expression (separated by `or` or `,`)
+    pub fn events(&self) -> AstChildren<Event> {
+        support::children(self.syntax())
+    }
+}
+
+impl Event {
     pub fn sim_phases(&self) -> AstChildTokens<StrLit> {
         support::child_token(self.syntax())
     }

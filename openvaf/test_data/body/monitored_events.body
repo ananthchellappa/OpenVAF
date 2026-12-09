@@ -1,0 +1,10 @@
+analog begin: (Root)
+
+    @(Global { kind: InitialStep, phases: [] })
+    x=0;
+    @(cross(V(a, ) - 0.5, +1, 0.000000000001, ))
+    x=V(b, );
+    @(Global { kind: InitialStep, phases: ["tran"] } or above(V(a, ), ) or timer(0, 0.000000001, ))
+    x=x + 1;
+    I(a, b, )<+x * V(a, b, );
+end

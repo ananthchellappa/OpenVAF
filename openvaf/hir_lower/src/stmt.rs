@@ -1,12 +1,12 @@
 use hir::{
-    BranchWrite, Case, CaseCond, ContributeKind, Event, ExprId, GlobalEvent, Node, Stmt, StmtId,
-    Type,
+    BranchWrite, Case, CaseCond, ContributeKind, Event, ExprId, GlobalEvent, MonitoredEvent, Node,
+    Stmt, StmtId, Type,
 };
 use mir::builder::InstBuilder;
-use mir::{Opcode, Value, F_ZERO, TRUE};
+use mir::{Opcode, Value, FALSE, F_ZERO, TRUE, ZERO};
 
 use crate::body::BodyLoweringCtx;
-use crate::{CallBackKind, CurrentKind, LoweringCtx, ParamKind, PlaceKind};
+use crate::{CallBackKind, CurrentKind, EventSite, LoweringCtx, ParamKind, PlaceKind};
 
 impl BodyLoweringCtx<'_, '_, '_> {
     pub(super) fn lower_stmt(&mut self, stmnt: StmtId) {
@@ -20,15 +20,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
             Stmt::Expr(expr) => {
                 self.lower_expr(expr);
             }
-            Stmt::EventControl { event: Event::Global { kind, phases }, body }
+            Stmt::EventControl { events: [Event::Global { kind, phases }], body }
                 if !self.ctx.compact =>
             {
                 self.lower_global_event(*kind, phases, body)
             }
-            Stmt::EventControl { body, .. } => {
-                // TODO handle porperly
-                self.lower_stmt(body);
-            }
+            Stmt::EventControl { events, body } => self.lower_event_control(events, body),
             Stmt::Assignment { lhs, rhs } => {
                 let val_ = self.lower_expr(rhs);
                 self.ctx.def_place(lhs.into(), val_);
@@ -93,6 +90,96 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 }
             });
         });
+    }
+
+    /// `@(event or event ...) body` runs its body if one of the events is active.
+    ///
+    /// A monitored event (the call of an event function) is active if the simulator
+    /// set its trigger: the compiler only describes the event, see
+    /// [`lower_monitored_event`](Self::lower_monitored_event). Global events are active
+    /// as in [`lower_global_event`](Self::lower_global_event), with compact-model
+    /// Verilog-A they are always active.
+    fn lower_event_control(&mut self, events: &[Event], body: StmtId) {
+        let mut always = false;
+        let mut active: Option<Value> = None;
+        for event in events {
+            let is_active = match event {
+                Event::Global { .. } if self.ctx.compact => {
+                    always = true;
+                    continue;
+                }
+                Event::Global { kind, phases } => {
+                    let flag = match kind {
+                        GlobalEvent::InitialStep => ParamKind::InitialStep,
+                        GlobalEvent::FinalStep => ParamKind::FinalStep,
+                    };
+                    let flag = self.ctx.use_param(flag);
+                    if phases.is_empty() {
+                        flag
+                    } else {
+                        self.ctx.make_select(flag, |ctx, is_set| {
+                            if is_set {
+                                Self::any_analysis(ctx, phases)
+                            } else {
+                                FALSE
+                            }
+                        })
+                    }
+                }
+                // described even if another event of the list is always active
+                Event::Monitored { kind, args, .. } => self.lower_monitored_event(*kind, args),
+                // an error was reported
+                _ => continue,
+            };
+            active = Some(match active {
+                Some(active) => {
+                    self.ctx.make_select(
+                        active,
+                        |_, is_active_| {
+                            if is_active_ {
+                                TRUE
+                            } else {
+                                is_active
+                            }
+                        },
+                    )
+                }
+                None => is_active,
+            });
+        }
+        if always {
+            self.lower_stmt(body);
+        } else if let Some(active) = active {
+            self.ctx.make_cond(active, |ctx, is_active| {
+                if is_active {
+                    BodyLoweringCtx { body: self.body, path: self.path, ctx }.lower_stmt(body);
+                }
+            });
+        }
+    }
+
+    /// Describes the monitored event `kind(args)` for the simulator and returns
+    /// whether it occurs in this evaluation.
+    ///
+    /// Eval stores every argument of the event function as a real (0 if it is not
+    /// given) and reads the trigger, which only the simulator writes. The compiled
+    /// module neither detects the event nor controls the time step.
+    fn lower_monitored_event(&mut self, kind: MonitoredEvent, args: &[ExprId]) -> Value {
+        let idx = self.ctx.intern.events.len() as u32;
+        let mut args_given = 0;
+        for arg in 0..kind.num_args() {
+            let val = match args.get(arg) {
+                Some(&expr) => {
+                    args_given |= 1 << arg;
+                    self.lower_expr(expr)
+                }
+                None => F_ZERO,
+            };
+            self.ctx.def_place(PlaceKind::EventArg(idx, arg as u32), val);
+        }
+        self.ctx.intern.events.push(EventSite { kind, args_given });
+        let trigger = self.ctx.use_param(ParamKind::EventTrigger(idx));
+        self.ctx.ins().ine(trigger, ZERO)
     }
 
     /// `analysis(phases[0]) || analysis(phases[1]) || ...`

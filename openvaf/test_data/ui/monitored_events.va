@@ -1,0 +1,42 @@
+`include "disciplines.vams"
+
+module monitored_events(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer en = 1;
+    real x;
+    analog begin
+        // valid: all forms are accepted without a diagnostic
+        @(cross(V(a) - 0.5)) x = 1.0;
+        @(cross(V(a) - 0.5, +1, 1p, 1u, 1)) x = 2.0;
+        @(above(V(a), 1p) or timer(0.0, 1n) or absdelta(V(a), 0.1)) x = 3.0;
+        @(initial_step or cross(V(a), 0)) x = 4.0;
+
+        // too few and too many arguments
+        @(cross()) x = 5.0;
+        @(cross(V(a), 1, 1p, 1u, 1, 2)) x = 6.0;
+        @(absdelta(V(a))) x = 7.0;
+        @(timer(0.0, 1n, 1p, 1, 0)) x = 8.0;
+        // not an event function
+        @(sin(V(a))) x = 9.0;
+        @(x) x = 10.0;
+        // wrong argument type
+        @(cross("a")) x = 11.0;
+        // analog operators are not allowed in an event expression
+        @(cross(ddt(V(a)))) x = 12.0;
+        // event functions are not expressions
+        x = cross(V(a));
+        // events may also be separated by commas
+        @(cross(V(a) - 1.0), timer(1n)) x = 13.0;
+        // a monitored event must be reached in every evaluation
+        if (V(a) > 0.0)
+            @(cross(V(b))) x = 14.0;
+        @(cross(V(a) - 2.0)) begin
+            @(timer(0.0)) x = 15.0;
+        end
+        // a constant condition is fine
+        if (en > 0)
+            @(cross(V(b) - 1.0)) x = 16.0;
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

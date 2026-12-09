@@ -287,6 +287,12 @@ impl OsdiInstance {
         unsafe { *(self.data as *mut u8).add(offset as usize).cast::<f64>() = val };
     }
 
+    /// Sets the trigger of the `i`-th monitored event like a simulator that scheduled it
+    pub fn set_event_trigger(&self, i: usize, val: i32) {
+        let offset = self.descriptor.events()[i].trigger_offset;
+        unsafe { *(self.data as *mut u8).add(offset as usize).cast::<i32>() = val };
+    }
+
     /// Reads the slot at `offset` of the instance data
     pub fn read_f64(&self, offset: u32) -> f64 {
         unsafe { *(self.data as *mut u8).add(offset as usize).cast::<f64>() }

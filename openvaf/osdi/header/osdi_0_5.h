@@ -86,6 +86,11 @@
 #define MODULEFLAG_FINAL_STEP 8
 #define MODULEFLAG_COMPACT 16
 
+#define EVENT_CROSS 0
+#define EVENT_ABOVE 1
+#define EVENT_TIMER 2
+#define EVENT_ABSDELTA 3
+
 typedef struct OsdiLimFunction {
   char *name;
   uint32_t num_args;
@@ -185,6 +190,46 @@ typedef struct OsdiTransition {
   uint32_t output_offset;
 } OsdiTransition;
 
+/*
+ * A monitored event: one call of an event function (cross, above, timer,
+ * absdelta) in an event expression @(...). The module describes the event,
+ * the simulator schedules it.
+ *
+ * The module hides what is monitored and what the event does. Every eval()
+ * stores the arguments of the event function as doubles at args_offset, in
+ * the order of the Verilog-AMS LRM (an event control is never conditional):
+ *   EVENT_CROSS     expr, dir, time_tol, expr_tol, enable
+ *   EVENT_ABOVE     expr, time_tol, expr_tol, enable
+ *   EVENT_TIMER     start_time, period, time_tol, enable
+ *   EVENT_ABSDELTA  expr, delta, time_tol, expr_tol, enable
+ * Bit i of args_given is set if argument i was given in the source. An
+ * argument that was not given is stored as 0, the simulator applies the
+ * default of the LRM. num_args is the number of stored arguments. A module
+ * compiled for a later LRM may store more arguments or use a new kind.
+ *
+ * The simulator hides when an event occurs and how the time point is placed
+ * (detection, interpolation, step control, tolerances that are not given,
+ * behaviour in other analyses). It owns the int32 at trigger_offset: it
+ * clears it before the first eval() and sets it nonzero for every eval() of
+ * a point at which the event occurs. eval() only reads it and executes the
+ * statement of the event control if the trigger of one of its events is
+ * nonzero (or one of its global events is active). The trigger should not
+ * change between the iterations of one solution. The simulator may set it
+ * while it solves the point or only for one more eval() of the solved point
+ * before accept(): what the statement assigns is kept by accept() in both
+ * cases. The module neither detects events nor controls the time step.
+ *
+ * A simulator that does not schedule the events of a kind must not run a
+ * module that uses it: its events would never occur.
+ */
+typedef struct OsdiEvent {
+  uint32_t kind;
+  uint32_t num_args;
+  uint32_t args_given;
+  uint32_t args_offset;
+  uint32_t trigger_offset;
+} OsdiEvent;
+
 typedef struct OsdiDescriptor {
   char *name;
 
@@ -261,6 +306,8 @@ typedef struct OsdiDescriptor {
   uint32_t transition_count;
   OsdiTransition *transitions;
   uint32_t discontinuity_offset;
+  uint32_t event_count;
+  OsdiEvent *events;
 }OsdiDescriptor;
 
 /*

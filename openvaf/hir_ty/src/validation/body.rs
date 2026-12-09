@@ -2,6 +2,7 @@ use std::mem::replace;
 
 use ahash::{HashMap, HashSet};
 use hir_def::body::Body;
+use hir_def::expr::Event;
 use hir_def::{
     BranchId, BuiltIn, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId, Literal, Lookup,
     NatureId, NodeId, ParamId, Path, Stmt, StmtId, VarId,
@@ -28,6 +29,8 @@ use crate::types::{Signature, Ty};
 pub enum IllegalCtxAccessKind {
     NatureAccess,
     AnalogOperator { name: Name, is_standard: bool, non_const_dominator: Box<[ExprId]> },
+    // like an analog operator an event function must be reached in every evaluation
+    EventFunction { name: Name, non_const_dominator: Box<[ExprId]> },
     AnalysisFun { name: Name },
     Builtin { name: Name },
     Var(VarId),
@@ -328,7 +331,7 @@ impl BodyValidator<'_> {
 
                 return;
             }
-            Stmt::EventControl { body, .. } => {
+            Stmt::EventControl { ref events, body } => {
                 // keep the analog initial context so that its body is still checked
                 if self.ctx == BodyCtx::AnalogInitialBlock {
                     self.diagnostics.push(BodyValidationDiagnostic::IllegalEventControl {
@@ -338,7 +341,29 @@ impl BodyValidator<'_> {
                     self.validate_stmt(body);
                     return;
                 }
+                // a monitored event must be reached in every evaluation
+                if self.ctx != BodyCtx::AnalogBlock {
+                    for event in events {
+                        if let Event::Monitored { kind, call, .. } = *event {
+                            let kind = IllegalCtxAccessKind::EventFunction {
+                                name: kind.name(),
+                                non_const_dominator: self.non_const_dominator.clone(),
+                            };
+                            let err = IllegalCtxAccess { kind, ctx: self.ctx, expr: call };
+                            self.diagnostics.push(BodyValidationDiagnostic::IllegalCtxAccess(err));
+                        }
+                    }
+                }
                 let old = replace(&mut self.ctx, BodyCtx::EventControl);
+                // the arguments of an event function may probe the circuit but, like the
+                // statement, must not use analog operators
+                for event in events {
+                    if let Event::Monitored { args, .. } = event {
+                        for &arg in args {
+                            self.validate_expr(arg, stmt);
+                        }
+                    }
+                }
                 self.validate_stmt(body);
                 self.ctx = old;
                 return;

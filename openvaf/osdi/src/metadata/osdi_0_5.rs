@@ -100,6 +100,10 @@ pub const MODULEFLAG_HIDDEN_STATE: u32 = 2;
 pub const MODULEFLAG_INITIAL_STEP: u32 = 4;
 pub const MODULEFLAG_FINAL_STEP: u32 = 8;
 pub const MODULEFLAG_COMPACT: u32 = 16;
+pub const EVENT_CROSS: u32 = 0;
+pub const EVENT_ABOVE: u32 = 1;
+pub const EVENT_TIMER: u32 = 2;
+pub const EVENT_ABSDELTA: u32 = 3;
 
 pub struct OsdiLimFunction<'ll> {
     pub name: String,
@@ -456,6 +460,38 @@ impl OsdiTyBuilder<'_, '_, '_> {
         self.osdi_transition = Some(ty);
     }
 }
+pub struct OsdiEvent {
+    pub kind: u32,
+    pub num_args: u32,
+    pub args_given: u32,
+    pub args_offset: u32,
+    pub trigger_offset: u32,
+}
+impl OsdiEvent {
+    pub fn to_ll_val<'ll>(
+        &self,
+        ctx: &CodegenCx<'_, 'll>,
+        tys: &'ll OsdiTys,
+    ) -> &'ll llvm_sys::LLVMValue {
+        let fields = [
+            ctx.const_unsigned_int(self.kind),
+            ctx.const_unsigned_int(self.num_args),
+            ctx.const_unsigned_int(self.args_given),
+            ctx.const_unsigned_int(self.args_offset),
+            ctx.const_unsigned_int(self.trigger_offset),
+        ];
+        let ty = tys.osdi_event;
+        ctx.const_struct(ty, &fields)
+    }
+}
+impl OsdiTyBuilder<'_, '_, '_> {
+    fn osdi_event(&mut self) {
+        let ctx = self.ctx;
+        let fields = [ctx.ty_int(), ctx.ty_int(), ctx.ty_int(), ctx.ty_int(), ctx.ty_int()];
+        let ty = ctx.ty_struct("OsdiEvent", &fields);
+        self.osdi_event = Some(ty);
+    }
+}
 pub struct OsdiDescriptor<'ll> {
     pub name: String,
     pub num_nodes: u32,
@@ -515,6 +551,8 @@ pub struct OsdiDescriptor<'ll> {
     pub transition_count: u32,
     pub transitions: Vec<OsdiTransition>,
     pub discontinuity_offset: u32,
+    pub event_count: u32,
+    pub events: Vec<OsdiEvent>,
 }
 impl<'ll> OsdiDescriptor<'ll> {
     pub fn to_ll_val(
@@ -537,6 +575,7 @@ impl<'ll> OsdiDescriptor<'ll> {
         let arr_52: Vec<_> = self.absdelays.iter().map(|it| it.to_ll_val(ctx, tys)).collect();
         let arr_53: Vec<_> = self.jacobian_values.iter().map(|it| it.to_ll_val(ctx, tys)).collect();
         let arr_56: Vec<_> = self.transitions.iter().map(|it| it.to_ll_val(ctx, tys)).collect();
+        let arr_59: Vec<_> = self.events.iter().map(|it| it.to_ll_val(ctx, tys)).collect();
         let fields = [
             ctx.const_str_uninterned(&self.name),
             ctx.const_unsigned_int(self.num_nodes),
@@ -596,6 +635,8 @@ impl<'ll> OsdiDescriptor<'ll> {
             ctx.const_unsigned_int(self.transition_count),
             ctx.const_arr_ptr(tys.osdi_transition, &arr_56),
             ctx.const_unsigned_int(self.discontinuity_offset),
+            ctx.const_unsigned_int(self.event_count),
+            ctx.const_arr_ptr(tys.osdi_event, &arr_59),
         ];
         let ty = tys.osdi_descriptor;
         ctx.const_struct(ty, &fields)
@@ -663,6 +704,8 @@ impl OsdiTyBuilder<'_, '_, '_> {
             ctx.ty_int(),
             ctx.ty_ptr(),
             ctx.ty_int(),
+            ctx.ty_int(),
+            ctx.ty_ptr(),
         ];
         let ty = ctx.ty_struct("OsdiDescriptor", &fields);
         self.osdi_descriptor = Some(ty);
@@ -845,6 +888,7 @@ pub struct OsdiTys<'ll> {
     pub osdi_noise_source: &'ll llvm_sys::LLVMType,
     pub osdi_abs_delay: &'ll llvm_sys::LLVMType,
     pub osdi_transition: &'ll llvm_sys::LLVMType,
+    pub osdi_event: &'ll llvm_sys::LLVMType,
     pub osdi_descriptor: &'ll llvm_sys::LLVMType,
     pub osdi_nature: &'ll llvm_sys::LLVMType,
     pub osdi_discipline: &'ll llvm_sys::LLVMType,
@@ -870,6 +914,7 @@ impl<'ll> OsdiTys<'ll> {
             osdi_noise_source: None,
             osdi_abs_delay: None,
             osdi_transition: None,
+            osdi_event: None,
             osdi_descriptor: None,
             osdi_nature: None,
             osdi_discipline: None,
@@ -890,6 +935,7 @@ impl<'ll> OsdiTys<'ll> {
         builder.osdi_noise_source();
         builder.osdi_abs_delay();
         builder.osdi_transition();
+        builder.osdi_event();
         builder.osdi_descriptor();
         builder.osdi_nature();
         builder.osdi_discipline();
@@ -915,6 +961,7 @@ struct OsdiTyBuilder<'a, 'b, 'll> {
     osdi_noise_source: Option<&'ll llvm_sys::LLVMType>,
     osdi_abs_delay: Option<&'ll llvm_sys::LLVMType>,
     osdi_transition: Option<&'ll llvm_sys::LLVMType>,
+    osdi_event: Option<&'ll llvm_sys::LLVMType>,
     osdi_descriptor: Option<&'ll llvm_sys::LLVMType>,
     osdi_nature: Option<&'ll llvm_sys::LLVMType>,
     osdi_discipline: Option<&'ll llvm_sys::LLVMType>,
@@ -938,6 +985,7 @@ impl<'ll> OsdiTyBuilder<'_, '_, 'll> {
             osdi_noise_source: self.osdi_noise_source.unwrap(),
             osdi_abs_delay: self.osdi_abs_delay.unwrap(),
             osdi_transition: self.osdi_transition.unwrap(),
+            osdi_event: self.osdi_event.unwrap(),
             osdi_descriptor: self.osdi_descriptor.unwrap(),
             osdi_nature: self.osdi_nature.unwrap(),
             osdi_discipline: self.osdi_discipline.unwrap(),

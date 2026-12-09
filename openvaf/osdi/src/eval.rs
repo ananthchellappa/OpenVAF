@@ -275,6 +275,10 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                         ParamKind::TransitionOutput(i) => {
                             return inst_data.transition_output_loc(cx, i, instance).into()
                         }
+                        // Written by the simulator, which schedules the event
+                        ParamKind::EventTrigger(i) => {
+                            return inst_data.event_trigger_loc(cx, i, instance).into()
+                        }
                         ParamKind::EnableIntegration => {
                             let flags = flags.read(builder.llbuilder);
                             let is_not_dc =
@@ -471,6 +475,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             inst_data.store_delay_maxes(instance, &builder);
             inst_data.store_hidden_state(module, instance, &builder);
             inst_data.store_transitions(module, instance, &builder);
+            inst_data.store_event_args(module, instance, &builder);
 
             builder.ret();
         }

@@ -65,6 +65,7 @@ impl<'a> Context<'a> {
                 | PlaceKind::SlewOutput(_)
                 | PlaceKind::LastCrossingOutput(..)
                 | PlaceKind::Transition(..)
+                | PlaceKind::EventArg(..)
                 | PlaceKind::RandomOutput(_) => true,
                 PlaceKind::Var(var) => {
                     module.op_vars.contains_key(&var) || hidden_state.contains(&var)
@@ -309,6 +310,7 @@ impl<'a> Context<'a> {
                             | PlaceKind::SlewOutput(_)
                             | PlaceKind::LastCrossingOutput(..)
                             | PlaceKind::Transition(..)
+                            | PlaceKind::EventArg(..)
                             | PlaceKind::RandomOutput(_)
                             | PlaceKind::RandomInit(_)
                     )

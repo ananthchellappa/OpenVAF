@@ -1,0 +1,79 @@
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /monitored_events.va:16:11
+   |
+16 |         @(cross()) x = 5.0;
+   |           ^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at most 5 arguments but found 6
+   --> /monitored_events.va:17:11
+   |
+17 |         @(cross(V(a), 1, 1p, 1u, 1, 2)) x = 6.0;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected at most 5 arguments
+
+error: invalid argument count: expected at least 2 arguments but found 1
+   --> /monitored_events.va:18:11
+   |
+18 |         @(absdelta(V(a))) x = 7.0;
+   |           ^^^^^^^^^^^^^^ expected at least 2 arguments
+
+error: invalid argument count: expected at most 4 arguments but found 5
+   --> /monitored_events.va:19:11
+   |
+19 |         @(timer(0.0, 1n, 1p, 1, 0)) x = 8.0;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^ expected at most 4 arguments
+
+error: unsupported event expression
+   --> /monitored_events.va:21:11
+   |
+21 |         @(sin(V(a))) x = 9.0;
+   |           ^^^^^^^^^ not an event
+   |
+   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+
+error: unsupported event expression
+   --> /monitored_events.va:22:11
+   |
+22 |         @(x) x = 10.0;
+   |           ^ not an event
+   |
+   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+
+error: type mismatch: expected real value but found string literal
+   --> /monitored_events.va:24:17
+   |
+24 |         @(cross("a")) x = 11.0;
+   |                 ^^^ expected real value
+
+error: 'cross' was not found in the current scope
+   --> /monitored_events.va:28:13
+   |
+28 |         x = cross(V(a));
+   |             ^^^^^^^^^^^ not found
+
+error: analog operator 'ddt' is not allowed in events
+   --> /monitored_events.va:26:17
+   |
+26 |         @(cross(ddt(V(a)))) x = 12.0;
+   |                 ^^^^^^^^^ not allowed here
+   |
+   = help: analog operators are only allowed in the main-analog block
+
+error: event function 'cross' is not allowed in conditions
+   --> /monitored_events.va:33:15
+   |
+32 |         if (V(a) > 0.0)
+   |             ---- help: this condition is not a constant
+33 |             @(cross(V(b))) x = 14.0;
+   |               ^^^^^^^^^^^ not allowed here
+   |
+   = help: the simulator monitors an event function at every time point
+   = help: event functions are only allowed in non-conditional behaviour
+
+error: event function 'timer' is not allowed in events
+   --> /monitored_events.va:35:15
+   |
+35 |             @(timer(0.0)) x = 15.0;
+   |               ^^^^^^^^^^ not allowed here
+   |
+   = help: event functions are only allowed in the main-analog block
+

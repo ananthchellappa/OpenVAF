@@ -9,7 +9,7 @@ use syntax::AstPtr;
 // use tracing::debug;
 use super::{Body, BodySourceMap};
 use crate::db::HirDefDB;
-use crate::expr::{CaseCond, Event, GlobalEvent};
+use crate::expr::{CaseCond, Event, GlobalEvent, MonitoredEvent};
 use crate::nameres::DefMapSource;
 use crate::{BlockLoc, Case, Expr, ExprId, Intern, Literal, Path, ScopeId, Stmt, StmtId};
 
@@ -165,19 +165,46 @@ impl LowerCtx<'_> {
     }
 
     fn collect_event_stmt(&mut self, event_stmt: &ast::EventStmt) -> StmtId {
-        let kind = if event_stmt.initial_step_token().is_some() {
-            GlobalEvent::InitialStep
-        } else if event_stmt.final_step_token().is_some() {
-            GlobalEvent::FinalStep
-        } else {
+        let events: Vec<_> =
+            event_stmt.events().filter_map(|event| self.collect_event(&event)).collect();
+        if events.is_empty() {
+            // a syntax error was reported
             return self.collect_opt_stmt(event_stmt.stmt());
-        };
-
-        let phases = event_stmt.sim_phases().map(|lit| lit.unescaped_value()).collect();
-        let event = Event::Global { kind, phases };
-        let stmt = Stmt::EventControl { event, body: self.collect_opt_stmt(event_stmt.stmt()) };
+        }
+        let stmt = Stmt::EventControl { events, body: self.collect_opt_stmt(event_stmt.stmt()) };
 
         self.alloc_stmt(stmt, AstPtr::new(event_stmt).cast().unwrap(), event_stmt.attrs())
+    }
+
+    fn collect_event(&mut self, event: &ast::Event) -> Option<Event> {
+        let kind = if event.initial_step_token().is_some() {
+            GlobalEvent::InitialStep
+        } else if event.final_step_token().is_some() {
+            GlobalEvent::FinalStep
+        } else {
+            let expr = event.expr()?;
+            // event functions are no builtins: they are only legal here
+            let kind = match &expr {
+                ast::Expr::Call(call) => match call.function_ref() {
+                    Some(FunctionRef::Path(path)) => Path::resolve(path)
+                        .filter(|path| !path.is_root_path && path.segments.len() == 1)
+                        .and_then(|path| MonitoredEvent::from_name(&path.segments[0])),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let expr = self.collect_expr(expr);
+            let event = match (kind, &self.body.exprs[expr]) {
+                (Some(kind), Expr::Call { args, .. }) => {
+                    Event::Monitored { kind, call: expr, args: args.clone() }
+                }
+                _ => Event::Unsupported { expr },
+            };
+            return Some(event);
+        };
+
+        let phases = event.sim_phases().map(|lit| lit.unescaped_value()).collect();
+        Some(Event::Global { kind, phases })
     }
 
     fn collect_case_stmt(&mut self, case_stmt: &ast::CaseStmt) -> Stmt {

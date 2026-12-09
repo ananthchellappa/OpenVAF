@@ -16,6 +16,7 @@ use std::fmt::Debug;
 use arena::Idx;
 use stdx::{impl_debug, Ieee64};
 use syntax::ast::{self, BinaryOp, UnaryOp};
+use syntax::name::{kw, Name};
 
 use crate::Path;
 
@@ -130,7 +131,7 @@ pub enum Stmt {
     Missing,
     Empty,
     Expr(ExprId),
-    EventControl { event: Event, body: StmtId },
+    EventControl { events: Vec<Event>, body: StmtId },
     Assignment { dst: ExprId, val: ExprId, assignment_kind: ast::AssignOp },
     Block { /*scope: Option<BlockId>,*/ body: Vec<StmtId> },
     If { cond: ExprId, then_branch: StmtId, else_branch: StmtId },
@@ -145,11 +146,77 @@ pub enum GlobalEvent {
     FinalStep,
 }
 
+/// An event function (Verilog-AMS 2023, 5.10.3). The compiler only describes a
+/// monitored event: the simulator decides when it occurs.
+#[derive(Debug, Eq, PartialEq, Hash, Clone, Copy)]
+pub enum MonitoredEvent {
+    /// `cross(expr [, dir [, time_tol [, expr_tol [, enable]]]])`
+    Cross,
+    /// `above(expr [, time_tol [, expr_tol [, enable]]])`
+    Above,
+    /// `timer(start_time [, period [, time_tol [, enable]]])`
+    Timer,
+    /// `absdelta(expr, delta [, time_tol [, expr_tol [, enable]]])`
+    Absdelta,
+}
+
+impl MonitoredEvent {
+    pub const ALL: [MonitoredEvent; 4] = [
+        MonitoredEvent::Cross,
+        MonitoredEvent::Above,
+        MonitoredEvent::Timer,
+        MonitoredEvent::Absdelta,
+    ];
+
+    pub fn from_name(name: &Name) -> Option<MonitoredEvent> {
+        MonitoredEvent::ALL.into_iter().find(|event| *name == event.name())
+    }
+
+    pub fn name(self) -> Name {
+        match self {
+            MonitoredEvent::Cross => kw::cross,
+            MonitoredEvent::Above => kw::above,
+            MonitoredEvent::Timer => kw::timer,
+            MonitoredEvent::Absdelta => kw::absdelta,
+        }
+    }
+
+    /// Number of arguments that must be given
+    pub const fn required_args(self) -> usize {
+        match self {
+            MonitoredEvent::Absdelta => 2,
+            _ => 1,
+        }
+    }
+
+    /// Number of arguments of the event function
+    pub const fn num_args(self) -> usize {
+        match self {
+            MonitoredEvent::Cross | MonitoredEvent::Absdelta => 5,
+            MonitoredEvent::Above | MonitoredEvent::Timer => 4,
+        }
+    }
+}
+
 // non_exhaustive because currently the full standard is not implemented
 #[derive(Debug, Eq, PartialEq, Hash, Clone)]
 #[non_exhaustive]
 pub enum Event {
-    Global { kind: GlobalEvent, phases: Vec<String> },
+    Global {
+        kind: GlobalEvent,
+        phases: Vec<String>,
+    },
+    /// Call of an event function. `call` is the call expression, it is never
+    /// evaluated (event functions have no value) and only locates the event.
+    Monitored {
+        kind: MonitoredEvent,
+        call: ExprId,
+        args: Vec<ExprId>,
+    },
+    /// An event expression that is not supported (for example a named event)
+    Unsupported {
+        expr: ExprId,
+    },
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -168,7 +235,14 @@ impl Stmt {
     #[inline]
     pub fn walk_child_exprs(&self, mut f: impl FnMut(ExprId)) {
         match *self {
-            Stmt::Empty | Stmt::Missing | Stmt::Block { .. } | Stmt::EventControl { .. } => (),
+            Stmt::Empty | Stmt::Missing | Stmt::Block { .. } => (),
+            Stmt::EventControl { ref events, .. } => {
+                for event in events {
+                    if let Event::Monitored { args, .. } = event {
+                        args.iter().copied().for_each(&mut f)
+                    }
+                }
+            }
             Stmt::If { cond: expr, .. }
             | Stmt::ForLoop { cond: expr, .. }
             | Stmt::WhileLoop { cond: expr, .. }

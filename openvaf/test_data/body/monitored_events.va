@@ -1,0 +1,13 @@
+`include "disciplines.vams"
+
+module monitored_events(a, b);
+    inout a, b;
+    electrical a, b;
+    real x;
+    analog begin
+        @(initial_step) x = 0.0;
+        @(cross(V(a) - 0.5, +1, 1p)) x = V(b);
+        @(initial_step("tran") or above(V(a)), timer(0.0, 1n)) x = x + 1.0;
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

@@ -318,6 +318,24 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         "help: expected nature access such as V(foo) or I(foo)".to_owned()
                     ])
             }
+            InferenceDiagnostic::UnsupportedEvent { expr } => {
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: "not an event".to_owned(),
+                    }])
+                    .with_message("unsupported event expression")
+                    .with_notes(vec![
+                        "help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()".to_owned()
+                    ])
+            }
             InferenceDiagnostic::IndirectAssignRequiresEquality { e } => {
                 let src = self
                     .parse

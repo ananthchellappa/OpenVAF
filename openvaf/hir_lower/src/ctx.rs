@@ -122,6 +122,8 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 PlaceKind::AbsDelayMax(_) => F_ZERO,
                 // transition() is never called conditionally
                 PlaceKind::Transition(..) => F_ZERO,
+                // an event control that is not reached stores no arguments
+                PlaceKind::EventArg(..) => F_ZERO,
                 PlaceKind::HiddenStateInit(_) | PlaceKind::RandomInit(_) => {
                     unreachable!("{kind:?} is not a place")
                 }

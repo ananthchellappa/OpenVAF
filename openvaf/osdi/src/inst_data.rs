@@ -4,7 +4,8 @@ use std::hash::BuildHasherDefault;
 
 use hir::{CompilationDB, ParamSysFun, Parameter, Variable};
 use hir_lower::{
-    CallBackKind, HiddenStateKey, HirInterner, LimitState, ParamKind, PlaceKind, TransitionSlot,
+    CallBackKind, EventSite, HiddenStateKey, HirInterner, LimitState, ParamKind, PlaceKind,
+    TransitionSlot,
 };
 use indexmap::IndexMap;
 use llvm_sys::core::{
@@ -250,6 +251,10 @@ pub struct OsdiInstanceData<'ll> {
     /// An integer slot after the transition slots holding the smallest nonnegative
     /// `$discontinuity` degree of the last eval (-1 if none)
     pub discontinuity: bool,
+    /// Monitored events. After the discontinuity slot follow the argument slots
+    /// (reals, written by eval) of all events and then one trigger slot (integer,
+    /// written by the simulator) per event.
+    pub events: Vec<EventSite>,
 }
 
 /// The discontinuity slot is needed if, after optimization, eval still calls
@@ -382,6 +387,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             hidden_state.keys().filter(|key| matches!(key, HiddenStateKey::Transition(_))).count()
                 as u32;
         let discontinuity = has_discontinuity_slot(module);
+        let events = module.intern.events.clone();
 
         let state_idx = cx.ty_array(cx.ty_int(), module.intern.lim_state.len() as u32);
         let static_fields: [_; NUM_CONST_FIELDS as usize] = [
@@ -405,6 +411,8 @@ impl<'ll> OsdiInstanceData<'ll> {
             .chain(hidden_state.values().copied())
             .chain((0..num_transitions as usize * TRANSITION_SLOTS.len()).map(|_| ty_f64))
             .chain(discontinuity.then_some(ty_u32))
+            .chain(events.iter().flat_map(|event| (0..event.kind.num_args()).map(|_| ty_f64)))
+            .chain(events.iter().map(|_| cx.ty_int()))
             .collect();
 
         let name = &module.sym;
@@ -433,6 +441,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             hidden_state,
             num_transitions,
             discontinuity,
+            events,
         }
     }
 
@@ -1335,6 +1344,66 @@ impl<'ll> OsdiInstanceData<'ll> {
         }
     }
 
+    /// Struct element of the first argument slot of the `i`-th monitored event
+    /// (`i == events.len()`: the first trigger slot)
+    fn event_args_elem(&self, i: u32) -> u32 {
+        let num_args: usize =
+            self.events[..i as usize].iter().map(|event| event.kind.num_args()).sum();
+        self.transition_elem(self.num_transitions, 0)
+            + u32::from(self.discontinuity)
+            + num_args as u32
+    }
+
+    /// Struct element of the trigger slot of the `i`-th monitored event
+    fn event_trigger_elem(&self, i: u32) -> u32 {
+        self.event_args_elem(self.events.len() as u32) + i
+    }
+
+    /// Location of the trigger (written by the simulator) of the `i`-th monitored event
+    pub fn event_trigger_loc(
+        &self,
+        cx: &CodegenCx<'_, 'll>,
+        i: u32,
+        ptr: &'ll llvm_sys::LLVMValue,
+    ) -> MemLoc<'ll> {
+        MemLoc::struct_gep(ptr, self.ty, cx.ty_int(), self.event_trigger_elem(i), cx)
+    }
+
+    /// Stores the arguments of every monitored event for the simulator
+    pub unsafe fn store_event_args(
+        &self,
+        module: &OsdiModule,
+        ptr: &'ll llvm_sys::LLVMValue,
+        builder: &mir_llvm::Builder<'_, '_, 'll>,
+    ) {
+        let llbuilder: &llvm_sys::LLVMBuilder = builder.llbuilder;
+        for (i, event) in self.events.iter().enumerate() {
+            let first = self.event_args_elem(i as u32);
+            for arg in 0..event.kind.num_args() as u32 {
+                let val =
+                    module.intern.outputs[&PlaceKind::EventArg(i as u32, arg)].unwrap_unchecked();
+                let val = builder.values[val].get(builder);
+                let ptr = &*LLVMBuildStructGEP2(
+                    NonNull::from(llbuilder).as_ptr(),
+                    NonNull::from(self.ty).as_ptr(),
+                    NonNull::from(ptr).as_ptr(),
+                    first + arg,
+                    UNNAMED,
+                );
+                builder.store(ptr, val)
+            }
+        }
+    }
+
+    /// Byte offsets of the first argument slot and of the trigger slot of the
+    /// `i`-th monitored event
+    pub fn event_offsets(&self, i: u32, target_data: &LLVMTargetDataRef) -> (u32, u32) {
+        let offset = |elem| unsafe {
+            LLVMOffsetOfElement(*target_data, NonNull::from(self.ty).as_ptr(), elem) as u32
+        };
+        (offset(self.event_args_elem(i)), offset(self.event_trigger_elem(i)))
+    }
+
     /// Byte offset of the accepted (`pending == false`) or the pending
     /// (`pending == true`) slot of the hidden state `key`
     pub fn hidden_state_offset(
@@ -1568,6 +1637,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     | ParamKind::PrevState(_)
                     | ParamKind::NewState(_)
                     | ParamKind::TransitionOutput(_)
+                    | ParamKind::EventTrigger(_)
                     | ParamKind::ImplicitUnknown(_) => unreachable!(),
                 }
             }
@@ -1657,6 +1727,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     | ParamKind::PrevState(_)
                     | ParamKind::NewState(_)
                     | ParamKind::TransitionOutput(_)
+                    | ParamKind::EventTrigger(_)
                     | ParamKind::ImplicitUnknown(_) => unreachable!(),
                 }
             }

@@ -60,25 +60,40 @@ fn assign_or_expr(p: &mut Parser) -> bool {
 fn event_stmt(p: &mut Parser, m: Marker) {
     p.bump(T![@]);
     p.expect(T!['(']);
-    p.expect_ts_r(
-        TokenSet::new(&[INITIAL_STEP_KW, FINAL_STEP_KW]),
-        TokenSet::new(&[T![')'], T!['(']]),
-    );
-    if p.eat(T!['(']) {
-        while !p.at_ts(TokenSet::new(&[T![')'], T![begin], ENDMODULE_KW])) {
-            let mut succ = p.expect(STR_LIT);
-            if !p.at(T![')']) {
-                succ |= p.expect_with(T![,], &[T![')'], T![,]]);
-                if !succ {
-                    p.bump_any()
-                }
-            }
+    // events are separated by `or` or `,`
+    loop {
+        event(p);
+        if !(p.eat(OR_KW) || p.eat(T![,])) {
+            break;
         }
-        p.eat(T![')']);
     }
     p.expect(T![')']);
     stmt_with_attrs(p);
     m.complete(p, EVENT_STMT);
+}
+
+/// A global event (`initial_step`, `final_step`, optionally with a list of analyses)
+/// or an expression (the call of an event function)
+fn event(p: &mut Parser) {
+    let m = p.start();
+    if p.at_ts(TokenSet::new(&[INITIAL_STEP_KW, FINAL_STEP_KW])) {
+        p.bump_any();
+        if p.eat(T!['(']) {
+            while !p.at_ts(TokenSet::new(&[T![')'], T![begin], ENDMODULE_KW])) {
+                let mut succ = p.expect(STR_LIT);
+                if !p.at(T![')']) {
+                    succ |= p.expect_with(T![,], &[T![')'], T![,]]);
+                    if !succ {
+                        p.bump_any()
+                    }
+                }
+            }
+            p.eat(T![')']);
+        }
+    } else {
+        expr(p);
+    }
+    m.complete(p, EVENT);
 }
 
 fn if_stmt(p: &mut Parser, m: Marker) {

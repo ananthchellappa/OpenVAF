@@ -6,7 +6,7 @@ use ahash::AHashMap;
 use arena::ArenaMap;
 use hir_def::body::Body;
 use hir_def::db::HirDefDB;
-use hir_def::expr::{CaseCond, Literal};
+use hir_def::expr::{CaseCond, Event, Literal};
 use hir_def::nameres::diagnostics::PathResolveError;
 use hir_def::nameres::{NatureAccess, ResolvedPath, ScopeDefItem, ScopeDefItemKind};
 use hir_def::{
@@ -143,6 +143,37 @@ impl Ctx<'_> {
             }
             Stmt::ForLoop { cond, .. } | Stmt::If { cond, .. } | Stmt::WhileLoop { cond, .. } => {
                 self.infere_cond(stmt, cond)
+            }
+
+            Stmt::EventControl { ref events, .. } => {
+                for event in events {
+                    match *event {
+                        // the call itself has no value: only its arguments do
+                        Event::Monitored { kind, call, ref args } => {
+                            let (required, all) = (kind.required_args(), kind.num_args());
+                            if args.len() < required || args.len() > all {
+                                let expected = if args.len() < required { required } else { all };
+                                self.result.diagnostics.push(InferenceDiagnostic::ArgCntMismatch {
+                                    expected,
+                                    found: args.len(),
+                                    expr: call,
+                                    exact: false,
+                                });
+                            }
+                            for &arg in args {
+                                if let Some(ty) = self.infere_expr(stmt, arg) {
+                                    let req = vec![TyRequirement::Val(Type::Real)];
+                                    self.expect::<false>(arg, None, ty, Cow::Owned(req));
+                                }
+                            }
+                        }
+                        Event::Unsupported { expr } => self
+                            .result
+                            .diagnostics
+                            .push(InferenceDiagnostic::UnsupportedEvent { expr }),
+                        _ => (),
+                    }
+                }
             }
 
             Stmt::Case { discr, ref case_arms } => {
@@ -1510,6 +1541,12 @@ pub enum InferenceDiagnostic {
 
     ExpectedProbe {
         e: ExprId,
+    },
+
+    /// An event expression that is neither a global event nor the call of an
+    /// event function
+    UnsupportedEvent {
+        expr: ExprId,
     },
 
     IndirectAssignRequiresEquality {

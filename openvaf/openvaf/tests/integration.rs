@@ -16,6 +16,7 @@ use crate::load::{
 };
 use crate::mock_sim::{MockSimulation, ALPHA};
 
+mod events;
 mod jacobian_const;
 mod laplace;
 mod load;
@@ -1064,6 +1065,8 @@ harness! {
         Test::new("slew", &slew_test),
         Test::new("last_crossing", &last_crossing_test),
         Test::new("transition", &transition_test),
+        Test::new("events_description", &events::description),
+        Test::new("events_scheduling", &events::scheduling),
         Test::new("discontinuity", &discontinuity_test),
         Test::new("natures", &natures::tables_test),
         Test::new("random", &random::generators),

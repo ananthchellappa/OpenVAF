@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use hir_def::db::HirDefDB;
-pub use hir_def::expr::{Event, GlobalEvent};
+pub use hir_def::expr::{Event, GlobalEvent, MonitoredEvent};
 use hir_def::DefWithBodyId;
 pub use hir_def::{/*expr::CaseCond,*/ BuiltIn, Case, ExprId, Literal, ParamSysFun, StmtId, Type,};
 use hir_ty::db::HirTyDB;
@@ -30,10 +30,18 @@ impl Body {
 
     /// Kinds of all global events (`@(initial_step)`, `@(final_step)`) in this body
     pub fn global_events(&self) -> impl Iterator<Item = GlobalEvent> + '_ {
-        self.body.stmts.iter().filter_map(|stmt| match stmt {
-            hir_def::Stmt::EventControl { event: Event::Global { kind, .. }, .. } => Some(*kind),
-            _ => None,
-        })
+        self.body
+            .stmts
+            .iter()
+            .filter_map(|stmt| match stmt {
+                hir_def::Stmt::EventControl { events, .. } => Some(events),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|event| match event {
+                Event::Global { kind, .. } => Some(*kind),
+                _ => None,
+            })
     }
 }
 
@@ -207,8 +215,8 @@ impl<'a> BodyRef<'a> {
         match self.body.stmts[stmnt] {
             hir_def::Stmt::Empty | hir_def::Stmt::Missing => None,
             hir_def::Stmt::Expr(e) => Some(Stmt::Expr(e)),
-            hir_def::Stmt::EventControl { ref event, body } => {
-                Some(Stmt::EventControl { event, body })
+            hir_def::Stmt::EventControl { ref events, body } => {
+                Some(Stmt::EventControl { events, body })
             }
             hir_def::Stmt::Assignment { val, .. } => {
                 if let Some(&(constraint_lhs, constraint_rhs)) =
@@ -289,7 +297,7 @@ pub enum ContributeKind {
 pub enum Stmt<'a> {
     Expr(ExprId),
     EventControl {
-        event: &'a Event,
+        events: &'a [Event],
         body: StmtId,
     },
     Contribute {

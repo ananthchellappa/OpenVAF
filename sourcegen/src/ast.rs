@@ -654,6 +654,7 @@ fn lower_rule(acc: &mut Vec<Field>, grammar: &Grammar, label: Option<&String>, r
                     | "kind"
                     | "for_body"
                     | "sim_phases"
+                    | "events"
             );
             if manually_implemented {
                 return;

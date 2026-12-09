@@ -68,6 +68,10 @@ pub const MODULEFLAG_HIDDEN_STATE: u32 = 2;
 pub const MODULEFLAG_INITIAL_STEP: u32 = 4;
 pub const MODULEFLAG_FINAL_STEP: u32 = 8;
 pub const MODULEFLAG_COMPACT: u32 = 16;
+pub const EVENT_CROSS: u32 = 0;
+pub const EVENT_ABOVE: u32 = 1;
+pub const EVENT_TIMER: u32 = 2;
+pub const EVENT_ABSDELTA: u32 = 3;
 
 #[repr(C)]
 pub struct OsdiLimFunction {
@@ -169,6 +173,14 @@ pub struct OsdiTransition {
     pub output_offset: u32,
 }
 #[repr(C)]
+pub struct OsdiEvent {
+    pub kind: u32,
+    pub num_args: u32,
+    pub args_given: u32,
+    pub args_offset: u32,
+    pub trigger_offset: u32,
+}
+#[repr(C)]
 #[non_exhaustive]
 pub struct OsdiDescriptor {
     pub name: *mut c_char,
@@ -230,6 +242,8 @@ pub struct OsdiDescriptor {
     pub transition_count: u32,
     pub transitions: *mut OsdiTransition,
     pub discontinuity_offset: u32,
+    pub event_count: u32,
+    pub events: *mut OsdiEvent,
 }
 impl OsdiDescriptor {
     pub fn access(

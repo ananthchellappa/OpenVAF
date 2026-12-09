@@ -88,7 +88,12 @@ Case =
 
 
 EventStmt =
-  AttrList* '@' '(' ('initial_step' | 'final_step') ('(' sim_phases: ('str_lit' (',' 'str_lit')*) ')')? ')' Stmt
+  AttrList* '@' '(' events: (Event (('or' | ',') Event)*) ')' Stmt
+
+// A global event or the call of an event function (cross, above, timer, absdelta)
+Event =
+  ('initial_step' | 'final_step') ('(' sim_phases: ('str_lit' (',' 'str_lit')*) ')')?
+| Expr
 
 
 BlockStmt =
