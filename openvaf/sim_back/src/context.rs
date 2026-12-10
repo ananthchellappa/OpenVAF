@@ -135,7 +135,10 @@ impl<'a> Context<'a> {
             | PlaceKind::BoundStep
             | PlaceKind::AbsDelayTime(_)
             | PlaceKind::AbsDelayMax(_)
-            // the simulator reads whether a named event was raised
+            // the simulator reads the arguments of an event function and of a
+            // transition(), and whether a named event was raised
+            | PlaceKind::EventArg(..)
+            | PlaceKind::Transition(..)
             | PlaceKind::EventRaised(_) => true,
             PlaceKind::Var(var) => module.op_vars.contains_key(&var),
             _ => false,

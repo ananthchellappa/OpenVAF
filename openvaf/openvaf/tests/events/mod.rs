@@ -1834,3 +1834,88 @@ pub fn not_scheduled_threads() -> Result<()> {
     }
     Ok(())
 }
+
+/// A variable that is read only by an argument of an event function or of `transition()`:
+/// the threshold of a crossing, the period of a timer and a rise time, each changed by the
+/// statement of the crossing.
+const KEPT_ARGUMENTS_SRC: &str = r#"`include "disciplines.vams"
+module kept_arguments(in, out);
+    inout in, out;
+    electrical in, out;
+    real th, per, tr, lvl;
+    analog begin
+        @(initial_step) begin
+            th = 0.25;
+            per = 1.0;
+            tr = 0.5;
+        end
+        @(cross(V(in) - th, +1)) begin
+            th = th + 0.5;
+            per = 2*per;
+            tr = 2*tr;
+            lvl = 1.0;
+        end
+        @(timer(0.0, per))
+            ;
+        I(out) <+ transition(lvl, 0.0, tr);
+    end
+endmodule
+"#;
+
+/// With hidden state (-s) such a variable is kept from one accepted point to the next like a
+/// variable that reaches a contribution: the simulator reads the arguments, so the value of
+/// the evaluation before is observable through them.
+pub fn kept_arguments() -> Result<()> {
+    let tmp_dir = Utf8PathBuf::from_path_buf(std::env::temp_dir()).unwrap();
+    let root_file = tmp_dir.join("openvaf_events_kept_arguments_test.va");
+    std::fs::write(&root_file, KEPT_ARGUMENTS_SRC)?;
+    let libs = compile_and_load_modules(&root_file, false);
+    assert_eq!(libs.len(), 1);
+    let desc = &libs[0];
+    let events = desc.events();
+    let kinds: Vec<u32> = events.iter().map(|event| event.kind).collect();
+    assert_eq!(kinds, [EVENT_CROSS, EVENT_TIMER]);
+    let transitions = desc.transitions();
+    assert_eq!(transitions.len(), 1);
+    let model = desc.new_model();
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+    let instance = instance;
+    sim.set_voltage("in", 1.0);
+
+    // One evaluation at the next point and its accept. Returns what the simulator reads after
+    // the evaluation: the expression of cross(), the period of timer(), the rise time of
+    // transition(). The crossing's statement runs if `crossing` is set.
+    let mut point = 0;
+    let mut eval = |sim: &mut MockSimulation, flags: EvalFlags, crossing: bool| {
+        instance.set_event_trigger(0, i32::from(crossing));
+        instance.set_event_trigger(1, 0);
+        let dt = if point == 0 { 0.0 } else { 1e-9 };
+        sim.abstime = 1e-9 * f64::from(point);
+        sim.dt = dt;
+        sim.clear();
+        instance.eval(&model, sim, flags | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS);
+        let read = (
+            instance.read_f64(events[0].args_offset),
+            instance.read_f64(events[1].args_offset + 8),
+            instance.read_f64(transitions[0].tr_offset),
+        );
+        instance.accept(&model, sim.abstime, dt);
+        point += 1;
+        read
+    };
+
+    // the values of @(initial_step)
+    assert_eq!(eval(&mut sim, EvalFlags::INITIAL_STEP, false), (0.75, 1.0, 0.5));
+    // kept at a point without an event
+    assert_eq!(eval(&mut sim, EvalFlags::empty(), false), (0.75, 1.0, 0.5));
+    // The crossing's statement changes all three. cross() stands before it in the text and has
+    // the old threshold in this evaluation, timer() and transition() stand behind it.
+    assert_eq!(eval(&mut sim, EvalFlags::empty(), true), (0.75, 2.0, 1.0));
+    // and the new values are kept
+    assert_eq!(eval(&mut sim, EvalFlags::empty(), false), (0.25, 2.0, 1.0));
+    assert_eq!(eval(&mut sim, EvalFlags::empty(), true), (0.25, 4.0, 2.0));
+    assert_eq!(eval(&mut sim, EvalFlags::empty(), false), (-0.25, 4.0, 2.0));
+    Ok(())
+}

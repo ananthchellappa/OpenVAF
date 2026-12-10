@@ -86,6 +86,12 @@ The module then goes on as before (triggers clear, statements do not run). It is
 
 Monitored events do not need hidden state and work with and without `-s`. Without `-s` a variable assigned in the statement of an event is not kept for the next evaluation and global events are always active, but an event with an empty statement still asks the simulator for a timepoint.
 
+With `-s` a variable that the statement of an event assigns is kept for the next timepoint if its value can be observed there. That includes a variable that is read only by an argument of an event function or of `transition()`, because the simulator reads those arguments:
+```verilog
+@(initial_step) th = 0.3;
+@(cross(V(in) - th, +1)) th = th + 0.2;    // the threshold moves up with every crossing
+```
+
 Like an analog operator, an event function must be reached in every evaluation: it is not allowed under a condition that is not constant nor in the statement of another event.
 
 An optional argument before `enable` may be a null argument (two adjacent commas, Verilog-AMS 2023, Syntax 5-13). It stands for the default:
