@@ -71,9 +71,18 @@ impl Printer<'_> {
                         w!(self, " or ");
                     }
                     match *event {
-                        Event::Monitored { call: expr, .. } | Event::Unsupported { expr } => {
-                            self.pretty_print_expr(expr)
+                        Event::Monitored { kind, ref args, .. } => {
+                            w!(self, "{}(", kind.name());
+                            for arg in args {
+                                // nothing stands for a null argument
+                                if let Some(arg) = *arg {
+                                    self.pretty_print_expr(arg);
+                                }
+                                w!(self, ", ");
+                            }
+                            w!(self, ")");
                         }
+                        Event::Unsupported { expr } => self.pretty_print_expr(expr),
                         ref event => w!(self, "{:?}", event),
                     }
                 }

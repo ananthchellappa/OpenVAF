@@ -15,12 +15,12 @@ use std::f64::consts::PI;
 use camino::Utf8PathBuf;
 use mini_harness::Result;
 
-use crate::compile_and_load_modules;
 use crate::load::{
     EvalFlags, OsdiDescriptor, OsdiEvent, OsdiInstance, OsdiModel, EVENT_ABOVE, EVENT_ABSDELTA,
     EVENT_CROSS, EVENT_TIMER,
 };
 use crate::mock_sim::MockSimulation;
+use crate::{compile_and_load_modules, compiles};
 
 // With and without `-s`: the table, the stored arguments, and that only a trigger set by the
 // simulator runs the statement of an event control (once, whichever of its events occur).
@@ -176,6 +176,230 @@ endmodule
         let again = eval(&mut sim, EvalFlags::empty(), &[0, 1]);
         assert_eq!(again, (101020.25, 1.0), "-s, second sample");
     }
+    Ok(())
+}
+
+// A null argument ("two adjacent commas", Verilog-AMS LRM 2.4 Syntax 5-13) is an argument that
+// was not given: its bit in `args_given` is clear, so the simulator does not read its slot and
+// applies the default. Trailing null arguments mean the same as leaving them off. Only the
+// optional arguments before `enable` of the four event functions may be null.
+pub fn null_arguments() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module null_arguments(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter real vth = 0.5;
+    parameter integer en = 1;
+    integer n;
+    analog begin
+        @(initial_step) n = 0;
+        // cross(expr, dir, time_tol, expr_tol, enable)
+        @(cross(V(in) - vth, , 1e-12)) n = n + 1;
+        @(cross(V(in) - vth, +1, , , en)) n = n + 1;
+        @(cross(V(in) - vth, , , , en)) n = n + 1;
+        @(cross(V(in) - vth, -1, , 1e-6)) n = n + 1;
+        @(cross(V(in) - vth)) n = n + 1;
+        @(cross(V(in) - vth, , )) n = n + 1;
+        @(cross(V(in) - vth, , , )) n = n + 1;
+        @(cross(V(in) - vth, +1, 1e-12)) n = n + 1;
+        @(cross(V(in) - vth, +1, 1e-12, )) n = n + 1;
+        // above(expr, time_tol, expr_tol, enable)
+        @(above(V(in) - vth, , , en)) n = n + 1;
+        @(above(V(in) - vth, , 1e-6)) n = n + 1;
+        @(above(V(in) - vth, 1e-12)) n = n + 1;
+        @(above(V(in) - vth, 1e-12, )) n = n + 1;
+        // timer(start_time, period, time_tol, enable)
+        @(timer(1e-6, , 1e-12)) n = n + 1;
+        @(timer(1e-6, , , en)) n = n + 1;
+        @(timer(1e-6, 2e-6, , en)) n = n + 1;
+        @(timer(1e-6)) n = n + 1;
+        @(timer(1e-6, , )) n = n + 1;
+        // absdelta(expr, delta, time_tol, expr_tol, enable)
+        @(absdelta(V(in), 0.25, , 1e-6)) n = n + 1;
+        @(absdelta(V(in), 0.25, , , en)) n = n + 1;
+        @(absdelta(V(in), 0.25, 1e-12, , en)) n = n + 1;
+        @(absdelta(V(in), 0.25)) n = n + 1;
+        @(absdelta(V(in), 0.25, , )) n = n + 1;
+        I(out) <+ n;
+    end
+endmodule
+"#;
+    let vin = 0.625;
+    let e = vin - 0.5;
+    // (kind, number of argument slots, arguments given, the slots: `None` was not given)
+    let expected_events: [(u32, u32, u32, &[Option<f64>]); 23] = [
+        (EVENT_CROSS, 5, 0b00101, &[Some(e), None, Some(1e-12), None, None]),
+        (EVENT_CROSS, 5, 0b10011, &[Some(e), Some(1.0), None, None, Some(1.0)]),
+        (EVENT_CROSS, 5, 0b10001, &[Some(e), None, None, None, Some(1.0)]),
+        (EVENT_CROSS, 5, 0b01011, &[Some(e), Some(-1.0), None, Some(1e-6), None]),
+        (EVENT_CROSS, 5, 0b00001, &[Some(e), None, None, None, None]),
+        (EVENT_CROSS, 5, 0b00001, &[Some(e), None, None, None, None]),
+        (EVENT_CROSS, 5, 0b00001, &[Some(e), None, None, None, None]),
+        (EVENT_CROSS, 5, 0b00111, &[Some(e), Some(1.0), Some(1e-12), None, None]),
+        (EVENT_CROSS, 5, 0b00111, &[Some(e), Some(1.0), Some(1e-12), None, None]),
+        (EVENT_ABOVE, 4, 0b1001, &[Some(e), None, None, Some(1.0)]),
+        (EVENT_ABOVE, 4, 0b0101, &[Some(e), None, Some(1e-6), None]),
+        (EVENT_ABOVE, 4, 0b0011, &[Some(e), Some(1e-12), None, None]),
+        (EVENT_ABOVE, 4, 0b0011, &[Some(e), Some(1e-12), None, None]),
+        (EVENT_TIMER, 4, 0b0101, &[Some(1e-6), None, Some(1e-12), None]),
+        (EVENT_TIMER, 4, 0b1001, &[Some(1e-6), None, None, Some(1.0)]),
+        (EVENT_TIMER, 4, 0b1011, &[Some(1e-6), Some(2e-6), None, Some(1.0)]),
+        (EVENT_TIMER, 4, 0b0001, &[Some(1e-6), None, None, None]),
+        (EVENT_TIMER, 4, 0b0001, &[Some(1e-6), None, None, None]),
+        (EVENT_ABSDELTA, 5, 0b01011, &[Some(vin), Some(0.25), None, Some(1e-6), None]),
+        (EVENT_ABSDELTA, 5, 0b10011, &[Some(vin), Some(0.25), None, None, Some(1.0)]),
+        (EVENT_ABSDELTA, 5, 0b10111, &[Some(vin), Some(0.25), Some(1e-12), None, Some(1.0)]),
+        (EVENT_ABSDELTA, 5, 0b00011, &[Some(vin), Some(0.25), None, None, None]),
+        (EVENT_ABSDELTA, 5, 0b00011, &[Some(vin), Some(0.25), None, None, None]),
+    ];
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_null_arguments_compact_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 1);
+        let desc = &libs[0];
+        let events = desc.events();
+        assert_eq!(events.len(), expected_events.len(), "compact={compact}");
+        for (i, (event, (kind, num_args, given, args))) in
+            events.iter().zip(expected_events).enumerate()
+        {
+            assert_eq!(event.kind, kind, "compact={compact} event {i}");
+            assert_eq!(event.num_args, num_args, "compact={compact} event {i}");
+            assert_eq!(event.args_given, given, "compact={compact} event {i}");
+            // the bits of `args_given` are those of the arguments that are not null
+            let not_null =
+                args.iter().enumerate().map(|(arg, val)| u32::from(val.is_some()) << arg);
+            assert_eq!(given, not_null.sum::<u32>(), "event {i}");
+        }
+
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        let instance = instance;
+        sim.set_voltage("in", vin);
+        // residual of `out`: the number of event statements that ran
+        let eval = |sim: &mut MockSimulation, set: &[usize]| {
+            for i in 0..events.len() {
+                instance.set_event_trigger(i, i32::from(set.contains(&i)));
+            }
+            sim.clear();
+            instance.eval(&model, sim, EvalFlags::INITIAL_STEP | EvalFlags::ANALYSIS_TRAN);
+            instance.load_dae(&model, sim);
+            sim.read_residual("out").0
+        };
+
+        assert_eq!(eval(&mut sim, &[]), 0.0, "compact={compact} no trigger");
+        // eval stores the arguments that were given; one that was not is stored as 0
+        for (i, (event, (.., args))) in events.iter().zip(expected_events).enumerate() {
+            for (arg, expected) in args.iter().enumerate() {
+                let val = instance.read_f64(event.args_offset + 8 * arg as u32);
+                assert_eq!(val, expected.unwrap_or(0.0), "compact={compact} event {i} arg {arg}");
+            }
+        }
+        // an event with null arguments is an event like any other
+        for i in 0..events.len() {
+            assert_eq!(eval(&mut sim, &[i]), 1.0, "compact={compact} trigger {i}");
+        }
+        let all: Vec<usize> = (0..events.len()).collect();
+        assert_eq!(eval(&mut sim, &all), events.len() as f64, "compact={compact} all triggers");
+    }
+
+    // A null argument anywhere else is an error: (rejected, the same with the argument given)
+    let cases = [
+        // the expression (start time) of an event function
+        ("@(cross(, +1)) n = 1;", "@(cross(V(in), +1)) n = 1;"),
+        ("@(above(, 1e-12)) n = 1;", "@(above(V(in), 1e-12)) n = 1;"),
+        ("@(timer(, 1e-9)) n = 1;", "@(timer(0.0, 1e-9)) n = 1;"),
+        ("@(absdelta(, 0.25)) n = 1;", "@(absdelta(V(in), 0.25)) n = 1;"),
+        // delta of absdelta
+        ("@(absdelta(V(in), , 1e-12)) n = 1;", "@(absdelta(V(in), 0.25, 1e-12)) n = 1;"),
+        // enable
+        ("@(cross(V(in), 0, 1e-12, 1e-6, )) n = 1;", "@(cross(V(in), 0, 1e-12, 1e-6, 1)) n = 1;"),
+        ("@(above(V(in), 1e-12, 1e-6, )) n = 1;", "@(above(V(in), 1e-12, 1e-6, 1)) n = 1;"),
+        ("@(timer(0.0, 1e-9, 1e-12, )) n = 1;", "@(timer(0.0, 1e-9, 1e-12, 1)) n = 1;"),
+        (
+            "@(absdelta(V(in), 0.25, 1e-12, 1e-6, )) n = 1;",
+            "@(absdelta(V(in), 0.25, 1e-12, 1e-6, 1)) n = 1;",
+        ),
+        // more positions than the function has arguments
+        ("@(cross(V(in), , , , 1, )) n = 1;", "@(cross(V(in), , , , 1)) n = 1;"),
+        ("@(above(V(in), , , , )) n = 1;", "@(above(V(in), , )) n = 1;"),
+        ("@(timer(0.0, , 1e-12, 1, )) n = 1;", "@(timer(0.0, , 1e-12, 1)) n = 1;"),
+        ("@(absdelta(V(in), 0.25, , , 1, , )) n = 1;", "@(absdelta(V(in), 0.25, , , 1)) n = 1;"),
+        // other calls
+        ("x = pow(V(in), , 2.0);", "x = pow(V(in), 2.0);"),
+        ("x = pow(V(in), 2.0, , );", "x = pow(V(in), 2.0);"),
+        ("x = transition(V(in), , 1e-9);", "x = transition(V(in), 0.0, 1e-9);"),
+        ("x = twice(, V(in));", "x = twice(V(in));"),
+        ("x = V(in, , out);", "x = V(in, out);"),
+        ("$strobe(\"%g\", , x);", "$strobe(\"%g\", x);"),
+        ("x = laplace_nd(V(in), , '{1.0, 1e-9});", "x = laplace_nd(V(in), '{1.0}, '{1.0, 1e-9});"),
+    ];
+    let module = |stmts: &str| {
+        format!(
+            r#"`include "disciplines.vams"
+module null_argument_errors(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    integer n;
+    analog function real twice;
+        input a;
+        real a;
+        twice = 2.0 * a;
+    endfunction
+    analog begin
+        x = 0.0;
+        n = 0;
+        {stmts}
+        I(out) <+ x + n;
+    end
+endmodule
+"#
+        )
+    };
+    let root_file = tmp_dir.join("openvaf_null_argument_errors_test.va");
+    for (rejected, _) in cases {
+        std::fs::write(&root_file, module(rejected))?;
+        assert!(!compiles(&root_file, false), "compiled: {rejected}");
+    }
+    // nothing but the null argument is wrong with them
+    let given: Vec<&str> = cases.iter().map(|(_, given)| *given).collect();
+    std::fs::write(&root_file, module(&given.join("\n        ")))?;
+    assert!(compiles(&root_file, false), "the same statements without a null argument");
+
+    // One comma behind the last argument of any other call is no null argument. It is
+    // ignored, as it was before null arguments were parsed.
+    let trailing_comma = [
+        "x = pow(V(in), 3.0, ) + twice(V(in), ) + V(in, );",
+        "x = x + transition(V(in), 0.0, 1e-9, );",
+        "$strobe(\"%g\", x, );",
+    ];
+    std::fs::write(&root_file, module(&trailing_comma.join("\n        ")))?;
+    assert!(compiles(&root_file, false), "one comma behind the last argument");
+    // the call means what it means without the comma
+    let root_file = tmp_dir.join("openvaf_null_arguments_trailing_comma_test.va");
+    std::fs::write(&root_file, module(trailing_comma[0]))?;
+    let libs = compile_and_load_modules(&root_file, false);
+    assert_eq!(libs.len(), 1);
+    let desc = &libs[0];
+    let model = desc.new_model();
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+    sim.set_voltage("in", vin);
+    sim.clear();
+    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_TRAN);
+    instance.load_dae(&model, &mut sim);
+    let (x, expected) = (sim.read_residual("out").0, vin.powi(3) + 2.0 * vin + vin);
+    assert!((x - expected).abs() <= 1e-12, "pow(vin, 3) + twice(vin) + vin = {expected}, not {x}");
     Ok(())
 }
 
@@ -413,6 +637,87 @@ endmodule
             "hmax={hmax}: {} accepted points, {plain} without events",
             run.accepted
         );
+    }
+    Ok(())
+}
+
+// A simulator that reads a null argument as one that was not given schedules the event of
+// `cross(expr, , time_tol)` at the time points of `cross(expr, 0, time_tol)`, and picks the
+// tolerances itself where they are null.
+pub fn null_arguments_scheduling() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module null_scheduling(in, nref, nnul, nup, noff);
+    inout in, nref, nnul, nup, noff;
+    electrical in, nref, nnul, nup, noff;
+    parameter real vth = 0.6;
+    parameter real ttol = 1e-12;
+    integer n_ref, n_nul, n_up, n_off;
+    analog begin
+        @(initial_step) begin
+            n_ref = 0;
+            n_nul = 0;
+            n_up = 0;
+            n_off = 0;
+        end
+        // the reference: nothing is null
+        @(cross(V(in) - vth, 0, ttol)) n_ref = n_ref + 1;
+        // dir is null
+        @(cross(V(in) - vth, , ttol)) n_nul = n_nul + 1;
+        // both tolerances are null
+        @(cross(V(in) - vth, +1, , , 1)) n_up = n_up + 1;
+        @(cross(V(in) - vth, , , , 0)) n_off = n_off + 1;
+        I(nref) <+ n_ref;
+        I(nnul) <+ n_nul;
+        I(nup) <+ n_up;
+        I(noff) <+ n_off;
+    end
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let root_file = tmp_dir.join("openvaf_null_arguments_scheduling_test.va");
+    std::fs::write(&root_file, SRC)?;
+    let libs = compile_and_load_modules(&root_file, false);
+    assert_eq!(libs.len(), 1);
+    let desc = &libs[0];
+    let given: Vec<u32> = desc.events().iter().map(|event| event.args_given).collect();
+    assert_eq!(given, [0b00111, 0b00101, 0b10011, 0b10001]);
+
+    // 0.5 + 0.4 sin(2 pi f t) crosses 0.6 rising at (phi + k) / f and falling at (0.5 - phi + k) / f
+    let (freq, tstop) = (1e6, 5.1e-6);
+    let signal = |t: f64| 0.5 + 0.4 * (2.0 * PI * freq * t).sin();
+    let phi = 0.25f64.asin() / (2.0 * PI);
+    let rising: Vec<f64> = (0..6).map(|k| (phi + f64::from(k)) / freq).collect();
+    let falling: Vec<f64> = (0..5).map(|k| (0.5 - phi + f64::from(k)) / freq).collect();
+    let mut any: Vec<f64> = rising.iter().chain(&falling).copied().collect();
+    any.sort_by(f64::total_cmp);
+    let expected = [any.clone(), any, rising, Vec::new()];
+
+    for hmax in [200e-9, 50e-9, 5e-9] {
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        let instance = instance;
+        let run = simulate(desc, &model, &instance, &mut sim, signal, tstop, hmax);
+
+        for (i, (occurred, expected)) in run.occurred.iter().zip(&expected).enumerate() {
+            assert_eq!(occurred.len(), expected.len(), "hmax={hmax} event {i}: {occurred:?}");
+            for (t_event, t_cross) in occurred.iter().zip(expected) {
+                let late = t_event - t_cross;
+                assert!(
+                    (0.0..=DEFAULT_TIME_TOL * 1.001).contains(&late),
+                    "hmax={hmax} event {i}: occurred {late:e} s after the crossing at {t_cross:e}"
+                );
+            }
+        }
+        // a null direction is no direction: the same time points as the reference
+        assert_eq!(run.occurred[1], run.occurred[0], "hmax={hmax}");
+        let counts = ["nref", "nnul", "nup", "noff"].map(|node| sim.read_residual(node).0);
+        assert_eq!(counts, [11.0, 11.0, 6.0, 0.0], "hmax={hmax}");
     }
     Ok(())
 }

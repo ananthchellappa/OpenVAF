@@ -1,0 +1,30 @@
+// Null arguments in the parser: an empty position of the argument list of a call
+module null_arguments (inout a, inout b);
+    electrical a, b;
+    // the nets of a branch are no arguments of a call
+    branch (a, , b) ab;
+    real x;
+    analog begin
+        // one comma separates two positions
+        x = $pow(,);
+        // the function is named as it is written
+        x = top.sub.fn(x, , 1.0);
+        // an event function is one only as an event: not in parentheses, not as an argument
+        @((cross(V(a), , 1p))) x = 1.0;
+        @(cross(above(V(a), , 1p), , 1p)) x = 2.0;
+        // a call with a null argument inside the argument of an event function
+        @(cross(pow(V(a), , 2.0), , 1p)) x = 3.0;
+        // no argument is no null argument
+        x = $abstime();
+        // one comma behind the last argument is ignored where no argument may be null
+        x = pow(x, 2.0, );
+        x = $pow(x, 2.0, );
+        // two are not
+        x = pow(x, 2.0, , );
+        // a position behind the last argument of an event function is not a null argument
+        // of it: the argument count is checked with the types
+        @(cross(V(a), 0, 1p, 1u, 1, )) x = 4.0;
+        // a list that does not end
+        x = pow(x, , ;
+    end
+endmodule

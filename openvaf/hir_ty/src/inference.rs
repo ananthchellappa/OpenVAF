@@ -160,7 +160,8 @@ impl Ctx<'_> {
                                     exact: false,
                                 });
                             }
-                            for &arg in args {
+                            // a null argument has no expression
+                            for &arg in args.iter().flatten() {
                                 if let Some(ty) = self.infere_expr(stmt, arg) {
                                     let req = vec![TyRequirement::Val(Type::Real)];
                                     self.expect::<false>(arg, None, ty, Cow::Owned(req));

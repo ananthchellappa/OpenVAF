@@ -204,8 +204,12 @@ typedef struct OsdiTransition {
  *   EVENT_ABSDELTA  expr, delta, time_tol, expr_tol, enable
  * Bit i of args_given is set if argument i was given in the source. An
  * argument that was not given is stored as 0, the simulator applies the
- * default of the LRM. num_args is the number of stored arguments. A module
- * compiled for a later LRM may store more arguments or use a new kind.
+ * default of the LRM. A null argument (two adjacent commas, as dir in
+ * cross(expr, , time_tol)) is an argument that was not given: its bit in
+ * args_given is clear, its slot holds 0 and is not read. num_args is the
+ * number of stored arguments: the argument slots of the kind (5, 4, 4, 5
+ * above), whatever the call gives. A module compiled for a later LRM may
+ * store more arguments or use a new kind.
  *
  * The simulator hides when an event occurs and how the time point is placed
  * (detection, interpolation, step control, tolerances that are not given,

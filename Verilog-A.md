@@ -72,14 +72,29 @@ The compiler describes a monitored event, the simulator schedules it. The compil
 
 Every call of an event function is one entry (`OsdiEvent`) of the events table in the descriptor (`event_count`, `events`), in the order of the source:
 - `kind` is the event function (`EVENT_CROSS`, `EVENT_ABOVE`, `EVENT_TIMER`, `EVENT_ABSDELTA`).
-- `args_offset` is the offset of `num_args` doubles in the instance data. Every `eval()` stores the arguments of the event function there, in the order of the Verilog-AMS LRM. Bit i of `args_given` is set if argument i was given in the source. An argument that was not given is stored as 0 and the simulator applies the default of the LRM.
+- `args_offset` is the offset of `num_args` doubles in the instance data. Every `eval()` stores the arguments of the event function there, in the order of the Verilog-AMS LRM. `num_args` is the number of argument slots of the kind (cross 5, above 4, timer 4, absdelta 5), whatever the call gives. Bit i of `args_given` is set if argument i was given in the source. An argument that was not given is stored as 0 and the simulator applies the default of the LRM. A null argument is an argument that was not given: its bit in `args_given` is clear, its slot holds 0 and is not read.
 - `trigger_offset` is the offset of an integer in the instance data that only the simulator writes. `eval()` executes the statement of an event control if the trigger of one of its events is nonzero (or one of its global events is active).
 
 The simulator decides when an event occurs: it detects it, places a timepoint within the tolerances, sets the trigger for the evaluations of that timepoint, and clears it afterwards. It must clear the triggers before the first evaluation and should keep them unchanged during the NR iterations of a timepoint. It may set a trigger while it solves the timepoint or only for one more evaluation of the solved timepoint before `accept()`. A simulator that does not schedule the events of some kind must not simulate a module that uses it, because its events would never occur.
 
 Monitored events do not need hidden state and work with and without `-s`. Without `-s` a variable assigned in the statement of an event is not kept for the next evaluation and global events are always active, but an event with an empty statement still asks the simulator for a timepoint.
 
-Like an analog operator, an event function must be reached in every evaluation: it is not allowed under a condition that is not constant nor in the statement of another event. Named events and null arguments (`cross(expr, , ttol)`) are not supported.
+Like an analog operator, an event function must be reached in every evaluation: it is not allowed under a condition that is not constant nor in the statement of another event. Named events are not supported.
+
+An optional argument before `enable` may be a null argument (two adjacent commas, Verilog-AMS LRM 2.4 Syntax 5-13). It stands for the default:
+```verilog
+@(cross(V(clk) - vth, , ttol)) held = V(in);    // dir is null
+@(cross(V(in) - vth, +1, , , en)) n = n + 1;    // time_tol and expr_tol are null
+```
+```
+cross    ( expr [ , dir|null [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] ] )
+above    ( expr [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] )
+timer    ( start [ , period|null [ , time_tol|null [ , enable ] ] ] )
+absdelta ( expr , delta [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] )
+```
+Only these positions of these four functions take a null argument. A null argument anywhere else (the first argument, `delta`, `enable`, an argument of any other function or system task) is an error that names the function and the position. Null arguments after the last argument that is given mean the same as leaving them off: `cross(e, , )` gives the table entry of `cross(e)`. A list with more positions than the function has arguments is an error of the argument count. For the simulator a null argument is an argument that was not given: the default.
+
+One comma behind the last argument of a call that is not one of these four functions (`pow(x, 2, )`) is not a null argument. It is ignored, as it was before null arguments were supported.
 
 `above()` occurs in a transient when its expression crosses zero from below, and the time point is placed as for `cross()`. Unlike `cross()` it also occurs where no time passes (Verilog-AMS LRM 5.10.3.2): in an operating point if the expression is positive there, and at a point of a DC sweep if it has crossed zero from below since the point before. The simulator decides that as well. It solves the point first with the trigger clear; if the event occurs, it sets the trigger and solves the point again, so that the solution includes what the statement assigned, and keeps the trigger set for every later evaluation of that point. An event occurs once at a point. The compiled module is the same for all analyses.
 

@@ -152,6 +152,9 @@ BinExpr =
 ParenExpr =
   '(' Expr ')'
 
+// A position of the list of a call may be left empty: a null argument, as the
+// second one of `cross(expr, , time_tol)`. It is a NULL_ARG node without children
+// that `args` skips, `args_or_null` yields every position.
 ArgList =
   '(' args: (Expr (',' Expr)*)? ')'
 

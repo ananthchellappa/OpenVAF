@@ -55,6 +55,17 @@ impl LowerCtx<'_> {
                 Expr::Array(vals)
             }
 
+            // Only an event function takes a null argument (see `collect_event`). In any
+            // other call the validation of the syntax tree has reported it: the call has
+            // no value. One comma behind the last argument is no null argument there.
+            ast::Expr::Call(call)
+                if call
+                    .arg_list()
+                    .map_or(false, |list| list.null_args_but_trailing_comma().next().is_some()) =>
+            {
+                Expr::Missing
+            }
+
             ast::Expr::Call(call) => {
                 let fun = call.function_ref().and_then(|fun| match fun {
                     FunctionRef::Path(path) => Path::resolve(path),
@@ -193,14 +204,21 @@ impl LowerCtx<'_> {
                 },
                 _ => None,
             };
-            let expr = self.collect_expr(expr);
-            let event = match (kind, &self.body.exprs[expr]) {
-                (Some(kind), Expr::Call { args, .. }) => {
-                    Event::Monitored { kind, call: expr, args: args.clone() }
-                }
-                _ => Event::Unsupported { expr },
-            };
-            return Some(event);
+            if let (Some(kind), ast::Expr::Call(call)) = (kind, &expr) {
+                // a null argument (`cross(expr, , time_tol)`) has no expression
+                let args: Vec<_> = call
+                    .arg_list()
+                    .into_iter()
+                    .flat_map(|list| list.args_or_null())
+                    .map(|arg| arg.map(|arg| self.collect_expr(arg)))
+                    .collect();
+                // the call is never evaluated: it holds the arguments that are given
+                let fun = Some(Path::new_ident(kind.name()));
+                let given = args.iter().flatten().copied().collect();
+                let call = self.alloc_expr(Expr::Call { fun, args: given }, AstPtr::new(&expr));
+                return Some(Event::Monitored { kind, call, args });
+            }
+            return Some(Event::Unsupported { expr: self.collect_expr(expr) });
         };
 
         let phases = event.sim_phases().map(|lit| lit.unescaped_value()).collect();

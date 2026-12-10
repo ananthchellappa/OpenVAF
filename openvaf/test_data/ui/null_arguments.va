@@ -1,0 +1,64 @@
+`include "disciplines.vams"
+
+module null_arguments(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer en = 1;
+    real x;
+    analog function real twice;
+        input v;
+        real v;
+        twice = 2.0 * v;
+    endfunction
+    analog begin
+        // valid: the optional arguments before enable may be null
+        @(cross(V(a) - 0.5, , 1p)) x = 1.0;
+        @(cross(V(a) - 0.5, +1, , , en)) x = 2.0;
+        @(above(V(a), , , en) or timer(0.0, , 1p)) x = 3.0;
+        @(absdelta(V(a), 0.1, , 1u)) x = 4.0;
+        // valid: a trailing null argument is the same as none
+        @(cross(V(a) - 1.0, , )) x = 5.0;
+        // valid: one comma behind the last argument of any other call is no null argument,
+        // it is ignored as it was before null arguments were parsed
+        x = pow(x, 2.0, );
+        x = twice(x, );
+        x = V(a, );
+        $strobe("%g", x, );
+
+        // the expression (the start time) of an event function
+        @(cross(, +1)) x = 6.0;
+        @(above(, 1p)) x = 7.0;
+        @(timer(, 1n)) x = 8.0;
+        @(absdelta(, 0.1)) x = 9.0;
+        // delta of absdelta
+        @(absdelta(V(a), , 1p)) x = 10.0;
+        // enable
+        @(cross(V(a), 0, 1p, 1u, )) x = 11.0;
+        @(above(V(a), 1p, 1u, )) x = 12.0;
+        @(timer(0.0, 1n, 1p, )) x = 13.0;
+        @(absdelta(V(a), 0.1, 1p, 1u, )) x = 14.0;
+        // more positions than the function has arguments: the error of the argument count
+        @(cross(V(a), , , , 1, )) x = 15.0;
+        @(timer(0.0, , 1p, en, )) x = 16.0;
+        @(absdelta(V(a), 0.1, , , en, , )) x = 17.0;
+        // and enable is null
+        @(above(V(a), , , , )) x = 18.0;
+        // other calls
+        x = pow(x, , 2.0);
+        x = pow(x, 2.0, , );
+        x = transition(x, , 1n);
+        x = twice(, x);
+        x = V(a, , b);
+        $strobe("%g", , x);
+        x = laplace_nd(V(a), , '{1.0, 1n});
+        // an event function is only one in an event expression
+        x = cross(V(a), , 1p);
+        // and there neither in parentheses nor as an argument
+        @((cross(V(a), , 1p))) x = 19.0;
+        @(cross(above(V(a), , 1p), , 1p)) x = 20.0;
+        // not an event function
+        @(pow(x, , 2.0)) x = 21.0;
+        @(sin(x, )) x = 22.0;
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

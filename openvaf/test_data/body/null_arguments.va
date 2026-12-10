@@ -1,0 +1,19 @@
+`include "disciplines.vams"
+
+module null_arguments(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer en = 1;
+    real x;
+    analog begin
+        @(cross(V(a) - 0.5, , 1p)) x = V(b);
+        @(cross(V(a) - 0.5, +1, , , en)) x = 2.0;
+        @(above(V(a), , , en) or timer(0.0, , 1p)) x = 3.0;
+        @(absdelta(V(a), 0.1, , 1u)) x = 4.0;
+        // a trailing null argument is the same as none
+        @(cross(V(a), , )) x = 5.0;
+        // one comma behind the last argument of any other call is ignored
+        x = pow(x, 2.0, );
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

@@ -1,0 +1,86 @@
+error: unexpected token ','; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+  --> /null_arguments.va:5:16
+  |
+5 |     branch (a, , b) ab;
+  |                ^ unexpected_token
+
+error: unexpected token ';'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /null_arguments.va:28:22
+   |
+28 |         x = pow(x, , ;
+   |                      ^ unexpected_token
+
+error: argument 1 of '$pow' must be given
+  --> /null_arguments.va:9:17
+  |
+9 |         x = $pow(,);
+  |                 ^^ null argument
+  |
+  = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of '$pow' must be given
+  --> /null_arguments.va:9:18
+  |
+9 |         x = $pow(,);
+  |                  ^^ null argument
+  |
+  = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'top.sub.fn' must be given
+   --> /null_arguments.va:11:25
+   |
+11 |         x = top.sub.fn(x, , 1.0);
+   |                         ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'cross' must be given
+   --> /null_arguments.va:13:22
+   |
+13 |         @((cross(V(a), , 1p))) x = 1.0;
+   |                      ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'above' must be given
+   --> /null_arguments.va:14:27
+   |
+14 |         @(cross(above(V(a), , 1p), , 1p)) x = 2.0;
+   |                           ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'pow' must be given
+   --> /null_arguments.va:16:25
+   |
+16 |         @(cross(pow(V(a), , 2.0), , 1p)) x = 3.0;
+   |                         ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 3 of 'pow' must be given
+   --> /null_arguments.va:23:23
+   |
+23 |         x = pow(x, 2.0, , );
+   |                       ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 4 of 'pow' must be given
+   --> /null_arguments.va:23:25
+   |
+23 |         x = pow(x, 2.0, , );
+   |                         ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'pow' must be given
+   --> /null_arguments.va:28:18
+   |
+28 |         x = pow(x, , ;
+   |                  ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+

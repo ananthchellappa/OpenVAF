@@ -162,18 +162,19 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// whether it occurs in this evaluation.
     ///
     /// Eval stores every argument of the event function as a real (0 if it is not
-    /// given) and reads the trigger, which only the simulator writes. The compiled
-    /// module neither detects the event nor controls the time step.
-    fn lower_monitored_event(&mut self, kind: MonitoredEvent, args: &[ExprId]) -> Value {
+    /// given) and reads the trigger, which only the simulator writes. A null argument
+    /// (`None`) is an argument that is not given. The compiled module neither detects
+    /// the event nor controls the time step.
+    fn lower_monitored_event(&mut self, kind: MonitoredEvent, args: &[Option<ExprId>]) -> Value {
         let idx = self.ctx.intern.events.len() as u32;
         let mut args_given = 0;
         for arg in 0..kind.num_args() {
             let val = match args.get(arg) {
-                Some(&expr) => {
+                Some(&Some(expr)) => {
                     args_given |= 1 << arg;
                     self.lower_expr(expr)
                 }
-                None => F_ZERO,
+                _ => F_ZERO,
             };
             self.ctx.def_place(PlaceKind::EventArg(idx, arg as u32), val);
         }

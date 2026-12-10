@@ -351,6 +351,17 @@ impl Diagnostic for SyntaxError {
 
                 Report::error().with_labels(labels).with_notes(vec![hint.to_owned()])
             }
+            SyntaxError::IllegalNullArg { range, .. } => {
+                let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id,
+                        range: range.into(),
+                        message: "null argument".to_owned(),
+                    }])
+                    .with_notes(vec!["help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null".to_owned()])
+            }
             SyntaxError::IllegalInfToken { range } => {
                 let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
                 Report::error().with_labels(vec![Label {

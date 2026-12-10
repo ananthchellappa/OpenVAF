@@ -6,12 +6,12 @@ use std::iter::successors;
 use stdx::impl_debug;
 
 use super::{
-    AnalogBehaviour, ArgListOwner, Assign, AstChildTokens, AstChildren, Constraint, Event,
+    AnalogBehaviour, ArgList, ArgListOwner, Assign, AstChildTokens, AstChildren, Constraint, Event,
     EventStmt, Expr, ForStmt, Function, ModulePortKind, Path, PortFlow, Range, Stmt, StrLit,
 };
 use crate::ast::{self, support, AstNode};
-use crate::SyntaxKind::{IDENT, ROOT_KW};
-use crate::{SyntaxToken, T};
+use crate::SyntaxKind::{IDENT, NULL_ARG, ROOT_KW};
+use crate::{SyntaxNode, SyntaxToken, T};
 
 // impl ast::PathSegment {
 //     pub fn parent_path(&self) -> Option<Path> {
@@ -252,6 +252,46 @@ impl EventStmt {
 impl Event {
     pub fn sim_phases(&self) -> AstChildTokens<StrLit> {
         support::child_token(self.syntax())
+    }
+}
+
+impl ArgList {
+    /// The nodes of the positions of the list: an expression, or NULL_ARG for a null
+    /// argument (a position that is left empty)
+    fn positions(&self) -> impl Iterator<Item = SyntaxNode> {
+        self.syntax().children().filter(|arg| arg.kind() == NULL_ARG || Expr::can_cast(arg.kind()))
+    }
+
+    /// The arguments in the order of the source, `None` for a null argument as the second
+    /// one of `cross(expr, , time_tol)`. [`args`](Self::args) skips the null arguments.
+    pub fn args_or_null(&self) -> impl Iterator<Item = Option<Expr>> {
+        self.positions().map(Expr::cast)
+    }
+
+    /// The null arguments with their positions in the list (counted from 0)
+    pub fn null_args(&self) -> impl Iterator<Item = (usize, SyntaxNode)> {
+        self.positions().enumerate().filter(|(_, arg)| arg.kind() == NULL_ARG)
+    }
+
+    /// The null arguments of a call of a function that takes none, with their positions
+    /// in the list (counted from 0). One comma behind the last argument, as in
+    /// `pow(x, 2, )`, leaves no null argument there: it is ignored, as it was before null
+    /// arguments were parsed.
+    pub fn null_args_but_trailing_comma(&self) -> impl Iterator<Item = (usize, SyntaxNode)> {
+        let kinds: Vec<_> = self
+            .syntax()
+            .children_with_tokens()
+            .map(|element| element.kind())
+            .filter(|kind| !kind.is_trivia())
+            .collect();
+        // the list ends in an argument, a comma, nothing and the closing parenthesis
+        let trailing_comma = match kinds[..] {
+            [.., arg, T![,], NULL_ARG, T![')']] if Expr::can_cast(arg) => {
+                Some(self.positions().count() - 1)
+            }
+            _ => None,
+        };
+        self.null_args().filter(move |(pos, _)| Some(*pos) != trailing_comma)
     }
 }
 

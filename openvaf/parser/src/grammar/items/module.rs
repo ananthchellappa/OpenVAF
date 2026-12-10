@@ -253,7 +253,7 @@ fn branch_decl(p: &mut Parser, m: Marker) {
     if !p.at(T!['(']) {
         p.error(p.unexpected_token_msg(T!['(']));
     }
-    arg_list(p);
+    arg_list(p, false);
     decl_list(p, T![;], decl_name, MODULE_ITEM_OR_ATTR_RECOVERY);
     p.eat(T![;]);
     m.complete(p, BRANCH_DECL);

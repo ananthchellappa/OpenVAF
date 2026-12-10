@@ -1,0 +1,224 @@
+error: argument 1 of 'cross' must be given
+   --> /null_arguments.va:29:16
+   |
+29 |         @(cross(, +1)) x = 6.0;
+   |                ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 1 of 'above' must be given
+   --> /null_arguments.va:30:16
+   |
+30 |         @(above(, 1p)) x = 7.0;
+   |                ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 1 of 'timer' must be given
+   --> /null_arguments.va:31:16
+   |
+31 |         @(timer(, 1n)) x = 8.0;
+   |                ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 1 of 'absdelta' must be given
+   --> /null_arguments.va:32:19
+   |
+32 |         @(absdelta(, 0.1)) x = 9.0;
+   |                   ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'absdelta' must be given
+   --> /null_arguments.va:34:24
+   |
+34 |         @(absdelta(V(a), , 1p)) x = 10.0;
+   |                        ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 5 of 'cross' must be given
+   --> /null_arguments.va:36:32
+   |
+36 |         @(cross(V(a), 0, 1p, 1u, )) x = 11.0;
+   |                                ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 4 of 'above' must be given
+   --> /null_arguments.va:37:29
+   |
+37 |         @(above(V(a), 1p, 1u, )) x = 12.0;
+   |                             ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 4 of 'timer' must be given
+   --> /null_arguments.va:38:28
+   |
+38 |         @(timer(0.0, 1n, 1p, )) x = 13.0;
+   |                            ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 5 of 'absdelta' must be given
+   --> /null_arguments.va:39:37
+   |
+39 |         @(absdelta(V(a), 0.1, 1p, 1u, )) x = 14.0;
+   |                                     ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 4 of 'above' must be given
+   --> /null_arguments.va:45:25
+   |
+45 |         @(above(V(a), , , , )) x = 18.0;
+   |                         ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'pow' must be given
+   --> /null_arguments.va:47:18
+   |
+47 |         x = pow(x, , 2.0);
+   |                  ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 3 of 'pow' must be given
+   --> /null_arguments.va:48:23
+   |
+48 |         x = pow(x, 2.0, , );
+   |                       ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 4 of 'pow' must be given
+   --> /null_arguments.va:48:25
+   |
+48 |         x = pow(x, 2.0, , );
+   |                         ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'transition' must be given
+   --> /null_arguments.va:49:25
+   |
+49 |         x = transition(x, , 1n);
+   |                         ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 1 of 'twice' must be given
+   --> /null_arguments.va:50:18
+   |
+50 |         x = twice(, x);
+   |                  ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'V' must be given
+   --> /null_arguments.va:51:16
+   |
+51 |         x = V(a, , b);
+   |                ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of '$strobe' must be given
+   --> /null_arguments.va:52:21
+   |
+52 |         $strobe("%g", , x);
+   |                     ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'laplace_nd' must be given
+   --> /null_arguments.va:53:28
+   |
+53 |         x = laplace_nd(V(a), , '{1.0, 1n});
+   |                            ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'cross' must be given
+   --> /null_arguments.va:55:23
+   |
+55 |         x = cross(V(a), , 1p);
+   |                       ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'cross' must be given
+   --> /null_arguments.va:57:22
+   |
+57 |         @((cross(V(a), , 1p))) x = 19.0;
+   |                      ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'above' must be given
+   --> /null_arguments.va:58:27
+   |
+58 |         @(cross(above(V(a), , 1p), , 1p)) x = 20.0;
+   |                           ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: argument 2 of 'pow' must be given
+   --> /null_arguments.va:60:16
+   |
+60 |         @(pow(x, , 2.0)) x = 21.0;
+   |                ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null
+
+error: invalid argument count: expected at most 5 arguments but found 6
+   --> /null_arguments.va:41:11
+   |
+41 |         @(cross(V(a), , , , 1, )) x = 15.0;
+   |           ^^^^^^^^^^^^^^^^^^^^^^ expected at most 5 arguments
+
+error: invalid argument count: expected at most 4 arguments but found 5
+   --> /null_arguments.va:42:11
+   |
+42 |         @(timer(0.0, , 1p, en, )) x = 16.0;
+   |           ^^^^^^^^^^^^^^^^^^^^^^ expected at most 4 arguments
+
+error: invalid argument count: expected at most 5 arguments but found 7
+   --> /null_arguments.va:43:11
+   |
+43 |         @(absdelta(V(a), 0.1, , , en, , )) x = 17.0;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected at most 5 arguments
+
+error: invalid argument count: expected at most 4 arguments but found 5
+   --> /null_arguments.va:45:11
+   |
+45 |         @(above(V(a), , , , )) x = 18.0;
+   |           ^^^^^^^^^^^^^^^^^^^ expected at most 4 arguments
+
+error: unsupported event expression
+   --> /null_arguments.va:57:12
+   |
+57 |         @((cross(V(a), , 1p))) x = 19.0;
+   |            ^^^^^^^^^^^^^^^^^ not an event
+   |
+   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+
+error: unsupported event expression
+   --> /null_arguments.va:60:11
+   |
+60 |         @(pow(x, , 2.0)) x = 21.0;
+   |           ^^^^^^^^^^^^^ not an event
+   |
+   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+
+error: unsupported event expression
+   --> /null_arguments.va:61:11
+   |
+61 |         @(sin(x, )) x = 22.0;
+   |           ^^^^^^^^ not an event
+   |
+   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+

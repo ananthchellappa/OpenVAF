@@ -208,10 +208,12 @@ pub enum Event {
     },
     /// Call of an event function. `call` is the call expression, it is never
     /// evaluated (event functions have no value) and only locates the event.
+    /// `args` are the positions of the argument list, `None` is a null argument
+    /// (`cross(expr, , time_tol)`): an argument that is not given.
     Monitored {
         kind: MonitoredEvent,
         call: ExprId,
-        args: Vec<ExprId>,
+        args: Vec<Option<ExprId>>,
     },
     /// An event expression that is not supported (for example a named event)
     Unsupported {
@@ -239,7 +241,7 @@ impl Stmt {
             Stmt::EventControl { ref events, .. } => {
                 for event in events {
                     if let Event::Monitored { args, .. } = event {
-                        args.iter().copied().for_each(&mut f)
+                        args.iter().flatten().copied().for_each(&mut f)
                     }
                 }
             }

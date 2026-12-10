@@ -103,6 +103,7 @@ pub(crate) const KINDS_SRC: KindsSrc = KindsSrc {
         "ANALOG_BEHAVIOUR",
         "ARG",
         "ARG_LIST",
+        "NULL_ARG",
         "ARRAY_EXPR",
         "ASSIGN",
         "ASSIGN_STMT",

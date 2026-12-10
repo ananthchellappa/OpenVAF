@@ -1,4 +1,6 @@
-use rowan::TextRange;
+use std::ops::Range;
+
+use rowan::{Direction, TextRange};
 use tokens::SyntaxKind;
 use tokens::SyntaxKind::NET_TYPE;
 
@@ -24,6 +26,7 @@ pub(crate) fn validate(root: &SyntaxNode, errors: &mut Vec<SyntaxError>) {
                 ast::Name(name) => validate_name(name,errors),
                 ast::ModuleDecl(module) => validate_module(module,errors),
                 ast::ParamDecl(param) => validate_param(param, errors),
+                ast::Call(call) => validate_null_args(call, errors),
                 _ => validate_net_type_token(node,errors)
             }
         }
@@ -352,6 +355,71 @@ fn validate_branch_decl(decl: ast::BranchDecl, errors: &mut Vec<SyntaxError>) {
             }),
         }
     }
+}
+
+/// A null argument (a position of the argument list that is left empty) is an error
+/// unless the function takes one there.
+fn validate_null_args(call: ast::Call, errors: &mut Vec<SyntaxError>) {
+    let (Some(fun), Some(arg_list)) = (call.function_ref(), call.arg_list()) else { return };
+    let illegal: Vec<_> = match nullable_args(&call) {
+        // A position behind the last argument of the function is not an argument that
+        // must be given: the list is too long, which the check of the argument count
+        // reports.
+        Some((nullable, num_args)) => arg_list
+            .null_args()
+            .filter(|(pos, _)| !nullable.contains(pos) && *pos < num_args)
+            .collect(),
+        // one comma behind the last argument is ignored
+        None => arg_list.null_args_but_trailing_comma().collect(),
+    };
+    for (pos, arg) in illegal {
+        errors.push(SyntaxError::IllegalNullArg {
+            fun: fun.syntax().text().to_string(),
+            pos: pos + 1,
+            range: null_arg_range(&arg),
+        })
+    }
+}
+
+/// The positions (counted from 0) of the arguments of `call` that may be null and the
+/// number of arguments of its function. `None` if the function takes no null argument.
+///
+/// Verilog-AMS LRM 2.4, Syntax 5-13: only the optional arguments before `enable` of an
+/// event function, which is one only as an event of an event expression:
+///
+/// ```text
+/// cross    ( expr [ , dir|null [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] ] )
+/// above    ( expr [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] )
+/// timer    ( start [ , period|null [ , time_tol|null [ , enable ] ] ] )
+/// absdelta ( expr , delta [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] )
+/// ```
+fn nullable_args(call: &ast::Call) -> Option<(Range<usize>, usize)> {
+    let is_event =
+        call.syntax().parent().map_or(false, |parent| parent.kind() == SyntaxKind::EVENT);
+    let fun = match call.function_ref() {
+        Some(ast::FunctionRef::Path(path)) if is_event && path.qualifier().is_none() => {
+            path.segment_token()
+        }
+        _ => None,
+    };
+    match fun.as_ref().map(|fun| fun.text()) {
+        Some(kw::raw::cross) => Some((1..4, 5)),
+        Some(kw::raw::above | kw::raw::timer) => Some((1..3, 4)),
+        Some(kw::raw::absdelta) => Some((2..4, 5)),
+        _ => None,
+    }
+}
+
+/// The place of a null argument, which has no text of its own: from the `(` or `,`
+/// before it to the `,` or `)` behind it.
+fn null_arg_range(arg: &SyntaxNode) -> TextRange {
+    let separator = |direction| {
+        arg.siblings_with_tokens(direction)
+            .skip(1)
+            .find(|sibling| !sibling.kind().is_trivia())
+            .map_or_else(|| arg.text_range(), |separator| separator.text_range())
+    };
+    separator(Direction::Prev).cover(separator(Direction::Next))
 }
 
 fn validate_nature_decl(nature: ast::NatureDecl, errors: &mut Vec<SyntaxError>) {

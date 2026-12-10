@@ -54,6 +54,13 @@ pub enum SyntaxError {
         single: bool,
         illegal_nodes: Vec<TextRange>,
     },
+    /// A null argument (a position of an argument list that is left empty) where the
+    /// argument must be given. `pos` counts from 1.
+    IllegalNullArg {
+        fun: String,
+        pos: usize,
+        range: TextRange,
+    },
     IllegalInfToken {
         range: TextRange,
     },
@@ -127,6 +134,7 @@ impl_display! {
         FunWithoutBody {..} => "function is missing a body";
         IllegalBranchNodeCnt { cnt,..} => "branch declaration require 1 or 2 nets; found {}", cnt;
         IllegalBranchNodeExpr{..} => "illegal expr was used to declare a branch node!";
+        IllegalNullArg{fun, pos, ..} => "argument {} of '{}' must be given", pos, fun;
         IllegalInfToken{..} => "unexpected token 'inf'; expected an expression";
         UnitsExpectedStringLiteral{..} => "'units' attribute must be a string literal";
         IllegalDisciplineAttrIdent{..} => "illegal discipline attribute identifier!";

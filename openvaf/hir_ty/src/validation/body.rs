@@ -359,7 +359,7 @@ impl BodyValidator<'_> {
                 // statement, must not use analog operators
                 for event in events {
                     if let Event::Monitored { args, .. } = event {
-                        for &arg in args {
+                        for &arg in args.iter().flatten() {
                             self.validate_expr(arg, stmt);
                         }
                     }
