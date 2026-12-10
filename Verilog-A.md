@@ -81,7 +81,9 @@ Monitored events do not need hidden state and work with and without `-s`. Withou
 
 Like an analog operator, an event function must be reached in every evaluation: it is not allowed under a condition that is not constant nor in the statement of another event. Named events and null arguments (`cross(expr, , ttol)`) are not supported.
 
-Open question: `above()` also occurs in the operating point and in DC analyses if its expression is not negative. There the trigger would depend on the solution that is being computed. Whether the simulator or the compiled module should decide that case is not settled.
+`above()` occurs in a transient when its expression becomes positive, and the time point is placed as for `cross()`. Unlike `cross()` it also occurs where no time passes (Verilog-AMS LRM 5.10.3.2): in an operating point if the expression is positive there, and at a point of a DC sweep if it is positive and was not at the point before. The simulator decides that as well. It solves the point first with the trigger clear; if the event occurs, it sets the trigger and solves the point again, so that the solution includes what the statement assigned, and keeps the trigger set for every later evaluation of that point. An event occurs once at a point. The compiled module is the same for all analyses.
+
+Open question: `absdelta()`. The LRM (5.10.3.4) allows it only in `initial` and `always` blocks of Verilog-AMS, which Verilog-A does not have. OpenVAF accepts it in an analog block and describes it in the table; whether a simulator should schedule it there is not settled.
 
 Random generators
 =================
