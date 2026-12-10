@@ -1,4 +1,4 @@
-// Null arguments (two adjacent commas) of the event functions, Verilog-AMS LRM 2.4 Syntax 5-13:
+// Null arguments (two adjacent commas) of the event functions, Verilog-AMS 2023, Syntax 5-13:
 //   cross    ( expr [ , dir|null [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] ] )
 //   above    ( expr [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] )
 //   timer    ( start [ , period|null [ , time_tol|null [ , enable ] ] ] )

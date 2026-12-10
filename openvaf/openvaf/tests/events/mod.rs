@@ -184,7 +184,7 @@ endmodule
     Ok(())
 }
 
-// A null argument ("two adjacent commas", Verilog-AMS LRM 2.4 Syntax 5-13) is an argument that
+// A null argument ("two adjacent commas", Verilog-AMS 2023, Syntax 5-13) is an argument that
 // was not given: its bit in `args_given` is clear, so the simulator does not read its slot and
 // applies the default. Trailing null arguments mean the same as leaving them off. Only the
 // optional arguments before `enable` of the four event functions may be null.

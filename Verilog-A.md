@@ -87,7 +87,7 @@ Monitored events do not need hidden state and work with and without `-s`. Withou
 
 Like an analog operator, an event function must be reached in every evaluation: it is not allowed under a condition that is not constant nor in the statement of another event. Named events are not supported.
 
-An optional argument before `enable` may be a null argument (two adjacent commas, Verilog-AMS LRM 2.4 Syntax 5-13). It stands for the default:
+An optional argument before `enable` may be a null argument (two adjacent commas, Verilog-AMS 2023, Syntax 5-13). It stands for the default:
 ```verilog
 @(cross(V(clk) - vth, , ttol)) held = V(in);    // dir is null
 @(cross(V(in) - vth, +1, , , en)) n = n + 1;    // time_tol and expr_tol are null

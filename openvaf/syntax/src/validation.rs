@@ -384,7 +384,7 @@ fn validate_null_args(call: ast::Call, errors: &mut Vec<SyntaxError>) {
 /// The positions (counted from 0) of the arguments of `call` that may be null and the
 /// number of arguments of its function. `None` if the function takes no null argument.
 ///
-/// Verilog-AMS LRM 2.4, Syntax 5-13: only the optional arguments before `enable` of an
+/// Verilog-AMS 2023, Syntax 5-13: only the optional arguments before `enable` of an
 /// event function, which is one only as an event of an event expression:
 ///
 /// ```text
