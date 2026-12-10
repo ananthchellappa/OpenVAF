@@ -1033,20 +1033,21 @@ impl Ctx<'_> {
         }
 
         let ty = self.infere_expr(stmt, unknown);
-        if let Some(ty) = ty {
-            let (call, signature) = if let (Some(ResolvedFun::BuiltIn(fun)), Some(signature)) = (
+        if ty.is_some() {
+            let (call, signature) = match (
                 self.result.resolved_calls.get(&unknown),
                 self.result.resolved_signatures.get(&unknown),
             ) {
-                (*fun, *signature)
-            } else {
-                // a name that is not a value (a named event, a net) is no unknown
-                if !matches!(&self.body.exprs[expr], Expr::Call { .. }) || ty.to_value().is_none() {
+                (Some(ResolvedFun::BuiltIn(fun)), Some(signature)) => (*fun, *signature),
+                // `$temperature` without parentheses has no signature
+                (Some(ResolvedFun::BuiltIn(BuiltIn::temperature)), None) => return,
+                // a variable, a parameter, a literal, an operator or a user function
+                _ => {
                     self.result
                         .diagnostics
                         .push(InferenceDiagnostic::InvalidUnknown { e: unknown });
+                    return;
                 }
-                return;
             };
 
             let signature = match (call, signature) {
