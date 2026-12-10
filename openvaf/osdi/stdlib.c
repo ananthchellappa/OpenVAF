@@ -855,6 +855,25 @@ void discontinuity(int *flags, int *slot, int in_limit, int degree) {
   }
 }
 
+// A module with monitored events was evaluated without SCHEDULES_EVENTS: its
+// simulator never sets a trigger. Reports it once per module. reported is the
+// flag of the module, shared by all its instances. Threads may evaluate
+// instances at the same time, the atomic exchange lets exactly one of them
+// report. A simulator may free a message that comes without LOG_FMT_ERR
+// (VACASK does), so it gets a copy of msg.
+void events_not_scheduled(void *handle, int *reported, char *msg) {
+  if (__atomic_load_n(reported, __ATOMIC_RELAXED) ||
+      __atomic_exchange_n(reported, 1, __ATOMIC_RELAXED)) {
+    return;
+  }
+  char *copy = concat(msg, "");
+  if (copy == NULL) {
+    osdi_log(handle, msg, LOG_LVL_WARN | LOG_FMT_ERR);
+  } else {
+    osdi_log(handle, copy, LOG_LVL_WARN);
+  }
+}
+
 void set_ret_flag_fatal(int *flags) { *flags |= EVAL_RET_FLAG_FATAL; }
 
 void set_ret_flag_finish(int *flags) { *flags |= EVAL_RET_FLAG_FINISH; }

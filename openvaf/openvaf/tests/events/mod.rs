@@ -8,16 +8,20 @@
 //!
 //! [`description`] checks what the compiled module does, [`scheduling`] is a small simulator
 //! that uses nothing but the table to place a time point within the tolerance after every
-//! crossing.
+//! crossing. A simulator that schedules events says so with `SCHEDULES_EVENTS` in the flags of
+//! every evaluation; [`not_scheduled`] checks what a module with events reports without it.
 
 use std::f64::consts::PI;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Barrier;
+use std::thread;
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
 
 use crate::load::{
-    EvalFlags, OsdiDescriptor, OsdiEvent, OsdiInstance, OsdiModel, EVENT_ABOVE, EVENT_ABSDELTA,
-    EVENT_CROSS, EVENT_TIMER,
+    osdi_str, record_log, take_log, EvalFlags, OsdiDescriptor, OsdiEvent, OsdiInstance, OsdiModel,
+    EVENT_ABOVE, EVENT_ABSDELTA, EVENT_CROSS, EVENT_TIMER, LOG_LVL_WARN,
 };
 use crate::mock_sim::MockSimulation;
 use crate::{compile_and_load_modules, compiles};
@@ -113,7 +117,8 @@ endmodule
                 instance.set_event_trigger(i, i32::from(set.contains(&i)));
             }
             sim.clear();
-            instance.eval(&model, sim, flags | EvalFlags::ANALYSIS_TRAN);
+            let flags = flags | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS;
+            instance.eval(&model, sim, flags);
             instance.load_dae(&model, sim);
             (sim.read_residual("out").0, sim.read_jacobian("out", "in").0)
         };
@@ -290,7 +295,9 @@ endmodule
                 instance.set_event_trigger(i, i32::from(set.contains(&i)));
             }
             sim.clear();
-            instance.eval(&model, sim, EvalFlags::INITIAL_STEP | EvalFlags::ANALYSIS_TRAN);
+            let flags =
+                EvalFlags::INITIAL_STEP | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS;
+            instance.eval(&model, sim, flags);
             instance.load_dae(&model, sim);
             sim.read_residual("out").0
         };
@@ -477,7 +484,8 @@ fn simulate(
         sim.dt = dt;
         sim.set_voltage("in", signal(t));
         sim.clear();
-        instance.eval(model, sim, flags | EvalFlags::ANALYSIS_TRAN);
+        // this simulator schedules the events of the table and says so in every evaluation
+        instance.eval(model, sim, flags | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS);
         instance.load_dae(model, sim);
     };
 
@@ -718,6 +726,248 @@ endmodule
         assert_eq!(run.occurred[1], run.occurred[0], "hmax={hmax}");
         let counts = ["nref", "nnul", "nup", "noff"].map(|node| sim.read_residual(node).0);
         assert_eq!(counts, [11.0, 11.0, 6.0, 0.0], "hmax={hmax}");
+    }
+    Ok(())
+}
+
+/// A module with events, one whose only event has an empty statement, and one without events
+const NOT_SCHEDULED_SRC: &str = r#"`include "disciplines.vams"
+module unscheduled_events(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter real vth = 0.5;
+    integer n;
+    analog begin
+        @(initial_step) n = 0;
+        @(cross(V(in) - vth, +1) or timer(1e-9)) n = n + 1;
+        I(out) <+ n + V(in);
+    end
+endmodule
+
+module time_point_only(in, out);
+    inout in, out;
+    electrical in, out;
+    analog begin
+        // asks for a time point only
+        @(cross(V(in) - 0.5)) ;
+        I(out) <+ V(in);
+    end
+endmodule
+
+module without_events(in, out);
+    inout in, out;
+    electrical in, out;
+    integer n;
+    analog begin
+        // global events are not in the events table
+        @(initial_step or final_step) n = 3;
+        I(out) <+ n + V(in);
+    end
+endmodule
+"#;
+
+/// What a module with events reports if it is evaluated without `SCHEDULES_EVENTS`
+fn not_scheduled_msg(module: &str) -> String {
+    format!(
+        "module '{module}': this simulator does not schedule monitored events (cross, above, \
+         timer, absdelta, named events); the statements they guard never run\n"
+    )
+}
+
+/// Instances of one module on the mock simulator
+struct Device {
+    name: &'static str,
+    model: OsdiModel,
+    instances: Vec<(OsdiInstance, MockSimulation)>,
+}
+
+impl Device {
+    fn new(desc: &'static OsdiDescriptor, instances: usize) -> Result<Device> {
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut device =
+            Device { name: unsafe { osdi_str(desc.name) }, model, instances: Vec::new() };
+        for _ in 0..instances {
+            let mut instance = device.model.new_instance();
+            let sim = instance.mock_simulation(&device.model, desc.num_terminals, 300.0)?;
+            device.instances.push((instance, sim));
+        }
+        Ok(device)
+    }
+
+    /// Evaluates instance `i` with V(in) = `vin` and all its triggers set to `trigger`.
+    /// Returns the residual of `out`.
+    fn eval(&mut self, i: usize, flags: EvalFlags, vin: f64, trigger: bool) -> f64 {
+        let (instance, sim) = &mut self.instances[i];
+        for event in 0..instance.descriptor.events().len() {
+            instance.set_event_trigger(event, i32::from(trigger));
+        }
+        sim.set_voltage("in", vin);
+        sim.clear();
+        let ret = instance.eval(&self.model, sim, flags | EvalFlags::ANALYSIS_TRAN);
+        assert!(ret.is_empty(), "{}: eval returned {ret:?}", self.name);
+        instance.load_dae(&self.model, sim);
+        sim.read_residual("out").0
+    }
+}
+
+// A simulator that does not schedule events never sets a trigger, so the statements of the
+// events never run. A module with events says so when it is evaluated without
+// SCHEDULES_EVENTS: once per module, as a warning through osdi_log that names the module and
+// that the simulator can free (the mock simulator frees it). Then it goes on as before. With
+// the flag it reports nothing, and a module without events never reports.
+pub fn not_scheduled() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const EVALS: usize = 1000;
+    let scheduled = EvalFlags::SCHEDULES_EVENTS;
+    let not_scheduled = EvalFlags::empty();
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_events_not_scheduled_{compact}_test.va"));
+        std::fs::write(&root_file, NOT_SCHEDULED_SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let device = |name: &str| {
+            let desc = libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == name).unwrap();
+            Device::new(desc, 3)
+        };
+        let mut with_events = device("unscheduled_events")?;
+        let mut time_point_only = device("time_point_only")?;
+        let mut without_events = device("without_events")?;
+        assert_eq!(with_events.model.descriptor.events().len(), 2, "compact={compact}");
+        assert_eq!(time_point_only.model.descriptor.events().len(), 1, "compact={compact}");
+        assert_eq!(without_events.model.descriptor.events().len(), 0, "compact={compact}");
+
+        // A simulator that schedules events gets no report, however often it evaluates
+        record_log();
+        let initial = with_events.eval(0, scheduled | EvalFlags::INITIAL_STEP, 0.25, false);
+        assert_eq!(initial, 0.25, "compact={compact}");
+        for device in [&mut with_events, &mut time_point_only, &mut without_events] {
+            for i in 0..3 {
+                for _ in 0..EVALS {
+                    device.eval(i, scheduled, 0.25, false);
+                }
+            }
+        }
+        let event = with_events.eval(0, scheduled | EvalFlags::INITIAL_STEP, 0.25, true);
+        assert_eq!(event, 1.25, "compact={compact}: the statement of the event ran");
+        let log = take_log();
+        assert!(log.is_empty(), "compact={compact} with SCHEDULES_EVENTS: {log:?}");
+
+        // One instance evaluated many times without the flag: exactly one message
+        record_log();
+        for _ in 0..EVALS {
+            let res = with_events.eval(0, not_scheduled | EvalFlags::INITIAL_STEP, 0.25, false);
+            // the module goes on as before: the triggers are clear, the statement does not run
+            assert_eq!(res, initial, "compact={compact}");
+        }
+        let log = take_log();
+        assert_eq!(log.len(), 1, "compact={compact} one instance, {EVALS} evaluations: {log:?}");
+        assert_eq!(log[0].lvl, LOG_LVL_WARN, "compact={compact}");
+        assert_eq!(log[0].handle, "foo", "compact={compact}");
+        assert_eq!(log[0].msg, not_scheduled_msg("unscheduled_events"), "compact={compact}");
+        assert!(log[0].msg.contains("does not schedule"));
+
+        // The other instances of the module: it has reported, once per module
+        record_log();
+        for i in 0..3 {
+            for _ in 0..EVALS {
+                with_events.eval(i, not_scheduled, 0.25, false);
+            }
+        }
+        // Nothing but the report depends on the flag: a trigger still runs the statement
+        let event = with_events.eval(0, not_scheduled | EvalFlags::INITIAL_STEP, 0.25, true);
+        assert_eq!(event, 1.25, "compact={compact}");
+        // An evaluation with the flag in between does not make the module report again
+        with_events.eval(1, scheduled, 0.25, false);
+        with_events.eval(1, not_scheduled, 0.25, false);
+        let log = take_log();
+        assert!(log.is_empty(), "compact={compact} reported more than once per module: {log:?}");
+
+        // Every module of the library reports for itself, also one whose event only asks
+        // for a time point
+        record_log();
+        for i in 0..3 {
+            for _ in 0..EVALS {
+                assert_eq!(time_point_only.eval(i, not_scheduled, 0.25, false), 0.25);
+            }
+        }
+        let log = take_log();
+        assert_eq!(log.len(), 1, "compact={compact} time_point_only: {log:?}");
+        assert_eq!(log[0].lvl, LOG_LVL_WARN, "compact={compact}");
+        assert_eq!(log[0].msg, not_scheduled_msg("time_point_only"), "compact={compact}");
+
+        // A module without events never reports
+        record_log();
+        for i in 0..3 {
+            for _ in 0..EVALS {
+                let flags = not_scheduled | EvalFlags::INITIAL_STEP;
+                assert_eq!(without_events.eval(i, flags, 0.25, false), 3.25);
+            }
+        }
+        let log = take_log();
+        assert!(log.is_empty(), "compact={compact} module without events: {log:?}");
+    }
+    Ok(())
+}
+
+/// A descriptor is constant data and code of a loaded library, threads may share it
+struct SharedDescriptor(&'static OsdiDescriptor);
+
+unsafe impl Sync for SharedDescriptor {}
+
+impl SharedDescriptor {
+    fn get(&self) -> &'static OsdiDescriptor {
+        self.0
+    }
+}
+
+// Threads that evaluate the instances of a module at the same time, as a simulator with
+// parallel device evaluation does, get one report between them.
+pub fn not_scheduled_threads() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const THREADS: usize = 8;
+    const EVALS: usize = 200;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    // a module reports once for as long as its library is loaded: every round needs its own
+    for round in 0..8 {
+        let root_file =
+            tmp_dir.join(format!("openvaf_events_not_scheduled_threads_{round}_test.va"));
+        std::fs::write(&root_file, NOT_SCHEDULED_SRC)?;
+        let libs = compile_and_load_modules(&root_file, false);
+        let desc = libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == "unscheduled_events");
+        let desc = &SharedDescriptor(desc.unwrap());
+
+        let ready = Barrier::new(THREADS + 1);
+        let go = AtomicBool::new(false);
+        record_log();
+        thread::scope(|scope| {
+            for _ in 0..THREADS {
+                scope.spawn(|| {
+                    let mut device = Device::new(desc.get(), 1).unwrap();
+                    // all threads evaluate for the first time together
+                    ready.wait();
+                    while !go.load(Ordering::Acquire) {
+                        std::hint::spin_loop();
+                    }
+                    for _ in 0..EVALS {
+                        let res = device.eval(0, EvalFlags::INITIAL_STEP, 0.25, false);
+                        assert_eq!(res, 0.25);
+                    }
+                });
+            }
+            ready.wait();
+            go.store(true, Ordering::Release);
+        });
+        let log = take_log();
+        assert_eq!(log.len(), 1, "round {round}, {THREADS} threads: {log:?}");
+        assert_eq!(log[0].lvl, LOG_LVL_WARN);
+        assert_eq!(log[0].msg, not_scheduled_msg("unscheduled_events"));
     }
     Ok(())
 }

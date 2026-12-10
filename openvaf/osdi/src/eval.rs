@@ -6,9 +6,10 @@ use llvm_sys::core::{
     LLVMBuildCondBr, LLVMBuildFCmp, LLVMBuildICmp, LLVMBuildInBoundsGEP2, LLVMBuildIntCast2,
     LLVMBuildLoad2, LLVMBuildOr, LLVMBuildRet, LLVMBuildRetVoid, LLVMBuildSelect, LLVMBuildStore,
     LLVMBuildStructGEP2, LLVMCreateBuilderInContext, LLVMDisposeBuilder, LLVMGetParam,
-    LLVMPositionBuilderAtEnd,
+    LLVMPositionBuilderAtEnd, LLVMSetInitializer, LLVMSetLinkage,
 };
 use llvm_sys::LLVMIntPredicate::{LLVMIntNE, LLVMIntULT};
+use llvm_sys::LLVMLinkage;
 use llvm_sys::LLVMRealPredicate::LLVMRealOEQ;
 use log::info;
 use mir_llvm::{
@@ -23,7 +24,7 @@ use crate::inst_data::OsdiInstanceParam;
 use crate::metadata::osdi_0_5::{
     ANALYSIS_IC, CALC_NOISE, CALC_OP, CALC_REACT_JACOBIAN, CALC_REACT_LIM_RHS, CALC_REACT_RESIDUAL,
     CALC_RESIST_JACOBIAN, CALC_RESIST_LIM_RHS, CALC_RESIST_RESIDUAL, ENABLE_LIM, EVAL_RET_FLAG_LIM,
-    FINAL_STEP, INITIAL_STEP, INIT_LIM,
+    FINAL_STEP, INITIAL_STEP, INIT_LIM, SCHEDULES_EVENTS,
 };
 use crate::metadata::OsdiLimFunction;
 use crate::OsdiLimId;
@@ -138,6 +139,10 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
 
         let ret_flags = builder.ret_allocated.unwrap();
         unsafe { builder.store(ret_flags, cx.const_int(0)) };
+
+        if !inst_data.events.is_empty() {
+            unsafe { self.build_events_not_scheduled(&mut builder, llfunc, &flags, handle) };
+        }
 
         let discontinuity = inst_data.discontinuity_ptr(builder.llbuilder, instance);
         if let Some(slot) = discontinuity {
@@ -554,6 +559,59 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         }
 
         llfunc
+    }
+
+    /// Builds the report of a module with monitored events that is evaluated
+    /// without `SCHEDULES_EVENTS`: its simulator never sets a trigger, so the
+    /// statements of the events never run. The stdlib function reports through
+    /// `osdi_log`, once per module: the flag it sets is a global of the module,
+    /// shared by all instances. Eval goes on as before in both cases.
+    ///
+    /// Must be called while the entry code of eval is built.
+    unsafe fn build_events_not_scheduled(
+        &self,
+        builder: &mut Builder<'_, '_, 'll>,
+        llfunc: &'ll llvm_sys::LLVMValue,
+        flags: &MemLoc<'ll>,
+        handle: &'ll llvm_sys::LLVMValue,
+    ) {
+        let OsdiCompilationUnit { cx, module, db, .. } = self;
+
+        let sym = cx.generate_local_symbol_name("events_reported");
+        let reported = cx
+            .define_global(&sym, cx.ty_int())
+            .unwrap_or_else(|| unreachable!("symbol {sym} already defined"));
+        LLVMSetInitializer(
+            NonNull::from(reported).as_ptr(),
+            NonNull::from(cx.const_int(0)).as_ptr(),
+        );
+        LLVMSetLinkage(NonNull::from(reported).as_ptr(), LLVMLinkage::LLVMInternalLinkage);
+        let msg = cx.const_str_uninterned(&module.events_not_scheduled_msg(db));
+
+        let report_bb = LLVMAppendBasicBlockInContext(
+            NonNull::from(cx.llcx).as_ptr(),
+            NonNull::from(llfunc).as_ptr(),
+            UNNAMED,
+        );
+        let next_bb = LLVMAppendBasicBlockInContext(
+            NonNull::from(cx.llcx).as_ptr(),
+            NonNull::from(llfunc).as_ptr(),
+            UNNAMED,
+        );
+        let scheduled = is_flag_set_mem(cx, SCHEDULES_EVENTS, flags, builder.llbuilder);
+        LLVMBuildCondBr(builder.llbuilder, NonNull::from(scheduled).as_ptr(), next_bb, report_bb);
+
+        LLVMPositionBuilderAtEnd(builder.llbuilder, report_bb);
+        let fun = cx
+            .get_func_by_name("events_not_scheduled")
+            .expect("stdlib function events_not_scheduled is missing");
+        let fun_ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr(), cx.ty_ptr()], cx.ty_void());
+        builder.call(fun_ty, fun, &[handle, reported, msg]);
+        LLVMBuildBr(builder.llbuilder, next_bb);
+
+        // the entry code of eval continues here
+        LLVMPositionBuilderAtEnd(builder.llbuilder, next_bb);
+        builder.prepend_pos = &*next_bb;
     }
 
     unsafe fn build_store_results(

@@ -185,6 +185,16 @@ impl<'a> OsdiModule<'a> {
             compact: *compact,
         }
     }
+
+    /// What a module with monitored events reports if it is evaluated by a simulator
+    /// that does not schedule them (see `events_not_scheduled` in stdlib.c)
+    pub fn events_not_scheduled_msg(&self, db: &CompilationDB) -> String {
+        format!(
+            "module '{}': this simulator does not schedule monitored events (cross, above, \
+             timer, absdelta, named events); the statements they guard never run\n",
+            self.info.module.name(db)
+        )
+    }
 }
 
 pub fn general_callbacks<'ll>(

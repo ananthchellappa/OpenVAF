@@ -49,6 +49,7 @@
 #define ANALYSIS_NODESET 65536
 #define INITIAL_STEP 131072
 #define FINAL_STEP 262144
+#define SCHEDULES_EVENTS 524288
 
 #define EVAL_RET_FLAG_LIM 1
 #define EVAL_RET_FLAG_FATAL 2
@@ -240,8 +241,26 @@ typedef struct OsdiTransition {
  * sign and zero is not a sign. An expression that touches zero and turns
  * back then has no event, and rising and falling crossings alternate.
  *
- * A simulator that does not schedule the events of a kind must not run a
- * module that uses it: its events would never occur.
+ * A simulator that schedules the events of the table sets SCHEDULES_EVENTS
+ * in the flags of every eval(). A module with at least one event that is
+ * evaluated without it reports this through osdi_log at LOG_LVL_WARN, once
+ * per module: the first such eval() of any of its instances reports, for as
+ * long as the library is loaded, and of the threads that evaluate instances
+ * at the same time exactly one does. The message contains the module name
+ * and the words "does not schedule":
+ *   module 'm': this simulator does not schedule monitored events (cross,
+ *   above, timer, absdelta, named events); the statements they guard never
+ *   run
+ * Like every message without LOG_FMT_ERR it is allocated with malloc(), so
+ * a simulator that frees its messages can free it. The module then goes on
+ * as before (triggers clear, statements do not run). It is a warning, not
+ * an error: a `@(cross(...)) ;` that only asks for a time point is still a
+ * usable model without it. A simulator that never sets unknown flag bits
+ * gets the warning with no change on its side.
+ *
+ * A simulator that sets the flag but does not schedule the events of some
+ * kind must not run a module that uses that kind: its events would never
+ * occur.
  */
 typedef struct OsdiEvent {
   uint32_t kind;

@@ -462,6 +462,9 @@ pub fn compile<'a>(
 impl OsdiModule<'_> {
     fn intern_names(&self, literals: &mut Rodeo, db: &CompilationDB) {
         literals.get_or_intern(&*self.info.module.name(db));
+        if !self.intern.events.is_empty() {
+            literals.get_or_intern(self.events_not_scheduled_msg(db));
+        }
         self.intern_node_strs(literals, db);
         literals.get_or_intern_static("Multiplier (Verilog-A $mfactor)");
         literals.get_or_intern_static("deg");
