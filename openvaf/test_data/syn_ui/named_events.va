@@ -1,0 +1,29 @@
+// Named events in the parser and in the validation of the syntax tree
+module named_events (inout a, inout b);
+    electrical a, b;
+    event one, other;
+    // an array of events is not supported
+    event arr[0:3];
+    event first, second[1:2], third;
+    real x;
+    analog begin
+        // a hierarchical name is not supported
+        @(cross(V(a), +1)) -> named_events.one;
+        @(cross(V(a), -1)) -> $root.named_events.one;
+        @(named_events.one) x = 1.0;
+        @(other or named_events.one) x = 2.0;
+        @named_events.one x = 3.0;
+        // a trigger names one event
+        @(one) -> ;
+        @(one) -> 1;
+        @(one) -> other[0];
+        // `->` is no operator of an expression
+        x = one->other;
+        x = one -> other;
+        // these are two tokens: a difference and a comparison without a left side
+        x = one - > other;
+        // an event control needs an event
+        @ ;
+        @() x = 4.0;
+    end
+endmodule

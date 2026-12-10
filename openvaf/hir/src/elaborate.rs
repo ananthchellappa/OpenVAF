@@ -858,6 +858,7 @@ impl ElabCtx<'_> {
                 ModuleItem::Branch(id) => Some(self.tree[id].name.clone()),
                 ModuleItem::Function(id) => Some(self.tree[id].name.clone()),
                 ModuleItem::AliasParameter(id) => Some(self.tree[id].name.clone()),
+                ModuleItem::NamedEvent(id) => Some(self.tree[id].name.clone()),
                 _ => None,
             };
             if let Some(name) = renamed {

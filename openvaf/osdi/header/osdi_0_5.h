@@ -91,6 +91,7 @@
 #define EVENT_ABOVE 1
 #define EVENT_TIMER 2
 #define EVENT_ABSDELTA 3
+#define EVENT_NAMED 4
 
 typedef struct OsdiLimFunction {
   char *name;
@@ -192,9 +193,10 @@ typedef struct OsdiTransition {
 } OsdiTransition;
 
 /*
- * A monitored event: one call of an event function (cross, above, timer,
- * absdelta) in an event expression @(...). The module describes the event,
- * the simulator schedules it.
+ * An entry of the events table. It is a monitored event: one call of an
+ * event function (cross, above, timer, absdelta) in an event expression
+ * @(...), or a named event (EVENT_NAMED, see below). The module describes
+ * the event, the simulator schedules it.
  *
  * The module hides what is monitored and what the event does. Every eval()
  * stores the arguments of the event function as doubles at args_offset, in
@@ -240,6 +242,60 @@ typedef struct OsdiTransition {
  * detection and so the simulator's. Recommended: an event is a change of
  * sign and zero is not a sign. An expression that touches zero and turns
  * back then has no event, and rising and falling crossings alternate.
+ *
+ * Named events (Verilog-AMS LRM 5.10.4): `event a;` declares one, the
+ * statement `-> a;` in the statement of an event control triggers it, and
+ * `@(a)` waits for it.
+ *   EVENT_NAMED     raised
+ * Each named event that some statement waits for is one entry of the
+ * events table: kind EVENT_NAMED, num_args 1, args_given 1, and the usual
+ * trigger. All `@(a)` of the module share the one entry and its trigger.
+ * Argument 0 is raised, a double like every argument: the module writes it
+ * in every eval(), nonzero if a `-> a` statement ran in that evaluation,
+ * zero otherwise. A named event that is triggered but that nothing waits
+ * for has no entry and its trigger statement does nothing. A named event
+ * that is waited for but never triggered has an entry whose raised is
+ * always 0. The module does not decide when a named event occurs. It only
+ * reports raised and reads the trigger: the statement of `@(a)` runs if
+ * the trigger is nonzero, as for every other entry, and the statement of
+ * `@(a or cross(...))` if the trigger of either entry is, once.
+ *
+ * Rule for the simulator. A named event occurs at a point at which a
+ * statement that ran there raised it. "Ran there" means: in the event
+ * evaluation of an accepted time point, or in the solve of an operating
+ * point / sweep point (where `@(initial_step) -> a;` or the statement of
+ * an above() can raise it).
+ * - At an accepted time point: after the event evaluation the simulator
+ *   reads raised of every named event. For those that are raised and have
+ *   not occurred at this point yet it evaluates once more, with exactly
+ *   their triggers set and every other trigger clear, and repeats this
+ *   while new named events are raised. A named event occurs at most once
+ *   at a point, so a ring of events ends. Each of these evaluations is an
+ *   event evaluation like the first one: accept() keeps what its
+ *   statements assigned, and the simulator calls it before the next
+ *   eval() of the point, which then starts from that state. Without that
+ *   accept() the next eval() starts once more from the state before the
+ *   point, and what the statements of the evaluation before assigned is
+ *   lost.
+ *   What accept() reports has to be read after each of these calls, and
+ *   each gets the dt and the time of the point (dt is the step that led to
+ *   the point, not 0, although no time passes between these evaluations):
+ *   accept() clears tbegin, the start time, of a transition() whose input
+ *   did not change since the accept() before (and when dt is 0), so a
+ *   simulator that looks only after the last accept() of the point never
+ *   sees a transition that the first evaluation posted.
+ * - In an operating point / sweep point: the same idea in the form above()
+ *   already has there. The point is solved again with the triggers of the
+ *   raised named events set in addition to those already set, until no new
+ *   one is raised.
+ * - An evaluation with FINAL_STEP (the simulator tells the module that the
+ *   analysis has reached its last point) is an event evaluation of that
+ *   point: the rule for an accepted time point applies to what it raises.
+ * The statements of every `@(a)` therefore run once at that point,
+ * wherever they stand in the text. A module compiled without hidden state
+ * (MODULEFLAG_COMPACT) runs the statements of its global events in every
+ * evaluation, so with `@(initial_step) -> a;` raised of a is nonzero after
+ * every one of them.
  *
  * A simulator that schedules the events of the table sets SCHEDULES_EVENTS
  * in the flags of every eval(). A module with at least one event that is

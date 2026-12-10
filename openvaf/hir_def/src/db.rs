@@ -15,8 +15,8 @@ use crate::{
     AliasParamId, AliasParamLoc, BlockId, BlockLoc, BranchId, BranchLoc, DefWithBodyId,
     DisciplineAttrId, DisciplineAttrLoc, DisciplineId, DisciplineLoc, FunctionArgId,
     FunctionArgLoc, FunctionId, FunctionLoc, InstantiationId, InstantiationLoc, ModuleId,
-    ModuleLoc, NatureAttrId, NatureAttrLoc, NatureId, NatureLoc, NodeId, NodeLoc, ParamId,
-    ParamLoc, VarId, VarLoc,
+    ModuleLoc, NamedEventId, NamedEventLoc, NatureAttrId, NatureAttrLoc, NatureId, NatureLoc,
+    NodeId, NodeLoc, ParamId, ParamLoc, VarId, VarLoc,
 };
 
 #[salsa::query_group(InternDatabase)]
@@ -49,6 +49,8 @@ pub trait InternDB: BaseDB {
     fn intern_alias_param(&self, loc: AliasParamLoc) -> AliasParamId;
     #[salsa::interned]
     fn intern_instantiation(&self, loc: InstantiationLoc) -> InstantiationId;
+    #[salsa::interned]
+    fn intern_named_event(&self, loc: NamedEventLoc) -> NamedEventId;
 }
 
 #[salsa::query_group(HirDefDatabase)]

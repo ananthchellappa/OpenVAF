@@ -22,8 +22,8 @@ pub use hir_def::nameres::diagnostics::PathResolveError;
 use hir_def::nameres::{DefMap, LocalScopeId, ScopeDefItem};
 use hir_def::{
     AliasParamId, BlockId, BlockLoc, BranchId, DefWithBodyId, DisciplineId, FunctionId,
-    LocalFunctionArgId, Lookup, ModuleId, ModuleLoc, NatureAttrId, NatureId, NodeId, ParamId,
-    VarId,
+    LocalFunctionArgId, Lookup, ModuleId, ModuleLoc, NamedEventId, NatureAttrId, NatureId, NodeId,
+    ParamId, VarId,
 };
 pub use hir_def::{BuiltIn, Case, Literal, ParamSysFun, Path, Type};
 pub use hir_ty::builtin;
@@ -372,7 +372,8 @@ impl Scope {
                     | ScopeDefItem::FunctionReturn(_)
                     | ScopeDefItem::FunctionArgId(_)
                     | ScopeDefItem::NatureAttrId(_)
-                    | ScopeDefItem::InstantiationId(_) => return None,
+                    | ScopeDefItem::InstantiationId(_)
+                    | ScopeDefItem::NamedEventId(_) => return None,
                 };
                 Some((name.to_owned(), res))
             })
@@ -537,6 +538,25 @@ impl BranchKind {
             BranchKind::Nodes(_, lo) => Some(lo),
             _ => None,
         }
+    }
+}
+
+/// A named event (`event name;`): it is triggered by `-> name;` and waited for by
+/// `@(name)`. It has no value.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NamedEvent {
+    id: NamedEventId,
+}
+
+stdx::impl_debug! {
+    match NamedEvent{
+        NamedEvent{ id } => "{id:?}";
+    }
+}
+
+impl NamedEvent {
+    pub fn name(self, db: &CompilationDB) -> Name {
+        self.id.lookup(db).name(db)
     }
 }
 

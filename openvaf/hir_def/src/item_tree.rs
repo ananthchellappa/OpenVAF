@@ -117,6 +117,7 @@ impl ItemTree {
             branches,
             functions,
             instantiations,
+            named_events,
         } = &mut self.data;
         modules.shrink_to_fit();
         disciplines.shrink_to_fit();
@@ -130,6 +131,7 @@ impl ItemTree {
         branches.shrink_to_fit();
         functions.shrink_to_fit();
         instantiations.shrink_to_fit();
+        named_events.shrink_to_fit();
         nature_attrs.shrink_to_fit();
         discipline_attrs.shrink_to_fit();
     }
@@ -155,6 +157,7 @@ pub struct ItemTreeData {
     pub branches: Arena<Branch>,
     pub functions: Arena<Function>,
     pub instantiations: Arena<Instantiation>,
+    pub named_events: Arena<NamedEvent>,
 }
 
 /// Trait implemented by all item nodes in the item tree.
@@ -277,6 +280,7 @@ item_tree_nodes! {
     NatureAttr in nature_attrs -> ast::NatureAttr,
     DisciplineAttr in discipline_attrs -> ast::DisciplineAttr,
     Instantiation in instantiations -> ast::Instantiation,
+    NamedEvent in named_events -> ast::EventDecl,
 }
 
 #[derive(Debug, Eq, PartialEq, Clone)]
@@ -347,6 +351,7 @@ pub enum ModuleItem {
     Node(LocalNodeId),
     Function(ItemTreeId<Function>),
     Instantiation(ItemTreeId<Instantiation>),
+    NamedEvent(ItemTreeId<NamedEvent>),
 }
 
 impl_from_typed! (
@@ -357,8 +362,18 @@ impl_from_typed! (
     Branch(ItemTreeId<Branch>),
     Node(LocalNodeId),
     Function(ItemTreeId<Function>),
-    Instantiation(ItemTreeId<Instantiation>) for ModuleItem
+    Instantiation(ItemTreeId<Instantiation>),
+    NamedEvent(ItemTreeId<NamedEvent>) for ModuleItem
 );
+
+/// A named event (Verilog-AMS 2023, 5.10.4). `event a, b;` declares two: like nets
+/// they share the `ast_id` of the declaration and are told apart by `name_idx`.
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct NamedEvent {
+    pub name: Name,
+    pub name_idx: usize,
+    pub ast_id: AstId<ast::EventDecl>,
+}
 
 /// A single instantiated unit of a sub-module (`Instantiation` AST item may
 /// declare several comma-separated instances, or expand into several via an

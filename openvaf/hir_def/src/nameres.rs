@@ -17,7 +17,7 @@ use crate::db::HirDefDB;
 use crate::nameres::diagnostics::PathResolveError;
 use crate::{
     AliasParamId, BlockId, BranchId, DisciplineId, FunctionArgId, FunctionId, InstantiationId,
-    Lookup, ModuleId, NatureAttrId, NatureId, NodeId, ParamId, VarId,
+    Lookup, ModuleId, NamedEventId, NatureAttrId, NatureId, NodeId, ParamId, VarId,
 };
 
 mod collect;
@@ -92,6 +92,7 @@ pub enum ScopeDefItem {
     FunctionArgId(FunctionArgId),
     NatureAttrId(NatureAttrId),
     InstantiationId(InstantiationId),
+    NamedEventId(NamedEventId),
 }
 
 impl ScopeDefItem {
@@ -114,6 +115,7 @@ impl ScopeDefItem {
             ScopeDefItem::AliasParamId(id) => id.lookup(db).ast_id(db).into(),
             ScopeDefItem::NatureAttrId(id) => id.lookup(db).ast_id(db).into(),
             ScopeDefItem::InstantiationId(id) => id.lookup(db).ast_id(db).into(),
+            ScopeDefItem::NamedEventId(id) => id.lookup(db).ast_id(db).into(),
         };
         Some(id)
     }
@@ -202,6 +204,17 @@ impl ScopeDefItem {
                     .syntax()
                     .text_range()
             }
+            ScopeDefItem::NamedEventId(id) => {
+                let event = id.lookup(db);
+                let pos = event.item_tree(db)[event.id].name_idx;
+                ast_id_map
+                    .get(event.ast_id(db))
+                    .to_node(parse.tree().syntax())
+                    .names()
+                    .nth(pos)?
+                    .syntax()
+                    .text_range()
+            }
         };
 
         Some(res)
@@ -225,7 +238,8 @@ impl_from! {
     // DisciplineAttrId,
     FunctionArgId,
     BuiltIn,
-    InstantiationId
+    InstantiationId,
+    NamedEventId
 
     for ScopeDefItem
 }
@@ -265,7 +279,8 @@ scope_item_kinds! {
     FunctionId => "function",
     BuiltIn => "function",
     FunctionArgId => "function argument",
-    InstantiationId => "instance"
+    InstantiationId => "instance",
+    NamedEventId => "named event"
 }
 
 #[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]

@@ -138,6 +138,9 @@ fn module_items(p: &mut Parser) {
             NET_TYPE => {
                 net_decl::<true>(p, m);
             }
+            IDENT if is_event_decl(p) => {
+                event_decl(p, m);
+            }
             IDENT if is_instantiation(p) => {
                 instantiation(p, m);
             }
@@ -204,6 +207,31 @@ fn net_decl<const NET_TYPE_FIRST: bool>(p: &mut Parser, m: Marker) {
 
 fn net_dec_list(p: &mut Parser) {
     decl_list(p, T![;], decl_name, NET_RECOVERY);
+}
+
+/// `event` starts a declaration of named events (`event name (',' name)* ;`) only
+/// here: as a module item in front of a name. Everywhere else, and in front of
+/// anything else, it is an identifier, as it was before named events (`event e1
+/// (a, b);` stays the instantiation of a module).
+fn is_event_decl(p: &Parser) -> bool {
+    p.at_contextual_kw(EVENT_KW) && p.nth_at(1, IDENT) && !p.nth_at(2, T!['('])
+}
+
+fn event_decl(p: &mut Parser, m: Marker) {
+    p.bump_contextual_kw(EVENT_KW);
+    decl_list(p, T![;], event_name, MODULE_ITEM_OR_ATTR_RECOVERY);
+    p.eat(T![;]);
+    m.complete(p, EVENT_DECL);
+}
+
+/// A range behind the name declares an array of events. It is parsed here and
+/// rejected by the validation of the syntax tree.
+fn event_name(p: &mut Parser) -> bool {
+    name_r(p, TokenSet::new(&[T![,], T![;], T!['[']]));
+    if p.at(T!['[']) {
+        width_range(p);
+    }
+    true
 }
 
 const FUNCTION_RECOVER: TokenSet = TokenSet::new(&[EOF, ENDMODULE_KW, ENDFUNCTION_KW]);

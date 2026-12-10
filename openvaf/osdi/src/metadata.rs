@@ -5,7 +5,7 @@ use hir::{CompilationDB, GlobalEvent, MonitoredEvent, ParamSysFun, Type};
 use hir_def::db::HirDefDB;
 use hir_def::ndatable::NDATable;
 use hir_def::DisciplineSlot;
-use hir_lower::{CurrentKind, HiddenStateKey, ImplicitEquation, ParamKind};
+use hir_lower::{CurrentKind, EventKind, HiddenStateKey, ImplicitEquation, ParamKind};
 use lasso::{Rodeo, Spur};
 use llvm_sys::core::{
     LLVMConstArray2, LLVMConstInt, LLVMConstPtrToInt, LLVMGetArrayLength2, LLVMGetDataLayoutStr,
@@ -33,12 +33,12 @@ use crate::load::JacobianLoadType;
 use crate::metadata::osdi_0_5::{
     OsdiAbsDelay, OsdiDescriptor, OsdiEvent, OsdiJacobianEntry, OsdiJacobianValue, OsdiNode,
     OsdiNodePair, OsdiNoiseSource, OsdiParamOpvar, OsdiTransition, OsdiTys, EVENT_ABOVE,
-    EVENT_ABSDELTA, EVENT_CROSS, EVENT_TIMER, JACOBIAN_ENTRY_REACT, JACOBIAN_ENTRY_REACT_CONST,
-    JACOBIAN_ENTRY_REACT_OPTIME_CONST, JACOBIAN_ENTRY_RESIST, JACOBIAN_ENTRY_RESIST_CONST,
-    JACOBIAN_ENTRY_RESIST_OPTIME_CONST, MODULEFLAG_ABSTIME, MODULEFLAG_COMPACT,
-    MODULEFLAG_FINAL_STEP, MODULEFLAG_HIDDEN_STATE, MODULEFLAG_INITIAL_STEP, NOISE_TYPE_FLICKER,
-    NOISE_TYPE_TABLE, NOISE_TYPE_WHITE, PARA_KIND_INST, PARA_KIND_MODEL, PARA_KIND_OPVAR,
-    PARA_TY_INT, PARA_TY_REAL, PARA_TY_STR,
+    EVENT_ABSDELTA, EVENT_CROSS, EVENT_NAMED, EVENT_TIMER, JACOBIAN_ENTRY_REACT,
+    JACOBIAN_ENTRY_REACT_CONST, JACOBIAN_ENTRY_REACT_OPTIME_CONST, JACOBIAN_ENTRY_RESIST,
+    JACOBIAN_ENTRY_RESIST_CONST, JACOBIAN_ENTRY_RESIST_OPTIME_CONST, MODULEFLAG_ABSTIME,
+    MODULEFLAG_COMPACT, MODULEFLAG_FINAL_STEP, MODULEFLAG_HIDDEN_STATE, MODULEFLAG_INITIAL_STEP,
+    NOISE_TYPE_FLICKER, NOISE_TYPE_TABLE, NOISE_TYPE_WHITE, PARA_KIND_INST, PARA_KIND_MODEL,
+    PARA_KIND_OPVAR, PARA_TY_INT, PARA_TY_REAL, PARA_TY_STR,
 };
 use crate::ty_len;
 
@@ -454,7 +454,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             .collect()
     }
 
-    /// The monitored events of the module in the order of the source
+    /// The events table of the module: its monitored events and the named events
+    /// that are waited for, in the order of the source
     pub fn events(&self, target_data: &LLVMTargetDataRef) -> Vec<OsdiEvent> {
         let inst_data = &self.inst_data;
         inst_data
@@ -465,10 +466,11 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 let (args_offset, trigger_offset) = inst_data.event_offsets(i as u32, target_data);
                 OsdiEvent {
                     kind: match event.kind {
-                        MonitoredEvent::Cross => EVENT_CROSS,
-                        MonitoredEvent::Above => EVENT_ABOVE,
-                        MonitoredEvent::Timer => EVENT_TIMER,
-                        MonitoredEvent::Absdelta => EVENT_ABSDELTA,
+                        EventKind::Monitored(MonitoredEvent::Cross) => EVENT_CROSS,
+                        EventKind::Monitored(MonitoredEvent::Above) => EVENT_ABOVE,
+                        EventKind::Monitored(MonitoredEvent::Timer) => EVENT_TIMER,
+                        EventKind::Monitored(MonitoredEvent::Absdelta) => EVENT_ABSDELTA,
+                        EventKind::Named(_) => EVENT_NAMED,
                     },
                     num_args: event.kind.num_args() as u32,
                     args_given: event.args_given,

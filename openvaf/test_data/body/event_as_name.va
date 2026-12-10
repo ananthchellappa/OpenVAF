@@ -1,0 +1,46 @@
+`include "disciplines.vams"
+
+// `event` starts a declaration of named events only as a module item in front of a name. Where
+// it is used as a name the bodies are what they were before named events were supported (the
+// names are rejected as a reserved word, see the ui tests): this file and its bodies are older
+// than they are.
+module event_variable(event, b);
+    inout event, b;
+    electrical event, b;
+    parameter real scale = 1.0;
+    real x;
+    analog function real twice;
+        input event;
+        real event;
+        twice = 2.0 * event;
+    endfunction
+    analog begin
+        x = twice(V(event, b));
+        if (x > 1.0)
+            x = 1.0;
+        I(event, b) <+ scale * x;
+    end
+endmodule
+
+module event_parameter(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real event = 1.0 from [0:inf);
+    analog begin : blk
+        real x;
+        x = event * V(a, b);
+        I(a, b) <+ x;
+    end
+endmodule
+
+module event_block(a, b);
+    inout a, b;
+    electrical a, b;
+    integer n;
+    analog begin : event
+        real event;
+        @(initial_step) n = 0;
+        event = V(a, b);
+        I(a, b) <+ event + n;
+    end
+endmodule

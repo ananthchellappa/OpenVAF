@@ -1,0 +1,76 @@
+// `event` is a reserved word of Verilog-AMS. It starts a declaration of named events only as a
+// module item in front of a name. A source that uses it as a name is rejected as it was before
+// named events were supported: this file and its diagnostics are older than they are.
+module event_port (event, out);
+    inout event, out;
+    electrical event, out;
+    analog I(event, out) <+ V(event, out);
+endmodule
+
+module event_ansi_port (inout electrical event, inout electrical out);
+    analog I(event, out) <+ V(event, out);
+endmodule
+
+module event_variable (inout a, inout b);
+    electrical a, b;
+    real event, x;
+    analog function real twice;
+        input event;
+        real event;
+        twice = 2.0 * event;
+    endfunction
+    analog begin
+        event = twice(V(a, b));
+        if (event > 1.0)
+            event = 1.0;
+        x = event > 0.5 ? event : -event;
+        I(a, b) <+ event + x;
+    end
+endmodule
+
+module event_parameter (inout a, inout b);
+    electrical a, b;
+    parameter real event = 1.0 from [0:inf);
+    branch (a, b) br;
+    analog I(br) <+ event * V(br);
+endmodule
+
+module event_branch (inout a, inout b);
+    electrical a, b;
+    branch (a, b) event;
+    analog I(event) <+ V(event);
+endmodule
+
+module event_block (inout a, inout b);
+    electrical a, b;
+    analog begin : event
+        real x;
+        x = V(a, b);
+        I(a, b) <+ x;
+    end
+endmodule
+
+// a module of that name, instantiated
+module event (inout a, inout b);
+    electrical a, b;
+    parameter real r = 1.0;
+    analog I(a, b) <+ V(a, b) / r;
+endmodule
+
+module event_instances (inout a, inout b);
+    electrical a, b, c;
+    event e1 (a, c);
+    event #(.r(2.0)) e2 (c, b), e3 (c, b);
+endmodule
+
+// a name that is not declared
+module event_reference (inout a, inout b);
+    electrical a, b;
+    real x;
+    analog begin
+        x = event;
+        x = event + 1.0;
+        event = 2.0;
+        I(a, b) <+ x;
+    end
+endmodule

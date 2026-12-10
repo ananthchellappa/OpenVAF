@@ -27,6 +27,13 @@ pub(crate) fn validate(root: &SyntaxNode, errors: &mut Vec<SyntaxError>) {
                 ast::ModuleDecl(module) => validate_module(module,errors),
                 ast::ParamDecl(param) => validate_param(param, errors),
                 ast::Call(call) => validate_null_args(call, errors),
+                ast::EventDecl(decl) => validate_event_decl(decl, errors),
+                ast::TriggerStmt(trigger) => validate_event_name(trigger.event(), errors),
+                ast::Event(event) => {
+                    if let Some(Expr::PathExpr(name)) = event.expr() {
+                        validate_event_name(Some(name), errors)
+                    }
+                },
                 _ => validate_net_type_token(node,errors)
             }
         }
@@ -51,6 +58,37 @@ fn validate_param(param_decl: ast::ParamDecl, errors: &mut Vec<SyntaxError>) {
                     });
                 }
             }
+        }
+    }
+}
+
+/// Named events are declared one by one: an array of events is not supported.
+fn validate_event_decl(decl: ast::EventDecl, errors: &mut Vec<SyntaxError>) {
+    let mut name = None;
+    for child in decl.syntax().children() {
+        match_ast! {
+            match child {
+                ast::Name(it) => name = Some(it),
+                ast::Range(range) => {
+                    if let Some(name) = &name {
+                        errors.push(SyntaxError::EventArray {
+                            name: name.text().to_owned(),
+                            range: range.syntax().text_range(),
+                        })
+                    }
+                },
+                _ => ()
+            }
+        }
+    }
+}
+
+/// A named event is triggered and waited for by its name in the module that declares
+/// it: a hierarchical name is not supported.
+fn validate_event_name(name: Option<ast::PathExpr>, errors: &mut Vec<SyntaxError>) {
+    if let Some(name) = name.and_then(|name| name.path()) {
+        if name.qualifier().is_some() {
+            errors.push(SyntaxError::HierarchicalEventName { range: name.syntax().text_range() })
         }
     }
 }

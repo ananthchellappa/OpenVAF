@@ -1,0 +1,7 @@
+module test
+
+    node a = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    event hit
+    var real x
+    event chain
+    event done

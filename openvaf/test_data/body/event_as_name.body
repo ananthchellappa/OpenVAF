@@ -1,0 +1,21 @@
+analog begin: (Root)
+
+    x=twice(V(event, b, ), );
+    if x > 1
+    x=1;
+    else
+    <missing>;
+    I(event, b, )<+scale * x;
+end
+analog begin: BlockId(0) (ScopeId { root_file: FileId(0), local_scope: Idx::<Scope>(2), src: Root })
+
+    x=event * V(a, b, );
+    I(a, b, )<+x;
+end
+analog begin: BlockId(1) (ScopeId { root_file: FileId(0), local_scope: Idx::<Scope>(3), src: Root })
+
+    @(Global { kind: InitialStep, phases: [] })
+    n=0;
+    event=V(a, b, );
+    I(a, b, )<+event + n;
+end

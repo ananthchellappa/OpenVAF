@@ -1,0 +1,66 @@
+`include "disciplines.vams"
+
+// `event` is a reserved word of Verilog-AMS. It starts a declaration of named events only as a
+// module item in front of a name. A source that uses it as a name is rejected as it was before
+// named events were supported: this file and its diagnostics are older than they are.
+module event_port(event, out);
+    inout event, out;
+    electrical event, out;
+    analog I(event, out) <+ V(event, out);
+endmodule
+
+module event_variable(a, b);
+    inout a, b;
+    electrical a, b;
+    real event, x;
+    analog function real twice;
+        input event;
+        real event;
+        twice = 2.0 * event;
+    endfunction
+    analog begin
+        event = twice(V(a, b));
+        if (event > 1.0)
+            event = 1.0;
+        x = event > 0.5 ? event : -event;
+        I(a, b) <+ event + x;
+    end
+endmodule
+
+module event_parameter(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real event = 1.0 from [0:inf);
+    branch (a, b) br;
+    analog I(br) <+ event * V(br);
+endmodule
+
+module event_branch(a, b);
+    inout a, b;
+    electrical a, b;
+    branch (a, b) event;
+    analog I(event) <+ V(event);
+endmodule
+
+module event_block(a, b);
+    inout a, b;
+    electrical a, b;
+    analog begin : event
+        real x;
+        x = V(a, b);
+        I(a, b) <+ x;
+    end
+endmodule
+
+// a name that is not declared
+module event_reference(a, b);
+    inout a, b;
+    electrical a, b;
+    real x;
+    analog begin
+        x = event;
+        x = event + 1.0;
+        event = 2.0;
+        I(a, b) <+ x;
+    end
+endmodule

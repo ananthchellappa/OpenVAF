@@ -78,6 +78,7 @@ impl lexer::TokenKind {
             ShrA => T![>>>],
             Contribute => T![<+],
             Pow => T![**],
+            Arrow => T![->],
             NXorL => T![~^],
             NXorR => T![^~],
 

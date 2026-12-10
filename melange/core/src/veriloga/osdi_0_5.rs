@@ -73,6 +73,7 @@ pub const EVENT_CROSS: u32 = 0;
 pub const EVENT_ABOVE: u32 = 1;
 pub const EVENT_TIMER: u32 = 2;
 pub const EVENT_ABSDELTA: u32 = 3;
+pub const EVENT_NAMED: u32 = 4;
 
 #[repr(C)]
 pub struct OsdiLimFunction {

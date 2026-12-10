@@ -1,4 +1,5 @@
 use super::*;
+use crate::grammar::paths::{path, PATH_SEGMENT_TS};
 
 pub(super) const STMT_TS: TokenSet =
     TokenSet::new(&[IF_KW, WHILE_KW, FOR_KW, CASE_KW, BEGIN_KW, T![;], IDENT, SYSFUN, T![@]]);
@@ -21,6 +22,7 @@ pub(super) fn stmt(p: &mut Parser, m: Marker, expected: TokenSet, recover: Token
         CASE_KW => case_stmt(p, m),
         BEGIN_KW => block_stmt(p, m),
         T![@] => event_stmt(p, m),
+        T![->] => trigger_stmt(p, m),
         IDENT | SYSFUN => expr_or_assign_stmt::<true>(p, m),
         _ => {
             m.abandon(p);
@@ -38,8 +40,15 @@ fn empty_stmt(p: &mut Parser, m: Marker) {
 fn expr_or_assign_stmt<const SEMICOLON: bool>(p: &mut Parser, m: Marker) {
     let kind = if assign_or_expr(p) { ASSIGN_STMT } else { EXPR_STMT };
 
-    if SEMICOLON {
-        p.expect(T![;]);
+    if SEMICOLON && !p.expect(T![;]) && p.at(T![->]) {
+        // `->` is no operator of an expression (`x = a->b;`): what follows it is the
+        // rest of this statement, not the trigger of a named event
+        let rest = p.start();
+        while !p.at_ts(STMT_RECOVER) {
+            p.bump_any();
+        }
+        rest.complete(p, ERROR);
+        p.eat(T![;]);
     }
     m.complete(p, kind);
 }
@@ -59,21 +68,41 @@ fn assign_or_expr(p: &mut Parser) -> bool {
 
 fn event_stmt(p: &mut Parser, m: Marker) {
     p.bump(T![@]);
-    p.expect(T!['(']);
-    // events are separated by `or` or `,`
-    loop {
-        event(p);
-        if !(p.eat(OR_KW) || p.eat(T![,])) {
-            break;
+    if p.at_ts(PATH_SEGMENT_TS) {
+        // `@name`: only the name of a named event stands without parentheses
+        let event = p.start();
+        path(p).precede(p).complete(p, PATH_EXPR);
+        event.complete(p, EVENT);
+    } else {
+        p.expect(T!['(']);
+        // events are separated by `or` or `,`
+        loop {
+            event(p);
+            if !(p.eat(OR_KW) || p.eat(T![,])) {
+                break;
+            }
         }
+        p.expect(T![')']);
     }
-    p.expect(T![')']);
     stmt_with_attrs(p);
     m.complete(p, EVENT_STMT);
 }
 
+/// `-> name;` triggers a named event
+fn trigger_stmt(p: &mut Parser, m: Marker) {
+    p.bump(T![->]);
+    if p.at_ts(PATH_SEGMENT_TS) {
+        path(p).precede(p).complete(p, PATH_EXPR);
+    } else {
+        let err = p.unexpected_token_msg(NAME);
+        p.err_recover(err, STMT_RECOVER);
+    }
+    p.expect(T![;]);
+    m.complete(p, TRIGGER_STMT);
+}
+
 /// A global event (`initial_step`, `final_step`, optionally with a list of analyses)
-/// or an expression (the call of an event function)
+/// or an expression (the call of an event function, the name of a named event)
 fn event(p: &mut Parser) {
     let m = p.start();
     if p.at_ts(TokenSet::new(&[INITIAL_STEP_KW, FINAL_STEP_KW])) {

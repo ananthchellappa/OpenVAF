@@ -50,6 +50,7 @@ EmptyStmt
 | ForStmt
 | CaseStmt
 | EventStmt
+| TriggerStmt
 | BlockStmt
 
 EmptyStmt = AttrList* ';'
@@ -87,13 +88,19 @@ Case =
 
 
 
+// The parentheses may be left off around the name of a single named event: `@name stmt`
 EventStmt =
-  AttrList* '@' '(' events: (Event (('or' | ',') Event)*) ')' Stmt
+  AttrList* '@' '('? events: (Event (('or' | ',') Event)*) ')'? Stmt
 
-// A global event or the call of an event function (cross, above, timer, absdelta)
+// A global event, the call of an event function (cross, above, timer, absdelta)
+// or the name of a named event
 Event =
   ('initial_step' | 'final_step') ('(' sim_phases: ('str_lit' (',' 'str_lit')*) ')')?
 | Expr
+
+// `-> name;` triggers a named event
+TriggerStmt =
+  AttrList* '->' event: PathExpr ';'
 
 
 BlockStmt =
@@ -208,6 +215,7 @@ ModuleItem =
 | ParamDecl
 | AliasParam
 | Instantiation
+| EventDecl
 
 ModulePorts = '('ports: (ModulePort (',' ModulePort)*)? ')'
 ModulePort = kind: ModulePortKind
@@ -247,6 +255,12 @@ NetDecl =
 
 BodyPortDecl =
   PortDecl ';'
+
+// Named events: `event a, b;`. A range behind a name (`event a[0:3];`, an array of
+// events) is a `dimensions` child. Arrays of events are not supported: the validation
+// of the syntax tree rejects them.
+EventDecl =
+  AttrList* 'event' (Name (',' Name)*) dimensions: Range* ';'
 
 PortDecl =
   AttrList* Direction discipline:NameRef?  'net_type'? width:Range? (Name (',' Name)*)

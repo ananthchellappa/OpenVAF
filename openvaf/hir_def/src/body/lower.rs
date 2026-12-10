@@ -3,7 +3,7 @@ use std::mem;
 use basedb::lints::LintRegistry;
 use basedb::{AstIdMap, ErasedAstId, LintAttrs};
 use syntax::ast::{self, ArgListOwner, AttrIter, AttrsOwner, FunctionRef};
-use syntax::name::AsName;
+use syntax::name::{AsIdent, AsName};
 use syntax::AstPtr;
 
 // use tracing::debug;
@@ -170,6 +170,13 @@ impl LowerCtx<'_> {
             }
             ast::Stmt::CaseStmt(stmt) => self.collect_case_stmt(stmt),
             ast::Stmt::EventStmt(stmt) => return self.collect_event_stmt(stmt),
+            ast::Stmt::TriggerStmt(stmt) => {
+                match stmt.event().and_then(|name| self.collect_event_name(name)) {
+                    Some(event) => Stmt::EventTrigger { event },
+                    // a syntax error was reported
+                    None => Stmt::Missing,
+                }
+            }
             ast::Stmt::BlockStmt(stmt) => self.collect_block(stmt),
         };
         self.alloc_stmt(s, AstPtr::new(&stmt), stmt.attrs())
@@ -218,11 +225,23 @@ impl LowerCtx<'_> {
                 let call = self.alloc_expr(Expr::Call { fun, args: given }, AstPtr::new(&expr));
                 return Some(Event::Monitored { kind, call, args });
             }
+            // a name is that of a named event
+            if let ast::Expr::PathExpr(name) = expr {
+                return self.collect_event_name(name).map(|name| Event::Named { name });
+            }
             return Some(Event::Unsupported { expr: self.collect_expr(expr) });
         };
 
         let phases = event.sim_phases().map(|lit| lit.unescaped_value()).collect();
         Some(Event::Global { kind, phases })
+    }
+
+    /// The name of the named event of `-> name;` or `@(name)`: the identifier of an
+    /// event of the module. A hierarchical name is not supported and `$root` is no
+    /// name: the validation of the syntax tree has reported both (`None`).
+    fn collect_event_name(&mut self, name: ast::PathExpr) -> Option<ExprId> {
+        name.path().and_then(Path::resolve)?.as_ident()?;
+        Some(self.collect_expr(ast::Expr::PathExpr(name)))
     }
 
     fn collect_case_stmt(&mut self, case_stmt: &ast::CaseStmt) -> Stmt {

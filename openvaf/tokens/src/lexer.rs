@@ -140,6 +140,9 @@ pub enum TokenKind {
     /// **
     Pow,
 
+    /// -> (triggers a named event)
+    Arrow,
+
     /// ~^
     NXorL,
     /// ^~

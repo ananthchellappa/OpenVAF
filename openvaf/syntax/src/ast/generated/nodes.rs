@@ -231,6 +231,22 @@ impl EventStmt {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TriggerStmt {
+    pub(crate) syntax: SyntaxNode,
+}
+impl ast::AttrsOwner for TriggerStmt {}
+impl TriggerStmt {
+    pub fn arrow_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![->])
+    }
+    pub fn event(&self) -> Option<PathExpr> {
+        support::child(&self.syntax)
+    }
+    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![;])
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlockStmt {
     pub(crate) syntax: SyntaxNode,
 }
@@ -290,6 +306,15 @@ impl Event {
         support::token(&self.syntax, T![')'])
     }
     pub fn expr(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PathExpr {
+    pub(crate) syntax: SyntaxNode,
+}
+impl PathExpr {
+    pub fn path(&self) -> Option<Path> {
         support::child(&self.syntax)
     }
 }
@@ -452,15 +477,6 @@ impl PartSelectExpr {
         support::child(&self.syntax)
     }
     pub fn range(&self) -> Option<Range> {
-        support::child(&self.syntax)
-    }
-}
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct PathExpr {
-    pub(crate) syntax: SyntaxNode,
-}
-impl PathExpr {
-    pub fn path(&self) -> Option<Path> {
         support::child(&self.syntax)
     }
 }
@@ -796,6 +812,25 @@ impl Instantiation {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EventDecl {
+    pub(crate) syntax: SyntaxNode,
+}
+impl ast::AttrsOwner for EventDecl {}
+impl EventDecl {
+    pub fn event_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![event])
+    }
+    pub fn names(&self) -> AstChildren<Name> {
+        support::children(&self.syntax)
+    }
+    pub fn dimensions(&self) -> AstChildren<Range> {
+        support::children(&self.syntax)
+    }
+    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![;])
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ModulePort {
     pub(crate) syntax: SyntaxNode,
 }
@@ -1018,6 +1053,7 @@ pub enum Stmt {
     ForStmt(ForStmt),
     CaseStmt(CaseStmt),
     EventStmt(EventStmt),
+    TriggerStmt(TriggerStmt),
     BlockStmt(BlockStmt),
 }
 impl ast::AttrsOwner for Stmt {}
@@ -1051,6 +1087,7 @@ pub enum ModuleItem {
     ParamDecl(ParamDecl),
     AliasParam(AliasParam),
     Instantiation(Instantiation),
+    EventDecl(EventDecl),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ModulePortKind {
@@ -1280,6 +1317,21 @@ impl AstNode for EventStmt {
         &self.syntax
     }
 }
+impl AstNode for TriggerStmt {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == TRIGGER_STMT
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for BlockStmt {
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == BLOCK_STMT
@@ -1328,6 +1380,21 @@ impl AstNode for Case {
 impl AstNode for Event {
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == EVENT
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for PathExpr {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == PATH_EXPR
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         if Self::can_cast(syntax.kind()) {
@@ -1508,21 +1575,6 @@ impl AstNode for BitSelectExpr {
 impl AstNode for PartSelectExpr {
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == PART_SELECT_EXPR
-    }
-    fn cast(syntax: SyntaxNode) -> Option<Self> {
-        if Self::can_cast(syntax.kind()) {
-            Some(Self { syntax })
-        } else {
-            None
-        }
-    }
-    fn syntax(&self) -> &SyntaxNode {
-        &self.syntax
-    }
-}
-impl AstNode for PathExpr {
-    fn can_cast(kind: SyntaxKind) -> bool {
-        kind == PATH_EXPR
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         if Self::can_cast(syntax.kind()) {
@@ -1793,6 +1845,21 @@ impl AstNode for AliasParam {
 impl AstNode for Instantiation {
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == INSTANTIATION
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for EventDecl {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == EVENT_DECL
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         if Self::can_cast(syntax.kind()) {
@@ -2120,6 +2187,11 @@ impl From<EventStmt> for Stmt {
         Stmt::EventStmt(node)
     }
 }
+impl From<TriggerStmt> for Stmt {
+    fn from(node: TriggerStmt) -> Stmt {
+        Stmt::TriggerStmt(node)
+    }
+}
 impl From<BlockStmt> for Stmt {
     fn from(node: BlockStmt) -> Stmt {
         Stmt::BlockStmt(node)
@@ -2129,7 +2201,7 @@ impl AstNode for Stmt {
     fn can_cast(kind: SyntaxKind) -> bool {
         match kind {
             EMPTY_STMT | ASSIGN_STMT | EXPR_STMT | IF_STMT | WHILE_STMT | FOR_STMT | CASE_STMT
-            | EVENT_STMT | BLOCK_STMT => true,
+            | EVENT_STMT | TRIGGER_STMT | BLOCK_STMT => true,
             _ => false,
         }
     }
@@ -2143,6 +2215,7 @@ impl AstNode for Stmt {
             FOR_STMT => Stmt::ForStmt(ForStmt { syntax }),
             CASE_STMT => Stmt::CaseStmt(CaseStmt { syntax }),
             EVENT_STMT => Stmt::EventStmt(EventStmt { syntax }),
+            TRIGGER_STMT => Stmt::TriggerStmt(TriggerStmt { syntax }),
             BLOCK_STMT => Stmt::BlockStmt(BlockStmt { syntax }),
             _ => return None,
         };
@@ -2158,6 +2231,7 @@ impl AstNode for Stmt {
             Stmt::ForStmt(it) => &it.syntax,
             Stmt::CaseStmt(it) => &it.syntax,
             Stmt::EventStmt(it) => &it.syntax,
+            Stmt::TriggerStmt(it) => &it.syntax,
             Stmt::BlockStmt(it) => &it.syntax,
         }
     }
@@ -2316,11 +2390,16 @@ impl From<Instantiation> for ModuleItem {
         ModuleItem::Instantiation(node)
     }
 }
+impl From<EventDecl> for ModuleItem {
+    fn from(node: EventDecl) -> ModuleItem {
+        ModuleItem::EventDecl(node)
+    }
+}
 impl AstNode for ModuleItem {
     fn can_cast(kind: SyntaxKind) -> bool {
         match kind {
             BODY_PORT_DECL | NET_DECL | ANALOG_BEHAVIOUR | FUNCTION | BRANCH_DECL | VAR_DECL
-            | PARAM_DECL | ALIAS_PARAM | INSTANTIATION => true,
+            | PARAM_DECL | ALIAS_PARAM | INSTANTIATION | EVENT_DECL => true,
             _ => false,
         }
     }
@@ -2335,6 +2414,7 @@ impl AstNode for ModuleItem {
             PARAM_DECL => ModuleItem::ParamDecl(ParamDecl { syntax }),
             ALIAS_PARAM => ModuleItem::AliasParam(AliasParam { syntax }),
             INSTANTIATION => ModuleItem::Instantiation(Instantiation { syntax }),
+            EVENT_DECL => ModuleItem::EventDecl(EventDecl { syntax }),
             _ => return None,
         };
         Some(res)
@@ -2350,6 +2430,7 @@ impl AstNode for ModuleItem {
             ModuleItem::ParamDecl(it) => &it.syntax,
             ModuleItem::AliasParam(it) => &it.syntax,
             ModuleItem::Instantiation(it) => &it.syntax,
+            ModuleItem::EventDecl(it) => &it.syntax,
         }
     }
 }
@@ -2577,6 +2658,11 @@ impl std::fmt::Display for EventStmt {
         std::fmt::Display::fmt(self.syntax(), f)
     }
 }
+impl std::fmt::Display for TriggerStmt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.syntax(), f)
+    }
+}
 impl std::fmt::Display for BlockStmt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(self.syntax(), f)
@@ -2593,6 +2679,11 @@ impl std::fmt::Display for Case {
     }
 }
 impl std::fmt::Display for Event {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.syntax(), f)
+    }
+}
+impl std::fmt::Display for PathExpr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(self.syntax(), f)
     }
@@ -2653,11 +2744,6 @@ impl std::fmt::Display for BitSelectExpr {
     }
 }
 impl std::fmt::Display for PartSelectExpr {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(self.syntax(), f)
-    }
-}
-impl std::fmt::Display for PathExpr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(self.syntax(), f)
     }
@@ -2748,6 +2834,11 @@ impl std::fmt::Display for AliasParam {
     }
 }
 impl std::fmt::Display for Instantiation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.syntax(), f)
+    }
+}
+impl std::fmt::Display for EventDecl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(self.syntax(), f)
     }

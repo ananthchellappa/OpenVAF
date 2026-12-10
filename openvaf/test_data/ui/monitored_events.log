@@ -28,7 +28,7 @@ error: unsupported event expression
 21 |         @(sin(V(a))) x = 9.0;
    |           ^^^^^^^^^ not an event
    |
-   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+   = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
 
 error: unsupported event expression
    --> /monitored_events.va:22:11
@@ -36,7 +36,7 @@ error: unsupported event expression
 22 |         @(x) x = 10.0;
    |           ^ not an event
    |
-   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+   = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
 
 error: type mismatch: expected real value but found string literal
    --> /monitored_events.va:24:17

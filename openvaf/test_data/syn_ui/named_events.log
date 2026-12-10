@@ -1,0 +1,114 @@
+error: unexpected token ';'; expected identifier
+   --> /named_events.va:17:19
+   |
+17 |         @(one) -> ;
+   |                   ^ expected identifier
+
+error: unexpected token integer; expected identifier
+   --> /named_events.va:18:19
+   |
+18 |         @(one) -> 1;
+   |                   ^ expected identifier
+
+error: unexpected token '['; expected ';'
+   --> /named_events.va:19:24
+   |
+19 |         @(one) -> other[0];
+   |                        ^
+   |                        |
+   |                        expected ';'
+   |                        unexpected token
+
+error: unexpected token '->'; expected ';'
+   --> /named_events.va:21:16
+   |
+21 |         x = one->other;
+   |                ^^
+   |                |
+   |                unexpected token
+   |                expected ';'
+
+error: unexpected token '->'; expected ';'
+   --> /named_events.va:22:17
+   |
+22 |         x = one -> other;
+   |                -^^ unexpected token
+   |                | 
+   |                expected ';'
+
+error: unexpected token '>'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /named_events.va:24:19
+   |
+24 |         x = one - > other;
+   |                   ^ unexpected_token
+
+error: unexpected token ';'; expected '('
+   --> /named_events.va:26:11
+   |
+26 |         @ ;
+   |           ^ expected '('
+
+error: unexpected token ')'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /named_events.va:27:11
+   |
+27 |         @() x = 4.0;
+   |           ^ unexpected_token
+
+error: named event 'arr' is declared as an array, which is not supported
+  --> /named_events.va:6:14
+  |
+6 |     event arr[0:3];
+  |              ^^^^^ an array of events
+  |
+  = help: declare a named event for each element
+
+error: named event 'second' is declared as an array, which is not supported
+  --> /named_events.va:7:24
+  |
+7 |     event first, second[1:2], third;
+  |                        ^^^^^ an array of events
+  |
+  = help: declare a named event for each element
+
+error: a hierarchical name of a named event is not supported
+   --> /named_events.va:11:31
+   |
+11 |         @(cross(V(a), +1)) -> named_events.one;
+   |                               ^^^^^^^^^^^^^^^^ hierarchical name
+   |
+   = help: a named event is triggered and waited for by its name, in the module that declares it
+
+error: a hierarchical name of a named event is not supported
+   --> /named_events.va:12:31
+   |
+12 |         @(cross(V(a), -1)) -> $root.named_events.one;
+   |                               ^^^^^^^^^^^^^^^^^^^^^^ hierarchical name
+   |
+   = help: a named event is triggered and waited for by its name, in the module that declares it
+
+error: a hierarchical name of a named event is not supported
+   --> /named_events.va:13:11
+   |
+13 |         @(named_events.one) x = 1.0;
+   |           ^^^^^^^^^^^^^^^^ hierarchical name
+   |
+   = help: a named event is triggered and waited for by its name, in the module that declares it
+
+error: a hierarchical name of a named event is not supported
+   --> /named_events.va:14:20
+   |
+14 |         @(other or named_events.one) x = 2.0;
+   |                    ^^^^^^^^^^^^^^^^ hierarchical name
+   |
+   = help: a named event is triggered and waited for by its name, in the module that declares it
+
+error: a hierarchical name of a named event is not supported
+   --> /named_events.va:15:10
+   |
+15 |         @named_events.one x = 3.0;
+   |          ^^^^^^^^^^^^^^^^ hierarchical name
+   |
+   = help: a named event is triggered and waited for by its name, in the module that declares it
+

@@ -451,3 +451,45 @@ fn array() {
         "#]],
     );
 }
+
+// `->` triggers a named event. With a space between them `-` and `>` are two tokens.
+#[test]
+fn event_trigger() {
+    check_lexing(
+        "-> a;a->b;a - > b;",
+        expect![[r#"
+            Token { kind: Arrow, len: 2 }
+            "->"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: SimpleIdent, len: 1 }
+            "a"
+            Token { kind: Semi, len: 1 }
+            ";"
+            Token { kind: SimpleIdent, len: 1 }
+            "a"
+            Token { kind: Arrow, len: 2 }
+            "->"
+            Token { kind: SimpleIdent, len: 1 }
+            "b"
+            Token { kind: Semi, len: 1 }
+            ";"
+            Token { kind: SimpleIdent, len: 1 }
+            "a"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Minus, len: 1 }
+            "-"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Gt, len: 1 }
+            ">"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: SimpleIdent, len: 1 }
+            "b"
+            Token { kind: Semi, len: 1 }
+            ";"
+        "#]],
+    );
+}

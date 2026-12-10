@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::ops::Deref;
 
 use hir_def::{
-    BranchId, DisciplineId, FunctionId, LocalFunctionArgId, NatureAttrId, NatureId, NodeId,
-    ParamId, Type, VarId,
+    BranchId, DisciplineId, FunctionId, LocalFunctionArgId, NamedEventId, NatureAttrId, NatureId,
+    NodeId, ParamId, Type, VarId,
 };
 use stdx::{impl_display, impl_idx_from, pretty};
 
@@ -22,6 +22,7 @@ pub enum TyRequirement {
     Branch,
     Literal(Type),
     Function,
+    NamedEvent,
 }
 
 impl TyRequirement {
@@ -66,6 +67,7 @@ impl_display! {
         TyRequirement::PortFlow => "port-flow reference";
         TyRequirement::Branch => "branch reference";
         TyRequirement::Function => "function";
+        TyRequirement::NamedEvent => "named event";
     }
 
 }
@@ -79,7 +81,11 @@ pub enum Ty {
     Discipline(DisciplineId),
     Var(Type, VarId),
     NatureAttr(Type, NatureAttrId),
-    FunctionVar { ty: Type, fun: FunctionId, arg: Option<LocalFunctionArgId> },
+    FunctionVar {
+        ty: Type,
+        fun: FunctionId,
+        arg: Option<LocalFunctionArgId>,
+    },
     Param(Type, ParamId),
     Literal(Type),
     InfLiteral,
@@ -87,6 +93,8 @@ pub enum Ty {
     Scope,
     BuiltInFunction,
     UserFunction(FunctionId),
+    /// A named event is not a value: it is only triggered and waited for
+    NamedEvent(NamedEventId),
 }
 
 // TODO coerce tys for nicer errors? Would that even be an improvement?
@@ -108,6 +116,7 @@ impl_display! {
         Ty::UserFunction(_) => "(user-defined) function";
         Ty::Scope => "scope";
         Ty::InfLiteral => "numeric literal";
+        Ty::NamedEvent(_) => "named event";
     }
 }
 
@@ -132,6 +141,14 @@ impl Ty {
             id
         } else {
             unreachable!("expected node found {:?}", self)
+        }
+    }
+
+    pub fn unwrap_named_event(&self) -> NamedEventId {
+        if let Ty::NamedEvent(id) = *self {
+            id
+        } else {
+            unreachable!("expected named event found {:?}", self)
         }
     }
 
@@ -178,6 +195,7 @@ impl Ty {
             | (Ty::Nature(_), TyRequirement::Nature)
             | (Ty::Param(_, _), TyRequirement::AnyParam)
             | (Ty::UserFunction(_), TyRequirement::Function)
+            | (Ty::NamedEvent(_), TyRequirement::NamedEvent)
             | (Ty::Branch(_), TyRequirement::Branch) => true,
 
             (

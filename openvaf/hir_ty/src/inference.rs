@@ -168,6 +168,16 @@ impl Ctx<'_> {
                                 }
                             }
                         }
+                        // a name in an event expression is that of a named event
+                        Event::Named { name } => {
+                            if let Some(ty) = self.infere_expr(stmt, name) {
+                                if !matches!(ty, Ty::NamedEvent(_)) {
+                                    self.result
+                                        .diagnostics
+                                        .push(InferenceDiagnostic::UnsupportedEvent { expr: name })
+                                }
+                            }
+                        }
                         Event::Unsupported { expr } => self
                             .result
                             .diagnostics
@@ -177,9 +187,25 @@ impl Ctx<'_> {
                 }
             }
 
+            Stmt::EventTrigger { event } => {
+                if let Some(ty) = self.infere_expr(stmt, event) {
+                    let req = Cow::Borrowed(&[TyRequirement::NamedEvent][..]);
+                    self.expect::<false>(event, None, ty, req);
+                }
+            }
+
             Stmt::Case { discr, ref case_arms } => {
                 if let Some(ty) = self.infere_expr(stmt, discr) {
-                    let req = ty.to_value().map_or(TyRequirement::AnyVal, TyRequirement::Val);
+                    // the discriminant is compared with the values of the arms: a name that
+                    // is not a value (a named event, a net) can not stand here
+                    let req = match ty.to_value() {
+                        Some(val) => TyRequirement::Val(val),
+                        None => {
+                            let req = Cow::Borrowed(&[TyRequirement::AnyVal][..]);
+                            self.expect::<false>(discr, None, ty, req);
+                            TyRequirement::AnyVal
+                        }
+                    };
                     for case in case_arms {
                         if let CaseCond::Vals(vals) = &case.cond {
                             for val in vals {
@@ -438,6 +464,7 @@ impl Ctx<'_> {
                         Ty::NatureAttr(self.db.nature_attr_ty(attr)?, attr)
                     }
                     ScopeDefItem::ParamSysFun(_) => Ty::Val(Type::Real),
+                    ScopeDefItem::NamedEventId(event) => Ty::NamedEvent(event),
                 }
             }
 
@@ -993,14 +1020,15 @@ impl Ctx<'_> {
         }
 
         let ty = self.infere_expr(stmt, unknown);
-        if ty.is_some() {
+        if let Some(ty) = ty {
             let (call, signature) = if let (Some(ResolvedFun::BuiltIn(fun)), Some(signature)) = (
                 self.result.resolved_calls.get(&unknown),
                 self.result.resolved_signatures.get(&unknown),
             ) {
                 (*fun, *signature)
             } else {
-                if !matches!(&self.body.exprs[expr], Expr::Call { .. }) {
+                // a name that is not a value (a named event, a net) is no unknown
+                if !matches!(&self.body.exprs[expr], Expr::Call { .. }) || ty.to_value().is_none() {
                     self.result
                         .diagnostics
                         .push(InferenceDiagnostic::InvalidUnknown { e: unknown });
@@ -1110,7 +1138,8 @@ impl Ctx<'_> {
     ///
     /// Anything else falls back to ordinary `infere_expr`, preserving the normal
     /// "expected array" diagnostic from signature mismatch (e.g. a plain scalar argument, or a
-    /// genuine typo that doesn't name a known array variable).
+    /// genuine typo that doesn't name a known array variable). A name that is not a value (a
+    /// named event, a net) is rejected here: nothing else would.
     fn infere_laplace_array_arg(&mut self, stmt: StmtId, arg: ExprId) -> Option<Ty> {
         if let Expr::Array(ref elems) = self.body.exprs[arg] {
             let elems = elems.clone();
@@ -1144,7 +1173,13 @@ impl Ctx<'_> {
             }
         }
 
-        self.infere_expr(stmt, arg)
+        let ty = self.infere_expr(stmt, arg)?;
+        if ty.to_value().is_none() {
+            let req = Cow::Borrowed(&[TyRequirement::ArrayAnyLength { ty: Type::Real }][..]);
+            self.expect::<false>(arg, None, ty, req);
+            return None;
+        }
+        Some(ty)
     }
 
     fn infere_array(&mut self, stmt: StmtId, args: &[ExprId]) -> Option<Ty> {
@@ -1459,6 +1494,8 @@ impl Ctx<'_> {
             // Not a known bus/array: resolve normally so an ordinary "unresolved identifier"
             // diagnostic is produced (e.g. for a genuine typo), rather than a bus-specific one.
             self.resolve_path(stmt, expr, base)?;
+            // a name that is declared but is no bus/array (a named event, a scalar) has no bits
+            self.result.diagnostics.push(InferenceDiagnostic::InvalidBusReference { expr });
             return None;
         };
 
@@ -1544,8 +1581,8 @@ pub enum InferenceDiagnostic {
         e: ExprId,
     },
 
-    /// An event expression that is neither a global event nor the call of an
-    /// event function
+    /// An event expression that is neither a global event, the call of an
+    /// event function nor the name of a named event
     UnsupportedEvent {
         expr: ExprId,
     },

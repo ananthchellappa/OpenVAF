@@ -10,8 +10,8 @@ use hir_ty::types::{Signature, Ty};
 pub use syntax::ast::{BinaryOp, UnaryOp};
 
 use crate::{
-    Branch, BranchWrite, CompilationDB, Function, FunctionArg, NatureAttribute, Node, Parameter,
-    Variable,
+    Branch, BranchWrite, CompilationDB, Function, FunctionArg, NamedEvent, NatureAttribute, Node,
+    Parameter, Variable,
 };
 
 #[derive(Debug, Clone)]
@@ -164,6 +164,12 @@ impl<'a> BodyRef<'a> {
         Parameter { id }
     }
 
+    /// The named event that the name of an `Event::Named` names
+    pub fn into_named_event(&self, expr: ExprId) -> NamedEvent {
+        let id = self.infere.expr_types[expr].unwrap_named_event();
+        NamedEvent { id }
+    }
+
     pub fn into_branch(&self, expr: ExprId) -> Branch {
         let id = self.infere.expr_types[expr].unwrap_branch();
         Branch { id }
@@ -217,6 +223,9 @@ impl<'a> BodyRef<'a> {
             hir_def::Stmt::Expr(e) => Some(Stmt::Expr(e)),
             hir_def::Stmt::EventControl { ref events, body } => {
                 Some(Stmt::EventControl { events, body })
+            }
+            hir_def::Stmt::EventTrigger { event } => {
+                Some(Stmt::EventTrigger { event: self.into_named_event(event) })
             }
             hir_def::Stmt::Assignment { val, .. } => {
                 if let Some(&(constraint_lhs, constraint_rhs)) =
@@ -299,6 +308,10 @@ pub enum Stmt<'a> {
     EventControl {
         events: &'a [Event],
         body: StmtId,
+    },
+    /// `-> event;`
+    EventTrigger {
+        event: NamedEvent,
     },
     Contribute {
         kind: ContributeKind,

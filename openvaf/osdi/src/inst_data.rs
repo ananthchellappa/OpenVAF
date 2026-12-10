@@ -4,8 +4,8 @@ use std::hash::BuildHasherDefault;
 
 use hir::{CompilationDB, ParamSysFun, Parameter, Variable};
 use hir_lower::{
-    CallBackKind, EventSite, HiddenStateKey, HirInterner, LimitState, ParamKind, PlaceKind,
-    TransitionSlot,
+    CallBackKind, EventKind, EventSite, HiddenStateKey, HirInterner, LimitState, ParamKind,
+    PlaceKind, TransitionSlot,
 };
 use indexmap::IndexMap;
 use llvm_sys::core::{
@@ -251,9 +251,10 @@ pub struct OsdiInstanceData<'ll> {
     /// An integer slot after the transition slots holding the smallest nonnegative
     /// `$discontinuity` degree of the last eval (-1 if none)
     pub discontinuity: bool,
-    /// Monitored events. After the discontinuity slot follow the argument slots
-    /// (reals, written by eval) of all events and then one trigger slot (integer,
-    /// written by the simulator) per event.
+    /// The events table: monitored events and the named events that are waited for.
+    /// After the discontinuity slot follow the argument slots (reals, written by
+    /// eval) of all events and then one trigger slot (integer, written by the
+    /// simulator) per event.
     pub events: Vec<EventSite>,
 }
 
@@ -1344,7 +1345,7 @@ impl<'ll> OsdiInstanceData<'ll> {
         }
     }
 
-    /// Struct element of the first argument slot of the `i`-th monitored event
+    /// Struct element of the first argument slot of the `i`-th event
     /// (`i == events.len()`: the first trigger slot)
     fn event_args_elem(&self, i: u32) -> u32 {
         let num_args: usize =
@@ -1354,12 +1355,12 @@ impl<'ll> OsdiInstanceData<'ll> {
             + num_args as u32
     }
 
-    /// Struct element of the trigger slot of the `i`-th monitored event
+    /// Struct element of the trigger slot of the `i`-th event
     fn event_trigger_elem(&self, i: u32) -> u32 {
         self.event_args_elem(self.events.len() as u32) + i
     }
 
-    /// Location of the trigger (written by the simulator) of the `i`-th monitored event
+    /// Location of the trigger (written by the simulator) of the `i`-th event
     pub fn event_trigger_loc(
         &self,
         cx: &CodegenCx<'_, 'll>,
@@ -1369,7 +1370,8 @@ impl<'ll> OsdiInstanceData<'ll> {
         MemLoc::struct_gep(ptr, self.ty, cx.ty_int(), self.event_trigger_elem(i), cx)
     }
 
-    /// Stores the arguments of every monitored event for the simulator
+    /// Stores the arguments of every event for the simulator: those of the event
+    /// function of a monitored event, `raised` of a named event
     pub unsafe fn store_event_args(
         &self,
         module: &OsdiModule,
@@ -1380,8 +1382,11 @@ impl<'ll> OsdiInstanceData<'ll> {
         for (i, event) in self.events.iter().enumerate() {
             let first = self.event_args_elem(i as u32);
             for arg in 0..event.kind.num_args() as u32 {
-                let val =
-                    module.intern.outputs[&PlaceKind::EventArg(i as u32, arg)].unwrap_unchecked();
+                let place = match event.kind {
+                    EventKind::Monitored(_) => PlaceKind::EventArg(i as u32, arg),
+                    EventKind::Named(event) => PlaceKind::EventRaised(event),
+                };
+                let val = module.intern.outputs[&place].unwrap_unchecked();
                 let val = builder.values[val].get(builder);
                 let ptr = &*LLVMBuildStructGEP2(
                     NonNull::from(llbuilder).as_ptr(),
@@ -1396,7 +1401,7 @@ impl<'ll> OsdiInstanceData<'ll> {
     }
 
     /// Byte offsets of the first argument slot and of the trigger slot of the
-    /// `i`-th monitored event
+    /// `i`-th event
     pub fn event_offsets(&self, i: u32, target_data: &LLVMTargetDataRef) -> (u32, u32) {
         let offset = |elem| unsafe {
             LLVMOffsetOfElement(*target_data, NonNull::from(self.ty).as_ptr(), elem) as u32

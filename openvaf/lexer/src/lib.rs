@@ -189,6 +189,11 @@ impl Cursor<'_> {
                 Pow
             }
 
+            '-' if self.first() == '>' => {
+                self.bump();
+                Arrow
+            }
+
             '~' if self.first() == '^' => {
                 self.bump();
                 NXorL

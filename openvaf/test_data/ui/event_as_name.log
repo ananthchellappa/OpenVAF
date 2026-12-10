@@ -1,0 +1,72 @@
+error: reserved keyword 'event' was used as an identifier
+  --> /event_as_name.va:6:19
+  |
+6 | module event_port(event, out);
+  |                   ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+  --> /event_as_name.va:7:11
+  |
+7 |     inout event, out;
+  |           ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+  --> /event_as_name.va:8:16
+  |
+8 |     electrical event, out;
+  |                ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:15:10
+   |
+15 |     real event, x;
+   |          ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:17:15
+   |
+17 |         input event;
+   |               ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:18:14
+   |
+18 |         real event;
+   |              ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:33:20
+   |
+33 |     parameter real event = 1.0 from [0:inf);
+   |                    ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:41:19
+   |
+41 |     branch (a, b) event;
+   |                   ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:48:20
+   |
+48 |     analog begin : event
+   |                    ^^^^^ 'event' is a keyword
+
+error: 'event' was not found in the current scope
+   --> /event_as_name.va:61:13
+   |
+61 |         x = event;
+   |             ^^^^^ not found
+
+error: 'event' was not found in the current scope
+   --> /event_as_name.va:62:13
+   |
+62 |         x = event + 1.0;
+   |             ^^^^^ not found
+
+error: 'event' was not found in the current scope
+   --> /event_as_name.va:63:9
+   |
+63 |         event = 2.0;
+   |         ^^^^^ not found
+

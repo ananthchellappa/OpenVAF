@@ -8,7 +8,7 @@ use stdx::pretty::List;
 use crate::event::Event;
 use crate::token_set::TokenSet;
 use crate::SyntaxError;
-use crate::SyntaxKind::{self, EOF, ERROR, TOMBSTONE};
+use crate::SyntaxKind::{self, EOF, ERROR, EVENT_KW, IDENT, TOMBSTONE};
 
 /// `Parser` struct provides the low-level API for
 /// navigating through the stream of tokens and
@@ -45,6 +45,14 @@ impl<'t> Parser<'t> {
     /// Lookahead operation: returns the kind of the next nth
     /// token.
     pub(crate) fn nth(&self, n: usize) -> SyntaxKind {
+        match self.nth_raw(n) {
+            // a keyword only where the grammar asks for it, see `at_contextual_kw`
+            EVENT_KW => IDENT,
+            kind => kind,
+        }
+    }
+
+    fn nth_raw(&self, n: usize) -> SyntaxKind {
         assert!(n <= 3);
 
         let steps = self.steps.get();
@@ -64,6 +72,19 @@ impl<'t> Parser<'t> {
 
     pub(crate) fn nth_at(&self, n: usize, kind: SyntaxKind) -> bool {
         self.nth(n) == kind
+    }
+
+    /// Checks if the current token is the word `kw`. Such a word is a keyword only
+    /// where the grammar asks for it with this function. Everywhere else it is an
+    /// identifier like any other (`nth` and the functions on top of it say `IDENT`).
+    pub(crate) fn at_contextual_kw(&self, kw: SyntaxKind) -> bool {
+        self.nth_raw(0) == kw
+    }
+
+    /// Consumes the word `kw` as a keyword.
+    pub(crate) fn bump_contextual_kw(&mut self, kw: SyntaxKind) {
+        assert!(self.at_contextual_kw(kw), "expected {} found {}", kw, self.current());
+        self.do_bump(kw);
     }
 
     /// Consume the next token if `kind` matches.

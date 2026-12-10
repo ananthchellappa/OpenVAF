@@ -5,8 +5,8 @@ use ahash::{AHashMap, AHashSet};
 use bitset::HybridBitSet;
 pub use callbacks::{CallBackKind, NoiseTable, ParamInfoKind, RandomGen, RetFlag};
 use hir::{
-    Branch, BranchWrite, CompilationDB, Module, MonitoredEvent, Node, ParamSysFun, Parameter, Type,
-    Variable,
+    Branch, BranchWrite, CompilationDB, Module, MonitoredEvent, NamedEvent, Node, ParamSysFun,
+    Parameter, Type, Variable,
 };
 use indexmap::IndexMap;
 use lasso::Rodeo;
@@ -100,13 +100,32 @@ pub enum HiddenStateKey {
     Random(u32),
 }
 
-/// A monitored event: the call site of an event function in an event expression.
-/// The compiler only describes it (kind and arguments), the simulator decides
-/// when it occurs and says so with its trigger.
+/// What an entry of the events table describes
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EventKind {
+    /// A monitored event: the call site of an event function in an event expression
+    Monitored(MonitoredEvent),
+    /// A named event that some statement waits for. All its `@(name)` share the
+    /// entry. Its one argument is `raised`, see [`PlaceKind::EventRaised`].
+    Named(NamedEvent),
+}
+
+impl EventKind {
+    /// Number of argument slots that eval stores for the simulator
+    pub const fn num_args(self) -> usize {
+        match self {
+            EventKind::Monitored(kind) => kind.num_args(),
+            EventKind::Named(_) => 1,
+        }
+    }
+}
+
+/// An entry of the events table. The compiler only describes the event (kind and
+/// arguments), the simulator decides when it occurs and says so with its trigger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EventSite {
-    pub kind: MonitoredEvent,
-    /// Bit `i` is set if argument `i` of the event function was given
+    pub kind: EventKind,
+    /// Bit `i` is set if argument `i` was given
     pub args_given: u32,
 }
 
@@ -211,8 +230,8 @@ pub enum ParamKind {
     HiddenState(HiddenStateKey),
     /// Output of the `i`-th `transition()` call site, written by the simulator
     TransitionOutput(u32),
-    /// Trigger (integer) of the `i`-th monitored event, written by the simulator:
-    /// nonzero in an evaluation in which the event occurs
+    /// Trigger (integer) of the `i`-th entry of the events table, written by the
+    /// simulator: nonzero in an evaluation in which the event occurs
     EventTrigger(u32),
     ImplicitUnknown(ImplicitEquation),
 }
@@ -317,9 +336,14 @@ pub enum PlaceKind {
     LastCrossingOutput(u32, CrossingSlot),
     /// Slot of the `i`-th `transition()` call site written by eval
     Transition(u32, TransitionSlot),
-    /// Argument `arg` of the `i`-th monitored event `(i, arg)`, stored by eval
-    /// for the simulator
+    /// Argument `arg` of the monitored event that is the `i`-th entry of the events
+    /// table `(i, arg)`, stored by eval for the simulator
     EventArg(u32, u32),
+    /// `raised` of a named event: 1 if a statement that triggers it (`-> name;`) ran
+    /// in this evaluation, 0 otherwise. Eval stores it for the simulator as the
+    /// argument of the event's entry of the events table. It is no output if no
+    /// statement waits for the event (there is no entry then).
+    EventRaised(NamedEvent),
     /// New generator state of the random number generator with site id `i`,
     /// stored in the pending slot of its hidden state
     RandomOutput(u32),
@@ -344,7 +368,8 @@ impl PlaceKind {
             | PlaceKind::SlewOutput(_)
             | PlaceKind::LastCrossingOutput(..)
             | PlaceKind::Transition(..)
-            | PlaceKind::EventArg(..) => Type::Real,
+            | PlaceKind::EventArg(..)
+            | PlaceKind::EventRaised(_) => Type::Real,
             PlaceKind::ParamMin(param) | PlaceKind::ParamMax(param) | PlaceKind::Param(param) => {
                 param.ty(db)
             }
@@ -401,7 +426,9 @@ pub struct HirInterner {
     pub absdelay_equations: Vec<(ImplicitEquation, ImplicitEquation, bool)>,
     /// Per indirect branch assignment slot: the free unknown's implicit equation.
     pub indirect_branch_equations: Vec<ImplicitEquation>,
-    /// Monitored events in the order of the source
+    /// The events table: a monitored event for every call of an event function and
+    /// every named event that is waited for (where its first `@` stands), in the
+    /// order of the source
     pub events: Vec<EventSite>,
 }
 
@@ -750,6 +777,14 @@ impl<'a> MirBuilder<'a> {
             ctx.dec_place(PlaceKind::Var(var));
         }
         let is_output = self.is_output;
+        // nothing reads `raised` of a named event that no statement waits for
+        let events = ctx.intern.events.clone();
+        let is_output = |kind: PlaceKind| match kind {
+            PlaceKind::EventRaised(event) => {
+                events.iter().any(|site| site.kind == EventKind::Named(event)) && is_output(kind)
+            }
+            _ => is_output(kind),
+        };
         ctx.intern.outputs = ctx
             .places
             .iter_enumerated()

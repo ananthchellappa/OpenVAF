@@ -10,6 +10,12 @@
 //! that uses nothing but the table to place a time point within the tolerance after every
 //! crossing. A simulator that schedules events says so with `SCHEDULES_EVENTS` in the flags of
 //! every evaluation; [`not_scheduled`] checks what a module with events reports without it.
+//!
+//! A named event (`event a;`, `-> a;`, `@(a)`) that some statement waits for is an entry of
+//! the same table. The module reports in every evaluation whether a statement raised it and
+//! reads its trigger, the simulator decides when it occurs: [`named`] checks the module,
+//! [`named_scheduling`] runs it on the small simulator, which applies the rule for named
+//! events from the table alone.
 
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,7 +27,7 @@ use mini_harness::Result;
 
 use crate::load::{
     osdi_str, record_log, take_log, EvalFlags, OsdiDescriptor, OsdiEvent, OsdiInstance, OsdiModel,
-    EVENT_ABOVE, EVENT_ABSDELTA, EVENT_CROSS, EVENT_TIMER, LOG_LVL_WARN,
+    EVENT_ABOVE, EVENT_ABSDELTA, EVENT_CROSS, EVENT_NAMED, EVENT_TIMER, LOG_LVL_WARN,
 };
 use crate::mock_sim::MockSimulation;
 use crate::{compile_and_load_modules, compiles};
@@ -449,15 +455,28 @@ impl Cross {
     }
 }
 
+/// `raised` of a named event: every evaluation writes it, nonzero if a statement that
+/// triggers the event (`-> name;`) ran in that evaluation
+fn raised(instance: &OsdiInstance, event: &OsdiEvent) -> bool {
+    assert_eq!((event.kind, event.num_args, event.args_given), (EVENT_NAMED, 1, 1));
+    instance.read_f64(event.args_offset) != 0.0
+}
+
 /// Result of a transient run of the reference scheduler
 struct Run {
     /// Times at which each event occurred
     occurred: Vec<Vec<f64>>,
+    /// The changes of the input of each `transition()` that accept reported: the time at
+    /// which the change begins and the new input
+    posted: Vec<Vec<(f64, f64)>>,
     accepted: usize,
     rejected: usize,
+    /// The largest number of evaluations that ran event statements at one time point
+    max_event_evals: usize,
 }
 
-/// A minimal transient analysis that schedules `cross` events using only the events table.
+/// A minimal transient analysis that schedules `cross` events and named events using only the
+/// events table.
 ///
 /// The input is an ideal source, so a time point is solved by one evaluation. After a point
 /// is solved the scheduler looks for a sign change of each event expression since the last
@@ -466,6 +485,20 @@ struct Run {
 /// one more evaluation with the trigger set and is committed by accept. A crossing inside a
 /// longer step rejects the point: the step is repeated up to just before the crossing, which
 /// is estimated by linear interpolation, and is followed by a step of the tolerance.
+///
+/// A named event occurs at a point at which a statement that ran there raised it. After the
+/// event evaluation of a time point the scheduler reads `raised` of every named event. For
+/// those that are raised and have not occurred at this point yet it evaluates once more, with
+/// exactly their triggers set and every other trigger clear, and repeats this while new named
+/// events are raised. Every such evaluation is accepted before the next one, which then starts
+/// from what its statements assigned. In the operating point the point is solved again with
+/// the triggers of the raised named events set in addition to those already set, until no new
+/// one is raised.
+///
+/// Every accept of a point is given the time of the point and the step that led to it, and
+/// the scheduler reads what accept reports after each one: the changes of the input of a
+/// `transition()` that the evaluation before it posted. A later accept of the point no longer
+/// reports them.
 fn simulate(
     desc: &'static OsdiDescriptor,
     model: &OsdiModel,
@@ -488,14 +521,56 @@ fn simulate(
         instance.eval(model, sim, flags | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS);
         instance.load_dae(model, sim);
     };
+    // the named events that the last evaluation raised and that are not in `occurred`
+    let newly_raised = |occurred: &[usize]| -> Vec<usize> {
+        (0..events.len())
+            .filter(|i| events[*i].kind == EVENT_NAMED && !occurred.contains(i))
+            .filter(|i| raised(instance, &events[*i]))
+            .collect()
+    };
+    let transitions = desc.transitions();
+    // Accepts the last evaluation and reads what accept reports: `tbegin` of a `transition()`
+    // is the time at which a change of its input begins, -1 if that evaluation posted none
+    let accept = |run: &mut Run, t: f64, dt: f64| {
+        instance.accept(model, t, dt);
+        for (site, posted) in transitions.iter().zip(&mut run.posted) {
+            let begin = instance.read_f64(site.tbegin_offset);
+            if begin >= 0.0 {
+                posted.push((begin, instance.read_f64(site.input_accepted_offset)));
+            }
+        }
+    };
+    let mut run = Run {
+        occurred: vec![Vec::new(); events.len()],
+        posted: vec![Vec::new(); transitions.len()],
+        accepted: 0,
+        rejected: 0,
+        max_event_evals: 0,
+    };
 
-    // operating point: no event can occur, the expressions are remembered
-    solve(sim, 0.0, 0.0, EvalFlags::INITIAL_STEP, &[]);
-    instance.accept(model, 0.0, 0.0);
-    let mut watches: Vec<Watch> =
-        events.iter().map(|event| Watch { last: Cross::read(instance, event).expr }).collect();
+    // operating point: no crossing can occur, the expressions are remembered. A named event
+    // that a statement raised occurs: the point is solved again with its trigger set as well.
+    let mut occurred = Vec::new();
+    loop {
+        solve(sim, 0.0, 0.0, EvalFlags::INITIAL_STEP, &occurred);
+        let raised = newly_raised(&occurred);
+        if raised.is_empty() {
+            break;
+        }
+        occurred.extend(raised);
+    }
+    for &i in &occurred {
+        run.occurred[i].push(0.0);
+    }
+    accept(&mut run, 0.0, 0.0);
+    // the expression of every `cross` event at the last accepted point
+    let mut watches: Vec<Option<Watch>> = events
+        .iter()
+        .map(|event| {
+            (event.kind != EVENT_NAMED).then(|| Watch { last: Cross::read(instance, event).expr })
+        })
+        .collect();
 
-    let mut run = Run { occurred: vec![Vec::new(); events.len()], accepted: 0, rejected: 0 };
     let mut t = 0.0;
     // a point placed just before a crossing is followed by a step of the tolerance
     let mut next_step: Option<f64> = None;
@@ -506,6 +581,10 @@ fn simulate(
             let mut fire = Vec::new();
             let mut retry: Option<(f64, f64)> = None;
             for (i, (event, watch)) in events.iter().zip(&watches).enumerate() {
+                let watch = match watch {
+                    Some(watch) => watch,
+                    None => continue,
+                };
                 let cross = Cross::read(instance, event);
                 if !cross.crossed(watch) {
                     continue;
@@ -536,7 +615,9 @@ fn simulate(
             // the point is accepted
             t += step;
             for (event, watch) in events.iter().zip(&mut watches) {
-                watch.last = Cross::read(instance, event).expr;
+                if let Some(watch) = watch {
+                    watch.last = Cross::read(instance, event).expr;
+                }
             }
             if !fire.is_empty() {
                 // the events occur at this point: run their statements
@@ -544,9 +625,28 @@ fn simulate(
                 for &i in &fire {
                     run.occurred[i].push(t);
                 }
+                let mut event_evals = 1;
+                // the named events that these statements raised occur at this point, and
+                // those that their statements raise: each at most once, so a ring ends
+                let mut occurred = Vec::new();
+                loop {
+                    let raised = newly_raised(&occurred);
+                    if raised.is_empty() {
+                        break;
+                    }
+                    // what the statements of the evaluation before assigned is kept
+                    accept(&mut run, t, step);
+                    solve(sim, t, step, EvalFlags::empty(), &raised);
+                    for &i in &raised {
+                        run.occurred[i].push(t);
+                    }
+                    occurred.extend(raised);
+                    event_evals += 1;
+                }
+                run.max_event_evals = run.max_event_evals.max(event_evals);
                 next_step = None;
             }
-            instance.accept(model, t, step);
+            accept(&mut run, t, step);
             run.accepted += 1;
             break;
         }
@@ -726,6 +826,769 @@ endmodule
         assert_eq!(run.occurred[1], run.occurred[0], "hmax={hmax}");
         let counts = ["nref", "nnul", "nup", "noff"].map(|node| sim.read_residual(node).0);
         assert_eq!(counts, [11.0, 11.0, 6.0, 0.0], "hmax={hmax}");
+    }
+    Ok(())
+}
+
+// Named events (Verilog-AMS 2023, 5.10.4). With and without `-s`: each named event that some
+// statement waits for is one row of the events table (kind EVENT_NAMED, one argument), shared
+// by all its `@(name)`. Argument 0 is `raised`: every evaluation writes it, nonzero if a
+// `-> name` statement ran in that evaluation. Only a trigger set by the simulator runs the
+// statements that wait: the module does not decide when a named event occurs.
+pub fn named() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module named_events(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter real vth = 0.5;
+    event hit, chain, start, idle, unheard;
+    integer na, nb, nc, nd, ne, ns, ni;
+    analog begin
+        @(initial_step) begin
+            na = 0;
+            nb = 0;
+            nc = 0;
+            nd = 0;
+            ne = 0;
+            ns = 0;
+            ni = 0;
+            // a trigger in the statement of a global event
+            -> start;
+        end
+        // waits; stands before the trigger in the text
+        @(hit) nb = nb + 1;
+        @(cross(V(in) - vth, +1)) begin
+            na = na + 1;
+            -> hit;
+            // triggered, but nothing waits for it
+            -> unheard;
+        end
+        @(hit) begin
+            nc = nc + 1;
+            // a trigger under a condition
+            if (V(in) > 2.0 * vth)
+                -> chain;
+        end
+        // a named event in a list with a monitored event
+        @(chain or cross(V(in) - vth, -1)) nd = nd + 1;
+        // the form without parentheses
+        @hit ne = ne + 1;
+        @(start) ns = ns + 1;
+        // waited for, never triggered
+        @(idle) ni = ni + 1;
+        I(out) <+ na + 10.0 * nb + 100.0 * nc + 1e3 * nd + 1e4 * ne + 1e5 * ns + 1e6 * ni;
+    end
+endmodule
+"#;
+    // One row per named event that is waited for, where its first `@` stands, and one per
+    // call of an event function. `unheard` has none.
+    const HIT: usize = 0;
+    const UP: usize = 1;
+    const CHAIN: usize = 2;
+    const DOWN: usize = 3;
+    const START: usize = 4;
+    const IDLE: usize = 5;
+    // (kind, number of arguments, arguments given)
+    let expected_events: [(u32, u32, u32); 6] = [
+        (EVENT_NAMED, 1, 1),
+        (EVENT_CROSS, 5, 0b00011),
+        (EVENT_NAMED, 1, 1),
+        (EVENT_CROSS, 5, 0b00011),
+        (EVENT_NAMED, 1, 1),
+        (EVENT_NAMED, 1, 1),
+    ];
+    let named = [HIT, CHAIN, START, IDLE];
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_named_events_compact_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 1);
+        let desc = &libs[0];
+        let events = desc.events();
+        let table: Vec<_> = events.iter().map(|e| (e.kind, e.num_args, e.args_given)).collect();
+        assert_eq!(table, expected_events, "compact={compact}");
+        // no slot is shared
+        let mut slots: Vec<u32> = events
+            .iter()
+            .flat_map(|e| (0..e.num_args).map(|arg| e.args_offset + 8 * arg))
+            .chain(events.iter().map(|e| e.trigger_offset))
+            .collect();
+        slots.sort_unstable();
+        slots.dedup();
+        assert_eq!(slots.len(), 4 + 2 * 5 + 6, "compact={compact}");
+
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        let instance = instance;
+        // The residual of `out` after an evaluation with the triggers of `set`, and the named
+        // events that this evaluation raised
+        let eval = |sim: &mut MockSimulation, flags: EvalFlags, vin: f64, set: &[usize]| {
+            for i in 0..events.len() {
+                instance.set_event_trigger(i, i32::from(set.contains(&i)));
+            }
+            sim.set_voltage("in", vin);
+            sim.clear();
+            let flags = flags | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS;
+            instance.eval(&model, sim, flags);
+            instance.load_dae(&model, sim);
+            // eval reads the triggers, it never writes one
+            for (i, event) in events.iter().enumerate() {
+                let trigger = instance.read_i32(event.trigger_offset);
+                assert_eq!(trigger, i32::from(set.contains(&i)), "compact={compact} event {i}");
+            }
+            let raised: Vec<usize> =
+                named.iter().copied().filter(|&i| raised(&instance, &events[i])).collect();
+            (sim.read_residual("out").0, raised)
+        };
+        // Without -s a global event is active in every evaluation, so `start` is raised in
+        // every one. With -s only the initial step raises it.
+        let with_start = |raised: &[usize], initial: bool| {
+            let mut raised = raised.to_vec();
+            if compact || initial {
+                raised.push(START);
+            }
+            raised.sort_unstable();
+            raised
+        };
+
+        // The initial step raises `start`. The statement that waits for it does not run:
+        // its trigger is clear.
+        let initial = eval(&mut sim, EvalFlags::INITIAL_STEP, 0.25, &[]);
+        assert_eq!(initial, (0.0, with_start(&[], true)), "compact={compact} initial step");
+        instance.accept(&model, 0.0, 0.0);
+        sim.abstime = 1e-9;
+        sim.dt = 1e-9;
+
+        // (triggers, V(in), residual, raised). Every evaluation starts from the state after
+        // the initial step: none is accepted (-s), nothing is kept (no -s).
+        let evals: [(&[usize], f64, f64, &[usize]); 13] = [
+            // no trigger: no statement of an event runs, nothing is raised
+            (&[], 0.75, 0.0, &[]),
+            // the crossing: its statement raises `hit`. The statements that wait for `hit`
+            // do not run in this evaluation, so `chain` is not raised.
+            (&[UP], 0.75, 1.0, &[HIT]),
+            (&[UP], 1.25, 1.0, &[HIT]),
+            // `hit` occurs: the three statements that wait for it run, on the one trigger
+            // they share. The crossing does not occur, `hit` is not raised again. The
+            // condition of the trigger of `chain` is false.
+            (&[HIT], 0.75, 10110.0, &[]),
+            // and true
+            (&[HIT], 1.25, 10110.0, &[CHAIN]),
+            // a list runs its statement if one of its events occurs, once if both do
+            (&[CHAIN], 0.75, 1000.0, &[]),
+            (&[DOWN], 0.75, 1000.0, &[]),
+            (&[CHAIN, DOWN], 0.75, 1000.0, &[]),
+            (&[START], 0.75, 1e5, &[]),
+            // an event that is never triggered has a trigger like any other
+            (&[IDLE], 0.75, 1e6, &[]),
+            (&[UP, HIT], 1.25, 10111.0, &[HIT, CHAIN]),
+            (&[HIT, UP, CHAIN, DOWN, START, IDLE], 1.25, 1111111.0, &[HIT, CHAIN]),
+            // `raised` is written in every evaluation: nothing is left of the one before
+            (&[], 1.25, 0.0, &[]),
+        ];
+        for (set, vin, residual, raised) in evals {
+            let res = eval(&mut sim, EvalFlags::empty(), vin, set);
+            let expected = (residual, with_start(raised, false));
+            assert_eq!(res, expected, "compact={compact} triggers {set:?} V(in)={vin}");
+        }
+        if compact {
+            continue;
+        }
+        // an accepted event is kept, and the next evaluation starts from it
+        eval(&mut sim, EvalFlags::empty(), 1.25, &[UP]);
+        instance.accept(&model, 1e-9, 1e-9);
+        let res = eval(&mut sim, EvalFlags::empty(), 1.25, &[HIT]);
+        assert_eq!(res, (10111.0, vec![CHAIN]), "-s, hit after the crossing");
+        instance.accept(&model, 1e-9, 1e-9);
+        let res = eval(&mut sim, EvalFlags::empty(), 1.25, &[CHAIN]);
+        assert_eq!(res, (11111.0, vec![]), "-s, chain after hit");
+    }
+
+    // What is rejected: (declarations, statements), and the same without the error
+    type Source = (&'static str, &'static str);
+    let cases: [(Source, Source); 41] = [
+        // a trigger outside the statement of an event control
+        (("", "-> hit;"), ("", "@(cross(V(in))) -> hit;")),
+        (("", "if (V(in) > 0.0) -> hit;"), ("", "@(cross(V(in))) if (V(in) > 0.0) -> hit;")),
+        (("", "begin -> hit; end"), ("", "@(cross(V(in))) begin -> hit; end")),
+        (("", "while (n < 0) -> hit;"), ("", "@(cross(V(in))) while (n < 0) -> hit;")),
+        // the name is not a named event of the module: a variable, a net, a parameter, a
+        // branch, a function, an unknown name
+        (("", "@(hit) -> x;"), ("", "@(hit) -> chain;")),
+        (("", "@(hit) -> in;"), ("", "@(hit) -> chain;")),
+        (("", "@(hit) -> vth;"), ("", "@(hit) -> chain;")),
+        (("", "@(hit) -> br;"), ("", "@(hit) -> chain;")),
+        (("", "@(hit) -> twice;"), ("", "@(hit) -> chain;")),
+        (("", "@(hit) -> missing;"), ("", "@(hit) -> chain;")),
+        (("", "@(x) n = 1;"), ("", "@(hit) n = 1;")),
+        (("", "@(in) n = 1;"), ("", "@(hit) n = 1;")),
+        (("", "@(missing) n = 1;"), ("", "@(hit) n = 1;")),
+        (("", "@x n = 1;"), ("", "@hit n = 1;")),
+        (("", "@(hit or x) n = 1;"), ("", "@(hit or chain) n = 1;")),
+        // a named event is not a value
+        (("", "x = hit;"), ("", "x = n;")),
+        (("", "hit = 1;"), ("", "n = 1;")),
+        (("", "x = V(hit);"), ("", "x = V(in);")),
+        (("", "@(cross(hit)) n = 1;"), ("", "@(cross(x)) n = 1;")),
+        // nor one where a name that is no value used to get through: the discriminant of a
+        // case statement, the base of a bit-select, the unknown of ddx, the coefficients of
+        // a laplace filter, the port of $port_connected
+        (
+            ("", "case (hit) 1: x = 1.0; default: x = 2.0; endcase"),
+            ("", "case (n) 1: x = 1.0; default: x = 2.0; endcase"),
+        ),
+        (("", "x = hit[0];"), ("real [0:1] vec;", "x = vec[0];")),
+        (("", "x = ddx(x, hit);"), ("", "x = ddx(x, V(in));")),
+        (
+            ("", "x = laplace_nd(V(in), hit, {1.0, 1.0});"),
+            ("", "x = laplace_nd(V(in), {1.0}, {1.0, 1.0});"),
+        ),
+        (
+            ("", "x = laplace_nd(V(in), {1.0}, hit);"),
+            ("", "x = laplace_nd(V(in), {1.0}, {1.0, 1.0});"),
+        ),
+        (("", "n = $port_connected(hit);"), ("", "n = $port_connected(in);")),
+        // "Event control statements (e.g.: timer, cross) cannot be used inside conditional
+        // statements unless the conditional expression is a constant expression" (5.8.4), and
+        // in a loop "Event control statements are not allowed" (5.9)
+        (("", "if (V(in) > 0.0) @(hit) n = 1;"), ("", "if (vth > 0.0) @(hit) n = 1;")),
+        (("", "if (n > 0) @hit n = 1;"), ("", "if (vth > 0.0) @hit n = 1;")),
+        (
+            ("", "if (n > 0) n = 2; else @(hit) n = 1;"),
+            ("", "if (vth > 0.0) n = 2; else @(hit) n = 1;"),
+        ),
+        (
+            ("", "case (n) 1: @(hit) n = 1; default: ; endcase"),
+            ("", "case (1) 1: @(hit) n = 1; default: ; endcase"),
+        ),
+        (("", "while (n < 0) @(hit) n = 1;"), ("", "@(hit) while (n < 0) n = 1;")),
+        (
+            ("", "for (n = 0; n < 2; n = n + 1) @(hit or chain) x = 1.0;"),
+            ("", "@(hit or chain) for (n = 0; n < 2; n = n + 1) x = 1.0;"),
+        ),
+        // "An event name shall be declared explicitly before it is used" (5.10.4)
+        (("", "@(late) n = 1;"), ("", "@(hit) n = 1;")),
+        (("", "@late n = 1;"), ("", "@hit n = 1;")),
+        (("", "@(hit) -> late;"), ("", "@(hit) -> chain;")),
+        // an array of events and a hierarchical name are not supported
+        (("event arr[0:3];", ""), ("event arr;", "")),
+        (("", "@(hit) -> named_event_errors.chain;"), ("", "@(hit) -> chain;")),
+        (("", "@(named_event_errors.hit) n = 1;"), ("", "@(hit) n = 1;")),
+        // `->` is no operator of an expression
+        (("", "x = n->n;"), ("", "x = n - n;")),
+        // `event` is the reserved word it was: nothing else has that name
+        (("real event;", ""), ("real ev;", "")),
+        (("parameter real event = 1.0;", ""), ("parameter real evp = 1.0;", "")),
+        (("branch (in, out) event;", ""), ("branch (in, out) evb;", "")),
+    ];
+    let module = |decls: &str, stmts: &str| {
+        format!(
+            r#"`include "disciplines.vams"
+module named_event_errors(in, out);
+    inout in, out;
+    electrical in, out;
+    branch (in, out) br;
+    parameter real vth = 0.5;
+    event hit, chain;
+    {decls}
+    real x;
+    integer n;
+    analog function real twice;
+        input a;
+        real a;
+        twice = 2.0 * a;
+    endfunction
+    analog begin
+        x = 0.0;
+        n = 0;
+        {stmts}
+        I(out) <+ x + n;
+    end
+    event late;
+endmodule
+"#
+        )
+    };
+    let root_file = tmp_dir.join("openvaf_named_event_errors_test.va");
+    for ((decls, stmts), _) in cases {
+        std::fs::write(&root_file, module(decls, stmts))?;
+        assert!(!compiles(&root_file, false), "compiled: {decls} {stmts}");
+    }
+    // nothing but that is wrong with them
+    let mut decls: Vec<&str> = cases.iter().map(|(_, (decls, _))| *decls).collect();
+    decls.dedup();
+    let stmts: Vec<&str> = cases.iter().map(|(_, (_, stmts))| *stmts).collect();
+    std::fs::write(&root_file, module(&decls.join("\n    "), &stmts.join("\n        ")))?;
+    assert!(compiles(&root_file, false), "the same declarations and statements without the error");
+    assert!(compiles(&root_file, true), "the same without -s");
+
+    // A variable that only decides whether an event is raised is kept from one evaluation
+    // to the next (-s): the simulator reads `raised`
+    const RAISED_STATE: &str = r#"`include "disciplines.vams"
+module raised_state(in, out);
+    inout in, out;
+    electrical in, out;
+    event third;
+    integer n, m;
+    analog begin
+        @(initial_step) begin
+            n = 0;
+            m = 0;
+        end
+        @(cross(V(in) - 0.5, +1)) begin
+            n = n + 1;
+            if (n == 3)
+                -> third;
+        end
+        @(third) m = m + 1;
+        I(out) <+ m;
+    end
+endmodule
+"#;
+    let root_file = tmp_dir.join("openvaf_named_events_raised_state_test.va");
+    std::fs::write(&root_file, RAISED_STATE)?;
+    let libs = compile_and_load_modules(&root_file, false);
+    assert_eq!(libs.len(), 1);
+    let desc = &libs[0];
+    let events = desc.events();
+    let kinds: Vec<u32> = events.iter().map(|event| event.kind).collect();
+    assert_eq!(kinds, [EVENT_CROSS, EVENT_NAMED]);
+    let model = desc.new_model();
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+    let instance = instance;
+    sim.set_voltage("in", 0.75);
+    let eval = |sim: &mut MockSimulation, flags: EvalFlags, set: &[usize]| {
+        for i in 0..events.len() {
+            instance.set_event_trigger(i, i32::from(set.contains(&i)));
+        }
+        sim.clear();
+        let flags = flags | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS;
+        instance.eval(&model, sim, flags);
+        instance.load_dae(&model, sim);
+        (sim.read_residual("out").0, raised(&instance, &events[1]))
+    };
+    assert_eq!(eval(&mut sim, EvalFlags::INITIAL_STEP, &[]), (0.0, false));
+    instance.accept(&model, 0.0, 0.0);
+    for crossing in 1..=5 {
+        let res = eval(&mut sim, EvalFlags::empty(), &[0]);
+        assert_eq!(res, (0.0, crossing == 3), "crossing {crossing}");
+        instance.accept(&model, 1e-9 * f64::from(crossing), 1e-9);
+    }
+    assert_eq!(eval(&mut sim, EvalFlags::empty(), &[1]), (1.0, false));
+
+    // A module whose only event is a named one has an events table: evaluated without
+    // SCHEDULES_EVENTS it reports once that its simulator does not schedule events
+    const ONLY_NAMED: &str = r#"`include "disciplines.vams"
+module only_named(in, out);
+    inout in, out;
+    electrical in, out;
+    event start;
+    integer n;
+    analog begin
+        @(initial_step) begin
+            n = 0;
+            -> start;
+        end
+        @(start) n = n + 1;
+        I(out) <+ n + V(in);
+    end
+endmodule
+"#;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_only_named_event_{compact}_test.va"));
+        std::fs::write(&root_file, ONLY_NAMED)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 1);
+        let kinds: Vec<u32> = libs[0].events().iter().map(|event| event.kind).collect();
+        assert_eq!(kinds, [EVENT_NAMED], "compact={compact}");
+        let mut device = Device::new(&libs[0], 2)?;
+        record_log();
+        for i in 0..2 {
+            for _ in 0..10 {
+                let res = device.eval(i, EvalFlags::INITIAL_STEP, 0.25, false);
+                assert_eq!(res, 0.25, "compact={compact}");
+            }
+        }
+        let log = take_log();
+        assert_eq!(log.len(), 1, "compact={compact}: {log:?}");
+        assert_eq!(log[0].lvl, LOG_LVL_WARN, "compact={compact}");
+        assert_eq!(log[0].msg, not_scheduled_msg("only_named"), "compact={compact}");
+        // a simulator that schedules events gets no report and runs the statement
+        record_log();
+        let flags = EvalFlags::INITIAL_STEP | EvalFlags::SCHEDULES_EVENTS;
+        assert_eq!(device.eval(0, flags, 0.25, true), 1.25, "compact={compact}");
+        let log = take_log();
+        assert!(log.is_empty(), "compact={compact}: {log:?}");
+    }
+
+    // Every instance of a module has its own named events
+    const HIERARCHY: &str = r#"`include "disciplines.vams"
+module counter(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter real vth = 0.5;
+    event tick;
+    integer n;
+    analog begin
+        @(initial_step) n = 0;
+        @(cross(V(in) - vth, +1)) -> tick;
+        @(tick) n = n + 1;
+        I(out) <+ n;
+    end
+endmodule
+
+module two_counters(in, o1, o2);
+    inout in, o1, o2;
+    electrical in, o1, o2;
+    counter #(.vth(0.25)) c1(in, o1);
+    counter c2(in, o2);
+endmodule
+"#;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_named_events_hierarchy_{compact}_test.va"));
+        std::fs::write(&root_file, HIERARCHY)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc =
+            libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == "two_counters").unwrap();
+        let events = desc.events();
+        let kinds: Vec<u32> = events.iter().map(|event| event.kind).collect();
+        assert_eq!(
+            kinds,
+            [EVENT_CROSS, EVENT_NAMED, EVENT_CROSS, EVENT_NAMED],
+            "compact={compact}"
+        );
+
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        let instance = instance;
+        sim.set_voltage("in", 0.75);
+        // (triggers, the counts of the two instances, raised of their events)
+        let evals: [(&[usize], [f64; 2], [bool; 2]); 5] = [
+            (&[], [0.0, 0.0], [false, false]),
+            (&[0], [0.0, 0.0], [true, false]),
+            (&[2], [0.0, 0.0], [false, true]),
+            (&[1], [1.0, 0.0], [false, false]),
+            (&[3], [0.0, 1.0], [false, false]),
+        ];
+        for (set, counts, raised_by) in evals {
+            for i in 0..events.len() {
+                instance.set_event_trigger(i, i32::from(set.contains(&i)));
+            }
+            sim.clear();
+            let flags =
+                EvalFlags::INITIAL_STEP | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS;
+            instance.eval(&model, &mut sim, flags);
+            instance.load_dae(&model, &mut sim);
+            let res = ["o1", "o2"].map(|node| sim.read_residual(node).0);
+            assert_eq!(res, counts, "compact={compact} triggers {set:?}");
+            let res = [1, 3].map(|i| raised(&instance, &events[i]));
+            assert_eq!(res, raised_by, "compact={compact} triggers {set:?}");
+        }
+    }
+    Ok(())
+}
+
+// The rule for named events, implemented from the events table alone (see `simulate`): a
+// named event occurs at a point at which a statement that ran there raised it, at most once.
+// Every statement that waits for it then runs once at that point, wherever it stands in the
+// text, and a statement it runs can raise another named event. A ring of events ends.
+pub fn named_scheduling() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module named_scheduling(in, oa, ob, oc, od, oe, os, tb, tc, te);
+    inout in, oa, ob, oc, od, oe, os, tb, tc, te;
+    electrical in, oa, ob, oc, od, oe, os, tb, tc, te;
+    parameter real vth = 0.6;
+    parameter real ttol = 1e-12;
+    event start, hit, chain;
+    integer na, nb, nc, nd, ne, ns;
+    real t_b, t_c, t_e;
+    analog begin
+        @(initial_step) begin
+            na = 0;
+            nb = 0;
+            nc = 0;
+            nd = 0;
+            ne = 0;
+            ns = 0;
+            t_b = -1.0;
+            t_c = -1.0;
+            t_e = -1.0;
+            // raised while the operating point is solved
+            -> start;
+        end
+        @(start) ns = ns + 1;
+        // waits; stands before the trigger in the text
+        @(hit) begin nb = nb + 1; t_b = $abstime; end
+        @(cross(V(in) - vth, +1, ttol)) begin na = na + 1; -> hit; end
+        @(hit) begin nc = nc + 1; t_c = $abstime; -> chain; end
+        @(chain or cross(V(in) - vth, -1, ttol)) nd = nd + 1;
+        // the form without parentheses
+        @hit begin ne = ne + 1; t_e = $abstime; end
+        I(oa) <+ na;
+        I(ob) <+ nb;
+        I(oc) <+ nc;
+        I(od) <+ nd;
+        I(oe) <+ ne;
+        I(os) <+ ns;
+        I(tb) <+ t_b;
+        I(tc) <+ t_c;
+        I(te) <+ t_e;
+    end
+endmodule
+
+// a ring: `a` triggers `b`, `b` triggers `a`
+module named_ring(in, o0, oa, ob);
+    inout in, o0, oa, ob;
+    electrical in, o0, oa, ob;
+    parameter real vth = 0.6;
+    parameter real ttol = 1e-12;
+    event a, b;
+    integer n0, na, nb;
+    analog begin
+        @(initial_step) begin
+            n0 = 0;
+            na = 0;
+            nb = 0;
+        end
+        @(a) begin na = na + 1; -> b; end
+        @(cross(V(in) - vth, +1, ttol)) begin n0 = n0 + 1; -> a; end
+        @(b) begin nb = nb + 1; -> a; end
+        I(o0) <+ n0;
+        I(oa) <+ na;
+        I(ob) <+ nb;
+    end
+endmodule
+
+// an event whose statement triggers it
+module named_self(in, o0, oa);
+    inout in, o0, oa;
+    electrical in, o0, oa;
+    parameter real vth = 0.6;
+    parameter real ttol = 1e-12;
+    event a;
+    integer n0, na;
+    analog begin
+        @(initial_step) begin
+            n0 = 0;
+            na = 0;
+        end
+        @(cross(V(in) - vth, +1, ttol)) begin n0 = n0 + 1; -> a; end
+        @(a) begin na = na + 1; -> a; end
+        I(o0) <+ n0;
+        I(oa) <+ na;
+    end
+endmodule
+
+// a statement that raises a named event changes the input of a transition(), and so does a
+// statement that waits for the event
+module named_transition(in, o1, o2);
+    inout in, o1, o2;
+    electrical in, o1, o2;
+    parameter real vth = 0.6;
+    parameter real ttol = 1e-12;
+    event hit;
+    real lvl, cnt;
+    analog begin
+        @(initial_step) begin
+            lvl = 0.0;
+            cnt = 0.0;
+        end
+        @(cross(V(in) - vth, +1, ttol)) begin lvl = 1.0 - lvl; -> hit; end
+        @(hit) cnt = cnt + 1.0;
+        I(o1) <+ transition(lvl, 0.0, 1n);
+        I(o2) <+ transition(cnt, 0.0, 1n);
+    end
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let root_file = tmp_dir.join("openvaf_named_events_scheduling_test.va");
+    std::fs::write(&root_file, SRC)?;
+    let libs = compile_and_load_modules(&root_file, false);
+    assert_eq!(libs.len(), 4);
+    let module =
+        |name: &str| libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == name).unwrap();
+    let kinds = |desc: &OsdiDescriptor| -> Vec<u32> {
+        desc.events().iter().map(|event| event.kind).collect()
+    };
+    let (chained, ring, own) =
+        (module("named_scheduling"), module("named_ring"), module("named_self"));
+    let posting = module("named_transition");
+    // rows of `named_scheduling`
+    const START: usize = 0;
+    const HIT: usize = 1;
+    const UP: usize = 2;
+    const CHAIN: usize = 3;
+    const DOWN: usize = 4;
+    assert_eq!(kinds(chained), [EVENT_NAMED, EVENT_NAMED, EVENT_CROSS, EVENT_NAMED, EVENT_CROSS]);
+    assert_eq!(kinds(ring), [EVENT_NAMED, EVENT_CROSS, EVENT_NAMED]);
+    assert_eq!(kinds(own), [EVENT_CROSS, EVENT_NAMED]);
+    assert_eq!(kinds(posting), [EVENT_CROSS, EVENT_NAMED]);
+    assert_eq!(posting.transitions().len(), 2);
+
+    // 0.5 + 0.4 sin(2 pi f t) crosses 0.6 rising at (phi + k) / f and falling at (0.5 - phi + k) / f
+    let phi = 0.25f64.asin() / (2.0 * PI);
+    // the parameter `ttol` of a module
+    let ttol = |desc: &OsdiDescriptor| {
+        let params = desc.params();
+        params.iter().position(|param| unsafe { osdi_str(*param.name) } == "ttol").unwrap() as u32
+    };
+    // (frequency of the input, time tolerance, number of periods, largest step): slow and
+    // fast edges, loose and tight tolerances, two rising and two falling crossings and long
+    // runs, steps far longer than the tolerance and steps that resolve a period finely
+    let mut runs = Vec::new();
+    for freq in [1e3, 1e6, 1e9] {
+        for time_tol in [1e-3 / freq, 1e-6 / freq] {
+            for (periods, steps_per_period) in [(2u32, 5.0), (2, 20.0), (2, 200.0), (25, 20.0)] {
+                runs.push((freq, time_tol, periods, 1.0 / (freq * steps_per_period)));
+            }
+        }
+    }
+    runs.push((1e6, 1e-12, 300, 50e-9));
+    runs.push((1e6, 1e-12, 300, 5e-9));
+
+    for (freq, time_tol, periods, hmax) in runs {
+        let what = format!("freq={freq} ttol={time_tol} periods={periods} hmax={hmax}");
+        let signal = |t: f64| 0.5 + 0.4 * (2.0 * PI * freq * t).sin();
+        let n = f64::from(periods);
+        let tstop = n / freq;
+        let rising: Vec<f64> = (0..periods).map(|k| (phi + f64::from(k)) / freq).collect();
+        let falling: Vec<f64> = (0..periods).map(|k| (0.5 - phi + f64::from(k)) / freq).collect();
+        let within_tol = |occurred: &[f64], crossings: &[f64], what: &str| {
+            assert_eq!(occurred.len(), crossings.len(), "{what}: {occurred:?}");
+            for (t_event, t_cross) in occurred.iter().zip(crossings) {
+                let late = t_event - t_cross;
+                assert!(
+                    (0.0..=time_tol * 1.001).contains(&late),
+                    "{what}: occurred {late:e} s after the crossing at {t_cross:e}"
+                );
+            }
+        };
+
+        let model = chained.new_model();
+        model.set_real_param(ttol(chained), time_tol);
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, chained.num_terminals, 300.0)?;
+        let instance = instance;
+        let run = simulate(chained, &model, &instance, &mut sim, signal, tstop, hmax);
+        // the tolerance of this run is the one the module gives the simulator
+        let stored = instance.read_f64(chained.events()[UP].args_offset + 2 * 8);
+        assert_eq!(stored, time_tol, "{what}");
+        within_tol(&run.occurred[UP], &rising, &what);
+        within_tol(&run.occurred[DOWN], &falling, &what);
+        // a named event occurs at the time point of the statement that raised it
+        assert_eq!(run.occurred[HIT], run.occurred[UP], "{what} hit");
+        assert_eq!(run.occurred[CHAIN], run.occurred[UP], "{what} chain");
+        assert_eq!(run.occurred[START], [0.0], "{what} start");
+        // every statement ran once per point at which its event occurred: the one of the
+        // list at the rising crossings (through `chain`) and at the falling ones
+        let counts = ["oa", "ob", "oc", "od", "oe", "os"].map(|node| sim.read_residual(node).0);
+        assert_eq!(counts, [n, n, n, 2.0 * n, n, 1.0], "{what}");
+        // and saw the time of that point, before and behind the trigger in the text
+        let last = *run.occurred[UP].last().unwrap();
+        let times = ["tb", "tc", "te"].map(|node| sim.read_residual(node).0);
+        assert_eq!(times, [last; 3], "{what}");
+        // the crossing, `hit`, `chain`
+        assert_eq!(run.max_event_evals, 3, "{what}");
+
+        let model = ring.new_model();
+        model.set_real_param(ttol(ring), time_tol);
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, ring.num_terminals, 300.0)?;
+        let instance = instance;
+        let run = simulate(ring, &model, &instance, &mut sim, signal, tstop, hmax);
+        within_tol(&run.occurred[1], &rising, &what);
+        assert_eq!(run.occurred[0], run.occurred[1], "{what} ring, a");
+        assert_eq!(run.occurred[2], run.occurred[1], "{what} ring, b");
+        // `b` raises `a` again, which has occurred at that point: the ring ends
+        let counts = ["o0", "oa", "ob"].map(|node| sim.read_residual(node).0);
+        assert_eq!(counts, [n, n, n], "{what} ring");
+        assert_eq!(run.max_event_evals, 3, "{what} ring");
+
+        let model = own.new_model();
+        model.set_real_param(ttol(own), time_tol);
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, own.num_terminals, 300.0)?;
+        let instance = instance;
+        let run = simulate(own, &model, &instance, &mut sim, signal, tstop, hmax);
+        within_tol(&run.occurred[0], &rising, &what);
+        assert_eq!(run.occurred[1], run.occurred[0], "{what} self trigger");
+        let counts = ["o0", "oa"].map(|node| sim.read_residual(node).0);
+        assert_eq!(counts, [n, n], "{what} self trigger");
+        assert_eq!(run.max_event_evals, 2, "{what} self trigger");
+
+        let model = posting.new_model();
+        model.set_real_param(ttol(posting), time_tol);
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, posting.num_terminals, 300.0)?;
+        let instance = instance;
+        let run = simulate(posting, &model, &instance, &mut sim, signal, tstop, hmax);
+        within_tol(&run.occurred[0], &rising, &what);
+        assert_eq!(run.occurred[1], run.occurred[0], "{what} transition, hit");
+        // Each rising crossing posts one change of each input, which begins at the time
+        // point of the crossing: `lvl` is changed by the statement of the crossing, in the
+        // first event evaluation of the point, `cnt` by the statement that waits for `hit`,
+        // in the last one
+        let crossings = run.occurred[0].iter().zip(1u32..);
+        let lvl: Vec<(f64, f64)> = crossings.clone().map(|(t, k)| (*t, f64::from(k % 2))).collect();
+        let cnt: Vec<(f64, f64)> = crossings.map(|(t, k)| (*t, f64::from(k))).collect();
+        assert_eq!(run.posted, [lvl, cnt], "{what} transition");
+    }
+
+    // The point of a crossing by hand. The accept after the first event evaluation reports
+    // the change that the statement of the crossing posted. The last accept of the point no
+    // longer does: the evaluation before it did not change that input. An accept that is
+    // given no time step (dt = 0) reports no change at all.
+    for (dt_between, first) in [(1e-9, 1e-9), (0.0, -1.0)] {
+        let model = posting.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, posting.num_terminals, 300.0)?;
+        let instance = instance;
+        let eval = |sim: &mut MockSimulation, flags: EvalFlags, set: &[usize]| {
+            for i in 0..posting.events().len() {
+                instance.set_event_trigger(i, i32::from(set.contains(&i)));
+            }
+            sim.clear();
+            let flags = flags | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS;
+            instance.eval(&model, sim, flags);
+        };
+        // `tbegin` of the two `transition()` calls
+        let begins = || -> Vec<f64> {
+            let sites = posting.transitions().iter();
+            sites.map(|site| instance.read_f64(site.tbegin_offset)).collect()
+        };
+        sim.set_voltage("in", 1.0);
+        eval(&mut sim, EvalFlags::INITIAL_STEP, &[]);
+        instance.accept(&model, 0.0, 0.0);
+        sim.abstime = 1e-9;
+        sim.dt = 1e-9;
+        eval(&mut sim, EvalFlags::empty(), &[0]);
+        assert!(raised(&instance, &posting.events()[1]), "dt={dt_between}");
+        instance.accept(&model, 1e-9, dt_between);
+        assert_eq!(begins(), [first, -1.0], "dt={dt_between}, first accept of the point");
+        eval(&mut sim, EvalFlags::empty(), &[1]);
+        instance.accept(&model, 1e-9, 1e-9);
+        assert_eq!(begins(), [-1.0, 1e-9], "dt={dt_between}, last accept of the point");
     }
     Ok(())
 }

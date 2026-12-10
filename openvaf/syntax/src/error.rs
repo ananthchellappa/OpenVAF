@@ -61,6 +61,16 @@ pub enum SyntaxError {
         pos: usize,
         range: TextRange,
     },
+    /// An array of named events (`event a[0:3];`)
+    EventArray {
+        name: String,
+        range: TextRange,
+    },
+    /// A hierarchical name where a named event is triggered or waited for
+    /// (`-> top.a;`, `@(top.a)`)
+    HierarchicalEventName {
+        range: TextRange,
+    },
     IllegalInfToken {
         range: TextRange,
     },
@@ -135,6 +145,8 @@ impl_display! {
         IllegalBranchNodeCnt { cnt,..} => "branch declaration require 1 or 2 nets; found {}", cnt;
         IllegalBranchNodeExpr{..} => "illegal expr was used to declare a branch node!";
         IllegalNullArg{fun, pos, ..} => "argument {} of '{}' must be given", pos, fun;
+        EventArray{name, ..} => "named event '{}' is declared as an array, which is not supported", name;
+        HierarchicalEventName{..} => "a hierarchical name of a named event is not supported";
         IllegalInfToken{..} => "unexpected token 'inf'; expected an expression";
         UnitsExpectedStringLiteral{..} => "'units' attribute must be a string literal";
         IllegalDisciplineAttrIdent{..} => "illegal discipline attribute identifier!";

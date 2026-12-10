@@ -1,0 +1,24 @@
+analog begin: (Root)
+
+    @(hit)
+    n=n + 1;
+    @(cross(V(a, ) - 0.5, +1, 0.000000000001, ))
+    begin: (Root)
+
+        n=n + 1;
+        -> hit;
+    end
+    @(hit)
+    begin: (Root)
+
+        if n > 2
+        -> chain;
+        else
+        <missing>;
+    end
+    @(chain or cross(V(a, ) - 0.5, -1, 0.000000000001, ) or Global { kind: InitialStep, phases: [] })
+    n=n + 1;
+    @(hit)
+    n=n + 1;
+    I(a, b, )<+n * V(a, b, );
+end

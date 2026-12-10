@@ -1,0 +1,188 @@
+`include "disciplines.vams"
+
+module named_events(a, b);
+    inout a, b;
+    electrical a, b;
+    branch (a, b) br;
+    parameter real p = 1.0;
+    event hit, chain;
+    real x;
+    integer n;
+    analog function real twice;
+        input v;
+        real v;
+        begin
+            twice = 2.0 * v;
+            // not in an analog function
+            -> hit;
+        end
+    endfunction
+    analog begin
+        // valid: waits; stands before the trigger in the text
+        @(hit) n = n + 1;
+        // valid: a trigger in the statement of an event control, in its block, if, case and loop
+        @(cross(V(a) - 0.5, +1)) begin
+            n = n + 1;
+            -> hit;
+            if (n > 2)
+                -> chain;
+            case (n)
+                1: -> chain;
+                default: ;
+            endcase
+            while (n < 0)
+                -> chain;
+        end
+        @(initial_step) -> chain;
+        // valid: in a list, without parentheses, under a condition
+        @(hit or chain, timer(0.0, 1n)) x = 1.0;
+        @hit x = 2.0;
+        if (p > 0.0)
+            @(chain) x = 3.0;
+
+        // a trigger is only allowed in the statement of an event control
+        -> hit;
+        if (n > 0)
+            -> hit;
+        begin
+            -> chain;
+        end
+        // the name must be a named event
+        @(hit) -> x;
+        @(hit) -> a;
+        @(hit) -> p;
+        @(hit) -> br;
+        @(hit) -> twice;
+        @(hit) -> missing;
+        // a named event is not a value
+        x = hit;
+        hit = 1;
+        x = V(hit);
+        x = hit + 1.0;
+        @(cross(hit)) x = 4.0;
+        I(a, b) <+ hit;
+        $strobe("%d", hit);
+        if (hit)
+            x = 5.0;
+        // not an event
+        @(x) n = 0;
+        @(a) n = 0;
+        @(p or hit) n = 0;
+        @x n = 0;
+        @(missing) n = 0;
+        // an event control in the statement of another one
+        @(hit) begin
+            @(chain) n = 0;
+        end
+        // declared further down
+        @(late) n = 0;
+        @late n = 0;
+        @(hit) -> late;
+        I(a, b) <+ x * V(a, b);
+    end
+    event late;
+endmodule
+
+// an event of another module
+module other_module(a, b);
+    inout a, b;
+    electrical a, b;
+    real x;
+    analog begin
+        @(hit) x = 1.0;
+        @(cross(V(a, b))) -> hit;
+        I(a, b) <+ x;
+    end
+endmodule
+
+// a name is declared once
+module duplicates(a, b);
+    inout a, b;
+    electrical a, b, c;
+    event twice, twice;
+    event x;
+    real x;
+    event c;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+// not in an analog initial block
+module initial_block(a, b);
+    inout a, b;
+    electrical a, b;
+    event start;
+    real x;
+    analog initial begin
+        x = 0.0;
+        -> start;
+    end
+    analog begin
+        @(start) x = 1.0;
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule
+
+// a named event is not a value: where any name used to get through
+module not_a_value(a, b);
+    inout a, b;
+    electrical a, b;
+    event hit;
+    real x;
+    analog begin
+        // the discriminant of a case statement
+        case (hit)
+            1: x = 1.0;
+            default: x = 2.0;
+        endcase
+        // the base of a bit-select
+        x = hit[0];
+        x = V(hit[0]);
+        hit[0] = 1.0;
+        // the unknown of ddx
+        x = ddx(x, hit);
+        // the coefficients of a laplace filter
+        x = laplace_nd(V(a, b), hit, {1.0, 1.0});
+        x = laplace_nd(V(a, b), {1.0}, hit);
+        x = laplace_zp(V(a, b), hit, hit);
+        // the port of $port_connected
+        x = $port_connected(hit);
+        I(a, b) <+ x;
+    end
+endmodule
+
+// an event control is not allowed under a condition that is not constant nor in a loop
+module conditional(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real p = 1.0;
+    event hit;
+    real x;
+    integer n;
+    analog begin
+        @(cross(V(a, b))) -> hit;
+        // valid: the condition is constant
+        if (p > 0.0)
+            @(hit) x = 1.0;
+        case (1)
+            1: @hit x = 2.0;
+            default: ;
+        endcase
+        if (V(a, b) > 0.0)
+            @(hit) x = 3.0;
+        if (n > 0)
+            x = 4.0;
+        else
+            @hit x = 5.0;
+        case (n)
+            1: @(hit) x = 6.0;
+            default: ;
+        endcase
+        while (n < 3) begin
+            @(hit) x = 7.0;
+            n = n + 1;
+        end
+        for (n = 0; n < 3; n = n + 1)
+            @(hit or cross(V(a, b) - 1.0)) x = 8.0;
+        I(a, b) <+ x;
+    end
+endmodule

@@ -3,9 +3,10 @@ use std::mem::replace;
 use ahash::{HashMap, HashSet};
 use hir_def::body::Body;
 use hir_def::expr::Event;
+use hir_def::nameres::ScopeDefItem;
 use hir_def::{
     BranchId, BuiltIn, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId, Literal, Lookup,
-    NatureId, NodeId, ParamId, Path, Stmt, StmtId, VarId,
+    NamedEventId, NatureId, NodeId, ParamId, Path, Stmt, StmtId, VarId,
 };
 use stdx::impl_display;
 use syntax::ast::AssignOp;
@@ -65,6 +66,26 @@ pub enum BodyValidationDiagnostic {
     IllegalEventControl {
         stmt: StmtId,
         ctx: BodyCtx,
+    },
+    /// `-> name;` that is not in the statement of an event control
+    IllegalEventTrigger {
+        stmt: StmtId,
+    },
+    /// `@(name)` in the statement of another event control
+    NestedNamedEvent {
+        name: ExprId,
+        event: NamedEventId,
+    },
+    /// `@(name)` under a condition that is not constant or in a loop
+    ConditionalNamedEvent {
+        name: ExprId,
+        event: NamedEventId,
+        non_const_dominator: Box<[ExprId]>,
+    },
+    /// A named event that is triggered or waited for above its declaration
+    EventUsedBeforeDeclaration {
+        name: ExprId,
+        event: NamedEventId,
     },
 
     WriteToInputArg {
@@ -354,6 +375,29 @@ impl BodyValidator<'_> {
                         }
                     }
                 }
+                for event in events {
+                    if let Event::Named { name } = *event {
+                        if let Some(event) = self.validate_named_event(name) {
+                            match self.ctx {
+                                // nested event controls are not allowed (Verilog-AMS 2023,
+                                // 5.10)
+                                BodyCtx::EventControl => self.diagnostics.push(
+                                    BodyValidationDiagnostic::NestedNamedEvent { name, event },
+                                ),
+                                // nor, as for an event function, event controls under a
+                                // condition that is not constant or in a loop (5.8.4, 5.9)
+                                BodyCtx::Conditional => self.diagnostics.push(
+                                    BodyValidationDiagnostic::ConditionalNamedEvent {
+                                        name,
+                                        event,
+                                        non_const_dominator: self.non_const_dominator.clone(),
+                                    },
+                                ),
+                                _ => (),
+                            }
+                        }
+                    }
+                }
                 let old = replace(&mut self.ctx, BodyCtx::EventControl);
                 // the arguments of an event function may probe the circuit but, like the
                 // statement, must not use analog operators
@@ -366,6 +410,14 @@ impl BodyValidator<'_> {
                 }
                 self.validate_stmt(body);
                 self.ctx = old;
+                return;
+            }
+            Stmt::EventTrigger { event } => {
+                // a named event is triggered by the statement of an event control only
+                if self.ctx != BodyCtx::EventControl {
+                    self.diagnostics.push(BodyValidationDiagnostic::IllegalEventTrigger { stmt });
+                }
+                self.validate_named_event(event);
                 return;
             }
             Stmt::Block { ref body } => {
@@ -389,6 +441,30 @@ impl BodyValidator<'_> {
         self.validate_condition(cond, stmt, |s| {
             s.body.stmts[stmt].walk_child_stmts(|stmt| s.validate_stmt(stmt))
         });
+    }
+
+    /// "An event name shall be declared explicitly before it is used" (Verilog-AMS 2023,
+    /// 5.10.4): the declaration of the named event that `name` triggers or waits for
+    /// must stand above it in the source. Returns the event (`None` if `name` is not one,
+    /// which inference has reported).
+    fn validate_named_event(&mut self, name: ExprId) -> Option<NamedEventId> {
+        let event = match self.infer.expr_types[name] {
+            Ty::NamedEvent(event) => event,
+            _ => return None,
+        };
+        let root_file = event.lookup(self.db.upcast()).scope.root_file;
+        let parse = self.db.parse(root_file);
+        let ast_id_map = self.db.ast_id_map(root_file);
+        let declared = ScopeDefItem::from(event).text_range(self.db.upcast(), &ast_id_map, &parse);
+        let body_sm = self.db.body_source_map(self.owner);
+        let used = body_sm.expr_map_back[name].as_ref().map(|name| name.range());
+        if let (Some(declared), Some(used)) = (declared, used) {
+            if used.start() < declared.start() {
+                self.diagnostics
+                    .push(BodyValidationDiagnostic::EventUsedBeforeDeclaration { name, event });
+            }
+        }
+        Some(event)
     }
 
     fn validate_condition(
@@ -924,10 +1000,12 @@ impl ExprValidator<'_, '_> {
             }
 
             (BuiltIn::port_connected, _) => {
-                let node = self.parent.infer.expr_types[args[0]].unwrap_node();
-                let node_data = self.parent.db.node_data(node);
-                if !(node_data.is_input | node_data.is_output) {
-                    self.report(BodyValidationDiagnostic::ExpectedPort { node, expr })
+                // inference has reported an argument that is not a net (a named event)
+                if let Ty::Node(node) = self.parent.infer.expr_types[args[0]] {
+                    let node_data = self.parent.db.node_data(node);
+                    if !(node_data.is_input | node_data.is_output) {
+                        self.report(BodyValidationDiagnostic::ExpectedPort { node, expr })
+                    }
                 }
             }
 

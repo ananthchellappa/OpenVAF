@@ -333,7 +333,7 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     }])
                     .with_message("unsupported event expression")
                     .with_notes(vec![
-                        "help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()".to_owned()
+                        "help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events".to_owned()
                     ])
             }
             InferenceDiagnostic::IndirectAssignRequiresEquality { e } => {

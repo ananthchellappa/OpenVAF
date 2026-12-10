@@ -124,6 +124,8 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 PlaceKind::Transition(..) => F_ZERO,
                 // an event control that is not reached stores no arguments
                 PlaceKind::EventArg(..) => F_ZERO,
+                // not raised unless a statement that triggers the event runs
+                PlaceKind::EventRaised(_) => F_ZERO,
                 PlaceKind::HiddenStateInit(_) | PlaceKind::RandomInit(_) => {
                     unreachable!("{kind:?} is not a place")
                 }

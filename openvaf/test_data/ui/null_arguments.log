@@ -204,7 +204,7 @@ error: unsupported event expression
 57 |         @((cross(V(a), , 1p))) x = 19.0;
    |            ^^^^^^^^^^^^^^^^^ not an event
    |
-   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+   = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
 
 error: unsupported event expression
    --> /null_arguments.va:60:11
@@ -212,7 +212,7 @@ error: unsupported event expression
 60 |         @(pow(x, , 2.0)) x = 21.0;
    |           ^^^^^^^^^^^^^ not an event
    |
-   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+   = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
 
 error: unsupported event expression
    --> /null_arguments.va:61:11
@@ -220,5 +220,5 @@ error: unsupported event expression
 61 |         @(sin(x, )) x = 22.0;
    |           ^^^^^^^^ not an event
    |
-   = help: supported events are initial_step, final_step, cross(), above(), timer() and absdelta()
+   = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
 

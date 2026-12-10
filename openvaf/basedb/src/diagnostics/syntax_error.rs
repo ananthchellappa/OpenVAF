@@ -362,6 +362,28 @@ impl Diagnostic for SyntaxError {
                     }])
                     .with_notes(vec!["help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression may be null".to_owned()])
             }
+            SyntaxError::EventArray { range, .. } => {
+                let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id,
+                        range: range.into(),
+                        message: "an array of events".to_owned(),
+                    }])
+                    .with_notes(vec!["help: declare a named event for each element".to_owned()])
+            }
+            SyntaxError::HierarchicalEventName { range } => {
+                let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id,
+                        range: range.into(),
+                        message: "hierarchical name".to_owned(),
+                    }])
+                    .with_notes(vec!["help: a named event is triggered and waited for by its name, in the module that declares it".to_owned()])
+            }
             SyntaxError::IllegalInfToken { range } => {
                 let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
                 Report::error().with_labels(vec![Label {

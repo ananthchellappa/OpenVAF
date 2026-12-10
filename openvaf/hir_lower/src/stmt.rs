@@ -1,12 +1,12 @@
 use hir::{
-    BranchWrite, Case, CaseCond, ContributeKind, Event, ExprId, GlobalEvent, MonitoredEvent, Node,
-    Stmt, StmtId, Type,
+    BranchWrite, Case, CaseCond, ContributeKind, Event, ExprId, GlobalEvent, MonitoredEvent,
+    NamedEvent, Node, Stmt, StmtId, Type,
 };
 use mir::builder::InstBuilder;
-use mir::{Opcode, Value, FALSE, F_ZERO, TRUE, ZERO};
+use mir::{Opcode, Value, FALSE, F_ONE, F_ZERO, TRUE, ZERO};
 
 use crate::body::BodyLoweringCtx;
-use crate::{CallBackKind, CurrentKind, EventSite, LoweringCtx, ParamKind, PlaceKind};
+use crate::{CallBackKind, CurrentKind, EventKind, EventSite, LoweringCtx, ParamKind, PlaceKind};
 
 impl BodyLoweringCtx<'_, '_, '_> {
     pub(super) fn lower_stmt(&mut self, stmnt: StmtId) {
@@ -26,6 +26,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 self.lower_global_event(*kind, phases, body)
             }
             Stmt::EventControl { events, body } => self.lower_event_control(events, body),
+            // The statement only reports that the event was raised. Whether and when
+            // the event occurs, and so the statements that wait for it run, is
+            // decided by the simulator.
+            Stmt::EventTrigger { event } => {
+                self.ctx.def_place(PlaceKind::EventRaised(event), F_ONE)
+            }
             Stmt::Assignment { lhs, rhs } => {
                 let val_ = self.lower_expr(rhs);
                 self.ctx.def_place(lhs.into(), val_);
@@ -94,11 +100,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
     /// `@(event or event ...) body` runs its body if one of the events is active.
     ///
-    /// A monitored event (the call of an event function) is active if the simulator
-    /// set its trigger: the compiler only describes the event, see
-    /// [`lower_monitored_event`](Self::lower_monitored_event). Global events are active
-    /// as in [`lower_global_event`](Self::lower_global_event), with compact-model
-    /// Verilog-A they are always active.
+    /// A monitored event (the call of an event function) and a named event are active
+    /// if the simulator set their trigger: the compiler only describes the event, see
+    /// [`lower_monitored_event`](Self::lower_monitored_event) and
+    /// [`lower_named_event`](Self::lower_named_event). Global events are active as in
+    /// [`lower_global_event`](Self::lower_global_event), with compact-model Verilog-A
+    /// they are always active.
     fn lower_event_control(&mut self, events: &[Event], body: StmtId) {
         let mut always = false;
         let mut active: Option<Value> = None;
@@ -128,6 +135,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 }
                 // described even if another event of the list is always active
                 Event::Monitored { kind, args, .. } => self.lower_monitored_event(*kind, args),
+                Event::Named { name } => self.lower_named_event(self.body.into_named_event(*name)),
                 // an error was reported
                 _ => continue,
             };
@@ -178,8 +186,33 @@ impl BodyLoweringCtx<'_, '_, '_> {
             };
             self.ctx.def_place(PlaceKind::EventArg(idx, arg as u32), val);
         }
+        let kind = EventKind::Monitored(kind);
         self.ctx.intern.events.push(EventSite { kind, args_given });
         let trigger = self.ctx.use_param(ParamKind::EventTrigger(idx));
+        self.ctx.ins().ine(trigger, ZERO)
+    }
+
+    /// Describes the named event `event` for the simulator and returns whether it
+    /// occurs in this evaluation.
+    ///
+    /// A named event that is waited for has one entry in the events table, where its
+    /// first `@` stands. All statements that wait for it read the trigger of that
+    /// entry, which only the simulator writes. Its argument is `raised`, which eval
+    /// stores in every evaluation: 1 if a statement that triggers the event ran, 0
+    /// otherwise. The compiled module does not decide when a named event occurs.
+    fn lower_named_event(&mut self, event: NamedEvent) -> Value {
+        let kind = EventKind::Named(event);
+        let events = &mut self.ctx.intern.events;
+        let idx = match events.iter().position(|site| site.kind == kind) {
+            Some(idx) => idx,
+            None => {
+                events.push(EventSite { kind, args_given: 1 });
+                events.len() - 1
+            }
+        };
+        // stored also if no statement triggers the event
+        self.ctx.dec_place(PlaceKind::EventRaised(event));
+        let trigger = self.ctx.use_param(ParamKind::EventTrigger(idx as u32));
         self.ctx.ins().ine(trigger, ZERO)
     }
 

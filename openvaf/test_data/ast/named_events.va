@@ -1,0 +1,44 @@
+// Named events, Verilog-AMS 2023, 5.10.4 (Syntax 5-13, 5-20, 5-21):
+//   event_declaration    ::= event list_of_event_identifiers ;
+//   event_trigger        ::= -> hierarchical_event_identifier ;
+//   analog_event_control ::= @ hierarchical_event_identifier | @ ( analog_event_expression )
+module named_events (inout a, inout b);
+    electrical a, b;
+    event hit;
+    (* desc = "two in one declaration" *) event chain, done;
+    integer n;
+    analog begin
+        // waits; stands before the trigger in the text
+        @(hit) n = n + 1;
+        @(cross(V(a) - 0.5, +1, 1p)) begin
+            n = n + 1;
+            -> hit;
+        end
+        // the trigger is the whole statement of an event control
+        @(hit) -> chain;
+        // in if, case and loops of an event statement
+        @(chain) begin
+            if (n > 2)
+                -> done;
+            else
+                ->done;
+            case (n)
+                1: -> done;
+                default: ;
+            endcase
+            while (n < 0)
+                -> done;
+            for (n = 0; n < 1; n = n + 1)
+                -> done;
+            (* why = "an attribute" *) -> done;
+        end
+        // in a list with other events
+        @(chain or cross(V(a) - 0.5, -1, 1p)) n = n + 1;
+        @(initial_step, done, timer(0.0, 1n)) n = n + 1;
+        // the form without parentheses
+        @hit n = n + 1;
+        @done begin n = n + 1; end
+        @ chain ;
+        I(a, b) <+ n * V(a, b);
+    end
+endmodule

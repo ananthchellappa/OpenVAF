@@ -1,0 +1,66 @@
+error: reserved keyword 'event' was used as an identifier
+  --> /event_as_name.va:4:20
+  |
+4 | module event_port (event, out);
+  |                    ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+  --> /event_as_name.va:5:11
+  |
+5 |     inout event, out;
+  |           ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+  --> /event_as_name.va:6:16
+  |
+6 |     electrical event, out;
+  |                ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:10:42
+   |
+10 | module event_ansi_port (inout electrical event, inout electrical out);
+   |                                          ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:16:10
+   |
+16 |     real event, x;
+   |          ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:18:15
+   |
+18 |         input event;
+   |               ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:19:14
+   |
+19 |         real event;
+   |              ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:33:20
+   |
+33 |     parameter real event = 1.0 from [0:inf);
+   |                    ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:40:19
+   |
+40 |     branch (a, b) event;
+   |                   ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:46:20
+   |
+46 |     analog begin : event
+   |                    ^^^^^ 'event' is a keyword
+
+error: reserved keyword 'event' was used as an identifier
+   --> /event_as_name.va:54:8
+   |
+54 | module event (inout a, inout b);
+   |        ^^^^^ 'event' is a keyword
+

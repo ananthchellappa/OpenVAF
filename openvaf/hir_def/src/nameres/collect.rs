@@ -476,6 +476,9 @@ impl DefCollector<'_> {
                     let first_for_unit = seen_instantiations.insert((inst.ast_id, inst.unit_idx));
                     self.collect_instantiation(id, scope, root_scope, first_for_unit);
                 }
+                ModuleItem::NamedEvent(id) => {
+                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
+                }
             }
         }
     }

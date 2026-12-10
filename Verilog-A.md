@@ -31,6 +31,7 @@ Verilog-A constructs that do not introduce hidden state
 - module instantiation (via flattening)
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
+- named events: `event a;`, `-> a;`, `@(a)` (see [Named events](#named-events))
 
 Verilog-A constructs that introduce hidden state
 -------------------------------------------------------
@@ -71,7 +72,7 @@ The event functions `cross()`, `above()`, `timer()`, and `absdelta()` are accept
 The compiler describes a monitored event, the simulator schedules it. The compiled module does not detect events and does not control the timestep, so a simulator is free in how it finds a crossing and places the timepoint, and can change that without the models being compiled again.
 
 Every call of an event function is one entry (`OsdiEvent`) of the events table in the descriptor (`event_count`, `events`), in the order of the source:
-- `kind` is the event function (`EVENT_CROSS`, `EVENT_ABOVE`, `EVENT_TIMER`, `EVENT_ABSDELTA`).
+- `kind` is the event function (`EVENT_CROSS`, `EVENT_ABOVE`, `EVENT_TIMER`, `EVENT_ABSDELTA`). A named event that is waited for is an entry of the same table with the kind `EVENT_NAMED`, see [Named events](#named-events).
 - `args_offset` is the offset of `num_args` doubles in the instance data. Every `eval()` stores the arguments of the event function there, in the order of the Verilog-AMS LRM. `num_args` is the number of argument slots of the kind (cross 5, above 4, timer 4, absdelta 5), whatever the call gives. Bit i of `args_given` is set if argument i was given in the source. An argument that was not given is stored as 0 and the simulator applies the default of the LRM. A null argument is an argument that was not given: its bit in `args_given` is clear, its slot holds 0 and is not read.
 - `trigger_offset` is the offset of an integer in the instance data that only the simulator writes. `eval()` executes the statement of an event control if the trigger of one of its events is nonzero (or one of its global events is active).
 
@@ -85,7 +86,7 @@ The module then goes on as before (triggers clear, statements do not run). It is
 
 Monitored events do not need hidden state and work with and without `-s`. Without `-s` a variable assigned in the statement of an event is not kept for the next evaluation and global events are always active, but an event with an empty statement still asks the simulator for a timepoint.
 
-Like an analog operator, an event function must be reached in every evaluation: it is not allowed under a condition that is not constant nor in the statement of another event. Named events are not supported.
+Like an analog operator, an event function must be reached in every evaluation: it is not allowed under a condition that is not constant nor in the statement of another event.
 
 An optional argument before `enable` may be a null argument (two adjacent commas, Verilog-AMS 2023, Syntax 5-13). It stands for the default:
 ```verilog
@@ -107,6 +108,43 @@ One comma behind the last argument of a call that is not one of these four funct
 The LRM does not say what a crossing is when the expression is exactly zero at a time point, for example at the corner of a piecewise-linear source that lies on a threshold. That is part of the detection and is decided by the simulator. The recommended rule: an event is a change of sign, and zero is not a sign. An expression that touches zero and turns back then has no event, the events of `cross(expr, +1)` and `cross(expr, -1)` alternate, and a comparator that is set by one and reset by the other is in the state of the sign its input last had.
 
 Open question: `absdelta()`. The LRM (5.10.3.4) allows it only in `initial` and `always` blocks of Verilog-AMS, which Verilog-A does not have. OpenVAF accepts it in an analog block and describes it in the table; whether a simulator should schedule it there is not settled.
+
+Named events
+------------
+A named event (Verilog-AMS 2023, 5.10.4) is declared in a module, triggered by the statement of an event control, and waited for by event controls:
+```verilog
+event hit, chain;
+analog begin
+    @(hit) nb = nb + 1;                                           // waits; stands before the trigger in the text
+    @(cross(V(in) - vth, +1, 1p)) begin na = na + 1; -> hit; end
+    @(hit) begin nc = nc + 1; -> chain; end
+    @(chain or cross(V(in) - vth, -1, 1p)) nd = nd + 1;
+    @hit ne = ne + 1;                                             // the form without parentheses
+end
+```
+The language:
+- `event a, b;` as a module item declares named events. Arrays of events (`event a[0:3];`) and hierarchical names (`-> top.a;`, `@(top.a)`) are not supported: an error says so.
+- "An event name shall be declared explicitly before it is used" (5.10.4): a trigger or an event expression that names an event declared further down in the source, or not at all, is an error.
+- `-> a;` is a statement. It is allowed only inside the statement of an event control (directly, or in its `begin ... end`, `if`, `case`, loop). Anywhere else it is an error. The name must be that of a named event of the module.
+- `@(a)`, `@a`, and `a` as a member of an `or` / `,` list are event expressions. A named event is not a value: `x = a;`, `a = 1;`, `V(a)`, `cross(a)` are errors. Like an event function, a named event is not waited for under a condition that is not constant, be it that of an `if`, a `case` or a loop: "Event control statements (e.g.: timer, cross) cannot be used inside conditional statements unless the conditional expression is a constant expression" (Verilog-AMS 2023, 5.8.4), and in a looping statement "Event control statements are not allowed" (5.9). Nor is it waited for in the statement of another event control (the LRM does not allow nested event control statements).
+- `event` is the reserved word it was before named events were supported. It starts a declaration of named events only as a module item in front of a name. A source that uses it as the name of something else is rejected as before (`reserved keyword 'event' was used as an identifier`). `->` is one token and no operator of an expression: `x = a->b;` is a syntax error.
+- Every instance of a module that is instantiated in another module has its own named events.
+
+The compiler describes, the simulator schedules:
+- Each named event that some statement waits for is one entry of the events table, where its first `@` stands in the source: `kind` is `EVENT_NAMED` (4), `num_args` is 1, `args_given` is 1, and it has the usual trigger. All `@(a)` of the module share the one entry and its trigger.
+- Argument 0 is `raised`, a double like every argument: the module writes it in every `eval()`, nonzero if a `-> a` statement ran in that evaluation, zero otherwise.
+- A named event that is triggered but that nothing waits for has no entry and its trigger statement does nothing. A named event that is waited for but never triggered has an entry whose `raised` is always 0.
+- The compiled module does not decide when a named event occurs. It only reports `raised` and reads triggers: the statement of `@(a)` runs when the trigger of the entry of `a` is set, and the statement of `@(a or cross(...))` when the trigger of either entry is set, once.
+
+The rule for the simulator: a named event occurs at a point at which a statement that ran there raised it. "Ran there" means: in the event evaluation of an accepted timepoint, or in the solve of an operating point / sweep point (where `@(initial_step) -> a;` or the statement of an `above()` can raise it).
+- At an accepted timepoint: after the event evaluation the simulator reads `raised` of every named event. For those that are raised and have not occurred at this point yet it evaluates once more, with exactly their triggers set and every other trigger clear, and repeats this while new named events are raised. A named event occurs at most once at a point, so a ring of events (`@(a) -> b; @(b) -> a;`) ends, and so does an event whose statement triggers it (`@(a) -> a;`).
+- Each of these evaluations is an event evaluation like the first one: `accept()` keeps what its statements assigned, and the simulator calls it before the next evaluation of the point, which then starts from that state. Without that `accept()` the next evaluation starts once more from the state before the point and what the statements of the evaluation before assigned is lost.
+- What `accept()` reports has to be read after each of these calls, and each gets the `dt` and the time of the point (`dt` is the step that led to the point, not 0, although no time passes between these evaluations): `accept()` clears `tbegin`, the start time, of a `transition()` whose input did not change since the `accept()` before (and when `dt` is 0), so a simulator that looks only after the last `accept()` of the point never sees a transition that the first evaluation posted.
+- In an operating point / sweep point: the same idea in the form `above()` already has there. The point is solved again with the triggers of the raised named events set in addition to those already set, until no new one is raised.
+- An evaluation with `FINAL_STEP` (the simulator tells the module that the analysis has reached its last point) is an event evaluation of that point: the rule for an accepted timepoint applies to what it raises.
+- The statements of every `@(a)` therefore run once at that point, wherever they stand in the text.
+
+Named events work with and without `-s`, like the other events, and a module with a named event in its table gives the warning above to a simulator that does not schedule events. Without `-s` global events are always active, so `@(initial_step) -> a;` raises `a` in every evaluation. With `-s` a variable that only decides whether an event is raised (`if (n == 3) -> a;`) is hidden state.
 
 Random generators
 =================

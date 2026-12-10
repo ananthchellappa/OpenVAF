@@ -1,0 +1,13 @@
+module test(a);
+    electrical a;
+    inout a;
+    event hit;
+    real x;
+    event chain, done;
+
+    analog begin
+        @(cross(V(a))) -> hit;
+        @(hit or chain) x = 1.0;
+        @done x = 2.0;
+    end
+endmodule

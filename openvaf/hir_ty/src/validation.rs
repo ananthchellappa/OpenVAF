@@ -4,6 +4,7 @@ use basedb::lints::{self, Lint, LintSrc};
 use basedb::{AstIdMap, BaseDB, FileId};
 pub use body::BodyValidationDiagnostic;
 use hir_def::body::BodySourceMap;
+use hir_def::nameres::ScopeDefItem;
 use hir_def::{
     DisciplineAttr, ExprId, ItemLoc, ItemTree, ItemTreeNode, Lookup, NatureAttr, NodeId,
     NodeTypeDecl,
@@ -243,6 +244,113 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     }])
                     .with_notes(vec![
                         "help: event control statements are only allowed in module-level analog blocks"
+                            .to_owned(),
+                    ])
+            }
+            BodyValidationDiagnostic::IllegalEventTrigger { stmt } => {
+                let FileSpan { range, file } = self.parse.to_file_span(
+                    self.body_sm.stmt_map_back[stmt].as_ref().unwrap().range(),
+                    self.sm,
+                );
+
+                Report::error()
+                    .with_message(
+                        "a named event is triggered outside of the statement of an event control",
+                    )
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "not allowed here".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: a named event is triggered by the statement of an event control, for example @(cross(V(in))) -> name;"
+                            .to_owned(),
+                    ])
+            }
+            BodyValidationDiagnostic::NestedNamedEvent { name, event } => {
+                let FileSpan { range, file } = self.expr_src(name);
+                let event = event.lookup(self.db.upcast()).name(self.db.upcast());
+
+                Report::error()
+                    .with_message(format!(
+                        "named event '{}' is waited for in the statement of another event control",
+                        event
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "nested event control".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: nested event control statements are not allowed (Verilog-AMS 2023, 5.10)"
+                            .to_owned(),
+                    ])
+            }
+            BodyValidationDiagnostic::ConditionalNamedEvent {
+                name,
+                event,
+                ref non_const_dominator,
+            } => {
+                let FileSpan { range, file } = self.expr_src(name);
+                let event = event.lookup(self.db.upcast()).name(self.db.upcast());
+                let mut labels = vec![Label {
+                    style: LabelStyle::Primary,
+                    file_id: file,
+                    range: range.into(),
+                    message: "conditional event control".to_owned(),
+                }];
+                labels.extend(non_const_dominator.iter().map(|expr| {
+                    let FileSpan { range, file } = self.expr_src(*expr);
+                    Label {
+                        style: LabelStyle::Secondary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "help: this condition is not a constant".to_owned(),
+                    }
+                }));
+
+                Report::error()
+                    .with_message(format!(
+                        "named event '{}' is waited for under a condition that is not constant",
+                        event
+                    ))
+                    .with_labels(labels)
+                    .with_notes(vec![
+                        "help: event control statements are not allowed in conditional statements unless the condition is a constant expression, nor in loops (Verilog-AMS 2023, 5.8.4 and 5.9)"
+                            .to_owned(),
+                    ])
+            }
+            BodyValidationDiagnostic::EventUsedBeforeDeclaration { name, event } => {
+                let FileSpan { range, file } = self.expr_src(name);
+                let db = self.db.upcast();
+                let mut labels = vec![Label {
+                    style: LabelStyle::Primary,
+                    file_id: file,
+                    range: range.into(),
+                    message: "used before its declaration".to_owned(),
+                }];
+                if let Some(declared) =
+                    ScopeDefItem::from(event).text_range(db, self.map, self.parse)
+                {
+                    let FileSpan { range, file } = self.parse.to_file_span(declared, self.sm);
+                    labels.push(Label {
+                        style: LabelStyle::Secondary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "declared here".to_owned(),
+                    });
+                }
+
+                Report::error()
+                    .with_message(format!(
+                        "named event '{}' is used before it is declared",
+                        event.lookup(db).name(db)
+                    ))
+                    .with_labels(labels)
+                    .with_notes(vec![
+                        "help: an event name shall be declared before it is used (Verilog-AMS 2023, 5.10.4)"
                             .to_owned(),
                     ])
             }

@@ -132,6 +132,9 @@ pub enum Stmt {
     Empty,
     Expr(ExprId),
     EventControl { events: Vec<Event>, body: StmtId },
+    // `-> name;` triggers a named event. `event` is the path that names it:
+    // it is never evaluated, a named event has no value.
+    EventTrigger { event: ExprId },
     Assignment { dst: ExprId, val: ExprId, assignment_kind: ast::AssignOp },
     Block { /*scope: Option<BlockId>,*/ body: Vec<StmtId> },
     If { cond: ExprId, then_branch: StmtId, else_branch: StmtId },
@@ -215,7 +218,12 @@ pub enum Event {
         call: ExprId,
         args: Vec<Option<ExprId>>,
     },
-    /// An event expression that is not supported (for example a named event)
+    /// A named event (`event name;`). `name` is the path that names it: it is
+    /// never evaluated, a named event has no value.
+    Named {
+        name: ExprId,
+    },
+    /// An event expression that is not supported
     Unsupported {
         expr: ExprId,
     },
@@ -237,7 +245,7 @@ impl Stmt {
     #[inline]
     pub fn walk_child_exprs(&self, mut f: impl FnMut(ExprId)) {
         match *self {
-            Stmt::Empty | Stmt::Missing | Stmt::Block { .. } => (),
+            Stmt::Empty | Stmt::Missing | Stmt::Block { .. } | Stmt::EventTrigger { .. } => (),
             Stmt::EventControl { ref events, .. } => {
                 for event in events {
                     if let Event::Monitored { args, .. } = event {
@@ -269,7 +277,11 @@ impl Stmt {
     #[inline]
     pub fn walk_child_stmts(&self, mut f: impl FnMut(StmtId)) {
         match *self {
-            Stmt::Expr(_) | Stmt::Assignment { .. } | Stmt::Missing | Stmt::Empty => (),
+            Stmt::Expr(_)
+            | Stmt::Assignment { .. }
+            | Stmt::EventTrigger { .. }
+            | Stmt::Missing
+            | Stmt::Empty => (),
             Stmt::WhileLoop { body, .. } | Stmt::EventControl { body, .. } => f(body),
             Stmt::If { then_branch: true_stmt, else_branch: false_stmt, .. } => {
                 f(true_stmt);

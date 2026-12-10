@@ -128,6 +128,7 @@ impl<'a> Printer<'a> {
                     let inst = &self.tree[inst];
                     wln!(self, "instantiation {} = {}", inst.name, inst.module);
                 }
+                ModuleItem::NamedEvent(event) => wln!(self, "event {}", self.tree[event].name),
             }
         }
     }

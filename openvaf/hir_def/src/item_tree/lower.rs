@@ -12,8 +12,8 @@ use typed_index_collections::TiVec;
 use super::{
     Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineAttrKind, Domain,
     Function, FunctionArg, FunctionItem, Instantiation, ItemTree, ItemTreeDiagnostic, ItemTreeId,
-    Module, ModuleItem, Nature, NatureAttr, NatureRef, NatureRefKind, Net, Node, Param, Port,
-    RootItem, Var,
+    Module, ModuleItem, NamedEvent, Nature, NatureAttr, NatureRef, NatureRefKind, Net, Node, Param,
+    Port, RootItem, Var,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
@@ -371,7 +371,16 @@ impl Ctx {
                 ast::ModuleItem::BranchDecl(branch) => self.lower_branch(branch, dst),
                 ast::ModuleItem::AliasParam(alias) => self.lower_alias_param(alias, dst),
                 ast::ModuleItem::Instantiation(inst) => self.lower_instantiation(inst, dst),
+                ast::ModuleItem::EventDecl(decl) => self.lower_event_decl(decl, dst),
             };
+        }
+    }
+
+    fn lower_event_decl(&mut self, decl: ast::EventDecl, dst: &mut Vec<ModuleItem>) {
+        let ast_id = self.source_ast_id_map.ast_id(&decl);
+        for (name_idx, name) in decl.names().enumerate() {
+            let event = NamedEvent { name: name.as_name(), name_idx, ast_id };
+            dst.push(self.tree.data.named_events.push_and_get_key(event).into());
         }
     }
 

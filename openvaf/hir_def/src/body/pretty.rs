@@ -82,12 +82,19 @@ impl Printer<'_> {
                             }
                             w!(self, ")");
                         }
-                        Event::Unsupported { expr } => self.pretty_print_expr(expr),
+                        Event::Named { name: expr } | Event::Unsupported { expr } => {
+                            self.pretty_print_expr(expr)
+                        }
                         ref event => w!(self, "{:?}", event),
                     }
                 }
                 wln!(self, ")");
                 self.pretty_print_stmt(body)
+            }
+            Stmt::EventTrigger { event } => {
+                w!(self, "-> ");
+                self.pretty_print_expr(event);
+                wln!(self, ";");
             }
             Stmt::Assignment { dst, val, assignment_kind } => {
                 self.pretty_print_expr(dst);

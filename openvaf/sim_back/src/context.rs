@@ -66,6 +66,7 @@ impl<'a> Context<'a> {
                 | PlaceKind::LastCrossingOutput(..)
                 | PlaceKind::Transition(..)
                 | PlaceKind::EventArg(..)
+                | PlaceKind::EventRaised(_)
                 | PlaceKind::RandomOutput(_) => true,
                 PlaceKind::Var(var) => {
                     module.op_vars.contains_key(&var) || hidden_state.contains(&var)
@@ -133,7 +134,9 @@ impl<'a> Context<'a> {
             | PlaceKind::IsVoltageSrc(_)
             | PlaceKind::BoundStep
             | PlaceKind::AbsDelayTime(_)
-            | PlaceKind::AbsDelayMax(_) => true,
+            | PlaceKind::AbsDelayMax(_)
+            // the simulator reads whether a named event was raised
+            | PlaceKind::EventRaised(_) => true,
             PlaceKind::Var(var) => module.op_vars.contains_key(&var),
             _ => false,
         };
@@ -316,6 +319,10 @@ impl<'a> Context<'a> {
                     )
                 {
                     self.output_values.insert(val.unwrap_unchecked());
+                }
+                // `raised` of a named event is no output if no statement waits for it
+                if let (PlaceKind::EventRaised(_), Some(val)) = (kind, val.expand()) {
+                    self.output_values.insert(val);
                 }
             }
         }

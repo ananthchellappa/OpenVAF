@@ -1,0 +1,390 @@
+error: 'twice' was already declared in this scope
+    --> /named_events.va:102:18
+    |
+102 |     event twice, twice;
+    |           -----  ^^^^^ already declared in this scope
+    |           |       
+    |           help 'twice' was first declared here
+
+error: 'x' was already declared in this scope
+    --> /named_events.va:104:10
+    |
+103 |     event x;
+    |           - help 'x' was first declared here
+104 |     real x;
+    |          ^ already declared in this scope
+
+error: 'c' was already declared in this scope
+    --> /named_events.va:105:11
+    |
+101 |     electrical a, b, c;
+    |     ------------------- help 'c' was first declared here
+    .
+105 |     event c;
+    |           ^ already declared in this scope
+
+error: type mismatch: expected named event but found real variable reference
+   --> /named_events.va:51:19
+   |
+51 |         @(hit) -> x;
+   |                   ^ expected named event
+
+error: type mismatch: expected named event but found net reference
+   --> /named_events.va:52:19
+   |
+52 |         @(hit) -> a;
+   |                   ^ expected named event
+
+error: type mismatch: expected named event but found real parameter ref
+   --> /named_events.va:53:19
+   |
+53 |         @(hit) -> p;
+   |                   ^ expected named event
+
+error: type mismatch: expected named event but found branch reference
+   --> /named_events.va:54:19
+   |
+54 |         @(hit) -> br;
+   |                   ^^ expected named event
+
+error: type mismatch: expected named event but found (user-defined) function
+   --> /named_events.va:55:19
+   |
+55 |         @(hit) -> twice;
+   |                   ^^^^^ expected named event
+
+error: 'missing' was not found in the current scope
+   --> /named_events.va:56:19
+   |
+56 |         @(hit) -> missing;
+   |                   ^^^^^^^ not found
+
+error: type mismatch: expected real value but found named event
+   --> /named_events.va:58:13
+   |
+58 |         x = hit;
+   |             ^^^ expected real value
+
+error: invalid destination for assignment
+   --> /named_events.va:59:9
+   |
+59 |         hit = 1;
+   |         ^^^ invalid destination
+   |
+   = help: expected a variable
+
+error: type mismatch: expected branch reference, net reference, net reference or port-flow reference but found named event
+   --> /named_events.va:60:15
+   |
+60 |         x = V(hit);
+   |               ^^^ expected branch reference, net reference, net reference or port-flow reference
+
+error: type mismatch: expected integer value or real value but found named event
+   --> /named_events.va:61:13
+   |
+61 |         x = hit + 1.0;
+   |             ^^^ expected integer value or real value
+
+error: type mismatch: expected real value but found named event
+   --> /named_events.va:62:17
+   |
+62 |         @(cross(hit)) x = 4.0;
+   |                 ^^^ expected real value
+
+error: type mismatch: expected real value but found named event
+   --> /named_events.va:63:20
+   |
+63 |         I(a, b) <+ hit;
+   |                    ^^^ expected real value
+
+error: type mismatch: expected value but found named event
+   --> /named_events.va:64:23
+   |
+64 |         $strobe("%d", hit);
+   |                       ^^^ expected value
+
+error: type mismatch: expected integer value but found named event
+   --> /named_events.va:64:23
+   |
+64 |         $strobe("%d", hit);
+   |                  --   ^^^ expected integer value
+   |                  |     
+   |                  help: expected because of this fmt specifier
+
+error: type mismatch: expected integer value but found named event
+   --> /named_events.va:65:13
+   |
+65 |         if (hit)
+   |             ^^^ expected integer value
+
+error: unsupported event expression
+   --> /named_events.va:68:11
+   |
+68 |         @(x) n = 0;
+   |           ^ not an event
+   |
+   = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
+
+error: unsupported event expression
+   --> /named_events.va:69:11
+   |
+69 |         @(a) n = 0;
+   |           ^ not an event
+   |
+   = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
+
+error: unsupported event expression
+   --> /named_events.va:70:11
+   |
+70 |         @(p or hit) n = 0;
+   |           ^ not an event
+   |
+   = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
+
+error: unsupported event expression
+   --> /named_events.va:71:10
+   |
+71 |         @x n = 0;
+   |          ^ not an event
+   |
+   = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
+
+error: 'missing' was not found in the current scope
+   --> /named_events.va:72:11
+   |
+72 |         @(missing) n = 0;
+   |           ^^^^^^^ not found
+
+error: a named event is triggered outside of the statement of an event control
+   --> /named_events.va:44:9
+   |
+44 |         -> hit;
+   |         ^^^^^^^ not allowed here
+   |
+   = help: a named event is triggered by the statement of an event control, for example @(cross(V(in))) -> name;
+
+error: a named event is triggered outside of the statement of an event control
+   --> /named_events.va:46:13
+   |
+46 |             -> hit;
+   |             ^^^^^^^ not allowed here
+   |
+   = help: a named event is triggered by the statement of an event control, for example @(cross(V(in))) -> name;
+
+error: a named event is triggered outside of the statement of an event control
+   --> /named_events.va:48:13
+   |
+48 |             -> chain;
+   |             ^^^^^^^^^ not allowed here
+   |
+   = help: a named event is triggered by the statement of an event control, for example @(cross(V(in))) -> name;
+
+error: named event 'chain' is waited for in the statement of another event control
+   --> /named_events.va:75:15
+   |
+75 |             @(chain) n = 0;
+   |               ^^^^^ nested event control
+   |
+   = help: nested event control statements are not allowed (Verilog-AMS 2023, 5.10)
+
+error: named event 'late' is used before it is declared
+   --> /named_events.va:78:11
+   |
+78 |         @(late) n = 0;
+   |           ^^^^ used before its declaration
+   .
+83 |     event late;
+   |           ---- declared here
+   |
+   = help: an event name shall be declared before it is used (Verilog-AMS 2023, 5.10.4)
+
+error: named event 'late' is used before it is declared
+   --> /named_events.va:79:10
+   |
+79 |         @late n = 0;
+   |          ^^^^ used before its declaration
+   .
+83 |     event late;
+   |           ---- declared here
+   |
+   = help: an event name shall be declared before it is used (Verilog-AMS 2023, 5.10.4)
+
+error: named event 'late' is used before it is declared
+   --> /named_events.va:80:19
+   |
+80 |         @(hit) -> late;
+   |                   ^^^^ used before its declaration
+   .
+83 |     event late;
+   |           ---- declared here
+   |
+   = help: an event name shall be declared before it is used (Verilog-AMS 2023, 5.10.4)
+
+error: 'hit' was not found in the current scope
+   --> /named_events.va:17:16
+   |
+17 |             -> hit;
+   |                ^^^ not found
+
+error: a named event is triggered outside of the statement of an event control
+   --> /named_events.va:17:13
+   |
+17 |             -> hit;
+   |             ^^^^^^^ not allowed here
+   |
+   = help: a named event is triggered by the statement of an event control, for example @(cross(V(in))) -> name;
+
+error: 'hit' was not found in the current scope
+   --> /named_events.va:92:11
+   |
+92 |         @(hit) x = 1.0;
+   |           ^^^ not found
+
+error: 'hit' was not found in the current scope
+   --> /named_events.va:93:30
+   |
+93 |         @(cross(V(a, b))) -> hit;
+   |                              ^^^ not found
+
+error: a named event is triggered outside of the statement of an event control
+    --> /named_events.va:117:9
+    |
+117 |         -> start;
+    |         ^^^^^^^^^ not allowed here
+    |
+    = help: a named event is triggered by the statement of an event control, for example @(cross(V(in))) -> name;
+
+error: type mismatch: expected value but found named event
+    --> /named_events.va:133:15
+    |
+133 |         case (hit)
+    |               ^^^ expected value
+
+error: invalid bus bit-select
+    --> /named_events.va:138:13
+    |
+138 |         x = hit[0];
+    |             ^^^^^^ invalid bus reference
+    |
+    = help: a bit-select base must be a simple bus name, e.g. `bus[2]`
+
+error: invalid bus bit-select
+    --> /named_events.va:139:15
+    |
+139 |         x = V(hit[0]);
+    |               ^^^^^^ invalid bus reference
+    |
+    = help: a bit-select base must be a simple bus name, e.g. `bus[2]`
+
+error: invalid bus bit-select
+    --> /named_events.va:140:9
+    |
+140 |         hit[0] = 1.0;
+    |         ^^^^^^ invalid bus reference
+    |
+    = help: a bit-select base must be a simple bus name, e.g. `bus[2]`
+
+error: invalid unknown was supplied to the ddx operator
+    --> /named_events.va:142:20
+    |
+142 |         x = ddx(x, hit);
+    |                    ^^^ invalid ddx unknown
+    |
+    = help: expected one of the following
+      branch current access: I(branch), I(a,b)
+      node voltage: V(x)
+      explicit voltage: V(x,y)
+      temperature: $temperature
+
+error: type mismatch: expected array (real) but found named event
+    --> /named_events.va:144:33
+    |
+144 |         x = laplace_nd(V(a, b), hit, {1.0, 1.0});
+    |                                 ^^^ expected array (real)
+
+error: type mismatch: expected array (real) but found named event
+    --> /named_events.va:145:40
+    |
+145 |         x = laplace_nd(V(a, b), {1.0}, hit);
+    |                                        ^^^ expected array (real)
+
+error: type mismatch: expected array (real) but found named event
+    --> /named_events.va:146:33
+    |
+146 |         x = laplace_zp(V(a, b), hit, hit);
+    |                                 ^^^ expected array (real)
+
+error: type mismatch: expected array (real) but found named event
+    --> /named_events.va:146:38
+    |
+146 |         x = laplace_zp(V(a, b), hit, hit);
+    |                                      ^^^ expected array (real)
+
+error: type mismatch: expected net reference but found named event
+    --> /named_events.va:148:29
+    |
+148 |         x = $port_connected(hit);
+    |                             ^^^ expected net reference
+
+error: named event 'hit' is waited for under a condition that is not constant
+    --> /named_events.va:171:15
+    |
+170 |         if (V(a, b) > 0.0)
+    |             ------- help: this condition is not a constant
+171 |             @(hit) x = 3.0;
+    |               ^^^ conditional event control
+    |
+    = help: event control statements are not allowed in conditional statements unless the condition is a constant expression, nor in loops (Verilog-AMS 2023, 5.8.4 and 5.9)
+
+error: named event 'hit' is waited for under a condition that is not constant
+    --> /named_events.va:175:14
+    |
+172 |         if (n > 0)
+    |             - help: this condition is not a constant
+    .
+175 |             @hit x = 5.0;
+    |              ^^^ conditional event control
+    |
+    = help: event control statements are not allowed in conditional statements unless the condition is a constant expression, nor in loops (Verilog-AMS 2023, 5.8.4 and 5.9)
+
+error: named event 'hit' is waited for under a condition that is not constant
+    --> /named_events.va:177:18
+    |
+176 |         case (n)
+    |               - help: this condition is not a constant
+177 |             1: @(hit) x = 6.0;
+    |                  ^^^ conditional event control
+    |
+    = help: event control statements are not allowed in conditional statements unless the condition is a constant expression, nor in loops (Verilog-AMS 2023, 5.8.4 and 5.9)
+
+error: named event 'hit' is waited for under a condition that is not constant
+    --> /named_events.va:181:15
+    |
+180 |         while (n < 3) begin
+    |                - help: this condition is not a constant
+181 |             @(hit) x = 7.0;
+    |               ^^^ conditional event control
+    |
+    = help: event control statements are not allowed in conditional statements unless the condition is a constant expression, nor in loops (Verilog-AMS 2023, 5.8.4 and 5.9)
+
+error: event function 'cross' is not allowed in conditions
+    --> /named_events.va:185:22
+    |
+184 |         for (n = 0; n < 3; n = n + 1)
+    |                     - help: this condition is not a constant
+185 |             @(hit or cross(V(a, b) - 1.0)) x = 8.0;
+    |                      ^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |
+    = help: the simulator monitors an event function at every time point
+    = help: event functions are only allowed in non-conditional behaviour
+
+error: named event 'hit' is waited for under a condition that is not constant
+    --> /named_events.va:185:15
+    |
+184 |         for (n = 0; n < 3; n = n + 1)
+    |                     - help: this condition is not a constant
+185 |             @(hit or cross(V(a, b) - 1.0)) x = 8.0;
+    |               ^^^ conditional event control
+    |
+    = help: event control statements are not allowed in conditional statements unless the condition is a constant expression, nor in loops (Verilog-AMS 2023, 5.8.4 and 5.9)
+
