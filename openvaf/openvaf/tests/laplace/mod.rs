@@ -295,9 +295,15 @@ pub fn zd_no_poles() -> Result<()> {
 }
 
 // LRM 4.5.11: the zeros argument may be a null argument
-#[allow(dead_code)] // disabled in integration.rs until fixed
 pub fn zp_null_zeros() -> Result<()> {
     check("lap_zp_null", "laplace_zp(V(in), , '{-1e3, 0.0})", |s| {
         c(1.0, 0.0) / root_poly(&[-1e3, 0.0], s)
+    })
+}
+
+// and so with the denominator given by coefficients, here with the tolerance argument
+pub fn zd_null_zeros() -> Result<()> {
+    check("lap_zd_null", "laplace_zd(V(in), , '{1.0, 1e-3, 1e-7}, 1e-9)", |s| {
+        c(1.0, 0.0) / poly(&[1.0, 1e-3, 1e-7], s)
     })
 }

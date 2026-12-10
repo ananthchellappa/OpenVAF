@@ -24,6 +24,10 @@ module null_arguments(a, b);
         x = twice(x, );
         x = V(a, );
         $strobe("%g", x, );
+        // valid: the zeros of laplace_zp and laplace_zd (Verilog-AMS 2023, 4.5.11)
+        x = laplace_zp(V(a), , '{-1.0, 0.0});
+        x = laplace_zd(V(a), , '{1.0, 1n}, 1p);
+        x = laplace_zp(V(a), , '{-1.0, 0.0}, );
 
         // the expression (the start time) of an event function
         @(cross(, +1)) x = 6.0;
@@ -51,6 +55,10 @@ module null_arguments(a, b);
         x = V(a, , b);
         $strobe("%g", , x);
         x = laplace_nd(V(a), , '{1.0, 1n});
+        // of a Laplace transform filter only the zeros
+        x = laplace_np(V(a), , '{-1.0, 0.0});
+        x = laplace_zp(V(a), '{-1.0, 0.0}, , 1p);
+        x = laplace_zp(V(a), , , 1p);
         // an event function is only one in an event expression
         x = cross(V(a), , 1p);
         // and there neither in parentheses nor as an argument

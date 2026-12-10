@@ -10,6 +10,7 @@ use super::{
     EventStmt, Expr, ForStmt, Function, ModulePortKind, Path, PortFlow, Range, Stmt, StrLit,
 };
 use crate::ast::{self, support, AstNode};
+use crate::name::kw;
 use crate::SyntaxKind::{IDENT, NULL_ARG, ROOT_KW};
 use crate::{SyntaxNode, SyntaxToken, T};
 
@@ -382,5 +383,25 @@ impl Constraint {
 impl Function {
     pub fn body(&self) -> AstChildren<Stmt> {
         support::children(self.syntax())
+    }
+}
+
+impl ast::Call {
+    /// Whether this is a call of a Laplace transform filter whose zeros may be a null
+    /// argument, `laplace_zp` or `laplace_zd`. The zeros are the argument at position 1.
+    ///
+    /// Verilog-AMS 2023, 4.5.11: "The zeros argument may be represented as a null
+    /// argument."
+    pub fn takes_null_zeros(&self) -> bool {
+        let fun = match self.function_ref() {
+            Some(ast::FunctionRef::Path(path)) if path.qualifier().is_none() => {
+                path.segment_token()
+            }
+            _ => None,
+        };
+        matches!(
+            fun.as_ref().map(|fun| fun.text()),
+            Some(kw::raw::laplace_zp | kw::raw::laplace_zd)
+        )
     }
 }

@@ -107,9 +107,16 @@ above    ( expr [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] )
 timer    ( start [ , period|null [ , time_tol|null [ , enable ] ] ] )
 absdelta ( expr , delta [ , time_tol|null [ , expr_tol|null [ , enable ] ] ] )
 ```
-Only these positions of these four functions take a null argument. A null argument anywhere else (the first argument, `delta`, `enable`, an argument of any other function or system task) is an error that names the function and the position. Null arguments after the last argument that is given mean the same as leaving them off: `cross(e, , )` gives the table entry of `cross(e)`. A list with more positions than the function has arguments is an error of the argument count. For the simulator a null argument is an argument that was not given: the default.
+Besides these positions of these four functions, only the zeros of `laplace_zp` and `laplace_zd` take a null argument (see below). A null argument anywhere else (the first argument, `delta`, `enable`, an argument of any other function or system task) is an error that names the function and the position. Null arguments after the last argument that is given mean the same as leaving them off: `cross(e, , )` gives the table entry of `cross(e)`. A list with more positions than the function has arguments is an error of the argument count. For the simulator a null argument is an argument that was not given: the default.
 
 One comma behind the last argument of a call that is not one of these four functions (`pow(x, 2, )`) is not a null argument. It is ignored, as it was before null arguments were supported.
+
+The zeros of a Laplace transform filter may be a null argument (Verilog-AMS 2023, 4.5.11: "The zeros argument may be represented as a null argument"). The filter has no zero then, and its numerator is 1:
+```verilog
+V(out) <+ laplace_zp(V(in), , '{-1e6, 0});        // 1 / (1 + s/1e6), the same as laplace_np(V(in), '{1.0}, '{-1e6, 0})
+V(out) <+ laplace_zd(V(in), , '{1.0, 2e-6, 1e-12}); // the same as laplace_nd(V(in), '{1.0}, '{1.0, 2e-6, 1e-12})
+```
+It is compiled as that other form, so a message about such a call (an analog operator in a function, or under a condition) names `laplace_np` or `laplace_nd`. The poles, the denominator and the numerator of `laplace_nd` and `laplace_np` must be given.
 
 `above()` occurs in a transient when its expression crosses zero from below, and the time point is placed as for `cross()`. Unlike `cross()` it also occurs where no time passes (Verilog-AMS LRM 5.10.3.2): in an operating point if the expression is positive there, and at a point of a DC sweep if it has crossed zero from below since the point before. The simulator decides that as well. It solves the point first with the trigger clear; if the event occurs, it sets the trigger and solves the point again, so that the solution includes what the statement assigned, and keeps the trigger set for every later evaluation of that point. An event occurs once at a point. The compiled module is the same for all analyses.
 

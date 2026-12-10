@@ -408,7 +408,10 @@ fn validate_null_args(call: ast::Call, errors: &mut Vec<SyntaxError>) {
             .filter(|(pos, _)| !nullable.contains(pos) && *pos < num_args)
             .collect(),
         // one comma behind the last argument is ignored
-        None => arg_list.null_args_but_trailing_comma().collect(),
+        None => {
+            let zeros = call.takes_null_zeros().then_some(1);
+            arg_list.null_args_but_trailing_comma().filter(|(pos, _)| Some(*pos) != zeros).collect()
+        }
     };
     for (pos, arg) in illegal {
         errors.push(SyntaxError::IllegalNullArg {

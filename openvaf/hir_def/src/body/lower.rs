@@ -3,7 +3,7 @@ use std::mem;
 use basedb::lints::LintRegistry;
 use basedb::{AstIdMap, ErasedAstId, LintAttrs};
 use syntax::ast::{self, ArgListOwner, AttrIter, AttrsOwner, FunctionRef};
-use syntax::name::{AsIdent, AsName};
+use syntax::name::{kw, AsIdent, AsName, Name};
 use syntax::AstPtr;
 
 // use tracing::debug;
@@ -62,9 +62,31 @@ impl LowerCtx<'_> {
                 Expr::Array(vals)
             }
 
-            // Only an event function takes a null argument (see `collect_event`). In any
-            // other call the validation of the syntax tree has reported it: the call has
-            // no value. One comma behind the last argument is no null argument there.
+            // The zeros of a Laplace transform filter may be a null argument (Verilog-AMS
+            // 2023, 4.5.11). The filter has no zero then: its numerator is 1, and it is
+            // the filter of the same denominator with the numerator given by coefficients.
+            ast::Expr::Call(call) if laplace_without_zeros(call).is_some() => {
+                let fun = laplace_without_zeros(call).map(Path::new_ident);
+                let one = self.alloc_expr_desugared(Expr::Literal(Literal::Float(1.0.into())));
+                let numerator = self.alloc_expr_desugared(Expr::Array(vec![one]));
+                let args = call
+                    .arg_list()
+                    .into_iter()
+                    .flat_map(|list| list.args_or_null().enumerate())
+                    .filter_map(|(pos, arg)| match arg {
+                        Some(arg) => Some(self.collect_expr(arg)),
+                        None if pos == 1 => Some(numerator),
+                        // one comma behind the last argument
+                        None => None,
+                    })
+                    .collect();
+                Expr::Call { fun, args }
+            }
+
+            // Besides that only an event function takes a null argument (see
+            // `collect_event`). In any other call the validation of the syntax tree has
+            // reported it: the call has no value. One comma behind the last argument is no
+            // null argument there.
             ast::Expr::Call(call)
                 if call
                     .arg_list()
@@ -437,4 +459,21 @@ impl Literal {
             }
         }
     }
+}
+
+/// `laplace_np` for `laplace_zp(expr, , poles ...)` and `laplace_nd` for
+/// `laplace_zd(expr, , den ...)`: a Laplace transform filter whose zeros are a null
+/// argument and that has no other null argument.
+fn laplace_without_zeros(call: &ast::Call) -> Option<Name> {
+    if !call.takes_null_zeros() {
+        return None;
+    }
+    let fun = match call.function_ref()? {
+        FunctionRef::Path(path) if path.segment_token()?.text() == kw::raw::laplace_zp => {
+            kw::laplace_np
+        }
+        _ => kw::laplace_nd,
+    };
+    let mut nulls = call.arg_list()?.null_args_but_trailing_comma().map(|(pos, _)| pos);
+    (nulls.next() == Some(1) && nulls.next().is_none()).then_some(fun)
 }
