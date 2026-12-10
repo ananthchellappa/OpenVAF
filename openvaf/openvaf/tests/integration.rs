@@ -1072,6 +1072,7 @@ harness! {
         Test::new("events_null_arguments_scheduling", &events::null_arguments_scheduling),
         Test::new("events_named", &events::named),
         Test::new("events_named_scheduling", &events::named_scheduling),
+        Test::new("events_named_time_step", &events::named_time_step),
         Test::new("events_kept_arguments", &events::kept_arguments),
         Test::new("events_not_scheduled", &events::not_scheduled),
         Test::new("events_not_scheduled_threads", &events::not_scheduled_threads),
