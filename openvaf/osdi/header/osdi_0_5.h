@@ -221,15 +221,20 @@ typedef struct OsdiTransition {
  *
  * An event can occur at a point where no time passes. EVENT_ABOVE occurs in
  * an operating point if expr is positive there, and at a point of a DC
- * sweep if expr is positive and was not at the point before (in a transient
- * it occurs when expr becomes positive). Whether expr is positive is known
- * once the point is solved, and what the statement assigns has to be part
- * of that solution. The simulator therefore solves such a point first with
- * the trigger clear and, if the event occurs, again with the trigger set,
- * and keeps it set for every later eval() of that point (the linearization
- * for a small-signal analysis is one). An event occurs once at a point. The
- * module does the same in every analysis and does not know that a point is
- * solved twice.
+ * sweep if expr has crossed zero from below since the point before (in a
+ * transient it occurs when expr crosses zero from below). Whether it does
+ * is known once the point is solved, and what the statement assigns has to
+ * be part of that solution. The simulator therefore solves such a point
+ * first with the trigger clear and, if the event occurs, again with the
+ * trigger set, and keeps it set for every later eval() of that point (the
+ * linearization for a small-signal analysis is one). An event occurs once
+ * at a point. The module does the same in every analysis and does not know
+ * that a point is solved twice.
+ *
+ * What a crossing is when expr is exactly zero at a point is part of the
+ * detection and so the simulator's. Recommended: an event is a change of
+ * sign and zero is not a sign. An expression that touches zero and turns
+ * back then has no event, and rising and falling crossings alternate.
  *
  * A simulator that does not schedule the events of a kind must not run a
  * module that uses it: its events would never occur.
