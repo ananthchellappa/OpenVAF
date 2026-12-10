@@ -50,10 +50,12 @@ pub struct ItemTree {
 /// processing a bus/vectored-net width clause).
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub enum ItemTreeDiagnostic {
-    /// A `[msb:lsb]` width clause on a net/port declaration did not
-    /// constant-fold to two integer literals; the declaration was treated as
-    /// an ordinary (non-vectored) declaration instead.
-    NonConstantBusWidth { ast_id: ErasedAstId },
+    /// A `[msb:lsb]` width clause did not constant-fold to two integers; the
+    /// declaration was treated as an ordinary (non-vectored) declaration
+    /// instead. The range of a bus (`bus`: a net or a port) is made of integer
+    /// literals and integer operators, that of an array variable of two
+    /// integer literals.
+    NonConstantBusWidth { ast_id: ErasedAstId, bus: bool },
     /// A `branch` declaration referenced a bus by its bare base name with no
     /// bit-select (e.g. `branch (bus, gnd) br;`).
     BareBusReferenceInBranch { ast_id: ErasedAstId, bus_name: Name },
@@ -118,6 +120,7 @@ impl ItemTree {
             functions,
             instantiations,
             named_events,
+            genvars,
         } = &mut self.data;
         modules.shrink_to_fit();
         disciplines.shrink_to_fit();
@@ -132,6 +135,7 @@ impl ItemTree {
         functions.shrink_to_fit();
         instantiations.shrink_to_fit();
         named_events.shrink_to_fit();
+        genvars.shrink_to_fit();
         nature_attrs.shrink_to_fit();
         discipline_attrs.shrink_to_fit();
     }
@@ -158,6 +162,7 @@ pub struct ItemTreeData {
     pub functions: Arena<Function>,
     pub instantiations: Arena<Instantiation>,
     pub named_events: Arena<NamedEvent>,
+    pub genvars: Arena<Genvar>,
 }
 
 /// Trait implemented by all item nodes in the item tree.
@@ -281,6 +286,7 @@ item_tree_nodes! {
     DisciplineAttr in discipline_attrs -> ast::DisciplineAttr,
     Instantiation in instantiations -> ast::Instantiation,
     NamedEvent in named_events -> ast::EventDecl,
+    Genvar in genvars -> ast::GenvarDecl,
 }
 
 #[derive(Debug, Eq, PartialEq, Clone)]
@@ -352,6 +358,7 @@ pub enum ModuleItem {
     Function(ItemTreeId<Function>),
     Instantiation(ItemTreeId<Instantiation>),
     NamedEvent(ItemTreeId<NamedEvent>),
+    Genvar(ItemTreeId<Genvar>),
 }
 
 impl_from_typed! (
@@ -363,7 +370,8 @@ impl_from_typed! (
     Node(LocalNodeId),
     Function(ItemTreeId<Function>),
     Instantiation(ItemTreeId<Instantiation>),
-    NamedEvent(ItemTreeId<NamedEvent>) for ModuleItem
+    NamedEvent(ItemTreeId<NamedEvent>),
+    Genvar(ItemTreeId<Genvar>) for ModuleItem
 );
 
 /// A named event (Verilog-AMS 2023, 5.10.4). `event a, b;` declares two: like nets
@@ -373,6 +381,16 @@ pub struct NamedEvent {
     pub name: Name,
     pub name_idx: usize,
     pub ast_id: AstId<ast::EventDecl>,
+}
+
+/// A genvar (Verilog-AMS 2023, 3.5). `genvar i, j;` declares two: like named events they
+/// share the `ast_id` of the declaration and are told apart by `name_idx`. A genvar is the
+/// index of an analog for-loop, which is unrolled where the body is lowered (`body::genvar`).
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct Genvar {
+    pub name: Name,
+    pub name_idx: usize,
+    pub ast_id: AstId<ast::GenvarDecl>,
 }
 
 /// A single instantiated unit of a sub-module (`Instantiation` AST item may

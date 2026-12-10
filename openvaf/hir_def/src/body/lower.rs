@@ -7,6 +7,7 @@ use syntax::name::{AsIdent, AsName};
 use syntax::AstPtr;
 
 // use tracing::debug;
+use super::genvar::Genvars;
 use super::{Body, BodySourceMap};
 use crate::db::HirDefDB;
 use crate::expr::{CaseCond, Event, GlobalEvent, MonitoredEvent};
@@ -20,6 +21,8 @@ pub(super) struct LowerCtx<'a> {
     pub(super) ast_id_map: &'a AstIdMap,
     pub(super) curr_scope: (ScopeId, ErasedAstId),
     pub(super) registry: &'a LintRegistry,
+    /// The genvars of the file and the analog for-loops around what is lowered
+    pub(super) genvars: Genvars,
 }
 
 impl LowerCtx<'_> {
@@ -32,6 +35,10 @@ impl LowerCtx<'_> {
     }
 
     pub fn collect_expr(&mut self, expr: ast::Expr) -> ExprId {
+        // in a pass of an analog for-loop a genvar expression is lowered to its value
+        if let Some(val) = self.collect_genvar_expr(&expr) {
+            return val;
+        }
         let e = match &expr {
             ast::Expr::PrefixExpr(e) => {
                 let expr = self.collect_opt_expr(e.expr());
@@ -108,7 +115,14 @@ impl LowerCtx<'_> {
 
             ast::Expr::BitSelectExpr(bit_select) => {
                 if let Some(base) = bit_select.base().and_then(Path::resolve) {
-                    let index = self.collect_opt_expr(bit_select.index());
+                    let index = match bit_select.index() {
+                        Some(index) => match self.collect_bus_index(index) {
+                            Some(index) => index,
+                            // the index has no value: that was reported
+                            None => return self.missing_expr(),
+                        },
+                        None => self.missing_expr(),
+                    };
                     Expr::BitSelect { base, index }
                 } else {
                     return self.missing_expr();
@@ -131,9 +145,58 @@ impl LowerCtx<'_> {
         }
     }
 
+    /// Lowers `stmt` into `dst`, a list of statements (those of a block). An analog
+    /// for-loop leaves its passes there, one after the other, and an `if` on a genvar the
+    /// branch that it selects: nothing of either is left. Any other statement is one
+    /// statement.
+    pub(super) fn collect_stmts(&mut self, stmt: ast::Stmt, dst: &mut Vec<StmtId>) {
+        match &stmt {
+            ast::Stmt::ForStmt(for_stmt) => {
+                if let Some(head) = self.genvar_loop(for_stmt) {
+                    return self.unroll(for_stmt, head, dst);
+                }
+            }
+            ast::Stmt::IfStmt(if_stmt) => {
+                if let Some(branch) = self.genvar_branch(if_stmt) {
+                    if let Some(branch) = branch {
+                        self.collect_stmts(branch, dst)
+                    }
+                    return;
+                }
+            }
+            _ => (),
+        }
+        dst.push(self.collect_stmt(stmt))
+    }
+
+    /// Lowers `stmt` where one statement stands (the branch of an `if`, the statement of
+    /// an event control). What an analog for-loop or an `if` on a genvar leaves there is
+    /// that one statement: the only one, a block of several, or an empty statement.
     pub fn collect_stmt(&mut self, stmt: ast::Stmt) -> StmtId {
+        let unrolled = match &stmt {
+            ast::Stmt::ForStmt(for_stmt) => self.genvar_loop(for_stmt).is_some(),
+            ast::Stmt::IfStmt(if_stmt) => self.genvar_branch(if_stmt).is_some(),
+            _ => false,
+        };
+        if unrolled {
+            let mut body = Vec::new();
+            self.collect_stmts(stmt.clone(), &mut body);
+            let s = match body[..] {
+                [stmt] => return stmt,
+                [] => Stmt::Empty,
+                _ => Stmt::Block { body },
+            };
+            return self.alloc_stmt(s, AstPtr::new(&stmt), stmt.attrs());
+        }
+
         let s = match &stmt {
             ast::Stmt::EmptyStmt(_) => Stmt::Empty,
+            // "The genvar variable i can only be assigned within the for-loop control."
+            ast::Stmt::AssignStmt(stmt)
+                if stmt.assign().map_or(false, |assign| self.assigns_genvar(&assign)) =>
+            {
+                Stmt::Missing
+            }
             ast::Stmt::AssignStmt(stmt) => match stmt.assign() {
                 Some(a) => Stmt::Assignment {
                     dst: self.collect_opt_expr(a.lval()),
@@ -284,13 +347,16 @@ impl LowerCtx<'_> {
             }
         };
 
-        let body = block.body().map(|stmt| self.collect_stmt(stmt)).collect();
+        let mut body = Vec::new();
+        for stmt in block.body() {
+            self.collect_stmts(stmt, &mut body)
+        }
 
         self.curr_scope = parent_scope;
         Stmt::Block { body }
     }
 
-    fn alloc_expr(&mut self, expr: Expr, ptr: AstPtr<ast::Expr>) -> ExprId {
+    pub(super) fn alloc_expr(&mut self, expr: Expr, ptr: AstPtr<ast::Expr>) -> ExprId {
         let id = self.make_expr(expr, Some(ptr.clone()));
         self.source_map.expr_map.insert(ptr, id);
         id
@@ -301,7 +367,7 @@ impl LowerCtx<'_> {
         self.make_expr(expr, None)
     }
 
-    fn missing_expr(&mut self) -> ExprId {
+    pub(super) fn missing_expr(&mut self) -> ExprId {
         self.alloc_expr_desugared(Expr::Missing)
     }
 

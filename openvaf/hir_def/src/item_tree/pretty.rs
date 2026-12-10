@@ -129,6 +129,7 @@ impl<'a> Printer<'a> {
                     wln!(self, "instantiation {} = {}", inst.name, inst.module);
                 }
                 ModuleItem::NamedEvent(event) => wln!(self, "event {}", self.tree[event].name),
+                ModuleItem::Genvar(genvar) => wln!(self, "genvar {}", self.tree[genvar].name),
             }
         }
     }

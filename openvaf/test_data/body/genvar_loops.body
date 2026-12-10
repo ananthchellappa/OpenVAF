@@ -1,0 +1,486 @@
+analog begin: (Root)
+
+    I(a, n[0], )<+V(a, n[0], ) / r;
+    I(n[0], n[1], )<+V(n[0], n[1], ) / r * 1;
+    I(n[1], n[2], )<+V(n[1], n[2], ) / r * 2;
+    I(n[2], n[3], )<+V(n[2], n[3], ) / r * 3;
+    I(n[3], b, )<+V(n[3], b, ) / r;
+end
+analog begin: (Root)
+
+    I(a, n[0], )<+V(a, n[0], ) / r;
+    I(n[0], n[1], )<+V(n[0], n[1], ) / r * 1;
+    I(n[1], n[2], )<+V(n[1], n[2], ) / r * 2;
+    I(n[2], n[3], )<+V(n[2], n[3], ) / r * 3;
+    I(n[3], b, )<+V(n[3], b, ) / r;
+end
+analog begin: (Root)
+
+    @(cross(V(clk, ) - vth, +1, 0.000000000001, ))
+    begin: (Root)
+
+        aout=0;
+        begin: (Root)
+
+            if V(in[3], ) > vth
+            begin: (Root)
+
+                aout=aout + fullscale / pow(2, 1, );
+            end
+            else
+            <missing>;
+        end
+        begin: (Root)
+
+            if V(in[2], ) > vth
+            begin: (Root)
+
+                aout=aout + fullscale / pow(2, 2, );
+            end
+            else
+            <missing>;
+        end
+        begin: (Root)
+
+            if V(in[1], ) > vth
+            begin: (Root)
+
+                aout=aout + fullscale / pow(2, 3, );
+            end
+            else
+            <missing>;
+        end
+        begin: (Root)
+
+            if V(in[0], ) > vth
+            begin: (Root)
+
+                aout=aout + fullscale / pow(2, 4, );
+            end
+            else
+            <missing>;
+        end
+    end
+    V(out, )<+aout;
+end
+analog begin: (Root)
+
+    @(cross(V(clk, ) - vth, +1, 0.000000000001, ))
+    begin: (Root)
+
+        aout=0;
+        begin: (Root)
+
+            if V(in[3], ) > vth
+            begin: (Root)
+
+                aout=aout + fullscale / pow(2, 1, );
+            end
+            else
+            <missing>;
+        end
+        begin: (Root)
+
+            if V(in[2], ) > vth
+            begin: (Root)
+
+                aout=aout + fullscale / pow(2, 2, );
+            end
+            else
+            <missing>;
+        end
+        begin: (Root)
+
+            if V(in[1], ) > vth
+            begin: (Root)
+
+                aout=aout + fullscale / pow(2, 3, );
+            end
+            else
+            <missing>;
+        end
+        begin: (Root)
+
+            if V(in[0], ) > vth
+            begin: (Root)
+
+                aout=aout + fullscale / pow(2, 4, );
+            end
+            else
+            <missing>;
+        end
+    end
+    V(out, )<+aout;
+end
+analog begin: (Root)
+
+    I(a, b, )<+g * 1 * V(a, b, );
+    I(a, b, )<+g * 2 * V(a, b, );
+    I(a, b, )<+g * 4 * V(a, b, );
+    I(a, b, )<+g * 100 * 7 * V(a, b, );
+    I(a, b, )<+g * 100 * 4 * V(a, b, );
+    I(a, b, )<+g * 100 * 1 * V(a, b, );
+    if g > 0
+    ;
+    else
+    <missing>;
+    @(Global { kind: InitialStep, phases: [] })
+    begin: (Root)
+
+        t=t + 3;
+        t=t + 4;
+    end
+    s=0;
+    for(
+        v=0;
+        v < 4;
+        v=v + 1;
+    )
+    s=s + v;
+    I(a, b, )<+g * 10000 * s * V(a, b, ) + t;
+end
+analog begin: (Root)
+
+    I(a, b, )<+g * 1 * V(a, b, );
+    I(a, b, )<+g * 2 * V(a, b, );
+    I(a, b, )<+g * 4 * V(a, b, );
+    I(a, b, )<+g * 100 * 7 * V(a, b, );
+    I(a, b, )<+g * 100 * 4 * V(a, b, );
+    I(a, b, )<+g * 100 * 1 * V(a, b, );
+    if g > 0
+    ;
+    else
+    <missing>;
+    @(Global { kind: InitialStep, phases: [] })
+    begin: (Root)
+
+        t=t + 3;
+        t=t + 4;
+    end
+    s=0;
+    for(
+        v=0;
+        v < 4;
+        v=v + 1;
+    )
+    s=s + v;
+    I(a, b, )<+g * 10000 * s * V(a, b, ) + t;
+end
+analog begin: (Root)
+
+    I(a, n[0], )<+g * V(a, n[0], );
+    I(n[0], n[1], )<+g * 11 * V(n[0], n[1], );
+    I(n[0], n[2], )<+g * 21 * V(n[0], n[2], );
+    I(n[0], n[3], )<+g * 31 * V(n[0], n[3], );
+    I(n[1], n[2], )<+g * 22 * V(n[1], n[2], );
+    I(n[1], n[3], )<+g * 32 * V(n[1], n[3], );
+    I(n[2], n[3], )<+g * 33 * V(n[2], n[3], );
+end
+analog begin: (Root)
+
+    I(a, n[0], )<+g * V(a, n[0], );
+    I(n[0], n[1], )<+g * 11 * V(n[0], n[1], );
+    I(n[0], n[2], )<+g * 21 * V(n[0], n[2], );
+    I(n[0], n[3], )<+g * 31 * V(n[0], n[3], );
+    I(n[1], n[2], )<+g * 22 * V(n[1], n[2], );
+    I(n[1], n[3], )<+g * 32 * V(n[1], n[3], );
+    I(n[2], n[3], )<+g * 33 * V(n[2], n[3], );
+end
+analog begin: (Root)
+
+    I(a, n[-2], )<+g * V(a, n[-2], );
+    I(n[-2], n[-1], )<+g * -3 * V(n[-2], n[-1], );
+    I(n[-1], n[0], )<+g * -2 * V(n[-1], n[0], );
+    I(n[0], n[1], )<+g * -1 * V(n[0], n[1], );
+end
+analog begin: (Root)
+
+    I(a, n[-2], )<+g * V(a, n[-2], );
+    I(n[-2], n[-1], )<+g * -3 * V(n[-2], n[-1], );
+    I(n[-1], n[0], )<+g * -2 * V(n[-1], n[0], );
+    I(n[0], n[1], )<+g * -1 * V(n[0], n[1], );
+end
+analog begin: (Root)
+
+    I(a, n[0], )<+V(a, n[0], ) / r;
+    begin: (Root)
+
+        I(n[0], )<+ddt(c * 1 * V(n[0], ), );
+        I(n[0], n[1], )<+V(n[0], n[1], ) / r;
+        I(a, n[0], )<+0.000000001 * V(a, n[0], );
+        if 0 < taps
+        I(n[0], )<+ddt(0.000000000000001 * V(n[0], ), );
+        else
+        <missing>;
+    end
+    begin: (Root)
+
+        I(n[1], )<+ddt(c * 2 * V(n[1], ), );
+        I(n[1], n[2], )<+V(n[1], n[2], ) / r;
+        I(a, n[1], )<+0.000000002 * V(a, n[1], );
+        if 1 < taps
+        I(n[1], )<+ddt(0.000000000000001 * V(n[1], ), );
+        else
+        <missing>;
+    end
+    begin: (Root)
+
+        I(n[2], )<+ddt(c * 3 * V(n[2], ), );
+        I(n[2], n[3], )<+V(n[2], n[3], ) / r;
+        if 2 < taps
+        I(n[2], )<+ddt(0.000000000000001 * V(n[2], ), );
+        else
+        <missing>;
+    end
+    begin: (Root)
+
+        I(n[3], )<+ddt(c * 4 * V(n[3], ), );
+        I(n[3], )<+V(n[3], ) / 10 * r;
+        if 3 < taps
+        I(n[3], )<+ddt(0.000000000000001 * V(n[3], ), );
+        else
+        <missing>;
+    end
+end
+analog begin: (Root)
+
+    I(a, n[0], )<+V(a, n[0], ) / r;
+    begin: (Root)
+
+        I(n[0], )<+ddt(c * 1 * V(n[0], ), );
+        I(n[0], n[1], )<+V(n[0], n[1], ) / r;
+        I(a, n[0], )<+0.000000001 * V(a, n[0], );
+        if 0 < taps
+        I(n[0], )<+ddt(0.000000000000001 * V(n[0], ), );
+        else
+        <missing>;
+    end
+    begin: (Root)
+
+        I(n[1], )<+ddt(c * 2 * V(n[1], ), );
+        I(n[1], n[2], )<+V(n[1], n[2], ) / r;
+        I(a, n[1], )<+0.000000002 * V(a, n[1], );
+        if 1 < taps
+        I(n[1], )<+ddt(0.000000000000001 * V(n[1], ), );
+        else
+        <missing>;
+    end
+    begin: (Root)
+
+        I(n[2], )<+ddt(c * 3 * V(n[2], ), );
+        I(n[2], n[3], )<+V(n[2], n[3], ) / r;
+        if 2 < taps
+        I(n[2], )<+ddt(0.000000000000001 * V(n[2], ), );
+        else
+        <missing>;
+    end
+    begin: (Root)
+
+        I(n[3], )<+ddt(c * 4 * V(n[3], ), );
+        I(n[3], )<+V(n[3], ) / 10 * r;
+        if 3 < taps
+        I(n[3], )<+ddt(0.000000000000001 * V(n[3], ), );
+        else
+        <missing>;
+    end
+end
+analog begin: (Root)
+
+    @(Global { kind: InitialStep, phases: [] })
+    begin: (Root)
+
+        cnt=0;
+        tcnt=0;
+        k=0;
+    end
+    begin: (Root)
+
+        @(cross(V(in[0], ) - 0.2 * 1, 1, 0.000000000001, ))
+        begin: (Root)
+
+            k=k + 1;
+            cnt=cnt + pow(10, 0, );
+        end
+    end
+    begin: (Root)
+
+        @(cross(V(in[1], ) - 0.2 * 2, 1, 0.000000000001, ))
+        begin: (Root)
+
+            k=k + 1;
+            cnt=cnt + pow(10, 1, );
+        end
+    end
+    begin: (Root)
+
+        @(cross(V(in[2], ) - 0.2 * 3, 1, 0.000000000001, ))
+        begin: (Root)
+
+            k=k + 1;
+            cnt=cnt + pow(10, 2, );
+        end
+    end
+    @(timer(0.0000007 * 1, ) or above(V(in[1], ) - 1, ))
+    begin: (Root)
+
+        k=k + 1;
+        tcnt=tcnt + pow(10, 0, );
+    end
+    @(timer(0.0000007 * 2, ) or above(V(in[2], ) - 2, ))
+    begin: (Root)
+
+        k=k + 1;
+        tcnt=tcnt + pow(10, 1, );
+    end
+    V(out, )<+cnt + k;
+    V(tout, )<+tcnt;
+end
+analog begin: (Root)
+
+    @(Global { kind: InitialStep, phases: [] })
+    begin: (Root)
+
+        cnt=0;
+        tcnt=0;
+        k=0;
+    end
+    begin: (Root)
+
+        @(cross(V(in[0], ) - 0.2 * 1, 1, 0.000000000001, ))
+        begin: (Root)
+
+            k=k + 1;
+            cnt=cnt + pow(10, 0, );
+        end
+    end
+    begin: (Root)
+
+        @(cross(V(in[1], ) - 0.2 * 2, 1, 0.000000000001, ))
+        begin: (Root)
+
+            k=k + 1;
+            cnt=cnt + pow(10, 1, );
+        end
+    end
+    begin: (Root)
+
+        @(cross(V(in[2], ) - 0.2 * 3, 1, 0.000000000001, ))
+        begin: (Root)
+
+            k=k + 1;
+            cnt=cnt + pow(10, 2, );
+        end
+    end
+    @(timer(0.0000007 * 1, ) or above(V(in[1], ) - 1, ))
+    begin: (Root)
+
+        k=k + 1;
+        tcnt=tcnt + pow(10, 0, );
+    end
+    @(timer(0.0000007 * 2, ) or above(V(in[2], ) - 2, ))
+    begin: (Root)
+
+        k=k + 1;
+        tcnt=tcnt + pow(10, 1, );
+    end
+    V(out, )<+cnt + k;
+    V(tout, )<+tcnt;
+end
+analog begin: (Root)
+
+    x=0;
+    begin: (Root)
+
+        x=x + 76;
+        x=x + -24 + -3;
+        x=x + 15 + 16;
+        x=x + 2 + 10 + 5 + 7 + 2;
+        x=x + 0 + 1 + 2 + 3;
+        x=x + 1 + 0 + 0 + 1 + 0 + 1;
+        x=x + 0 + 1;
+        x=x + 14;
+        y=0 + 2 / 4 + 6;
+        x=x + 1 * x;
+        x=x + 1000;
+    end
+    I(a, b, )<+x * y * V(a, b, );
+end
+analog begin: (Root)
+
+    x=0;
+    begin: (Root)
+
+        x=x + 76;
+        x=x + -24 + -3;
+        x=x + 15 + 16;
+        x=x + 2 + 10 + 5 + 7 + 2;
+        x=x + 0 + 1 + 2 + 3;
+        x=x + 1 + 0 + 0 + 1 + 0 + 1;
+        x=x + 0 + 1;
+        x=x + 14;
+        y=0 + 2 / 4 + 6;
+        x=x + 1 * x;
+        x=x + 1000;
+    end
+    I(a, b, )<+x * y * V(a, b, );
+end
+analog I(a, b, )<+w * V(a, b, );
+analog I(a, b, )<+w * V(a, b, );
+analog begin: (Root)
+
+    case(sel
+        0, 
+        :begin: (Root)
+
+            I(n[0], n[1], )<+0.001 * V(n[0], n[1], );
+            I(n[1], n[2], )<+0.001 * V(n[1], n[2], );
+        end
+        1, 
+        2, 
+        :begin: (Root)
+
+            I(a, b, )<+0.000001 * V(a, b, );
+            I(a, n[2], )<+0.000001 * 3 * V(a, n[2], );
+            I(a, n[1], )<+0.000001 * 2 * V(a, n[1], );
+            I(a, n[0], )<+0.000001 * 1 * V(a, n[0], );
+        end
+        default:I(a, b, )<+0.000000001 * V(a, b, );
+    endcase
+end
+analog begin: (Root)
+
+    case(sel
+        0, 
+        :begin: (Root)
+
+            I(n[0], n[1], )<+0.001 * V(n[0], n[1], );
+            I(n[1], n[2], )<+0.001 * V(n[1], n[2], );
+        end
+        1, 
+        2, 
+        :begin: (Root)
+
+            I(a, b, )<+0.000001 * V(a, b, );
+            I(a, n[2], )<+0.000001 * 3 * V(a, n[2], );
+            I(a, n[1], )<+0.000001 * 2 * V(a, n[1], );
+            I(a, n[0], )<+0.000001 * 1 * V(a, n[0], );
+        end
+        default:I(a, b, )<+0.000000001 * V(a, b, );
+    endcase
+end
+analog begin: (Root)
+
+    I(a, n[0], )<+V(a, n[0], ) / r;
+    I(n[0], n[3], )<+V(n[0], n[3], ) / r;
+    I(n[3], n[2], )<+V(n[3], n[2], ) / r;
+    I(n[2], n[1], )<+V(n[2], n[1], ) / r;
+    I(n[1], b, )<+V(n[1], b, ) / r;
+end
+analog begin: (Root)
+
+    I(a, n[0], )<+V(a, n[0], ) / r;
+    I(n[0], n[3], )<+V(n[0], n[3], ) / r;
+    I(n[3], n[2], )<+V(n[3], n[2], ) / r;
+    I(n[2], n[1], )<+V(n[2], n[1], ) / r;
+    I(n[1], b, )<+V(n[1], b, ) / r;
+end

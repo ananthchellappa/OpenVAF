@@ -216,6 +216,7 @@ ModuleItem =
 | AliasParam
 | Instantiation
 | EventDecl
+| GenvarDecl
 
 ModulePorts = '('ports: (ModulePort (',' ModulePort)*)? ')'
 ModulePort = kind: ModulePortKind
@@ -261,6 +262,12 @@ BodyPortDecl =
 // of the syntax tree rejects them.
 EventDecl =
   AttrList* 'event' (Name (',' Name)*) dimensions: Range* ';'
+
+// Genvars: `genvar i, j;` (Verilog-AMS 2023, Syntax 3-3). A genvar is the index of an
+// analog for-loop (`for (i = 0; i < 4; i = i + 1) ...`), which is unrolled when syntax
+// becomes the body.
+GenvarDecl =
+  AttrList* 'genvar' (Name (',' Name)*) ';'
 
 PortDecl =
   AttrList* Direction discipline:NameRef?  'net_type'? width:Range? (Name (',' Name)*)

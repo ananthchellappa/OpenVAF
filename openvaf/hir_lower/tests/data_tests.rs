@@ -61,7 +61,60 @@ fn mir_test(file: &Path) -> Result {
     Ok(())
 }
 
+/// The modules of body/genvar_loops.va and of ui/genvar_mir_twins.va come in pairs:
+/// `<name>` has analog for-loops on genvars, `<name>_ref` has their passes written out by
+/// hand. The loops are unrolled before anything is lowered, so the two have the same MIR.
+/// That holds for a module that another module instantiates too: an instance is flattened
+/// before its loops are unrolled. The MIR does not name the nodes: which nodes an instance
+/// reaches is checked on the compiled modules (`genvar_instance` in openvaf/tests).
+fn genvar_twins_test() -> Result {
+    genvar_twins(&openvaf_test_data("body").join("genvar_loops.va"), 11);
+    genvar_twins(&openvaf_test_data("ui").join("genvar_mir_twins.va"), 7);
+    Ok(())
+}
+
+fn genvar_twins(file: &Path, expected_pairs: usize) {
+    let db = CompilationDB::new_fs(AbsPathBuf::assert(file.canonicalize().unwrap()), &[], &[], &[])
+        .unwrap();
+    assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
+
+    let modules = db.compilation_unit().modules(&db);
+    let mir = |name: &str| {
+        let module = modules
+            .iter()
+            .find(|module| module.name(&db) == name)
+            .unwrap_or_else(|| panic!("module {name} is declared"));
+        let mut empty_iter = [].into_iter();
+        MirBuilder::new(
+            &db,
+            *module,
+            &|kind| {
+                matches!(
+                    kind,
+                    PlaceKind::Contribute { .. }
+                        | PlaceKind::ImplicitResidual { .. }
+                        | PlaceKind::Var(_)
+                )
+            },
+            &mut empty_iter,
+        )
+        .build(&mut Rodeo::new())
+        .0
+        .to_debug_string()
+    };
+
+    let mut pairs = 0;
+    for module in &modules {
+        let twin = module.name(&db);
+        let Some(loops) = twin.strip_suffix("_ref") else { continue };
+        assert_eq!(mir(loops), mir(&twin), "the MIR of `{loops}` is that of `{twin}`");
+        pairs += 1;
+    }
+    assert_eq!(pairs, expected_pairs, "pairs of {}", file.display());
+}
+
 harness! {
     Test::from_dir_filtered("integration", &integration_test, &Path::is_dir, &ignore_dev_tests, &project_root().join("integration_tests")),
-    Test::from_dir_filtered("mir", &mir_test, &is_va_file, &ignore_never, &openvaf_test_data("mir"))
+    Test::from_dir_filtered("mir", &mir_test, &is_va_file, &ignore_never, &openvaf_test_data("mir")),
+    Test::new("genvar_twins", &genvar_twins_test)
 }

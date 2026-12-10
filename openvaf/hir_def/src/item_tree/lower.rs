@@ -11,12 +11,13 @@ use typed_index_collections::TiVec;
 
 use super::{
     Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineAttrKind, Domain,
-    Function, FunctionArg, FunctionItem, Instantiation, ItemTree, ItemTreeDiagnostic, ItemTreeId,
-    Module, ModuleItem, NamedEvent, Nature, NatureAttr, NatureRef, NatureRefKind, Net, Node, Param,
-    Port, RootItem, Var,
+    Function, FunctionArg, FunctionItem, Genvar, Instantiation, ItemTree, ItemTreeDiagnostic,
+    ItemTreeId, Module, ModuleItem, NamedEvent, Nature, NatureAttr, NatureRef, NatureRefKind, Net,
+    Node, Param, Port, RootItem, Var,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
+use crate::genvar_expr::{self, NoValue};
 use crate::item_tree::AliasParam;
 use crate::types::AsType;
 use crate::{LocalFunctionArgId, LocalNodeId, Path, Type};
@@ -32,6 +33,19 @@ fn fold_width_range(range: &ast::Range) -> Option<(i32, i32)> {
         (ConstExprValue::Int(msb), ConstExprValue::Int(lsb)) => Some((msb, lsb)),
         _ => None,
     }
+}
+
+/// The range `[msb:lsb]` of a bus (a net or a port): two genvar expressions without a
+/// genvar, that is integer literals and the integer operators (``[0:`W-1]``). The nodes of
+/// a module are fixed when it is compiled, so a macro can set the range and a parameter
+/// can not. `None` if a bound is missing, is no such expression or has no value (an
+/// overflow, a division by zero).
+fn fold_bus_range(range: &ast::Range) -> Option<(i32, i32)> {
+    let bound = |bound: Option<ast::Expr>| {
+        let (val, _) = genvar_expr::eval(&bound?, &mut |_| Err(NoValue::Other)).ok()?;
+        Some(val)
+    };
+    Some((bound(range.start())?, bound(range.end())?))
 }
 
 /// Parses a synthesized bus-bit name like `"bus[3]"` back into `("bus", 3)`.
@@ -372,7 +386,16 @@ impl Ctx {
                 ast::ModuleItem::AliasParam(alias) => self.lower_alias_param(alias, dst),
                 ast::ModuleItem::Instantiation(inst) => self.lower_instantiation(inst, dst),
                 ast::ModuleItem::EventDecl(decl) => self.lower_event_decl(decl, dst),
+                ast::ModuleItem::GenvarDecl(decl) => self.lower_genvar_decl(decl, dst),
             };
+        }
+    }
+
+    fn lower_genvar_decl(&mut self, decl: ast::GenvarDecl, dst: &mut Vec<ModuleItem>) {
+        let ast_id = self.source_ast_id_map.ast_id(&decl);
+        for (name_idx, name) in decl.names().enumerate() {
+            let genvar = Genvar { name: name.as_name(), name_idx, ast_id };
+            dst.push(self.tree.data.genvars.push_and_get_key(genvar).into());
         }
     }
 
@@ -665,7 +688,7 @@ impl Ctx {
         let mut res = Vec::new();
         for (name_idx, name) in names.enumerate() {
             let base_name = name.as_name();
-            match fold_width_range(&width) {
+            match fold_bus_range(&width) {
                 Some((msb, lsb)) => {
                     buses.push(BusDecl { base_name: base_name.clone(), msb, lsb, ast_id });
                     let (lo, hi) = if msb >= lsb { (lsb, msb) } else { (msb, lsb) };
@@ -677,7 +700,9 @@ impl Ctx {
                     }
                 }
                 None => {
-                    self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth { ast_id });
+                    self.tree
+                        .diagnostics
+                        .push(ItemTreeDiagnostic::NonConstantBusWidth { ast_id, bus: true });
                     // fall back to a scalar declaration so compilation proceeds
                     res.push((base_name, name_idx, None));
                 }
@@ -912,9 +937,10 @@ impl Ctx {
                     // Enhancement-4.md known limitations.
                 }
                 None => {
-                    self.tree
-                        .diagnostics
-                        .push(ItemTreeDiagnostic::NonConstantBusWidth { ast_id: ast_id.into() });
+                    self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth {
+                        ast_id: ast_id.into(),
+                        bus: false,
+                    });
                     // fall back to a scalar declaration so compilation proceeds
                     let var = Var { name: base_name, ast_id, ty: ty.clone() };
                     let id = self.tree.data.variables.push_and_get_key(var);

@@ -18,6 +18,7 @@ use crate::mock_sim::{MockSimulation, ALPHA};
 
 mod display;
 mod events;
+mod genvar;
 mod jacobian_const;
 mod laplace;
 mod load;
@@ -1075,6 +1076,10 @@ harness! {
         Test::new("events_kept_arguments", &events::kept_arguments),
         Test::new("events_not_scheduled", &events::not_scheduled),
         Test::new("events_not_scheduled_threads", &events::not_scheduled_threads),
+        Test::new("genvar_analog_operator", &genvar::analog_operator),
+        Test::new("genvar_event_functions", &genvar::event_functions),
+        Test::new("genvar_macro_width", &genvar::macro_width),
+        Test::new("genvar_instance", &genvar::instance),
         Test::new("discontinuity", &discontinuity_test),
         Test::new("display_formats", &display::formats),
         Test::new("natures", &natures::tables_test),

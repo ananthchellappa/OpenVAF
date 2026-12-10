@@ -1,6 +1,7 @@
 pub use basedb::diagnostics::*;
 use basedb::AstIdMap;
 pub use basedb::{BaseDB, FileId};
+use hir_def::body::GenvarDiagnosticWrapped;
 use hir_def::db::HirDefDB;
 use hir_def::item_tree::diagnostics::ItemTreeDiagnosticWrapped;
 use hir_def::nameres::diagnostics::DefDiagnosticWrapped;
@@ -135,24 +136,44 @@ fn collect_body_diagnostcs(
     ast_id_map: &AstIdMap,
 ) {
     let body_sm = db.body_source_map(def);
+    let def_db: &dyn HirDefDB = db.upcast();
+    let base_db: &dyn BaseDB = def_db.upcast();
+
+    // what is wrong with the genvars and the analog for-loops of the body
+    for diag in &body_sm.genvar_diagnostics {
+        let diag = GenvarDiagnosticWrapped { diag, parse, sm };
+        dst.add_diagnostic(&diag, root_file, base_db)
+    }
+
+    // The passes of an analog for-loop are lowered from the same syntax: what is wrong with
+    // a piece of it is found in every pass and reported once.
+    let mut reported: Vec<Report> = Vec::new();
+    let mut add_diagnostic = |diag: &dyn Diagnostic| {
+        if !body_sm.unrolled {
+            return dst.add_diagnostic(diag, root_file, base_db);
+        }
+        if let Some(report) = diag.to_report(root_file, base_db) {
+            if !reported.contains(&report) {
+                reported.push(report.clone());
+                dst.add_report(report)
+            }
+        }
+    };
+
     let diagnostics = &db.inference_result(def).diagnostics;
     for diag in diagnostics {
-        let diag = InferenceDiagnosticWrapped { body_sm: &body_sm, diag, parse, db, sm };
-        let db: &dyn HirDefDB = db.upcast();
-        dst.add_diagnostic(&diag, root_file, db.upcast())
+        add_diagnostic(&InferenceDiagnosticWrapped { body_sm: &body_sm, diag, parse, db, sm })
     }
 
     let diagnostics = BodyValidationDiagnostic::collect(db, def);
     for diag in diagnostics {
-        let diag = BodyValidationDiagnosticWrapped {
+        add_diagnostic(&BodyValidationDiagnosticWrapped {
             body_sm: &body_sm,
             diag: &diag,
             parse,
             db,
             sm,
             map: ast_id_map,
-        };
-        let db: &dyn HirDefDB = db.upcast();
-        dst.add_diagnostic(&diag, root_file, db.upcast())
+        })
     }
 }

@@ -465,6 +465,19 @@ impl Ctx<'_> {
                     }
                     ScopeDefItem::ParamSysFun(_) => Ty::Val(Type::Real),
                     ScopeDefItem::NamedEventId(event) => Ty::NamedEvent(event),
+                    // Never the case: where the body is lowered a genvar is replaced by
+                    // its value or reported, and no name of one is left.
+                    item @ ScopeDefItem::GenvarId(_) => {
+                        let err = PathResolveError::ExpectedItemKind {
+                            name: path.segments.last()?.clone(),
+                            expected: "a value",
+                            found: ResolvedPath::ScopeDefItem(item),
+                        };
+                        self.result
+                            .diagnostics
+                            .push(InferenceDiagnostic::PathResolveError { err, expr });
+                        return None;
+                    }
                 }
             }
 

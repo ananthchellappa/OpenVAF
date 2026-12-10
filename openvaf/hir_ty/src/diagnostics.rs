@@ -387,7 +387,7 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     }])
                     .with_message("bus bit-select index must be a constant")
                     .with_notes(vec![
-                        "help: bus bit-select indices must be a constant integer literal (optionally negated)"
+                        "help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled"
                             .to_owned(),
                     ])
             }

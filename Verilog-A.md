@@ -25,8 +25,10 @@ Verilog-A constructs that do not introduce hidden state
 - `absdelay()`
 - indirect branch assignment, i.e. 
   `V(out) : 2*V(pin,nin) == 1;`
-- bus-style net declarations (works only with constant indexing), e.g. 
-  `input [0:3] d;`
+- bus-style net declarations, e.g. 
+  `input [0:3] d;`  
+  The range and the index of a bit are known when the module is compiled: they are made of integer literals and integer operators (``[0:`W-1]``, ``d[`W-1]``), and the index may name a genvar inside a loop on it (see [Analog for-loops with a genvar](#analog-for-loops-with-a-genvar))
+- analog for-loops with a genvar: `genvar i;`, `for (i = 0; i < 4; i = i + 1) I(n[i]) <+ ...;` (see [Analog for-loops with a genvar](#analog-for-loops-with-a-genvar))
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - module instantiation (via flattening)
 - `$discontinuity`
@@ -151,6 +153,51 @@ The rule for the simulator: a named event occurs at a point at which a statement
 - The statements of every `@(a)` therefore run once at that point, wherever they stand in the text.
 
 Named events work with and without `-s`, like the other events, and a module with a named event in its table gives the warning above to a simulator that does not schedule events. Without `-s` global events are always active, so `@(initial_step) -> a;` raises `a` in every evaluation. With `-s` a variable that only decides whether an event is raised (`if (n == 3) -> a;`) is hidden state.
+
+Analog for-loops with a genvar
+==============================
+A genvar (Verilog-AMS 2023, 3.5) is the index of an analog for-loop (5.9.3). The loop builds structure: it walks over the bits of a bus, and its statement may hold analog operators and event functions.
+```verilog
+`ifndef W
+`define W 4
+`endif
+module rcline(a, n);
+    inout a;
+    inout [0:`W-1] n;
+    electrical a;
+    electrical [0:`W-1] n;
+    parameter real r = 1k, c = 10p;
+    genvar i;
+    analog begin
+        I(a, n[0]) <+ V(a, n[0])/r;
+        for (i = 0; i < `W; i = i + 1) begin
+            I(n[i]) <+ ddt(c*(i + 1)*V(n[i]));
+            if (i < `W - 1)
+                I(n[i], n[i+1]) <+ V(n[i], n[i+1])/r;
+        end
+    end
+endmodule
+```
+The limit that OSDI sets: a module is compiled once, its nodes are fixed in the descriptor, and parameters get their values in the simulator. So everything a loop needs is known when the module is compiled: the bounds of a loop and the range of a bus are made of integer literals, genvars and integer operators. A macro can set them, in the source (`` `define W 4 ``) or on the command line (`-D W=6`). A parameter cannot: the examples of the LRM with `parameter integer width`, `input [0:width-1] in` and `for (i = width - 1; ...)` do not compile as written, with the width as a macro they do.
+
+The language:
+- `genvar i, j;` as a module item declares genvars. A name that is a genvar and something else in the module is an error (`'i' was already declared in this scope`); a bus and an array variable of that name count as well. A genvar is declared above the loops that use it.
+- A `for` whose initialization assigns a genvar is an analog for-loop. It is unrolled when the module is compiled: the statement is compiled once per pass, the genvar standing for its value. After that nothing of the loop is left: the module is the one with the passes written out by hand, and it compiles to the same library. So an analog operator has its own state in every pass, and an event function has its own row in the events table, with the arguments of that pass.
+- A genvar expression is made of integer literals, genvars, parentheses and the integer operators of the language (`+ - * / %`, `<< >>`, `& | ^ ~^ ~`, the comparisons, `! && ||`, `?:`), in the integer arithmetic of Verilog: 32 bit, a division rounds towards zero, `>>` shifts zeros in. An overflow, a division by zero and a shift by less than 0 or more than 31 bits are errors. `**` is not among them (its result is a real). Of `&&`, `||` and `?:` only the side that decides is calculated.
+- The head of the loop is `for (g = e1; e2; g = e3)` with genvar expressions. Both assignments name the same genvar and `e1` does not name it. A parameter, a variable, a real or a function call in the head is an error that names it; for a parameter it says that its value is not known when the module is compiled.
+- In the statement of the loop a genvar is an integer constant, and every expression that is a genvar expression is replaced by its value, the index of a bus (`n[i+1]`) in particular.
+- An `if` in the statement of the loop whose condition is a genvar expression is decided when the module is compiled, and the branch that is not taken is not compiled: an index that is out of range there is no error (`n[i+1]` above). An `if` whose condition mixes a genvar with anything else (a parameter, a variable, a voltage) stays an ordinary `if`, in which the genvar is a constant.
+- The range of a bus (`[msb:lsb]` of a net or port) and the index of a bit outside a loop take the same expressions without genvars (``[0:`W-1]``, `[2*2-1:0]`, ``n[`W-1]``). A parameter there is an error.
+- Loops nest, each on a genvar of its own; the bounds of an inner loop may use the genvar of an outer one. A variable that is declared in a named block of the statement is one variable, shared by all passes, as it is in a loop at run time.
+- A module with such loops can be instantiated in another module. A bit of a bus port that a genvar or a constant expression selects (`n[i+1]`, ``n[`W-1]``) is the bit of the bus that the instance connects to the port, as a bit that an integer literal selects is: of a whole bus, of a part of a bus in either direction (`line x1(p, q[5:3]);`), or the one net that stands for all bits (`line x1(p, g);`). The exception is a bus port that an instance leaves open: there a bit is selected by an integer literal only, and any other index is an error that names the port and the instance.
+- One loop makes at most 10 000 passes. The passes of a loop that stands in another loop are counted over all passes of the outer loop. The compiler counts the passes before it compiles one, so a loop that is too long is refused at once.
+- Errors, each naming the genvar and the cause: an assignment to a genvar anywhere but in the head of its loop; a genvar that is read outside a loop on it; a head that starts one genvar and steps another; nested loops on the same genvar; a value of the genvar that comes a second time (such a loop would not end); more than 10 000 passes of one loop.
+- A `for` on an integer variable is what it was: a loop at run time, and an analog operator or an event function in it is an error.
+- `genvar` is the reserved word it was. It starts a declaration only as a module item in front of a name.
+
+Not supported: `generate` regions, loop and conditional generate constructs, arrays of parameters, parameters in the bounds of a loop or in the range of a bus. The range of an array variable, the range of an array of instances and the bit index in a `branch` declaration take integer literals only. In an instance that leaves a bus port open, a bit of that port is selected by an integer literal only (the instance is flattened as text before loops are unrolled, and an open port has no bus behind it).
+
+`-D NAME=VALUE` on the command line gives the macro `NAME` the text `VALUE`, as `` `define NAME VALUE `` in front of the source does; `-D NAME` defines a macro without a text. A source that guards its default with `` `ifndef NAME `` keeps the value of the command line.
 
 Random generators
 =================

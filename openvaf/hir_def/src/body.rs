@@ -5,6 +5,8 @@ use arena::{Arena, ArenaMap};
 pub use ast::ConstraintKind;
 use basedb::lints::{Lint, LintSrc};
 use basedb::{AttrDiagnostic, LintAttrs};
+use genvar::Genvars;
+pub use genvar::{GenvarDiagnostic, GenvarDiagnosticWrapped, MAX_PASSES};
 use lower::LowerCtx;
 use stdx::Ieee64;
 use syntax::{ast, AstNode, AstPtr};
@@ -17,6 +19,7 @@ use crate::{
     ModuleLoc, NatureAttrLoc, NatureLoc, ParamId, ParamLoc, ScopeId, Stmt, StmtId, Type, VarLoc,
 };
 
+mod genvar;
 mod lower;
 mod pretty;
 
@@ -40,6 +43,12 @@ pub struct BodySourceMap {
     /// Diagnostics accumulated during body lowering. These contain `AstPtr`s and so are stored in
     /// the source map (since they're just as volatile).
     pub diagnostics: Vec<AttrDiagnostic>,
+
+    /// What is wrong with the genvars and the analog for-loops of the body
+    pub genvar_diagnostics: Vec<GenvarDiagnostic>,
+    /// An analog for-loop has left more than one pass in the body: a piece of syntax
+    /// stands for several statements, and what is wrong with it is found once per pass.
+    pub unrolled: bool,
 }
 
 impl BodySourceMap {
@@ -81,12 +90,21 @@ impl Body {
                     ast_id_map: &ast_id_map,
                     curr_scope,
                     registry: &registry,
+                    genvars: Genvars::new(&tree),
                 };
-                body.entry_stmts = if initial {
-                    ast.analog_initial_behaviour().map(|stmt| ctx.collect_stmt(stmt)).collect()
+                // an analog for-loop that is the statement of an analog block leaves its
+                // passes here
+                let mut entry_stmts = Vec::new();
+                if initial {
+                    for stmt in ast.analog_initial_behaviour() {
+                        ctx.collect_stmts(stmt, &mut entry_stmts)
+                    }
                 } else {
-                    ast.analog_behaviour().map(|stmt| ctx.collect_stmt(stmt)).collect()
-                };
+                    for stmt in ast.analog_behaviour() {
+                        ctx.collect_stmts(stmt, &mut entry_stmts)
+                    }
+                }
+                body.entry_stmts = entry_stmts.into_boxed_slice();
             }
 
             DefWithBodyId::FunctionId(id) => {
@@ -110,6 +128,7 @@ impl Body {
                     ast_id_map: &ast_id_map,
                     curr_scope,
                     registry: &registry,
+                    genvars: Genvars::new(&tree),
                 };
                 body.entry_stmts = ast.body().map(|stmt| ctx.collect_stmt(stmt)).collect();
             }
@@ -127,6 +146,7 @@ impl Body {
                     ast_id_map: &ast_id_map,
                     curr_scope,
                     registry: &registry,
+                    genvars: Genvars::new(&tree),
                 };
 
                 let expr = if let Some(expr) = ast.default() {
@@ -160,6 +180,7 @@ impl Body {
                     ast_id_map: &ast_id_map,
                     curr_scope,
                     registry: &registry,
+                    genvars: Genvars::new(&tree),
                 };
                 let expr = ctx.collect_opt_expr(ast.val());
                 let stmt = ctx.alloc_stmt_desugared(Stmt::Expr(expr));
@@ -182,6 +203,7 @@ impl Body {
                     ast_id_map: &ast_id_map,
                     curr_scope,
                     registry: &registry,
+                    genvars: Genvars::new(&tree),
                 };
                 let expr = ctx.collect_opt_expr(ast.val());
                 let stmt = ctx.alloc_stmt_desugared(Stmt::Expr(expr));
@@ -216,6 +238,7 @@ impl Body {
             ast_id_map: &ast_id_map,
             curr_scope: (scope, ast_id.into()),
             registry: &registry,
+            genvars: Genvars::new(&tree),
         };
 
         let default = ctx.collect_opt_expr(ast.default());

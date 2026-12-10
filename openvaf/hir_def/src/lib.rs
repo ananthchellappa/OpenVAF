@@ -3,6 +3,7 @@ mod builtin;
 mod data;
 pub mod db;
 pub mod expr;
+pub mod genvar_expr;
 pub mod item_tree;
 pub mod nameres;
 mod path;
@@ -30,8 +31,8 @@ use crate::db::HirDefDB;
 pub use crate::expr::{Case, Expr, ExprId, Literal, Stmt, StmtId};
 pub use crate::item_tree::{
     AliasParam, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineSlot, Domain,
-    Function, Instantiation, ItemTree, ItemTreeId, ItemTreeNode, Module, NamedEvent, Nature,
-    NatureAttr, NatureRef, NatureRefKind, NodeTypeDecl, Param, Var,
+    Function, Genvar, Instantiation, ItemTree, ItemTreeId, ItemTreeNode, Module, NamedEvent,
+    Nature, NatureAttr, NatureRef, NatureRefKind, NodeTypeDecl, Param, Var,
 };
 use crate::nameres::ScopeDefItem;
 pub use crate::path::Path;
@@ -276,6 +277,9 @@ impl_intern!(InstantiationId, InstantiationLoc, intern_instantiation, lookup_int
 
 pub type NamedEventLoc = ItemLoc<NamedEvent>;
 impl_intern!(NamedEventId, NamedEventLoc, intern_named_event, lookup_intern_named_event);
+
+pub type GenvarLoc = ItemLoc<Genvar>;
+impl_intern!(GenvarId, GenvarLoc, intern_genvar, lookup_intern_genvar);
 
 pub type VarLoc = ItemLoc<Var>;
 impl_intern!(VarId, VarLoc, intern_var, lookup_intern_var);

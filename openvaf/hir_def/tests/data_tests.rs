@@ -122,6 +122,36 @@ fn body_test(file: &Path) -> Result {
     Ok(())
 }
 
+/// The modules of body/genvar_loops.va come in pairs: `<name>` has analog for-loops on
+/// genvars, `<name>_ref` has their passes written out by hand. A loop is unrolled where
+/// syntax becomes the body, so the two have the same body and no loop on a genvar is left.
+fn genvar_twins_test() -> Result {
+    let db = TestDataBase::new_from_fs(&openvaf_test_data("body").join("genvar_loops.va"));
+    let def_map = db.def_map(db.root_file());
+    // the analog blocks and the analog initial blocks
+    let body = |name: &str| {
+        let (_, scope) = def_map[def_map.entry()]
+            .children
+            .iter()
+            .find(|(module, _)| module.to_string() == name)
+            .unwrap_or_else(|| panic!("module {name} is declared"));
+        let ScopeOrigin::Module(module) = def_map[*scope].origin else { unreachable!() };
+        [false, true]
+            .map(|initial| db.body(DefWithBodyId::ModuleId { initial, module }).dump(&db))
+            .concat()
+    };
+
+    let mut pairs = 0;
+    for name in def_map[def_map.entry()].children.keys() {
+        let twin = name.to_string();
+        let Some(loops) = twin.strip_suffix("_ref") else { continue };
+        assert_eq!(body(loops), body(&twin), "the body of `{loops}` is that of `{twin}`");
+        pairs += 1;
+    }
+    assert_eq!(pairs, 11);
+    Ok(())
+}
+
 fn item_tree_test(file: &Path) -> Result {
     let db = TestDataBase::new_from_fs(file);
     let actual = db.item_tree(db.root_file()).dump();
@@ -140,5 +170,6 @@ harness! {
     Test::from_dir_filtered("integration", &integration_test, &Path::is_dir, &ignore_dev_tests, &project_root().join("integration_tests")),
     Test::from_dir_filtered("body", &body_test, &is_va_file, &ignore_never, &openvaf_test_data("body")),
     Test::from_dir_filtered("item_tree", &item_tree_test, &is_va_file, &ignore_never, &openvaf_test_data("item_tree")),
-    Test::from_dir_filtered("def_map", &def_map_test, &is_va_file, &ignore_never, &openvaf_test_data("item_tree"))
+    Test::from_dir_filtered("def_map", &def_map_test, &is_va_file, &ignore_never, &openvaf_test_data("item_tree")),
+    Test::new("genvar_twins", &genvar_twins_test)
 }

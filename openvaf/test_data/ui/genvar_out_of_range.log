@@ -1,0 +1,24 @@
+error: bus bit-select index out of range
+   --> /genvar_out_of_range.va:14:21
+   |
+14 |             I(n[i], n[i+1]) <+ 1e-3*V(n[i], n[i+1]);
+   |                     ^^^^^^ index 4 out of range
+   |
+   = help: this bus was declared with width [0:3]
+
+error: invalid destination for branch contribution
+   --> /genvar_out_of_range.va:14:13
+   |
+14 |             I(n[i], n[i+1]) <+ 1e-3*V(n[i], n[i+1]);
+   |             ^^^^^^^^^^^^^^^ invalid destination
+   |
+   = help: expected nature access such as V(foo) or I(foo)
+
+error: bus bit-select index out of range
+   --> /genvar_out_of_range.va:14:45
+   |
+14 |             I(n[i], n[i+1]) <+ 1e-3*V(n[i], n[i+1]);
+   |                                             ^^^^^^ index 4 out of range
+   |
+   = help: this bus was declared with width [0:3]
+

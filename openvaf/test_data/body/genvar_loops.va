@@ -1,0 +1,507 @@
+`include "disciplines.vams"
+
+// Analog for-loops with a genvar (Verilog-AMS 2023, 3.5, 5.9.3). A loop is unrolled where
+// syntax becomes the body. Every module has a twin `<name>_ref` with the passes written
+// out by hand and without a genvar: the two have the same body and the same MIR
+// (test `genvar_twins` of hir_def and of hir_lower). In a pass every genvar expression is
+// replaced by its value, one that names no genvar too (`+1` is `1`, `2*3` is `6`), and a
+// negative value is written with its minus (`-7`).
+// The bus width of `dac` is a macro, as -D W=4 on the command line would set it.
+`define W 4
+
+// a simple loop: the genvar in the index of a bus and in a value
+module simple(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:3] n;
+    parameter real r = 1k;
+    genvar i;
+    analog begin
+        I(a, n[0]) <+ V(a, n[0])/r;
+        for (i = 0; i < 3; i = i + 1)
+            I(n[i], n[i+1]) <+ V(n[i], n[i+1])/(r*(i + 1));
+        I(n[3], b) <+ V(n[3], b)/r;
+    end
+endmodule
+
+module simple_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:3] n;
+    parameter real r = 1k;
+    analog begin
+        I(a, n[0]) <+ V(a, n[0])/r;
+        I(n[0], n[1]) <+ V(n[0], n[1])/(r*1);
+        I(n[1], n[2]) <+ V(n[1], n[2])/(r*2);
+        I(n[2], n[3]) <+ V(n[2], n[3])/(r*3);
+        I(n[3], b) <+ V(n[3], b)/r;
+    end
+endmodule
+
+// a loop that counts down, in the statement of an event control: the DAC of 5.5.2. The
+// range of the bus and the bounds are constant expressions that a macro sets.
+module dac(out, in, clk);
+    output out;
+    input [0:`W-1] in;
+    input clk;
+    electrical out, clk;
+    electrical [0:`W-1] in;
+    parameter real fullscale = 1.0, vth = 0.5;
+    real aout;
+    genvar i;
+    analog begin
+        @(cross(V(clk) - vth, +1, 1p)) begin
+            aout = 0;
+            for (i = `W - 1; i >= 0; i = i - 1) begin
+                if (V(in[i]) > vth) begin
+                    aout = aout + fullscale/pow(2, `W - i);
+                end
+            end
+        end
+        V(out) <+ aout;
+    end
+endmodule
+
+module dac_ref(out, in, clk);
+    output out;
+    input [0:3] in;
+    input clk;
+    electrical out, clk;
+    electrical [0:3] in;
+    parameter real fullscale = 1.0, vth = 0.5;
+    real aout;
+    analog begin
+        @(cross(V(clk) - vth, +1, 1p)) begin
+            aout = 0;
+            begin
+                if (V(in[3]) > vth) begin
+                    aout = aout + fullscale/pow(2, 1);
+                end
+            end
+            begin
+                if (V(in[2]) > vth) begin
+                    aout = aout + fullscale/pow(2, 2);
+                end
+            end
+            begin
+                if (V(in[1]) > vth) begin
+                    aout = aout + fullscale/pow(2, 3);
+                end
+            end
+            begin
+                if (V(in[0]) > vth) begin
+                    aout = aout + fullscale/pow(2, 4);
+                end
+            end
+        end
+        V(out) <+ aout;
+    end
+endmodule
+
+// steps other than one, a loop that makes no pass, a loop that is the whole statement of
+// an event control, and a loop on an integer variable, which stays a loop
+module steps(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1u;
+    integer v, s;
+    real t;
+    genvar i, j;
+    analog begin
+        for (i = 1; i <= 4; i = i*2)
+            I(a, b) <+ g*i*V(a, b);
+        for (j = 7; j > 0; j = j - 3)
+            I(a, b) <+ g*100*j*V(a, b);
+        for (i = 5; i < 5; i = i + 1)
+            I(a, b) <+ 1e3*V(a, b);
+        if (g > 0)
+            for (i = 0; i > 0; i = i + 1)
+                I(a, b) <+ 2e3*V(a, b);
+        @(initial_step)
+            for (i = 3; i < 5; i = i + 1)
+                t = t + i;
+        s = 0;
+        for (v = 0; v < 4; v = v + 1)
+            s = s + v;
+        I(a, b) <+ g*10000*s*V(a, b) + t;
+    end
+endmodule
+
+module steps_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1u;
+    integer v, s;
+    real t;
+    analog begin
+        I(a, b) <+ g*1*V(a, b);
+        I(a, b) <+ g*2*V(a, b);
+        I(a, b) <+ g*4*V(a, b);
+        I(a, b) <+ g*100*7*V(a, b);
+        I(a, b) <+ g*100*4*V(a, b);
+        I(a, b) <+ g*100*1*V(a, b);
+        if (g > 0)
+            ;
+        @(initial_step) begin
+            t = t + 3;
+            t = t + 4;
+        end
+        s = 0;
+        for (v = 0; v < 4; v = v + 1)
+            s = s + v;
+        I(a, b) <+ g*10000*s*V(a, b) + t;
+    end
+endmodule
+
+// nested loops: the bounds of the inner loop use the genvar of the outer one
+module nested(a);
+    inout a;
+    electrical a;
+    electrical [0:3] n;
+    parameter real g = 1u;
+    genvar i, j;
+    analog begin
+        I(a, n[0]) <+ g*V(a, n[0]);
+        for (i = 0; i < 3; i = i + 1)
+            for (j = i + 1; j < 4; j = j + 1)
+                I(n[i], n[j]) <+ g*(1 + i + 10*j)*V(n[i], n[j]);
+    end
+endmodule
+
+module nested_ref(a);
+    inout a;
+    electrical a;
+    electrical [0:3] n;
+    parameter real g = 1u;
+    analog begin
+        I(a, n[0]) <+ g*V(a, n[0]);
+        I(n[0], n[1]) <+ g*11*V(n[0], n[1]);
+        I(n[0], n[2]) <+ g*21*V(n[0], n[2]);
+        I(n[0], n[3]) <+ g*31*V(n[0], n[3]);
+        I(n[1], n[2]) <+ g*22*V(n[1], n[2]);
+        I(n[1], n[3]) <+ g*32*V(n[1], n[3]);
+        I(n[2], n[3]) <+ g*33*V(n[2], n[3]);
+    end
+endmodule
+
+// a genvar that is negative, in the index of a bus with negative indices and in a value
+module neg(a);
+    inout a;
+    electrical a;
+    electrical [-2:1] n;
+    parameter real g = 1u;
+    genvar i;
+    analog begin
+        I(a, n[-2]) <+ g*V(a, n[-2]);
+        for (i = -2; i < 1; i = i + 1)
+            I(n[i], n[i+1]) <+ g*(i - 1)*V(n[i], n[i+1]);
+    end
+endmodule
+
+module neg_ref(a);
+    inout a;
+    electrical a;
+    electrical [-2:1] n;
+    parameter real g = 1u;
+    analog begin
+        I(a, n[-2]) <+ g*V(a, n[-2]);
+        I(n[-2], n[-1]) <+ g*-3*V(n[-2], n[-1]);
+        I(n[-1], n[0]) <+ g*-2*V(n[-1], n[0]);
+        I(n[0], n[1]) <+ g*-1*V(n[0], n[1]);
+    end
+endmodule
+
+// an analog operator in the loop, and an `if` on the genvar: it is decided here, the branch
+// that is not taken is not compiled (`n[i+1]` is out of range for i = 3). An `if` that
+// mixes the genvar with a parameter stays an `if`.
+module rc(a, n);
+    inout a;
+    inout [0:3] n;
+    electrical a;
+    electrical [0:3] n;
+    parameter real r = 1k, c = 10p;
+    parameter integer taps = 2;
+    genvar i;
+    analog begin
+        I(a, n[0]) <+ V(a, n[0])/r;
+        for (i = 0; i < 4; i = i + 1) begin
+            I(n[i]) <+ ddt(c*(i + 1)*V(n[i]));
+            if (i < 3)
+                I(n[i], n[i+1]) <+ V(n[i], n[i+1])/r;
+            else
+                I(n[i]) <+ V(n[i])/(10*r);
+            if (i == 0)
+                I(a, n[i]) <+ 1n*V(a, n[i]);
+            else if (i == 1)
+                I(a, n[i]) <+ 2n*V(a, n[i]);
+            if (i < taps)
+                I(n[i]) <+ ddt(1f*V(n[i]));
+        end
+    end
+endmodule
+
+module rc_ref(a, n);
+    inout a;
+    inout [0:3] n;
+    electrical a;
+    electrical [0:3] n;
+    parameter real r = 1k, c = 10p;
+    parameter integer taps = 2;
+    analog begin
+        I(a, n[0]) <+ V(a, n[0])/r;
+        begin
+            I(n[0]) <+ ddt(c*1*V(n[0]));
+            I(n[0], n[1]) <+ V(n[0], n[1])/r;
+            I(a, n[0]) <+ 1n*V(a, n[0]);
+            if (0 < taps)
+                I(n[0]) <+ ddt(1f*V(n[0]));
+        end
+        begin
+            I(n[1]) <+ ddt(c*2*V(n[1]));
+            I(n[1], n[2]) <+ V(n[1], n[2])/r;
+            I(a, n[1]) <+ 2n*V(a, n[1]);
+            if (1 < taps)
+                I(n[1]) <+ ddt(1f*V(n[1]));
+        end
+        begin
+            I(n[2]) <+ ddt(c*3*V(n[2]));
+            I(n[2], n[3]) <+ V(n[2], n[3])/r;
+            if (2 < taps)
+                I(n[2]) <+ ddt(1f*V(n[2]));
+        end
+        begin
+            I(n[3]) <+ ddt(c*4*V(n[3]));
+            I(n[3]) <+ V(n[3])/(10*r);
+            if (3 < taps)
+                I(n[3]) <+ ddt(1f*V(n[3]));
+        end
+    end
+endmodule
+
+// event functions in the loop: every pass is an event of its own
+module ev(in, out, tout);
+    input [0:2] in;
+    output out, tout;
+    electrical [0:2] in;
+    electrical out, tout;
+    real cnt, tcnt;
+    integer k;
+    genvar i;
+    analog begin
+        @(initial_step) begin cnt = 0; tcnt = 0; k = 0; end
+        for (i = 0; i < 3; i = i + 1) begin
+            @(cross(V(in[i]) - 0.2*(i + 1), +1, 1p)) begin
+                k = k + 1;
+                cnt = cnt + pow(10, i);
+            end
+        end
+        for (i = 1; i <= 2; i = i + 1)
+            @(timer(0.7u*i) or above(V(in[i]) - i)) begin
+                k = k + 1;
+                tcnt = tcnt + pow(10, i - 1);
+            end
+        V(out) <+ cnt + k;
+        V(tout) <+ tcnt;
+    end
+endmodule
+
+module ev_ref(in, out, tout);
+    input [0:2] in;
+    output out, tout;
+    electrical [0:2] in;
+    electrical out, tout;
+    real cnt, tcnt;
+    integer k;
+    analog begin
+        @(initial_step) begin cnt = 0; tcnt = 0; k = 0; end
+        begin
+            @(cross(V(in[0]) - 0.2*1, 1, 1p)) begin
+                k = k + 1;
+                cnt = cnt + pow(10, 0);
+            end
+        end
+        begin
+            @(cross(V(in[1]) - 0.2*2, 1, 1p)) begin
+                k = k + 1;
+                cnt = cnt + pow(10, 1);
+            end
+        end
+        begin
+            @(cross(V(in[2]) - 0.2*3, 1, 1p)) begin
+                k = k + 1;
+                cnt = cnt + pow(10, 2);
+            end
+        end
+        @(timer(0.7u*1) or above(V(in[1]) - 1)) begin
+            k = k + 1;
+            tcnt = tcnt + pow(10, 0);
+        end
+        @(timer(0.7u*2) or above(V(in[2]) - 2)) begin
+            k = k + 1;
+            tcnt = tcnt + pow(10, 1);
+        end
+        V(out) <+ cnt + k;
+        V(tout) <+ tcnt;
+    end
+endmodule
+
+// genvar expressions: the integer operators, in the 32-bit arithmetic of Verilog. A
+// division rounds towards zero, `>>` shifts zeros in, a comparison is 0 or 1, and of
+// `&&`, `||` and `?:` only the side that decides is calculated (no division by zero here).
+// A real makes an expression an ordinary one (`i/4.0`), in which the genvar is a constant.
+// An `if` on integer literals alone is decided like one on a genvar.
+module ops(a, b);
+    inout a, b;
+    electrical a, b;
+    integer x;
+    real y;
+    genvar i;
+    analog begin
+        x = 0;
+        for (i = 2; i < 3; i = i + 1) begin
+            x = x + ((i + 5)*(i - 9)/2 + 100);
+            x = x + (i + 5)*(i - 9)/2 + (i - 9) % 4;
+            x = x + ((i - 9) >> 28) + (i << 3);
+            x = x + (i & 3) + (i | 8) + (i ^ 7) + (~i + 10) + (i ~^ -1);
+            x = x + !i + !(i - 2) + (+i) + (-i + 5);
+            x = x + (i == 2) + (i != 2) + (i < 2) + (i <= 2) + (i > 2) + (i >= 2);
+            x = x + (i > 2 && 10/(i - 2) > 1) + (i == 2 || 10/(i - 2) > 1);
+            x = x + (i > 5 ? 10/(i - 2) : 7*i);
+            y = i/4 + i/4.0 + 2*3;
+            x = x + (i > 1 ? 1 : 0)*x;
+            if (2 > 1)
+                x = x + 1000;
+            else
+                x = x + V(a, b);
+            if (0)
+                x = x + 2000;
+        end
+        I(a, b) <+ x*y*V(a, b);
+    end
+endmodule
+
+module ops_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    integer x;
+    real y;
+    analog begin
+        x = 0;
+        begin
+            x = x + 76;
+            x = x + -24 + -3;
+            x = x + 15 + 16;
+            x = x + 2 + 10 + 5 + 7 + 2;
+            x = x + 0 + 1 + 2 + 3;
+            x = x + 1 + 0 + 0 + 1 + 0 + 1;
+            x = x + 0 + 1;
+            x = x + 14;
+            y = 0 + 2/4.0 + 6;
+            x = x + 1*x;
+            x = x + 1000;
+        end
+        I(a, b) <+ x*y*V(a, b);
+    end
+endmodule
+
+// a loop in an analog initial block
+module initial_loop(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1u;
+    real w;
+    genvar i;
+    analog initial begin
+        w = 0;
+        for (i = 1; i < 4; i = i + 1)
+            w = w + g*i;
+    end
+    analog I(a, b) <+ w*V(a, b);
+endmodule
+
+module initial_loop_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1u;
+    real w;
+    analog initial begin
+        w = 0;
+        w = w + g*1;
+        w = w + g*2;
+        w = w + g*3;
+    end
+    analog I(a, b) <+ w*V(a, b);
+endmodule
+
+// a loop that is the statement of a case arm, and a loop in the block of one
+module in_case(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:2] n;
+    parameter integer sel = 0;
+    genvar i;
+    analog begin
+        case (sel)
+            0: for (i = 0; i < 2; i = i + 1)
+                   I(n[i], n[i+1]) <+ 1m*V(n[i], n[i+1]);
+            1, 2: begin
+                I(a, b) <+ 1u*V(a, b);
+                for (i = 2; i >= 0; i = i - 1)
+                    I(a, n[i]) <+ 1u*(i + 1)*V(a, n[i]);
+            end
+            default: for (i = 0; i < 1; i = i + 1)
+                         I(a, b) <+ 1n*V(a, b);
+        endcase
+    end
+endmodule
+
+module in_case_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:2] n;
+    parameter integer sel = 0;
+    analog begin
+        case (sel)
+            0: begin
+                I(n[0], n[1]) <+ 1m*V(n[0], n[1]);
+                I(n[1], n[2]) <+ 1m*V(n[1], n[2]);
+            end
+            1, 2: begin
+                I(a, b) <+ 1u*V(a, b);
+                I(a, n[2]) <+ 1u*3*V(a, n[2]);
+                I(a, n[1]) <+ 1u*2*V(a, n[1]);
+                I(a, n[0]) <+ 1u*1*V(a, n[0]);
+            end
+            default: I(a, b) <+ 1n*V(a, b);
+        endcase
+    end
+endmodule
+
+// the index of a bus outside a loop: a constant expression, which a macro can set
+module const_index(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:`W-1] n;
+    parameter real r = 1k;
+    analog begin
+        I(a, n[0]) <+ V(a, n[0])/r;
+        I(n[0], n[`W-1]) <+ V(n[0], n[`W-1])/r;
+        I(n[`W-1], n[(`W + 1)/2]) <+ V(n[`W-1], n[(`W + 1)/2])/r;
+        I(n[2*1], n[`W > 2 ? 1 : 0]) <+ V(n[2*1], n[`W > 2 ? 1 : 0])/r;
+        I(n[1], b) <+ V(n[1], b)/r;
+    end
+endmodule
+
+module const_index_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:3] n;
+    parameter real r = 1k;
+    analog begin
+        I(a, n[0]) <+ V(a, n[0])/r;
+        I(n[0], n[3]) <+ V(n[0], n[3])/r;
+        I(n[3], n[2]) <+ V(n[3], n[2])/r;
+        I(n[2], n[1]) <+ V(n[2], n[1])/r;
+        I(n[1], b) <+ V(n[1], b)/r;
+    end
+endmodule

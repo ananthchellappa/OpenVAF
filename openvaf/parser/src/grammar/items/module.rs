@@ -141,6 +141,9 @@ fn module_items(p: &mut Parser) {
             IDENT if is_event_decl(p) => {
                 event_decl(p, m);
             }
+            IDENT if is_genvar_decl(p) => {
+                genvar_decl(p, m);
+            }
             IDENT if is_instantiation(p) => {
                 instantiation(p, m);
             }
@@ -232,6 +235,20 @@ fn event_name(p: &mut Parser) -> bool {
         width_range(p);
     }
     true
+}
+
+/// `genvar` starts a declaration of genvars (`genvar name (',' name)* ;`) only here: as
+/// a module item in front of a name. Everywhere else it is the reserved word it was,
+/// which no source can use as a name.
+fn is_genvar_decl(p: &Parser) -> bool {
+    p.at_contextual_kw(GENVAR_KW) && p.nth_at(1, IDENT) && !p.nth_at(2, T!['('])
+}
+
+fn genvar_decl(p: &mut Parser, m: Marker) {
+    p.bump_contextual_kw(GENVAR_KW);
+    decl_list(p, T![;], decl_name, MODULE_ITEM_OR_ATTR_RECOVERY);
+    p.eat(T![;]);
+    m.complete(p, GENVAR_DECL);
 }
 
 const FUNCTION_RECOVER: TokenSet = TokenSet::new(&[EOF, ENDMODULE_KW, ENDFUNCTION_KW]);

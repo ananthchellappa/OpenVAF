@@ -479,7 +479,38 @@ impl DefCollector<'_> {
                 ModuleItem::NamedEvent(id) => {
                     self.insert_item_decl(scope, self.tree[id].name.clone(), id)
                 }
+                ModuleItem::Genvar(id) => {
+                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
+                }
             }
+        }
+
+        // A bus and an array variable are declared bit by bit (`n[0]`, `n[1]`): their
+        // name itself is in no scope. "A name that is a genvar and something else is an
+        // error": a genvar with the name of one is declared twice. As with any other
+        // name, the one that comes second is reported.
+        let mut reported = HashSet::new();
+        for bus in module.buses.iter().chain(&module.var_arrays) {
+            let declarations = &self.map.scopes[scope].declarations;
+            let Some((genvar_pos, _, genvar @ ScopeDefItem::GenvarId(_))) =
+                declarations.get_full(&bus.base_name)
+            else {
+                continue;
+            };
+            let Some((bit_pos, _, bit)) = declarations.get_full(&bus.bit_name(bus.min_max().0))
+            else {
+                continue;
+            };
+            // a bus that is declared as a port and as a net is in the list twice
+            if !reported.insert(&bus.base_name) {
+                continue;
+            }
+            let (old, new) = if genvar_pos < bit_pos { (*genvar, *bit) } else { (*bit, *genvar) };
+            self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                old,
+                new,
+                name: bus.base_name.clone(),
+            })
         }
     }
 

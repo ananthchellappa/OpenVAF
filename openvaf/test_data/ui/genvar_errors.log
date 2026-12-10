@@ -1,0 +1,459 @@
+error: bus width `[msb:lsb]` is not a constant expression
+    --> /genvar_errors.va:360:5
+    |
+360 |     electrical [0:N-1] n; // error: bus width `[msb:lsb]` is not a constant expression
+    |     ^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+    |
+    = help: the range of a bus is made of integer literals and integer operators and fits in 32 bits: the nodes of a module are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), a parameter cannot; the declaration was treated as a single scalar net/port
+
+error: bus width `[msb:lsb]` is not a constant expression
+    --> /genvar_errors.va:361:5
+    |
+361 |     electrical [0:i] m; // error: bus width `[msb:lsb]` is not a constant expression
+    |     ^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+    |
+    = help: the range of a bus is made of integer literals and integer operators and fits in 32 bits: the nodes of a module are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), a parameter cannot; the declaration was treated as a single scalar net/port
+
+error: bus width `[msb:lsb]` is not a constant expression
+    --> /genvar_errors.va:362:5
+    |
+362 |     electrical [0:2.0] k; // error: bus width `[msb:lsb]` is not a constant expression
+    |     ^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+    |
+    = help: the range of a bus is made of integer literals and integer operators and fits in 32 bits: the nodes of a module are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), a parameter cannot; the declaration was treated as a single scalar net/port
+
+error: bus width `[msb:lsb]` is not a constant expression
+    --> /genvar_errors.va:363:5
+    |
+363 |     electrical [8/0:0] l; // error: bus width `[msb:lsb]` is not a constant expression
+    |     ^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+    |
+    = help: the range of a bus is made of integer literals and integer operators and fits in 32 bits: the nodes of a module are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), a parameter cannot; the declaration was treated as a single scalar net/port
+
+error: 'i' was already declared in this scope
+   --> /genvar_errors.va:12:13
+   |
+11 |     genvar i;
+   |            - help 'i' was first declared here
+12 |     integer i; // error: 'i' was already declared in this scope
+   |             ^ already declared in this scope
+
+error: 'g' was already declared in this scope
+   --> /genvar_errors.va:23:15
+   |
+23 |     genvar g, g; // error: 'g' was already declared in this scope
+   |            -  ^ already declared in this scope
+   |            |   
+   |            help 'g' was first declared here
+
+error: 'a' was already declared in this scope
+   --> /genvar_errors.va:24:12
+   |
+19 | module dup_others(a, b);
+   |                   - help 'a' was first declared here
+   .
+24 |     genvar a; // error: 'a' was already declared in this scope
+   |            ^ already declared in this scope
+
+error: 'p' was already declared in this scope
+   --> /genvar_errors.va:25:12
+   |
+22 |     parameter real p = 1.0;
+   |                    ------- help 'p' was first declared here
+   .
+25 |     genvar p; // error: 'p' was already declared in this scope
+   |            ^ already declared in this scope
+
+error: 'n' was already declared in this scope
+   --> /genvar_errors.va:38:12
+   |
+32 | module dup_bus(a, n);
+   |                   - help 'n' was first declared here
+   .
+38 |     genvar n; // error: 'n' was already declared in this scope
+   |            ^ already declared in this scope
+
+error: 'm' was already declared in this scope
+   --> /genvar_errors.va:39:12
+   |
+37 |     electrical [0:1] m;
+   |     ------------------- help 'm' was first declared here
+38 |     genvar n; // error: 'n' was already declared in this scope
+39 |     genvar m; // error: 'm' was already declared in this scope
+   |            ^ already declared in this scope
+
+error: 'k' was already declared in this scope
+   --> /genvar_errors.va:41:5
+   |
+40 |     genvar k;
+   |            - help 'k' was first declared here
+41 |     electrical [0:1] k; // error: 'k' was already declared in this scope
+   |     ^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'x' was already declared in this scope
+   --> /genvar_errors.va:54:12
+   |
+53 |     real [0:1] x;
+   |                - help 'x' was first declared here
+54 |     genvar x; // error: 'x' was already declared in this scope
+   |            ^ already declared in this scope
+
+error: 'y' was already declared in this scope
+   --> /genvar_errors.va:56:16
+   |
+55 |     genvar y;
+   |            - help 'y' was first declared here
+56 |     real [0:1] y; // error: 'y' was already declared in this scope
+   |                ^ already declared in this scope
+
+error: genvar 'i' is assigned outside the head of its loop
+   --> /genvar_errors.va:71:9
+   |
+71 |         i = 2; // error: genvar 'i' is assigned outside the head of its loop
+   |         ^ assignment to a genvar
+   |
+   = help: only the head of a loop assigns a genvar: for (i = ...; ...; i = ...)
+
+error: genvar 'i' is assigned outside the head of its loop
+   --> /genvar_errors.va:83:13
+   |
+83 |             i = i + 1; // error: genvar 'i' is assigned outside the head of its loop
+   |             ^ assignment to a genvar
+   |
+   = help: only the head of a loop assigns a genvar: for (i = ...; ...; i = ...)
+
+error: genvar 'i' is assigned outside the head of its loop
+   --> /genvar_errors.va:96:28
+   |
+96 |         for (v = 0; v < 3; i = i + 1) // error: genvar 'i' is assigned outside the head of its loop
+   |                            ^ assignment to a genvar
+   |
+   = help: only the head of a loop assigns a genvar: for (i = ...; ...; i = ...)
+
+error: genvar 'i' is read outside a loop on it
+    --> /genvar_errors.va:108:25
+    |
+108 |         I(a, b) <+ 1e-6*i*V(a, b); // error: genvar 'i' is read outside a loop on it
+    |                         ^ 'i' has no value here
+    |
+    = help: a genvar has a value in the statement and in the head of a loop on it: for (i = ...; ...; i = ...)
+
+error: genvar 'j' is read outside a loop on it
+    --> /genvar_errors.va:118:34
+    |
+118 |             I(a, b) <+ 1e-6*(i + j)*V(a, b); // error: genvar 'j' is read outside a loop on it
+    |                                  ^ 'j' has no value here
+    |
+    = help: a genvar has a value in the statement and in the head of a loop on it: for (j = ...; ...; j = ...)
+
+error: genvar 'i' is read outside a loop on it
+    --> /genvar_errors.va:119:25
+    |
+119 |         I(a, b) <+ 1e-6*i*V(a, b); // error: genvar 'i' is read outside a loop on it
+    |                         ^ 'i' has no value here
+    |
+    = help: a genvar has a value in the statement and in the head of a loop on it: for (i = ...; ...; i = ...)
+
+error: genvar 'i' is read outside a loop on it
+    --> /genvar_errors.va:127:27
+    |
+127 |     parameter integer p = i; // error: genvar 'i' is read outside a loop on it
+    |                           ^ 'i' has no value here
+    |
+    = help: a genvar has a value in the statement and in the head of a loop on it: for (i = ...; ...; i = ...)
+
+error: genvar 'i' is read outside a loop on it
+    --> /genvar_errors.va:128:17
+    |
+128 |     integer v = i + 1; // error: genvar 'i' is read outside a loop on it
+    |                 ^ 'i' has no value here
+    |
+    = help: a genvar has a value in the statement and in the head of a loop on it: for (i = ...; ...; i = ...)
+
+error: the loop starts genvar 'i' and steps genvar 'j'
+    --> /genvar_errors.va:138:28
+    |
+138 |         for (i = 0; i < 3; j = j + 1) // error: the loop starts genvar 'i' and steps genvar 'j'
+    |                            ^ expected 'i'
+    |
+    = help: the initialization and the step of the loop assign the same genvar
+
+error: the step of the loop on genvar 'i' does not assign 'i'
+    --> /genvar_errors.va:149:28
+    |
+149 |         for (i = 0; i < 3; v = v + 1) // error: the step of the loop on genvar 'i' does not assign 'i'
+    |                            ^^^^^^^^^ expected 'i = ...'
+    |
+    = help: the initialization and the step of the loop assign the same genvar
+
+error: the step of the loop on genvar 'i' does not assign 'i'
+    --> /genvar_errors.va:159:28
+    |
+159 |         for (i = 0; i < 3; i + 1) // error: the step of the loop on genvar 'i' does not assign 'i'
+    |                            ^^^^^ expected 'i = ...'
+    |
+    = help: the initialization and the step of the loop assign the same genvar
+
+error: the initialization of the loop on genvar 'i' reads 'i'
+    --> /genvar_errors.va:170:18
+    |
+170 |         for (i = i + 1; i < 3; i = i + 1) // error: the initialization of the loop on genvar 'i' reads 'i'
+    |                  ^ 'i' has no value before the loop
+    |
+    = help: the initialization gives the genvar its first value
+
+error: nested loops on the same genvar 'i'
+    --> /genvar_errors.va:182:18
+    |
+182 |             for (i = 0; i < 2; i = i + 1) // error: nested loops on the same genvar 'i'
+    |                  ^ stands in a loop on 'i'
+    |
+    = help: use a genvar of its own for the inner loop
+
+error: the loop on genvar 'i' does not terminate: the value 0 comes a second time
+    --> /genvar_errors.va:193:32
+    |
+193 |         for (i = 0; i < 4; i = i) // error: the loop on genvar 'i' does not terminate: the value 0 comes a second time
+    |                                ^ leads back to a value
+    |
+    = help: the step depends on nothing but genvars, so the same values would follow forever
+
+error: the loop on genvar 'i' does not terminate: the value 2 comes a second time
+    --> /genvar_errors.va:203:33
+    |
+203 |         for (i = 3; i >= 0; i = (i + 2) % 3) // error: the loop on genvar 'i' does not terminate: the value 2 comes a second time
+    |                                 ^^^^^^^^^^^ leads back to a value
+    |
+    = help: the step depends on nothing but genvars, so the same values would follow forever
+
+error: the loop on genvar 'i' makes more than 10000 passes
+    --> /genvar_errors.va:214:21
+    |
+214 |         for (i = 0; i < 100000000; i = i + 1) // error: the loop on genvar 'i' makes more than 10000 passes
+    |                     ^^^^^^^^^^^^^ still true after 10000 passes
+    |
+    = help: the limit is 10000 passes of one loop; every pass is compiled like a statement of its own
+    = help: the passes of a loop in another loop are counted over all passes of the outer loop
+
+error: the loop on genvar 'i' makes more than 10000 passes
+    --> /genvar_errors.va:228:21
+    |
+228 |         for (i = 0; i <= 10000; i = i + 1) // error: the loop on genvar 'i' makes more than 10000 passes
+    |                     ^^^^^^^^^^ still true after 10000 passes
+    |
+    = help: the limit is 10000 passes of one loop; every pass is compiled like a statement of its own
+    = help: the passes of a loop in another loop are counted over all passes of the outer loop
+
+error: the loop on genvar 'i' makes more than 10000 passes
+    --> /genvar_errors.va:241:21
+    |
+241 |         for (i = 0; i < 100000; i = i + 1) // error: the loop on genvar 'i' makes more than 10000 passes
+    |                     ^^^^^^^^^^ still true after 10000 passes
+    |
+    = help: the limit is 10000 passes of one loop; every pass is compiled like a statement of its own
+    = help: the passes of a loop in another loop are counted over all passes of the outer loop
+
+error: the loop on genvar 'j' makes more than 10000 passes
+    --> /genvar_errors.va:245:25
+    |
+245 |             for (j = 0; j < 100; j = j + 1) // error: the loop on genvar 'j' makes more than 10000 passes
+    |                         ^^^^^^^ still true after 10000 passes
+    |
+    = help: the limit is 10000 passes of one loop; every pass is compiled like a statement of its own
+    = help: the passes of a loop in another loop are counted over all passes of the outer loop
+
+error: the loop on genvar 'k' makes more than 10000 passes
+    --> /genvar_errors.va:260:29
+    |
+260 |                 for (k = 0; k < 5000; k = k + 1) // error: the loop on genvar 'k' makes more than 10000 passes
+    |                             ^^^^^^^^ still true after 10000 passes
+    |
+    = help: the limit is 10000 passes of one loop; every pass is compiled like a statement of its own
+    = help: the passes of a loop in another loop are counted over all passes of the outer loop
+
+error: parameter 'n' in the head of the loop on genvar 'i': its value is not known when the module is compiled
+    --> /genvar_errors.va:273:25
+    |
+273 |         for (i = 0; i < n; i = i + 1) // error: parameter 'n' in the head of the loop on genvar 'i': its value is not known when the module is compiled
+    |                         ^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+    = help: a parameter gets its value in the simulator; a macro can set the bound (`define, or -D on the command line)
+
+error: variable 'n' in the head of the loop on genvar 'i': it has no value when the module is compiled
+    --> /genvar_errors.va:285:25
+    |
+285 |         for (i = 0; i < n; i = i + 1) // error: variable 'n' in the head of the loop on genvar 'i': it has no value when the module is compiled
+    |                         ^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+
+error: a real number in the head of the loop on genvar 'i': a genvar expression is made of integers
+    --> /genvar_errors.va:296:25
+    |
+296 |         for (i = 0; i < 2.5; i = i + 1) // error: a real number in the head of the loop on genvar 'i': a genvar expression is made of integers
+    |                         ^^^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+
+error: the call of 'abs' in the head of the loop on genvar 'i': a genvar expression calls no function
+    --> /genvar_errors.va:298:25
+    |
+298 |         for (i = 0; i < abs(3); i = i + 1) // error: the call of 'abs' in the head of the loop on genvar 'i': a genvar expression calls no function
+    |                         ^^^^^^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+
+error: the call of '$rtoi' in the head of the loop on genvar 'i': a genvar expression calls no function
+    --> /genvar_errors.va:300:36
+    |
+300 |         for (i = 0; i < 3; i = i + $rtoi(1.0)) // error: the call of '$rtoi' in the head of the loop on genvar 'i': a genvar expression calls no function
+    |                                    ^^^^^^^^^^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+
+error: the operator '**' in the head of the loop on genvar 'i': its result is a real
+    --> /genvar_errors.va:302:18
+    |
+302 |         for (i = 2**2; i > 0; i = i - 1) // error: the operator '**' in the head of the loop on genvar 'i': its result is a real
+    |                  ^^^^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+
+error: branch 'br' in the head of the loop on genvar 'i': it has no value when the module is compiled
+    --> /genvar_errors.va:304:25
+    |
+304 |         for (i = 0; i < br; i = i + 1) // error: branch 'br' in the head of the loop on genvar 'i': it has no value when the module is compiled
+    |                         ^^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+
+error: 'nothing' in the head of the loop on genvar 'i': it was not found in the current scope
+    --> /genvar_errors.va:306:25
+    |
+306 |         for (i = 0; i < nothing; i = i + 1) // error: 'nothing' in the head of the loop on genvar 'i': it was not found in the current scope
+    |                         ^^^^^^^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+
+error: the number 3000000000 in the head of the loop on genvar 'i': it does not fit in 32 bits
+    --> /genvar_errors.va:308:25
+    |
+308 |         for (i = 0; i < 3000000000; i = i + 1) // error: the number 3000000000 in the head of the loop on genvar 'i': it does not fit in 32 bits
+    |                         ^^^^^^^^^^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+
+error: a string in the head of the loop on genvar 'i': a genvar expression is made of integers
+    --> /genvar_errors.va:310:25
+    |
+310 |         for (i = 0; i < "three"; i = i + 1) // error: a string in the head of the loop on genvar 'i': a genvar expression is made of integers
+    |                         ^^^^^^^ no genvar expression
+    |
+    = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+
+error: integer overflow in a genvar expression: 2147483647 + 1 does not fit in 32 bits
+    --> /genvar_errors.va:323:41
+    |
+323 |         for (i = 2147483646; i > 0; i = i + 1) // error: integer overflow in a genvar expression: 2147483647 + 1 does not fit in 32 bits
+    |                                         ^^^^^ has no value
+    |
+    = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: division by zero in a genvar expression: 4 / 0
+    --> /genvar_errors.va:325:25
+    |
+325 |         for (i = 0; i < 4/0; i = i + 1) // error: division by zero in a genvar expression: 4 / 0
+    |                         ^^^ has no value
+    |
+    = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: division by zero in a genvar expression: 7 % 0
+    --> /genvar_errors.va:329:21
+    |
+329 |             x = x + 7 % (i - 1); // error: division by zero in a genvar expression: 7 % 0
+    |                     ^^^^^^^^^^^ has no value
+    |
+    = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: division by zero in a constant expression: 1 / 0
+    --> /genvar_errors.va:332:21
+    |
+332 |             x = x + 1/0; // error: division by zero in a constant expression: 1 / 0
+    |                     ^^^ has no value
+    |
+    = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: integer overflow in a genvar expression: 2 * 2000000000 does not fit in 32 bits
+    --> /genvar_errors.va:328:21
+    |
+328 |             x = x + i*2000000000; // error: integer overflow in a genvar expression: 2 * 2000000000 does not fit in 32 bits
+    |                     ^^^^^^^^^^^^ has no value
+    |
+    = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: shift by 32 in a genvar expression: a shift moves by 0 to 31 bits
+    --> /genvar_errors.va:330:22
+    |
+330 |             x = x + (1 << (i + 30)); // error: shift by 32 in a genvar expression: a shift moves by 0 to 31 bits
+    |                      ^^^^^^^^^^^^^ has no value
+    |
+    = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: integer overflow in a genvar expression: -(-2147483648) does not fit in 32 bits
+    --> /genvar_errors.va:336:22
+    |
+336 |             x = x + (-i); // error: integer overflow in a genvar expression: -(-2147483648) does not fit in 32 bits
+    |                      ^^ has no value
+    |
+    = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: division by zero in a constant expression: 2 / 0
+    --> /genvar_errors.va:337:32
+    |
+337 |         I(a, n[0]) <+ x*V(a, n[2/0]); // error: division by zero in a constant expression: 2 / 0
+    |                                ^^^ has no value
+    |
+    = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: genvar 'i' is used before its declaration
+    --> /genvar_errors.va:347:14
+    |
+347 |         for (i = 0; i < 3; i = i + 1) // error: genvar 'i' is used before its declaration
+    |              ^ 'i' is declared further down
+    |
+    = help: declare 'genvar i;' above the loop
+
+error: analog operator 'ddt' is not allowed in conditions
+    --> /genvar_errors.va:378:30
+    |
+377 |         for (k = 0; k < 3; k = k + 1)
+    |                     - help: this condition is not a constant
+378 |             I(a, b) <+ 1e-15*ddt(V(a, b)); // error: analog operator 'ddt' is not allowed in conditions
+    |                              ^^^^^^^^^^^^ not allowed here
+    |
+    = help: analog operators are only allowed in non-conditional behaviour
+    = help: only constant and analysis functions are allowed in conditions
+
+error: event function 'cross' is not allowed in conditions
+    --> /genvar_errors.va:380:15
+    |
+379 |         for (k = 0; k < 3; k = k + 1)
+    |                     - help: this condition is not a constant
+380 |             @(cross(V(a, b) - k, +1)) x = 1.0; // error: event function 'cross' is not allowed in conditions
+    |               ^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |
+    = help: the simulator monitors an event function at every time point
+    = help: event functions are only allowed in non-conditional behaviour
+
+error: event function 'cross' is not allowed in conditions
+    --> /genvar_errors.va:383:19
+    |
+382 |             if (i < k)
+    |                     - help: this condition is not a constant
+383 |                 @(cross(V(a, b) - i, +1)) x = 2.0; // error: event function 'cross' is not allowed in conditions
+    |                   ^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |
+    = help: the simulator monitors an event function at every time point
+    = help: event functions are only allowed in non-conditional behaviour
+

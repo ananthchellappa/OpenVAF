@@ -14,9 +14,9 @@ use crate::nameres::{DefMap, ScopeOrigin};
 use crate::{
     AliasParamId, AliasParamLoc, BlockId, BlockLoc, BranchId, BranchLoc, DefWithBodyId,
     DisciplineAttrId, DisciplineAttrLoc, DisciplineId, DisciplineLoc, FunctionArgId,
-    FunctionArgLoc, FunctionId, FunctionLoc, InstantiationId, InstantiationLoc, ModuleId,
-    ModuleLoc, NamedEventId, NamedEventLoc, NatureAttrId, NatureAttrLoc, NatureId, NatureLoc,
-    NodeId, NodeLoc, ParamId, ParamLoc, VarId, VarLoc,
+    FunctionArgLoc, FunctionId, FunctionLoc, GenvarId, GenvarLoc, InstantiationId,
+    InstantiationLoc, ModuleId, ModuleLoc, NamedEventId, NamedEventLoc, NatureAttrId,
+    NatureAttrLoc, NatureId, NatureLoc, NodeId, NodeLoc, ParamId, ParamLoc, VarId, VarLoc,
 };
 
 #[salsa::query_group(InternDatabase)]
@@ -51,6 +51,8 @@ pub trait InternDB: BaseDB {
     fn intern_instantiation(&self, loc: InstantiationLoc) -> InstantiationId;
     #[salsa::interned]
     fn intern_named_event(&self, loc: NamedEventLoc) -> NamedEventId;
+    #[salsa::interned]
+    fn intern_genvar(&self, loc: GenvarLoc) -> GenvarId;
 }
 
 #[salsa::query_group(HirDefDatabase)]

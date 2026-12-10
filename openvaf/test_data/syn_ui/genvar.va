@@ -1,0 +1,24 @@
+// Genvar declarations in the parser (Verilog-AMS 2023, Syntax 3-3):
+//   genvar_declaration ::= genvar list_of_genvar_identifiers ;
+module genvar_syntax (inout a, inout b);
+    electrical a, b;
+    genvar i, j;
+    // a genvar is a single integer: no array, no value
+    genvar k[0:3];
+    genvar l = 0;
+    // a declaration names at least one genvar
+    genvar ;
+    genvar 1;
+    // a comma behind the last name is accepted, as in every list of declarations
+    genvar m, ;
+    // `genvar` is a reserved word: it is no name
+    real genvar;
+    analog begin
+        // a genvar is declared in a module, not in a block
+        begin : blk
+            genvar n;
+        end
+        for (i = 0; i < 2; i = i + 1)
+            I(a, b) <+ V(a, b);
+    end
+endmodule

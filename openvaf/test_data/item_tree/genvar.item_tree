@@ -1,0 +1,14 @@
+module test
+
+    node a = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node n[0] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node n[1] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node n[2] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node n[3] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node m[1] = {is_input: false, is_output:false, gnd: false , discipline Some(Name("electrical"))}
+    node m[2] = {is_input: false, is_output:false, gnd: false , discipline Some(Name("electrical"))}
+    node m[3] = {is_input: false, is_output:false, gnd: false , discipline Some(Name("electrical"))}
+    genvar i
+    var real x
+    genvar j
+    genvar k

@@ -4,7 +4,7 @@ error: bus bit-select index must be a constant
 10 |         V(bus[i], n) <+ 1.0;
    |           ^^^^^^ non-constant bit-select index
    |
-   = help: bus bit-select indices must be a constant integer literal (optionally negated)
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
 
 error: invalid destination for branch contribution
    --> /bus_nonconstant_index.va:10:9

@@ -15,9 +15,18 @@ pub struct ItemTreeDiagnosticWrapped<'a> {
 impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
     fn build_report(&self, _root_file: FileId, _db: &dyn BaseDB) -> Report {
         match self.diag {
-            ItemTreeDiagnostic::NonConstantBusWidth { ast_id } => {
+            ItemTreeDiagnostic::NonConstantBusWidth { ast_id, bus } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
+                let help = if *bus {
+                    "help: the range of a bus is made of integer literals and integer operators \
+                     and fits in 32 bits: the nodes of a module are fixed when it is compiled. \
+                     A macro can set the range (`define, or -D on the command line), a \
+                     parameter cannot; the declaration was treated as a single scalar net/port"
+                } else {
+                    "help: only integer literals (optionally unary-negated) are supported \
+                     here; the declaration was treated as a single scalar net/port"
+                };
                 Report::error()
                     .with_message("bus width `[msb:lsb]` is not a constant expression")
                     .with_labels(vec![Label {
@@ -27,11 +36,7 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         message: "expected a constant integer expression on both sides of ':'"
                             .to_owned(),
                     }])
-                    .with_notes(vec![
-                        "help: only integer literals (optionally unary-negated) are supported \
-                         here; the declaration was treated as a single scalar net/port"
-                            .to_owned(),
-                    ])
+                    .with_notes(vec![help.to_owned()])
             }
             ItemTreeDiagnostic::BareBusReferenceInBranch { ast_id, bus_name } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();

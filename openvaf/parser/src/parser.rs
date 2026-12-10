@@ -8,7 +8,7 @@ use stdx::pretty::List;
 use crate::event::Event;
 use crate::token_set::TokenSet;
 use crate::SyntaxError;
-use crate::SyntaxKind::{self, EOF, ERROR, EVENT_KW, IDENT, TOMBSTONE};
+use crate::SyntaxKind::{self, EOF, ERROR, EVENT_KW, GENVAR_KW, IDENT, TOMBSTONE};
 
 /// `Parser` struct provides the low-level API for
 /// navigating through the stream of tokens and
@@ -47,7 +47,7 @@ impl<'t> Parser<'t> {
     pub(crate) fn nth(&self, n: usize) -> SyntaxKind {
         match self.nth_raw(n) {
             // a keyword only where the grammar asks for it, see `at_contextual_kw`
-            EVENT_KW => IDENT,
+            EVENT_KW | GENVAR_KW => IDENT,
             kind => kind,
         }
     }

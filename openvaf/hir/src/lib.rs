@@ -373,7 +373,8 @@ impl Scope {
                     | ScopeDefItem::FunctionArgId(_)
                     | ScopeDefItem::NatureAttrId(_)
                     | ScopeDefItem::InstantiationId(_)
-                    | ScopeDefItem::NamedEventId(_) => return None,
+                    | ScopeDefItem::NamedEventId(_)
+                    | ScopeDefItem::GenvarId(_) => return None,
                 };
                 Some((name.to_owned(), res))
             })

@@ -1,0 +1,204 @@
+`include "disciplines.vams"
+
+// Analog for-loops with a genvar: twins that compile without a diagnostic and have the
+// same MIR (test `genvar_twins` of hir_lower). `<name>` has loops on genvars, `<name>_ref`
+// has the passes written out by hand. Other than the twins of body/genvar_loops.va they
+// do not have the same body: a named block has an id of its own in every module, and an
+// instance is flattened as text before a body exists.
+// The MIR does not name the nodes. That an instance reaches the nodes that it is connected
+// to is checked on the compiled modules (`genvar_instance` in openvaf/tests) and on the
+// flattened text (hir/src/elaborate.rs).
+`define W 3
+
+// A named block with a variable of its own as the statement of a loop: the variable is one
+// variable, shared by all passes, as it is in a loop at run time.
+module named_block(a, n);
+    inout a;
+    inout [0:1] n;
+    electrical a;
+    electrical [0:1] n;
+    genvar i;
+    analog begin
+        for (i = 0; i < 2; i = i + 1) begin : blk
+            real x;
+            x = V(a, n[i])*(i + 1);
+            I(a, n[i]) <+ 1m*x;
+        end
+    end
+endmodule
+
+module named_block_ref(a, n);
+    inout a;
+    inout [0:1] n;
+    electrical a;
+    electrical [0:1] n;
+    analog begin
+        begin : blk
+            real x;
+            x = V(a, n[0])*1;
+            I(a, n[0]) <+ 1m*x;
+            x = V(a, n[1])*2;
+            I(a, n[1]) <+ 1m*x;
+        end
+    end
+endmodule
+
+// A module that other modules instantiate. An instance is flattened as text before the
+// loops are unrolled. A bit of a bus port that a genvar or a constant expression selects
+// (`n[i+1]`, ``n[`W-1]``) is the bit of the bus that the instance connects to the port,
+// as a bit that an integer literal selects is.
+module line(a, n);
+    inout a;
+    inout [0:`W-1] n;
+    electrical a;
+    electrical [0:`W-1] n;
+    parameter real r = 1k;
+    genvar i;
+    analog begin
+        I(a, n[0]) <+ V(a, n[0])/r;
+        for (i = 0; i < `W; i = i + 1) begin
+            I(n[i]) <+ ddt(1p*(i + 1)*V(n[i]));
+            if (i < `W - 1)
+                I(n[i], n[i+1]) <+ V(n[i], n[i+1])/(r*(i + 1));
+        end
+        I(n[`W-1]) <+ V(n[`W-1])/(10*r);
+    end
+endmodule
+
+module line_ref(a, n);
+    inout a;
+    inout [0:2] n;
+    electrical a;
+    electrical [0:2] n;
+    parameter real r = 1k;
+    analog begin
+        I(a, n[0]) <+ V(a, n[0])/r;
+        begin
+            I(n[0]) <+ ddt(1p*1*V(n[0]));
+            I(n[0], n[1]) <+ V(n[0], n[1])/(r*1);
+        end
+        begin
+            I(n[1]) <+ ddt(1p*2*V(n[1]));
+            I(n[1], n[2]) <+ V(n[1], n[2])/(r*2);
+        end
+        begin
+            I(n[2]) <+ ddt(1p*3*V(n[2]));
+        end
+        I(n[2]) <+ V(n[2])/(10*r);
+    end
+endmodule
+
+// The port is connected to a whole bus. The parent has a bus `n` of its own, which is not
+// the one that the instance is connected to.
+module whole(p, q, n);
+    inout p;
+    inout [0:2] q, n;
+    electrical p;
+    electrical [0:2] q, n;
+    line #(.r(2k)) x1(p, q);
+    analog begin
+        I(n[0], n[1]) <+ 1n*V(n[0], n[1]);
+        I(n[1], n[2]) <+ 1n*V(n[1], n[2]);
+    end
+endmodule
+
+module whole_ref(p, q, n);
+    inout p;
+    inout [0:2] q, n;
+    electrical p;
+    electrical [0:2] q, n;
+    line_ref #(.r(2k)) x1(p, q);
+    analog begin
+        I(n[0], n[1]) <+ 1n*V(n[0], n[1]);
+        I(n[1], n[2]) <+ 1n*V(n[1], n[2]);
+    end
+endmodule
+
+// The port is connected to a part of a bus: bits further up, bits in the other direction,
+// and a bus with negative indices.
+module parts(p, q);
+    inout p;
+    inout [7:0] q;
+    electrical p;
+    electrical [7:0] q;
+    electrical [-4:-2] m;
+    line x1(p, q[5:7]);
+    line x2(p, q[2:0]);
+    line x3(p, m);
+    analog I(q[3], q[4]) <+ 1n*V(q[3], q[4]);
+endmodule
+
+module parts_ref(p, q);
+    inout p;
+    inout [7:0] q;
+    electrical p;
+    electrical [7:0] q;
+    electrical [-4:-2] m;
+    line_ref x1(p, q[5:7]);
+    line_ref x2(p, q[2:0]);
+    line_ref x3(p, m);
+    analog I(q[3], q[4]) <+ 1n*V(q[3], q[4]);
+endmodule
+
+// The port is connected to one net: every bit of the port is that net.
+module one_net(p, g);
+    inout p, g;
+    electrical p, g;
+    line x1(p, g);
+endmodule
+
+module one_net_ref(p, g);
+    inout p, g;
+    electrical p, g;
+    line_ref x1(p, g);
+endmodule
+
+// An instance in an instance. `mid` has a loop of its own on its bus port and on a bus
+// that is no port, and connects both to instances of `line`.
+module mid(p, b);
+    inout p;
+    inout [0:3] b;
+    electrical p;
+    electrical [0:3] b;
+    electrical [0:2] t;
+    genvar j;
+    line x1(p, b[1:3]);
+    line #(.r(3k)) x2(p, t);
+    analog begin
+        for (j = 0; j < 3; j = j + 1)
+            I(b[j+1], t[j]) <+ 1u*(j + 1)*V(b[j+1], t[j]);
+    end
+endmodule
+
+module mid_ref(p, b);
+    inout p;
+    inout [0:3] b;
+    electrical p;
+    electrical [0:3] b;
+    electrical [0:2] t;
+    line_ref x1(p, b[1:3]);
+    line_ref #(.r(3k)) x2(p, t);
+    analog begin
+        I(b[1], t[0]) <+ 1u*1*V(b[1], t[0]);
+        I(b[2], t[1]) <+ 1u*2*V(b[2], t[1]);
+        I(b[3], t[2]) <+ 1u*3*V(b[3], t[2]);
+    end
+endmodule
+
+module outer(p, q);
+    inout p;
+    inout [5:0] q;
+    electrical p;
+    electrical [5:0] q;
+    mid m1(p, q[4:1]);
+    analog I(q[5], q[0]) <+ 1n*V(q[5], q[0]);
+endmodule
+
+module outer_ref(p, q);
+    inout p;
+    inout [5:0] q;
+    electrical p;
+    electrical [5:0] q;
+    mid_ref m1(p, q[4:1]);
+    analog I(q[5], q[0]) <+ 1n*V(q[5], q[0]);
+endmodule

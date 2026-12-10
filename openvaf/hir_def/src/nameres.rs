@@ -16,8 +16,9 @@ use crate::builtin::{insert_builtin_scope, BuiltIn, ParamSysFun};
 use crate::db::HirDefDB;
 use crate::nameres::diagnostics::PathResolveError;
 use crate::{
-    AliasParamId, BlockId, BranchId, DisciplineId, FunctionArgId, FunctionId, InstantiationId,
-    Lookup, ModuleId, NamedEventId, NatureAttrId, NatureId, NodeId, ParamId, VarId,
+    AliasParamId, BlockId, BranchId, DisciplineId, FunctionArgId, FunctionId, GenvarId,
+    InstantiationId, Lookup, ModuleId, NamedEventId, NatureAttrId, NatureId, NodeId, ParamId,
+    VarId,
 };
 
 mod collect;
@@ -93,6 +94,7 @@ pub enum ScopeDefItem {
     NatureAttrId(NatureAttrId),
     InstantiationId(InstantiationId),
     NamedEventId(NamedEventId),
+    GenvarId(GenvarId),
 }
 
 impl ScopeDefItem {
@@ -116,6 +118,7 @@ impl ScopeDefItem {
             ScopeDefItem::NatureAttrId(id) => id.lookup(db).ast_id(db).into(),
             ScopeDefItem::InstantiationId(id) => id.lookup(db).ast_id(db).into(),
             ScopeDefItem::NamedEventId(id) => id.lookup(db).ast_id(db).into(),
+            ScopeDefItem::GenvarId(id) => id.lookup(db).ast_id(db).into(),
         };
         Some(id)
     }
@@ -215,6 +218,17 @@ impl ScopeDefItem {
                     .syntax()
                     .text_range()
             }
+            ScopeDefItem::GenvarId(id) => {
+                let genvar = id.lookup(db);
+                let pos = genvar.item_tree(db)[genvar.id].name_idx;
+                ast_id_map
+                    .get(genvar.ast_id(db))
+                    .to_node(parse.tree().syntax())
+                    .names()
+                    .nth(pos)?
+                    .syntax()
+                    .text_range()
+            }
         };
 
         Some(res)
@@ -239,7 +253,8 @@ impl_from! {
     FunctionArgId,
     BuiltIn,
     InstantiationId,
-    NamedEventId
+    NamedEventId,
+    GenvarId
 
     for ScopeDefItem
 }
@@ -280,7 +295,8 @@ scope_item_kinds! {
     BuiltIn => "function",
     FunctionArgId => "function argument",
     InstantiationId => "instance",
-    NamedEventId => "named event"
+    NamedEventId => "named event",
+    GenvarId => "genvar"
 }
 
 #[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]

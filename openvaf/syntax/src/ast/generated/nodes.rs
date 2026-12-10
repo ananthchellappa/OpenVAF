@@ -831,6 +831,22 @@ impl EventDecl {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GenvarDecl {
+    pub(crate) syntax: SyntaxNode,
+}
+impl ast::AttrsOwner for GenvarDecl {}
+impl GenvarDecl {
+    pub fn genvar_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![genvar])
+    }
+    pub fn names(&self) -> AstChildren<Name> {
+        support::children(&self.syntax)
+    }
+    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![;])
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ModulePort {
     pub(crate) syntax: SyntaxNode,
 }
@@ -1088,6 +1104,7 @@ pub enum ModuleItem {
     AliasParam(AliasParam),
     Instantiation(Instantiation),
     EventDecl(EventDecl),
+    GenvarDecl(GenvarDecl),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ModulePortKind {
@@ -1872,6 +1889,21 @@ impl AstNode for EventDecl {
         &self.syntax
     }
 }
+impl AstNode for GenvarDecl {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == GENVAR_DECL
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
 impl AstNode for ModulePort {
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == MODULE_PORT
@@ -2395,11 +2427,16 @@ impl From<EventDecl> for ModuleItem {
         ModuleItem::EventDecl(node)
     }
 }
+impl From<GenvarDecl> for ModuleItem {
+    fn from(node: GenvarDecl) -> ModuleItem {
+        ModuleItem::GenvarDecl(node)
+    }
+}
 impl AstNode for ModuleItem {
     fn can_cast(kind: SyntaxKind) -> bool {
         match kind {
             BODY_PORT_DECL | NET_DECL | ANALOG_BEHAVIOUR | FUNCTION | BRANCH_DECL | VAR_DECL
-            | PARAM_DECL | ALIAS_PARAM | INSTANTIATION | EVENT_DECL => true,
+            | PARAM_DECL | ALIAS_PARAM | INSTANTIATION | EVENT_DECL | GENVAR_DECL => true,
             _ => false,
         }
     }
@@ -2415,6 +2452,7 @@ impl AstNode for ModuleItem {
             ALIAS_PARAM => ModuleItem::AliasParam(AliasParam { syntax }),
             INSTANTIATION => ModuleItem::Instantiation(Instantiation { syntax }),
             EVENT_DECL => ModuleItem::EventDecl(EventDecl { syntax }),
+            GENVAR_DECL => ModuleItem::GenvarDecl(GenvarDecl { syntax }),
             _ => return None,
         };
         Some(res)
@@ -2431,6 +2469,7 @@ impl AstNode for ModuleItem {
             ModuleItem::AliasParam(it) => &it.syntax,
             ModuleItem::Instantiation(it) => &it.syntax,
             ModuleItem::EventDecl(it) => &it.syntax,
+            ModuleItem::GenvarDecl(it) => &it.syntax,
         }
     }
 }
@@ -2839,6 +2878,11 @@ impl std::fmt::Display for Instantiation {
     }
 }
 impl std::fmt::Display for EventDecl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.syntax(), f)
+    }
+}
+impl std::fmt::Display for GenvarDecl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(self.syntax(), f)
     }

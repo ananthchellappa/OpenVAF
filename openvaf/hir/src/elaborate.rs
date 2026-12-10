@@ -33,9 +33,15 @@
 //! only ever contains the bare base identifier (`p`) with the bit-select
 //! (`[0]`) as separate tokens right after it -- there is no single token
 //! to look up a per-bit answer under. `find_bus_port_holes` handles this
-//! by scanning for `ident '[' int_literal ']'` token sequences matching a
+//! by scanning for `ident '[' index ']'` token sequences matching a
 //! bus port's base name and replacing the *whole* sequence, turning it
 //! into an ordinary hole for `render_with_holes`.
+//!
+//! The index of such a bit-select is an integer literal, or it has its
+//! value only later, where the body is lowered: a genvar in an analog
+//! for-loop (`p[i+1]`), a constant expression (``p[`W-1]``). A literal
+//! names the net the bit is bound to. Any other index stays an index, of
+//! the bus that the port is connected to (see [`ByIndex`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -149,6 +155,84 @@ enum PortBinding {
     Bus(BTreeMap<i32, String>),
 }
 
+/// What a bus port of an instance is bound to
+#[derive(Clone)]
+struct BusPort {
+    /// The net of every bit
+    bits: BTreeMap<i32, String>,
+    /// How a bit that is selected by an index which is no integer literal reaches
+    /// these nets. `None` if it does not.
+    by_index: Option<ByIndex>,
+}
+
+/// A bit of a bus port whose index is no integer literal (`p[i+1]` with a genvar,
+/// ``p[`W-1]``) has no net that this pass could name: the index has its value where
+/// the body is lowered. The bit-select stays one, of what the port is connected to.
+#[derive(Clone)]
+enum ByIndex {
+    /// Bit `b` of the port is bit `b + offset` of the bus `base`
+    Up { base: String, offset: i64 },
+    /// Bit `b` of the port is bit `offset - b` of the bus `base`
+    Down { base: String, offset: i64 },
+    /// Every bit of the port is this net
+    Net(String),
+}
+
+impl ByIndex {
+    /// The map for a port whose bits are bound to the nets `bits`: to the bits of one
+    /// bus, in its order or against it, or all to the same net. A port that is left
+    /// open, in this instance or in one around it, has a new net for every bit and so
+    /// no map.
+    fn new(bits: &BTreeMap<i32, String>) -> Option<ByIndex> {
+        let of_bus: Option<Vec<_>> = bits
+            .iter()
+            .map(|(bit, net)| bus_bit(net).map(|(base, actual)| (i64::from(*bit), base, actual)))
+            .collect();
+        if let Some(of_bus) = of_bus {
+            let (bit, base, actual) = *of_bus.first()?;
+            if of_bus.iter().all(|(_, other, _)| *other == base) {
+                let (up, down) = (actual - bit, actual + bit);
+                if of_bus.iter().all(|(bit, _, actual)| actual - bit == up) {
+                    return Some(ByIndex::Up { base: base.to_owned(), offset: up });
+                }
+                if of_bus.iter().all(|(bit, _, actual)| actual + bit == down) {
+                    return Some(ByIndex::Down { base: base.to_owned(), offset: down });
+                }
+            }
+        }
+        let mut nets = bits.values();
+        let net = nets.next()?;
+        nets.all(|other| other == net).then(|| ByIndex::Net(net.clone()))
+    }
+
+    /// The bit of the port that `index` selects, as the parent writes it
+    fn select(&self, index: &str) -> String {
+        match self {
+            ByIndex::Up { base, offset: 0 } => format!("{base}[{index}]"),
+            ByIndex::Up { base, offset } if *offset > 0 => format!("{base}[({index}) + {offset}]"),
+            ByIndex::Up { base, offset } => format!("{base}[({index}) - {}]", -offset),
+            ByIndex::Down { base, offset } => format!("{base}[{offset} - ({index})]"),
+            ByIndex::Net(net) => net.clone(),
+        }
+    }
+}
+
+/// Reads `base[bit]`, the net of a bit of a bus as `bind_port` writes it
+fn bus_bit(net: &str) -> Option<(&str, i64)> {
+    let mut tokens = token_spans(net)
+        .into_iter()
+        .filter(|(.., kind)| !is_trivia(*kind))
+        .map(|(start, end, kind)| (kind, &net[start..end]));
+    let (TokenKind::SimpleIdent, base) = tokens.next()? else { return None };
+    let (TokenKind::OpenBracket, _) = tokens.next()? else { return None };
+    let bit = match tokens.next()? {
+        (TokenKind::Minus, _) => -tokens.next()?.1.parse::<i64>().ok()?,
+        (_, bit) => bit.parse().ok()?,
+    };
+    let (TokenKind::CloseBracket, _) = tokens.next()? else { return None };
+    tokens.next().is_none().then_some((base, bit))
+}
+
 /// The full renaming/binding context for rendering one module's body:
 /// `subst` covers ordinary whole-identifier renames (nets, vars, params,
 /// bus *base* names, ...); `bus_ports` covers bus-typed ports, which need
@@ -157,7 +241,7 @@ enum PortBinding {
 #[derive(Default, Clone)]
 struct Scope {
     subst: HashMap<String, String>,
-    bus_ports: HashMap<Name, BTreeMap<i32, String>>,
+    bus_ports: HashMap<Name, BusPort>,
 }
 
 /// Tries to constant-fold a `[msb:lsb]` instance-array range, mirroring
@@ -175,73 +259,131 @@ fn is_trivia(kind: TokenKind) -> bool {
     matches!(kind, TokenKind::Whitespace | TokenKind::LineComment | TokenKind::BlockComment { .. })
 }
 
-/// Scans `text` for `ident '[' int_literal ']'` token sequences where
-/// `ident` names a bus port in `bus_ports`, producing one hole per match
-/// that replaces the *entire* sequence with the resolved per-bit text (see
-/// this module's doc comment for why a bus port can't use plain
-/// whole-identifier substitution). A bus port reference with no matching
-/// bit entry, or not immediately followed by a bit-select, is left alone
-/// (degrading to a plain, unresolved identifier -- the same graceful
-/// "downstream diagnostic instead of a crash" fallback used elsewhere in
-/// this pass).
-fn find_bus_port_holes(
-    text: &str,
-    bus_ports: &HashMap<Name, BTreeMap<i32, String>>,
-) -> Vec<(Range<usize>, String)> {
-    if bus_ports.is_empty() {
-        return Vec::new();
-    }
-    let mut spans = Vec::new();
+/// The tokens of `text` with their place in it: (start, end, kind)
+fn token_spans(text: &str) -> Vec<(usize, usize, TokenKind)> {
     let mut pos = 0usize;
-    for tok in lexer::tokenize(text) {
-        let start = pos;
-        let end = pos + usize::from(tok.len);
-        pos = end;
-        spans.push((start, end, tok.kind));
-    }
+    lexer::tokenize(text)
+        .into_iter()
+        .map(|tok| {
+            let start = pos;
+            pos += usize::from(tok.len);
+            (start, pos, tok.kind)
+        })
+        .collect()
+}
 
-    let mut holes = Vec::new();
+/// A bit-select `port '[' index ']'` of a bus port in a piece of text
+struct BitSelect {
+    port: Name,
+    /// The place of the whole bit-select
+    range: Range<usize>,
+    /// The place of the index, without the space around it
+    index: Range<usize>,
+    /// The bit, if the index is an integer literal, with or without a minus
+    literal: Option<i32>,
+}
+
+/// Scans `text` for the bit-selects of the bus ports that `is_bus_port` names. A
+/// part-select (`port[msb:lsb]`) is none: it stands in the port list of an instance,
+/// where `bind_port` reads it from the syntax tree.
+fn bus_port_selects(text: &str, is_bus_port: impl Fn(&Name) -> bool) -> Vec<BitSelect> {
+    let spans = token_spans(text);
+    let next_token = |mut i: usize| {
+        while i < spans.len() && is_trivia(spans[i].2) {
+            i += 1;
+        }
+        i
+    };
+
+    let mut selects = Vec::new();
     let mut i = 0usize;
     while i < spans.len() {
         let (start, end, kind) = spans[i];
-        if kind == TokenKind::SimpleIdent {
-            if let Some(bits) = bus_ports.get(&Name::resolve(&text[start..end])) {
-                let mut j = i + 1;
-                while j < spans.len() && is_trivia(spans[j].2) {
-                    j += 1;
-                }
-                if j < spans.len() && spans[j].2 == TokenKind::OpenBracket {
-                    let mut k = j + 1;
-                    while k < spans.len() && is_trivia(spans[k].2) {
-                        k += 1;
-                    }
-                    if let Some(&(lit_start, lit_end, lit_kind)) = spans.get(k) {
-                        if matches!(lit_kind, TokenKind::Literal { .. }) {
-                            if let Ok(bit) = text[lit_start..lit_end].parse::<i32>() {
-                                let mut m = k + 1;
-                                while m < spans.len() && is_trivia(spans[m].2) {
-                                    m += 1;
-                                }
-                                if let Some(&(
-                                    bracket_start,
-                                    bracket_end,
-                                    TokenKind::CloseBracket,
-                                )) = spans.get(m)
-                                {
-                                    let _ = bracket_start;
-                                    if let Some(replacement) = bits.get(&bit) {
-                                        holes.push((start..bracket_end, replacement.clone()));
-                                        i = m + 1;
-                                        continue;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
         i += 1;
+        if kind != TokenKind::SimpleIdent {
+            continue;
+        }
+        let port = Name::resolve(&text[start..end]);
+        let open = next_token(i);
+        if !is_bus_port(&port) || spans.get(open).map(|span| span.2) != Some(TokenKind::OpenBracket)
+        {
+            continue;
+        }
+
+        // the bracket that closes the index, and the tokens of the index
+        let mut depth = 1;
+        let mut index: Vec<usize> = Vec::new();
+        // the `:` of a part-select is not that of a `?:`
+        let mut conditions = 0;
+        let mut is_part_select = false;
+        let mut close = open + 1;
+        while let Some(&(.., kind)) = spans.get(close) {
+            match kind {
+                TokenKind::OpenBracket => depth += 1,
+                TokenKind::CloseBracket => depth -= 1,
+                TokenKind::Question => conditions += 1,
+                TokenKind::Colon if conditions == 0 => is_part_select = true,
+                TokenKind::Colon => conditions -= 1,
+                _ => (),
+            }
+            if depth == 0 {
+                break;
+            }
+            if !is_trivia(kind) {
+                index.push(close);
+            }
+            close += 1;
+        }
+        let (Some(&first), Some(&last)) = (index.first(), index.last()) else { continue };
+        if depth != 0 || is_part_select {
+            continue;
+        }
+
+        let token = |i: usize| &text[spans[i].0..spans[i].1];
+        let literal = match index[..] {
+            [literal] => token(literal).parse().ok(),
+            [minus, literal] if spans[minus].2 == TokenKind::Minus => {
+                token(literal).parse::<i32>().ok().map(|bit| -bit)
+            }
+            _ => None,
+        };
+        selects.push(BitSelect {
+            port,
+            range: start..spans[close].1,
+            index: spans[first].0..spans[last].1,
+            literal,
+        });
+        i = close + 1;
+    }
+    selects
+}
+
+/// Finds the bit-selects of the bus ports of `scope` in `text`, producing one hole per
+/// bit-select that replaces the *entire* sequence with the resolved text (see this
+/// module's doc comment for why a bus port can't use plain whole-identifier
+/// substitution): the net of the bit for an integer literal, the bit-select of what the
+/// port is connected to for any other index. A bus port reference with no matching bit
+/// entry, or not immediately followed by a bit-select, is left alone (degrading to a
+/// plain, unresolved identifier -- the same graceful "downstream diagnostic instead of
+/// a crash" fallback used elsewhere in this pass).
+fn find_bus_port_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)> {
+    if scope.bus_ports.is_empty() {
+        return Vec::new();
+    }
+    let mut holes = Vec::new();
+    for select in bus_port_selects(text, |port| scope.bus_ports.contains_key(port)) {
+        let port = &scope.bus_ports[&select.port];
+        let resolved = match select.literal {
+            Some(bit) => port.bits.get(&bit).cloned(),
+            // the names in the index are those of the instance (its genvars)
+            None => port
+                .by_index
+                .as_ref()
+                .map(|map| map.select(&apply_rename(&text[select.index.clone()], scope))),
+        };
+        if let Some(resolved) = resolved {
+            holes.push((select.range, resolved));
+        }
     }
     holes
 }
@@ -256,7 +398,7 @@ fn find_bus_port_holes(
 /// parent-scope override expression) correct: opaque foreign text is never
 /// accidentally re-renamed using the wrong scope's `subst`.
 fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope) -> String {
-    let mut all_holes = find_bus_port_holes(text, &scope.bus_ports);
+    let mut all_holes = find_bus_port_holes(text, scope);
     all_holes.extend(holes.iter().cloned());
     all_holes.sort_by_key(|(r, _)| r.start);
 
@@ -835,7 +977,31 @@ impl ElabCtx<'_> {
                 });
                 bits.insert(bit, text);
             }
-            scope.bus_ports.insert(bus.base_name.clone(), bits);
+            let by_index = ByIndex::new(&bits);
+            scope.bus_ports.insert(bus.base_name.clone(), BusPort { bits, by_index });
+        }
+
+        // A bit of a bus port that an index selects which is no integer literal is a
+        // bit of what the port is connected to. An open port is connected to nothing:
+        // it has a new net for every bit, and none that the index could select.
+        let is_open =
+            |port: &Name| scope.bus_ports.get(port).map_or(false, |port| port.by_index.is_none());
+        if scope.bus_ports.keys().any(is_open) {
+            let text = self.module_ast(target.ast_id).syntax().text().to_string();
+            let mut reported = HashSet::new();
+            for select in bus_port_selects(&text, is_open) {
+                if select.literal.is_none() && reported.insert(select.port.clone()) {
+                    self.errors.push(format!(
+                        "bus port '{}' of instance '{}' (module '{}') is left open, here or \
+                         further up, and '{}' selects a bit of it with an index that is not an \
+                         integer literal: connect the port to a bus or to a net",
+                        select.port,
+                        prefix.strip_suffix("__").unwrap_or(prefix),
+                        target.name,
+                        &text[select.range.clone()],
+                    ));
+                }
+            }
         }
 
         // Bus *ports* are entirely handled above (per-bit) -- the bare
@@ -859,6 +1025,7 @@ impl ElabCtx<'_> {
                 ModuleItem::Function(id) => Some(self.tree[id].name.clone()),
                 ModuleItem::AliasParameter(id) => Some(self.tree[id].name.clone()),
                 ModuleItem::NamedEvent(id) => Some(self.tree[id].name.clone()),
+                ModuleItem::Genvar(id) => Some(self.tree[id].name.clone()),
                 _ => None,
             };
             if let Some(name) = renamed {
@@ -1075,5 +1242,143 @@ endmodule
             };
             assert!(error.contains(message), "{error}");
         }
+    }
+
+    /// A module that selects the bits of its bus port with a genvar and with a constant
+    /// expression, and a parent with the instance `x1` of it
+    fn line_in(parent: &str) -> String {
+        format!(
+            r#"
+`include "disciplines.vams"
+module line(a, n);
+    inout a;
+    inout [0:2] n;
+    electrical a;
+    electrical [0:2] n;
+    genvar i;
+    analog begin
+        for (i = 0; i < 3; i = i + 1)
+            I(a, n[i]) <+ (i + 1) * V(a, n[i]);
+        I(n[3-1]) <+ V(n[3-1]);
+    end
+endmodule
+module top(p, q, n);
+    inout p;
+    inout [0:5] q;
+    inout [0:2] n;
+    electrical p;
+    electrical [0:5] q;
+    electrical [0:2] n;
+    electrical [-2:0] m;
+    {parent}
+    analog I(n[0], n[1]) <+ V(n[0], n[1]);
+endmodule
+"#
+        )
+    }
+
+    #[test]
+    fn computed_index_selects_the_bit_that_the_port_is_connected_to() {
+        // `top` has a bus `n` of its own: it is not the port `n` of the instance
+        for (actual, bit, last) in [
+            ("q[0:2]", "q[x1__i]", "q[3-1]"),
+            ("q[3:5]", "q[(x1__i) + 3]", "q[(3-1) + 3]"),
+            ("q[5:3]", "q[5 - (x1__i)]", "q[5 - (3-1)]"),
+            ("m", "m[(x1__i) - 2]", "m[(3-1) - 2]"),
+            ("n", "n[x1__i]", "n[3-1]"),
+            // one net for all bits
+            ("p", "p", "p"),
+        ] {
+            let out = flattened(&line_in(&format!("line x1(p, {actual});")));
+            let top = &out[out.find("module top").unwrap()..];
+            let pass = format!("I(p, {bit}) <+ (x1__i + 1) * V(p, {bit});");
+            assert!(top.contains(&pass), "{actual}: {top}");
+            assert!(top.contains(&format!("I({last}) <+ V({last});")), "{actual}: {top}");
+        }
+    }
+
+    #[test]
+    fn index_with_a_condition_or_a_comment() {
+        // `?:` in an index is no part-select, and a comment beside a literal leaves it one
+        let source = line_in("line x1(p, q[3:5]);").replace(
+            "I(n[3-1]) <+ V(n[3-1]);",
+            "I(n[3 > 2 ? 1 : 0], n[2 // last\n ]) <+ V(n[ /* first */ 0 ]);",
+        );
+        let out = flattened(&source);
+        let top = &out[out.find("module top").unwrap()..];
+        assert!(top.contains("I(q[(3 > 2 ? 1 : 0) + 3], q[5]) <+ V(q[3]);"), "{top}");
+    }
+
+    #[test]
+    fn negative_index_follows_the_port_binding_through_instances() {
+        let source = r#"
+`include "disciplines.vams"
+module pair(p);
+    inout [-1:1] p;
+    electrical [-1:1] p;
+    genvar i;
+    analog begin
+        I(p[-1]) <+ V(p[-1]);
+        for (i = -1; i < 1; i = i + 1)
+            I(p[i], p[i+1]) <+ 2 * V(p[i], p[i+1]);
+    end
+endmodule
+module wrapper(b);
+    inout [-3:3] b;
+    electrical [-3:3] b;
+    pair inner(b[-2:0]);
+endmodule
+module top(a);
+    inout [0:6] a;
+    electrical [0:6] a;
+    wrapper child(a[6:0]);
+endmodule
+"#;
+        let out = flattened(source);
+        // bit k of `p` is b[k - 1], and b[j] is a[3 - j]
+        let wrapper = &out[out.find("module wrapper").unwrap()..out.find("module top").unwrap()];
+        assert!(wrapper.contains("I(b[-2]) <+ V(b[-2]);"), "{wrapper}");
+        let (lo, hi) = ("b[(inner__i) - 1]", "b[(inner__i+1) - 1]");
+        assert!(wrapper.contains(&format!("I({lo}, {hi}) <+ 2 * V({lo}, {hi});")), "{wrapper}");
+        let top = &out[out.find("module top").unwrap()..];
+        assert!(top.contains("I(a[5]) <+ V(a[5]);"), "{top}");
+        let (lo, hi) = ("a[4 - (child__inner__i)]", "a[4 - (child__inner__i+1)]");
+        assert!(top.contains(&format!("I({lo}, {hi}) <+ 2 * V({lo}, {hi});")), "{top}");
+    }
+
+    #[test]
+    fn computed_index_of_an_open_bus_port_is_refused() {
+        let refused = |source: &str, instance: &str| {
+            let error = match CompilationDB::new_virtual(source) {
+                Ok(_) => panic!("accepted a computed index of an open bus port"),
+                Err(error) => error.to_string(),
+            };
+            assert_eq!(
+                error,
+                format!(
+                    "bus port 'n' of instance '{instance}' (module 'line') is left open, here \
+                     or further up, and 'n[i]' selects a bit of it with an index that is not \
+                     an integer literal: connect the port to a bus or to a net"
+                )
+            );
+        };
+        let source = line_in("line x1(.a(p));");
+        refused(&source, "x1");
+        // a bit that an integer literal selects has a net of its own in an open port
+        let out = flattened(&source.replace("n[i]", "n[1]").replace("n[3-1]", "n[2]"));
+        assert!(out.contains("I(p, x1__open__n_1_) <+ (x1__i + 1) * V(p, x1__open__n_1_);"));
+
+        // the port is connected to a port of the instance around it, which is left open
+        let source = line_in("mid m1(.p(p));")
+            + r#"
+module mid(p, b);
+    inout p;
+    inout [0:2] b;
+    electrical p;
+    electrical [0:2] b;
+    line x1(p, b[0:2]);
+endmodule
+"#;
+        refused(&source, "m1__x1");
     }
 }

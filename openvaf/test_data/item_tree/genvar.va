@@ -1,0 +1,16 @@
+`define W 4
+module test(a, n);
+    inout a;
+    inout [0:`W-1] n;
+    electrical a;
+    electrical [0:`W-1] n;
+    electrical [2*2-1:1] m;
+    genvar i;
+    real x;
+    genvar j, k;
+
+    analog begin
+        for (i = 0; i < `W; i = i + 1)
+            I(a, n[i]) <+ V(a, n[i]);
+    end
+endmodule

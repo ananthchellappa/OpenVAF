@@ -1,0 +1,43 @@
+error: unexpected token '['; expected ',' or ';'
+  --> /genvar.va:7:13
+  |
+7 |     genvar k[0:3];
+  |             ^
+  |             |
+  |             expected ',' or ';'
+  |             unexpected token
+
+error: unexpected token '='; expected ',' or ';'
+  --> /genvar.va:8:14
+  |
+8 |     genvar l = 0;
+  |             -^ unexpected token
+  |             | 
+  |             expected ',' or ';'
+
+error: unexpected token ';'; expected identifier
+   --> /genvar.va:10:12
+   |
+10 |     genvar ;
+   |            ^ expected identifier
+
+error: unexpected token integer; expected identifier
+   --> /genvar.va:11:12
+   |
+11 |     genvar 1;
+   |            ^ expected identifier
+
+error: unexpected token identifier; expected ';'
+   --> /genvar.va:19:20
+   |
+19 |             genvar n;
+   |                   -^ unexpected token
+   |                   | 
+   |                   expected ';'
+
+error: reserved keyword 'genvar' was used as an identifier
+   --> /genvar.va:15:10
+   |
+15 |     real genvar;
+   |          ^^^^^^ 'genvar' is a keyword
+
