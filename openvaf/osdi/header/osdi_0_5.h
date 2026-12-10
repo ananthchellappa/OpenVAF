@@ -284,6 +284,14 @@ typedef struct OsdiTransition {
  *   did not change since the accept() before (and when dt is 0), so a
  *   simulator that looks only after the last accept() of the point never
  *   sees a transition that the first evaluation posted.
+ *   The eval() that follows one of these accept() calls is at the time of
+ *   the state that was just accepted: no time has passed since. The
+ *   simulator tells it dt = DBL_MIN (the smallest positive normal double)
+ *   and neither INITIAL_STEP nor FINAL_STEP, whose statements ran in the
+ *   first evaluation of the point. With the step as dt a slew() moves a
+ *   second step from the accepted state; with dt = 0 the module takes the
+ *   point for one without time, and slew() and transition() return their
+ *   input.
  * - In an operating point / sweep point: the same idea in the form above()
  *   already has there. The point is solved again with the triggers of the
  *   raised named events set in addition to those already set, until no new

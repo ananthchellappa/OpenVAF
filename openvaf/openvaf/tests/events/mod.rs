@@ -15,7 +15,8 @@
 //! the same table. The module reports in every evaluation whether a statement raised it and
 //! reads its trigger, the simulator decides when it occurs: [`named`] checks the module,
 //! [`named_scheduling`] runs it on the small simulator, which applies the rule for named
-//! events from the table alone.
+//! events from the table alone. [`named_time_step`] checks the time step that the evaluation
+//! behind an accept of the same time point is told.
 
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -498,7 +499,8 @@ struct Run {
 /// Every accept of a point is given the time of the point and the step that led to it, and
 /// the scheduler reads what accept reports after each one: the changes of the input of a
 /// `transition()` that the evaluation before it posted. A later accept of the point no longer
-/// reports them.
+/// reports them. The evaluation that follows an accept of the point is told the smallest
+/// positive time step: no time has passed since the accepted state ([`named_time_step`]).
 fn simulate(
     desc: &'static OsdiDescriptor,
     model: &OsdiModel,
@@ -636,7 +638,8 @@ fn simulate(
                     }
                     // what the statements of the evaluation before assigned is kept
                     accept(&mut run, t, step);
-                    solve(sim, t, step, EvalFlags::empty(), &raised);
+                    // no time has passed since the state that was just accepted
+                    solve(sim, t, f64::MIN_POSITIVE, EvalFlags::empty(), &raised);
                     for &i in &raised {
                         run.occurred[i].push(t);
                     }
@@ -1589,6 +1592,130 @@ endmodule
         eval(&mut sim, EvalFlags::empty(), &[1]);
         instance.accept(&model, 1e-9, 1e-9);
         assert_eq!(begins(), [-1.0, 1e-9], "dt={dt_between}, last accept of the point");
+    }
+    Ok(())
+}
+
+// The evaluation that follows an accept of the same time point: no time has passed since
+// the accepted state. The simulator says so with the smallest positive time step. With the
+// step that led to the point a `slew()` moves a second step and `last_crossing()` puts a
+// change of this instant back into the step that is over; with no time step at all the
+// module takes the point for one without time.
+pub fn named_time_step() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // the rate is 2^20 V/s: with a step of 2^-22 s the limit of `slew()` is exactly 0.25 V
+    const SRC: &str = r#"`include "disciplines.vams"
+module named_time_step(in, o_slew, o_tr, o_lc);
+    inout in, o_slew, o_tr, o_lc;
+    electrical in, o_slew, o_tr, o_lc;
+    parameter real vth = 0.6;
+    parameter real ttol = 1e-12;
+    event hit;
+    real target, n;
+    analog begin
+        @(initial_step) begin
+            target = 0.0;
+            n = 0.0;
+        end
+        @(cross(V(in) - vth, +1, ttol)) begin target = 1.0; -> hit; end
+        @(hit) n = n + 1.0;
+        I(o_slew) <+ slew(target, 1048576.0);
+        I(o_tr) <+ transition(target, 0.0, 1e-6);
+        // changes its sign in the evaluation that runs the statement of `hit`
+        I(o_lc) <+ last_crossing(n - 0.5, +1);
+    end
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let root_file = tmp_dir.join("openvaf_named_events_time_step_test.va");
+    std::fs::write(&root_file, SRC)?;
+    let libs = compile_and_load_modules(&root_file, false);
+    assert_eq!(libs.len(), 1);
+    let desc = &libs[0];
+    const UP: usize = 0;
+    const HIT: usize = 1;
+    let kinds: Vec<u32> = desc.events().iter().map(|event| event.kind).collect();
+    assert_eq!(kinds, [EVENT_CROSS, EVENT_NAMED]);
+    let ttol = {
+        let params = desc.params();
+        params.iter().position(|param| unsafe { osdi_str(*param.name) } == "ttol").unwrap() as u32
+    };
+
+    // On the small simulator: `last_crossing()` reports the time point at which `hit`
+    // occurred, whatever the step that led to it
+    let phi = 0.25f64.asin() / (2.0 * PI);
+    for freq in [1e3, 1e6, 1e9] {
+        for (time_tol, steps_per_period) in
+            [(1e-3 / freq, 5.0), (1e-3 / freq, 200.0), (1e-6 / freq, 5.0), (1e-6 / freq, 200.0)]
+        {
+            let hmax = 1.0 / (freq * steps_per_period);
+            let what = format!("freq={freq} ttol={time_tol} hmax={hmax}");
+            let signal = |t: f64| 0.5 + 0.4 * (2.0 * PI * freq * t).sin();
+            let model = desc.new_model();
+            model.set_real_param(ttol, time_tol);
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            let instance = instance;
+            let run = simulate(desc, &model, &instance, &mut sim, signal, 2.0 / freq, hmax);
+            assert_eq!(run.occurred[HIT], run.occurred[UP], "{what}");
+            assert_eq!(run.occurred[HIT].len(), 2, "{what}");
+            let late = run.occurred[HIT][0] - phi / freq;
+            assert!((0.0..=time_tol * 1.001).contains(&late), "{what}: {late:e} s late");
+            // the sign changed at the first `hit` only: n went from 0 to 1, then to 2
+            assert_eq!(sim.read_residual("o_lc").0, run.occurred[HIT][0], "{what}");
+        }
+    }
+
+    // The point of a crossing by hand, with three time steps for the evaluation behind the
+    // first accept of the point: (time step, slew, transition, last_crossing)
+    const STEP: f64 = 1.0 / 4194304.0; // 2^-22 s
+    const WAVEFORM: f64 = 0.125; // what the simulator computed for the transition
+    let cases = [
+        // none has passed: the outputs are those of the accepted state, the change is now
+        (f64::MIN_POSITIVE, 0.25, WAVEFORM, STEP),
+        // the step once more: slew() moves a second step, the change lies half a step back
+        (STEP, 0.5, WAVEFORM, 0.5 * STEP),
+        // a point without time: slew() and transition() return their input, no crossing
+        (0.0, 1.0, 1.0, -1.0),
+    ];
+    for (dt_behind, slew, transition, crossing) in cases {
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        let instance = instance;
+        let eval = |sim: &mut MockSimulation, flags: EvalFlags, set: &[usize]| -> [f64; 3] {
+            for i in 0..desc.events().len() {
+                instance.set_event_trigger(i, i32::from(set.contains(&i)));
+            }
+            instance.set_transition_output(0, WAVEFORM);
+            sim.clear();
+            let flags = flags | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS;
+            instance.eval(&model, sim, flags);
+            instance.load_dae(&model, sim);
+            ["o_slew", "o_tr", "o_lc"].map(|node| sim.read_residual(node).0)
+        };
+        sim.set_voltage("in", 0.0);
+        assert_eq!(eval(&mut sim, EvalFlags::INITIAL_STEP, &[]), [0.0, 0.0, -1.0]);
+        instance.accept(&model, 0.0, 0.0);
+        // the first event evaluation of the point: the statement of the crossing
+        sim.set_voltage("in", 1.0);
+        sim.abstime = STEP;
+        sim.dt = STEP;
+        assert_eq!(eval(&mut sim, EvalFlags::empty(), &[UP]), [0.25, WAVEFORM, -1.0]);
+        assert!(raised(&instance, &desc.events()[HIT]));
+        instance.accept(&model, STEP, STEP);
+        // the evaluation behind that accept: the statement of `hit`
+        sim.dt = dt_behind;
+        assert_eq!(
+            eval(&mut sim, EvalFlags::empty(), &[HIT]),
+            [slew, transition, crossing],
+            "dt={dt_behind:e} behind the accept"
+        );
     }
     Ok(())
 }
