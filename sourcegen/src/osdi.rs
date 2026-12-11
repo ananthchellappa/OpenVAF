@@ -396,6 +396,10 @@ impl ToTokens for LLVMTyInterp<'_, '_> {
     }
 }
 
+/// Pointer members that are NULL if their array is empty, as the header says. Every
+/// other pointer member points to an array, also to one without elements.
+const NULL_IF_EMPTY: &[&str] = &["react_ref_off"];
+
 struct LLVMValInterp<'a, 'b> {
     ty: &'b Ty<'a>,
     name: &'a str,
@@ -442,7 +446,16 @@ impl ToTokens for LLVMValInterp<'_, '_> {
             };
             let pos = self.pos;
             let ident = format_ident!("arr_{pos}");
-            quote!(ctx.const_arr_ptr(#base_ty, &#ident)).to_tokens(tokens);
+            if NULL_IF_EMPTY.contains(&self.name) {
+                quote!(if #ident.is_empty() {
+                    ctx.const_null_ptr()
+                } else {
+                    ctx.const_arr_ptr(#base_ty, &#ident)
+                })
+                .to_tokens(tokens);
+            } else {
+                quote!(ctx.const_arr_ptr(#base_ty, &#ident)).to_tokens(tokens);
+            }
             return;
         }
 

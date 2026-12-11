@@ -68,7 +68,8 @@ impl<'a> Context<'a> {
                 | PlaceKind::EventArg(..)
                 | PlaceKind::EventRaised(_)
                 | PlaceKind::RandomOutput(_)
-                | PlaceKind::IdtOffsetOutput(_) => true,
+                | PlaceKind::IdtOffsetOutput(_)
+                | PlaceKind::ReactRef(_) => true,
                 PlaceKind::Var(var) => {
                     module.op_vars.contains_key(&var) || hidden_state.contains(&var)
                 }
@@ -141,6 +142,9 @@ impl<'a> Context<'a> {
             | PlaceKind::EventArg(..)
             | PlaceKind::Transition(..)
             | PlaceKind::EventRaised(_) => true,
+            // PlaceKind::ReactRef is none: the reference of an unknown is made of what
+            // the result of its call is made of, and the simulator takes only a
+            // tolerance from it
             PlaceKind::Var(var) => module.op_vars.contains_key(&var),
             _ => false,
         };
@@ -321,6 +325,7 @@ impl<'a> Context<'a> {
                             | PlaceKind::RandomOutput(_)
                             | PlaceKind::RandomInit(_)
                             | PlaceKind::IdtOffsetOutput(_)
+                            | PlaceKind::ReactRef(_)
                     )
                 {
                     self.output_values.insert(val.unwrap_unchecked());

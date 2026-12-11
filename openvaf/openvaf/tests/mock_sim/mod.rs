@@ -236,6 +236,16 @@ impl OsdiInstance {
             | EvalFlags::CALC_REACT_RESIDUAL
             | EvalFlags::CALC_REACT_LIM_RHS
             | EvalFlags::CALC_NOISE;
+        self.eval_exact(model, sim, flags)
+    }
+
+    /// An eval() with exactly `flags`: nothing is calculated that they do not ask for
+    pub fn eval_exact(
+        &self,
+        model: &OsdiModel,
+        sim: &mut MockSimulation,
+        flags: EvalFlags,
+    ) -> EvalRetFlags {
         let sim_params = OsdiSimParas {
             names: &mut ptr::null_mut(),
             vals: ptr::null_mut(),
@@ -296,6 +306,37 @@ impl OsdiInstance {
     /// Reads the slot at `offset` of the instance data
     pub fn read_f64(&self, offset: u32) -> f64 {
         unsafe { *(self.data as *mut u8).add(offset as usize).cast::<f64>() }
+    }
+
+    /// Writes the slot at `offset` of the instance data
+    pub fn write_f64(&self, offset: u32, val: f64) {
+        unsafe { *(self.data as *mut u8).add(offset as usize).cast::<f64>() = val };
+    }
+
+    /// The offsets of what eval() stores for the node `name`: its reactive residual q and
+    /// its reference r (`react_ref_off` of the descriptor). `None` if the node has no
+    /// reference.
+    pub fn stored_offsets(&self, name: &str) -> Option<(u32, u32)> {
+        let nodes = self.descriptor.nodes();
+        let node = nodes
+            .iter()
+            .position(|node| unsafe { osdi_str(node.name) } == name)
+            .unwrap_or_else(|| panic!("no node '{name}'"));
+        let r = *self.descriptor.react_refs().get(node)?;
+        if r == u32::MAX {
+            return None;
+        }
+        let q = nodes[node].react_residual_off;
+        assert_ne!(q, u32::MAX, "node '{name}' has a reference and no reactive residual");
+        Some((q, r))
+    }
+
+    /// What the last eval() stored for the node `name`: its reactive residual q and its
+    /// reference r, read through the descriptor like a simulator reads them. `None` if the
+    /// node has no reference.
+    pub fn stored(&self, name: &str) -> Option<(f64, f64)> {
+        let (q, r) = self.stored_offsets(name)?;
+        Some((self.read_f64(q), self.read_f64(r)))
     }
 
     /// Reads the integer slot at `offset` of the instance data

@@ -120,7 +120,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 PlaceKind::IdtOffsetOutput(i) => {
                     self.use_param(ParamKind::HiddenState(HiddenStateKey::IdtOffset(i)))
                 }
-                PlaceKind::ImplicitResidual { .. } | PlaceKind::Contribute { .. } => F_ZERO,
+                PlaceKind::ImplicitResidual { .. }
+                | PlaceKind::Contribute { .. }
+                | PlaceKind::ReactRef(_) => F_ZERO,
                 PlaceKind::CollapseImplicitEquation(_) => TRUE,
                 PlaceKind::IsVoltageSrc(_) => FALSE,
                 PlaceKind::BoundStep => INFINITY,
@@ -289,6 +291,13 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         let place = PlaceKind::ImplicitResidual { equation, reactive: true };
         let place = self.dec_place(place);
         self.func.def_var(place, residual_val);
+    }
+
+    /// Defines the reference of what `equation` stores, for an equation whose
+    /// reactive residual is its unknown: the unknown minus `reference` is the
+    /// result of the call that made the equation (see [`PlaceKind::ReactRef`])
+    pub fn def_react_ref(&mut self, reference: Value, equation: ImplicitEquation) {
+        self.def_place(PlaceKind::ReactRef(equation), reference);
     }
 
     pub fn insert_cast(&mut self, val: Value, src: &Type, dst: &Type) -> Value {

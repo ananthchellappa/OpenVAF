@@ -101,6 +101,7 @@ pub const MODULEFLAG_HIDDEN_STATE: u32 = 2;
 pub const MODULEFLAG_INITIAL_STEP: u32 = 4;
 pub const MODULEFLAG_FINAL_STEP: u32 = 8;
 pub const MODULEFLAG_COMPACT: u32 = 16;
+pub const MODULEFLAG_REACT_REF: u32 = 32;
 pub const EVENT_CROSS: u32 = 0;
 pub const EVENT_ABOVE: u32 = 1;
 pub const EVENT_TIMER: u32 = 2;
@@ -555,6 +556,7 @@ pub struct OsdiDescriptor<'ll> {
     pub discontinuity_offset: u32,
     pub event_count: u32,
     pub events: Vec<OsdiEvent>,
+    pub react_ref_off: Vec<u32>,
 }
 impl<'ll> OsdiDescriptor<'ll> {
     pub fn to_ll_val(
@@ -578,6 +580,8 @@ impl<'ll> OsdiDescriptor<'ll> {
         let arr_53: Vec<_> = self.jacobian_values.iter().map(|it| it.to_ll_val(ctx, tys)).collect();
         let arr_56: Vec<_> = self.transitions.iter().map(|it| it.to_ll_val(ctx, tys)).collect();
         let arr_59: Vec<_> = self.events.iter().map(|it| it.to_ll_val(ctx, tys)).collect();
+        let arr_60: Vec<_> =
+            self.react_ref_off.iter().map(|it| ctx.const_unsigned_int(*it)).collect();
         let fields = [
             ctx.const_str_uninterned(&self.name),
             ctx.const_unsigned_int(self.num_nodes),
@@ -639,6 +643,11 @@ impl<'ll> OsdiDescriptor<'ll> {
             ctx.const_unsigned_int(self.discontinuity_offset),
             ctx.const_unsigned_int(self.event_count),
             ctx.const_arr_ptr(tys.osdi_event, &arr_59),
+            if arr_60.is_empty() {
+                ctx.const_null_ptr()
+            } else {
+                ctx.const_arr_ptr(ctx.ty_int(), &arr_60)
+            },
         ];
         let ty = tys.osdi_descriptor;
         ctx.const_struct(ty, &fields)
@@ -707,6 +716,7 @@ impl OsdiTyBuilder<'_, '_, '_> {
             ctx.ty_ptr(),
             ctx.ty_int(),
             ctx.ty_int(),
+            ctx.ty_ptr(),
             ctx.ty_ptr(),
         ];
         let ty = ctx.ty_struct("OsdiDescriptor", &fields);

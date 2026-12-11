@@ -13,7 +13,7 @@ use target::spec::Target;
 use crate::load::{
     load_osdi_lib, osdi_str, record_log, take_log, EvalFlags, EvalRetFlags, OsdiDescriptor,
     OsdiInstance, LOG_LVL_WARN, MODULEFLAG_COMPACT, MODULEFLAG_FINAL_STEP, MODULEFLAG_HIDDEN_STATE,
-    MODULEFLAG_INITIAL_STEP,
+    MODULEFLAG_INITIAL_STEP, MODULEFLAG_REACT_REF,
 };
 use crate::mock_sim::{MockSimulation, ALPHA};
 
@@ -26,6 +26,7 @@ mod load;
 mod mock_sim;
 mod natures;
 mod random;
+mod react_ref;
 mod repeat;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
@@ -1535,6 +1536,10 @@ fn idt_reset_test() -> Result<()> {
         // the offsets are hidden state: accept() has to be called, in a compact model too
         assert_ne!(desc.module_flags & MODULEFLAG_HIDDEN_STATE, 0, "compact = {compact}");
         assert_eq!(desc.events().len(), 1, "compact = {compact}");
+        // each of the seven unknowns has a reference, and no other node has one
+        assert_ne!(desc.module_flags & MODULEFLAG_REACT_REF, 0, "compact = {compact}");
+        let with_ref = desc.react_refs().iter().filter(|&&offset| offset != u32::MAX);
+        assert_eq!(with_ref.count(), SITES, "compact = {compact}");
         let model = desc.new_model();
         model.process_params()?;
         let mut instance = model.new_instance();
@@ -1568,6 +1573,12 @@ fn idt_reset_test() -> Result<()> {
             let out: [f64; SITES] = std::array::from_fn(|k| sim.read_residual(OUT[k]).0);
             let res: [(f64, f64); SITES] = std::array::from_fn(|k| sim.read_residual(&eq(k)));
             let slope: [f64; SITES] = std::array::from_fn(|k| sim.read_jacobian(OUT[k], &eq(k)).0);
+            // what the module stores for the node of an integral, with its reference, is
+            // the result of the call in every evaluation: held or not, accepted or not
+            for k in 0..SITES {
+                let what = format!("compact = {compact}, {}", OUT[k]);
+                react_ref::check_result(&instance, &eq(k), point.unknowns[k], out[k], &what);
+            }
             (out, res, slope, sim.read_jacobian(OUT[TRACK], "c").0)
         };
         let close = |x: f64, y: f64| (x - y).abs() < 1e-12;
@@ -1822,6 +1833,10 @@ endmodule
         let without_reset = desc("without_reset");
         assert_ne!(with_reset.module_flags & MODULEFLAG_HIDDEN_STATE, 0, "compact = {compact}");
         assert_eq!(without_reset.module_flags & MODULEFLAG_HIDDEN_STATE, 0, "compact = {compact}");
+        // only the integral with a reset has a reference
+        assert_ne!(with_reset.module_flags & MODULEFLAG_REACT_REF, 0, "compact = {compact}");
+        assert_eq!(without_reset.module_flags & MODULEFLAG_REACT_REF, 0, "compact = {compact}");
+        assert!(without_reset.react_ref_off.is_null(), "compact = {compact}");
 
         // the result of one evaluation at `time`, at which the integral has its exact value
         let point = |instance: &OsdiInstance,
@@ -1839,7 +1854,15 @@ endmodule
             let flags = if time == 0.0 { EvalFlags::ANALYSIS_IC } else { EvalFlags::ANALYSIS_TRAN };
             instance.eval(model, sim, flags);
             instance.load_dae(model, sim);
-            sim.read_residual("out").0
+            let out = sim.read_residual("out").0;
+            // with the reference, what the module stores is the result: with accept() and
+            // without it
+            if instance.descriptor.module_flags & MODULEFLAG_REACT_REF != 0 {
+                let what = format!("compact = {compact}, {time} s");
+                let node = "implicit_equation_0";
+                react_ref::check_result(instance, node, integral(time), out, &what);
+            }
+            out
         };
 
         // A simulator that calls accept(): no report, and the reset is kept.
@@ -2066,13 +2089,15 @@ endmodule
     // The operator's equations come before the one of the integral in the twin when the
     // operator makes its equation where it stands (idt, idtmod, laplace_nd), and behind it
     // in both modules when it gets one later (ddt).
-    const PAIRS: [(&str, bool); 6] = [
-        ("x_ddt", false),
-        ("x_idt", true),
-        ("x_mod", true),
-        ("x_lap", true),
-        ("c_idt", true),
-        ("a_idt", true),
+    // The last number is how many nodes have a reference of their stored quantity: the
+    // integrals with a reset and the circular integrator.
+    const PAIRS: [(&str, bool, usize); 6] = [
+        ("x_ddt", false, 1),
+        ("x_idt", true, 2),
+        ("x_mod", true, 2),
+        ("x_lap", true, 1),
+        ("c_idt", true, 2),
+        ("a_idt", true, 1),
     ];
     let close = |x: f64, y: f64| (x - y).abs() < 1e-12;
     let eq = |k: usize| format!("implicit_equation_{k}");
@@ -2085,8 +2110,12 @@ endmodule
         let desc =
             |name: &str| libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == name).unwrap();
 
-        for (name, rotated) in PAIRS {
+        for (name, rotated, refs) in PAIRS {
             let descs = [desc(name), desc(&format!("{name}_v"))];
+            for desc in descs {
+                let with_ref = desc.react_refs().iter().filter(|&&offset| offset != u32::MAX);
+                assert_eq!(with_ref.count(), refs, "compact = {compact}, {name}");
+            }
             let models = descs.map(|desc| desc.new_model());
             for model in &models {
                 model.process_params()?;
@@ -2134,6 +2163,11 @@ endmodule
                     instances[which].eval(&models[which], sim, flags);
                     instances[which].load_dae(&models[which], sim);
                     let mut res = vec![sim.read_residual("out")];
+                    // The integral is the first equation of the module. What is stored for
+                    // its node is, with the reference, the result.
+                    let what = format!("compact = {compact}, {name}, module {which}, point {i}");
+                    let node = eq(index(0));
+                    react_ref::check_result(&instances[which], &node, value(0), res[0].0, &what);
                     res.extend((0..num_eq).map(|k| sim.read_residual(&eq(index(k)))));
                     got.push(res);
                     instances[which].accept(&models[which], sim.abstime, sim.dt);
@@ -2324,6 +2358,11 @@ harness! {
         Test::new("idt_reset", &idt_reset_test),
         Test::new("idt_reset_accept", &idt_reset_accept_test),
         Test::new("idt_reset_operator", &idt_reset_operator_test),
+        Test::new("react_ref_descriptor", &react_ref::descriptor),
+        Test::new("react_ref_same_evaluation", &react_ref::same_evaluation),
+        Test::new("react_ref_circular", &react_ref::circular),
+        Test::new("react_ref_conditional", &react_ref::conditional),
+        Test::new("react_ref_always", &react_ref::always),
         Test::new("string_param_range", &string_param_range_test),
         Test::new("indirect_opamp", &indirect_opamp_test),
         Test::new("step_events", &step_events_test),

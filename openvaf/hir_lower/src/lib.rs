@@ -359,6 +359,13 @@ pub enum PlaceKind {
     /// New offset of the `i`-th `idt(expr, ic, assert)` call site, stored in the
     /// pending slot of its hidden state
     IdtOffsetOutput(u32),
+    /// The reference of what the implicit equation stores: its reactive residual
+    /// is its unknown, and the unknown minus this value is the result of the call
+    /// that made the equation (`idt(expr, ic, assert)`, `idtmod()`). Eval stores it
+    /// for the simulator together with the reactive residual
+    /// (`MODULEFLAG_REACT_REF` in the header of the osdi crate). 0 where the call
+    /// site does not run, like the residuals.
+    ReactRef(ImplicitEquation),
 }
 
 impl PlaceKind {
@@ -378,7 +385,8 @@ impl PlaceKind {
             | PlaceKind::Transition(..)
             | PlaceKind::EventArg(..)
             | PlaceKind::EventRaised(_)
-            | PlaceKind::IdtOffsetOutput(_) => Type::Real,
+            | PlaceKind::IdtOffsetOutput(_)
+            | PlaceKind::ReactRef(_) => Type::Real,
             PlaceKind::ParamMin(param) | PlaceKind::ParamMax(param) | PlaceKind::Param(param) => {
                 param.ty(db)
             }

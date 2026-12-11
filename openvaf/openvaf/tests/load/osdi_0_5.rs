@@ -69,6 +69,7 @@ pub const MODULEFLAG_HIDDEN_STATE: u32 = 2;
 pub const MODULEFLAG_INITIAL_STEP: u32 = 4;
 pub const MODULEFLAG_FINAL_STEP: u32 = 8;
 pub const MODULEFLAG_COMPACT: u32 = 16;
+pub const MODULEFLAG_REACT_REF: u32 = 32;
 pub const EVENT_CROSS: u32 = 0;
 pub const EVENT_ABOVE: u32 = 1;
 pub const EVENT_TIMER: u32 = 2;
@@ -246,6 +247,7 @@ pub struct OsdiDescriptor {
     pub discontinuity_offset: u32,
     pub event_count: u32,
     pub events: *mut OsdiEvent,
+    pub react_ref_off: *mut u32,
 }
 impl OsdiDescriptor {
     pub fn access(

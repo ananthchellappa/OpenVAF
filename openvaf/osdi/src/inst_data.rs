@@ -4,8 +4,8 @@ use std::hash::BuildHasherDefault;
 
 use hir::{CompilationDB, ParamSysFun, Parameter, Variable};
 use hir_lower::{
-    CallBackKind, EventKind, EventSite, HiddenStateKey, HirInterner, LimitState, ParamKind,
-    PlaceKind, TransitionSlot,
+    CallBackKind, EventKind, EventSite, HiddenStateKey, HirInterner, ImplicitEquation, LimitState,
+    ParamKind, PlaceKind, TransitionSlot,
 };
 use indexmap::IndexMap;
 use llvm_sys::core::{
@@ -27,6 +27,7 @@ use mir_llvm::{CodegenCx, MemLoc, UNNAMED};
 use rustc_hash::FxHasher;
 use sim_back::dae::{self, MatrixEntryId, SimUnknown};
 use sim_back::init::CacheSlot;
+use sim_back::SimUnknownKind;
 use stdx::packed_option::PackedOption;
 use stdx::{impl_debug_display, impl_idx_from};
 use typed_index_collections::TiVec;
@@ -262,6 +263,58 @@ pub struct OsdiInstanceData<'ll> {
     /// time of an evaluation (real) and the number of new times since the last
     /// `accept()` (integer).
     pub accept_watch: bool,
+    /// The references of the stored quantities (`react_ref_off` of the descriptor,
+    /// `MODULEFLAG_REACT_REF`): the node of an implicit equation whose reactive
+    /// residual is its unknown itself, and the eval-output slot of its reference r
+    /// ([`PlaceKind::ReactRef`]). The unknown minus r is the result of the call that
+    /// made the equation (`idt(expr, ic, assert)`, `idtmod()`).
+    ///
+    /// The slot is one of its own behind every other eval output, written by nothing
+    /// but [`store_react_refs`](Self::store_react_refs), which eval calls exactly where
+    /// it stores the reactive residuals: the residual and the reference in the
+    /// instance data always belong to the same evaluation. `accept()` does not know
+    /// the slot and eval never reads it. (The pending slot of the offset of an
+    /// `idt(expr, ic, assert)` holds the same number, but every eval writes it, also
+    /// one that stores no reactive residual, and it is state that `accept()` handles;
+    /// `idtmod()` has no such slot at all.)
+    ///
+    /// One exception: a reference that is the unknown itself (`idt(expr, 0, assert)`
+    /// with an assert that is always nonzero: the result is 0) is the same value as
+    /// the reactive residual of its node and shares the slot of that residual. A
+    /// reference never shares a slot with anything else.
+    pub react_refs: Vec<(SimUnknown, EvalOutputSlot)>,
+}
+
+/// Whether the reactive residual of `unknown`, the node of the implicit equation `eq`,
+/// is the unknown of that equation itself: the value of the unknown, or a choice
+/// between it and 0 (a call site in a conditional statement stores 0 where it does
+/// not run). Only such a node gets a reference of its stored quantity.
+///
+/// It is for `idt` and `idtmod` as they are lowered: nothing else contributes to their
+/// equation, an implicit equation is not scaled by `$mfactor`, and the DAE system keeps
+/// a residual that is a parameter of the function as it is. A node whose equation was
+/// dropped or collapsed for good (the unknown is dead, the residual is 0) or whose
+/// residual became anything else is left without a reference.
+fn stores_its_unknown(module: &OsdiModule<'_>, eq: ImplicitEquation, unknown: SimUnknown) -> bool {
+    let func = module.eval;
+    let Some(&param) = module.intern.params.raw.get(&ParamKind::ImplicitUnknown(eq)) else {
+        return false;
+    };
+    let mut found = false;
+    let mut seen = Vec::new();
+    let mut todo = vec![module.dae_system.residual[unknown].react];
+    while let Some(val) = todo.pop() {
+        let val = strip_optbarrier(func, val);
+        if val == param {
+            found = true;
+        } else if val != F_ZERO && !seen.contains(&val) {
+            seen.push(val);
+            let ValueDef::Result(inst, _) = func.dfg.value_def(val) else { return false };
+            let InstructionData::PhiNode(ref phi) = func.dfg.insts[inst] else { return false };
+            todo.extend(func.dfg.phi_edges(phi).map(|(_, val)| val));
+        }
+    }
+    found
 }
 
 /// The discontinuity slot is needed if, after optimization, eval still calls
@@ -324,7 +377,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             let pos = EvalOutput::new(module, val, &mut eval_outputs, true, ty);
             (*var, pos)
         }));
-        let residual = module
+        let residual: TiVec<SimUnknown, Residual> = module
             .dae_system
             .residual
             .iter()
@@ -374,6 +427,32 @@ impl<'ll> OsdiInstanceData<'ll> {
                 let mut val = val.expand()?;
                 val = strip_optbarrier(module.eval, val);
                 Some(eval_outputs.insert_full(val, ty_f64).0)
+            })
+            .collect();
+
+        // behind every other eval output: the slots before keep their places
+        let react_refs: Vec<(SimUnknown, EvalOutputSlot)> = module
+            .intern
+            .outputs
+            .iter()
+            .filter_map(|(kind, val)| {
+                let PlaceKind::ReactRef(eq) = *kind else { return None };
+                let val = strip_optbarrier(module.eval, val.expand()?);
+                let unknown = module.dae_system.unknowns.index(&SimUnknownKind::Implicit(eq))?;
+                if val == F_ZERO || !stores_its_unknown(module, eq, unknown) {
+                    return None;
+                }
+                // A slot belongs to a value. A reference that is a value of its own gets
+                // a new slot. One that is the reactive residual of its node (the unknown
+                // itself: an `idt(expr, 0, assert)` whose assert is always nonzero) lives
+                // in the slot of that residual: the two are one double. A value that is
+                // stored for anything else could be written by an eval that does not
+                // write the reactive residuals, so such a node is left without a
+                // reference (no case is known).
+                let known = eval_outputs.len();
+                let slot = eval_outputs.insert_full(val, ty_f64).0;
+                let own = usize::from(slot) >= known;
+                (own || residual[unknown].react.expand() == Some(slot)).then_some((unknown, slot))
             })
             .collect();
 
@@ -454,6 +533,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             discontinuity,
             events,
             accept_watch,
+            react_refs,
         }
     }
 
@@ -499,6 +579,34 @@ impl<'ll> OsdiInstanceData<'ll> {
         for &slot in self.delay_maxes.iter().flatten() {
             self.store_eval_output_slot(slot, ptr, builder);
         }
+    }
+
+    /// Stores the reference of every node that has one. Eval calls it where it stores
+    /// the reactive residuals and nowhere else, see [`react_refs`](Self::react_refs).
+    pub unsafe fn store_react_refs(
+        &self,
+        ptr: &'ll llvm_sys::LLVMValue,
+        builder: &mir_llvm::Builder<'_, '_, 'll>,
+    ) {
+        for &(_, slot) in &self.react_refs {
+            self.store_eval_output_slot(slot, ptr, builder);
+        }
+    }
+
+    /// The entries of `react_ref_off` of the descriptor: for every node the byte offset
+    /// of its reference, `u32::MAX` if it has none. Empty if no node has one.
+    pub fn react_ref_offsets(&self, target_data: &LLVMTargetDataRef) -> Vec<u32> {
+        if self.react_refs.is_empty() {
+            return Vec::new();
+        }
+        let mut offsets = vec![u32::MAX; self.residual.len()];
+        for &(unknown, slot) in &self.react_refs {
+            let elem = self.eval_output_slot_elem(slot);
+            offsets[usize::from(unknown)] = unsafe {
+                LLVMOffsetOfElement(*target_data, NonNull::from(self.ty).as_ptr(), elem) as u32
+            };
+        }
+        offsets
     }
 
     pub fn delay_max_offset(&self, i: usize, target_data: &LLVMTargetDataRef) -> Option<u32> {

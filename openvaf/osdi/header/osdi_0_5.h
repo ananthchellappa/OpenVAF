@@ -86,6 +86,7 @@
 #define MODULEFLAG_INITIAL_STEP 4
 #define MODULEFLAG_FINAL_STEP 8
 #define MODULEFLAG_COMPACT 16
+#define MODULEFLAG_REACT_REF 32
 
 #define EVENT_CROSS 0
 #define EVENT_ABOVE 1
@@ -359,6 +360,79 @@ typedef struct OsdiEvent {
   uint32_t trigger_offset;
 } OsdiEvent;
 
+/*
+ * Reference of a stored quantity (MODULEFLAG_REACT_REF, react_ref_off).
+ *
+ * The value that a module stores for a node, its reactive residual q, can
+ * carry a part that means nothing for the result. The unknown of
+ * idt(expr, ic, assert) is a running integral that a reset does not set
+ * back: it grows by one swing of the result with every reset, and the
+ * result is the unknown minus an offset that the module keeps. The unknown
+ * of idtmod() is not wrapped: it grows by the modulus with every period,
+ * and the result is the unknown minus a whole number of moduli. A simulator
+ * that takes a tolerance from the size of q, or of the unknown, loosens it
+ * as that part grows.
+ *
+ * A module with MODULEFLAG_REACT_REF (32) set has the member react_ref_off,
+ * the last member of the descriptor after events: an array with one entry
+ * for every node. An entry is the offset in the instance data of a double
+ * r, the reference of that node, or UINT32_MAX. Without the flag no node
+ * has a reference: the member is NULL, or missing in a module compiled
+ * before it existed, and a simulator reads it only if the flag is set and
+ * the descriptor is long enough (OSDI_DESCRIPTOR_SIZE).
+ *
+ * - The compiler gives an entry only to an internal node whose reactive
+ *   residual is its unknown itself (the unknown of an implicit equation).
+ *   For such a node r is also the reference of the unknown x: only q - r
+ *   and x - r are meaningful as sizes.
+ * - eval() writes r whenever it writes the reactive residual of the node
+ *   (CALC_REACT_RESIDUAL); q and r of one eval() belong together. The entry
+ *   is the copy that eval() writes. accept() does not touch it and nothing
+ *   is kept in it from one eval() to the next: the simulator copies r where
+ *   it copies q.
+ * - Where the simulator takes a tolerance from the size of q or of x (the
+ *   tolerance of the truncation error, the convergence test of the node) it
+ *   should take it from |q - r| and |x - r|. q itself, the differences of q
+ *   between time points, its derivative and the equations are not affected.
+ *   r can change from one time point to the next (a reset, an event
+ *   statement) while q is continuous.
+ * - q - r is the difference of two numbers of the size of q, so the
+ *   tolerance of q cannot be smaller than the rounding of q: a simulator
+ *   keeps its tolerance on q above a small multiple of that rounding (of
+ *   the order of 1e-12 |q|) whatever |q - r| is.
+ * - Writing r advances no state and does not change the order of
+ *   evaluations. A simulator that ignores the member solves the same
+ *   equations with the tolerances it had before.
+ * - An entry of a terminal, should a module have one, applies to q only
+ *   (the unknown of a terminal is shared with other devices). An entry of a
+ *   node without a reactive residual is ignored.
+ *
+ * What r is. For idt(expr, ic, assert) it is the offset as the evaluation
+ * leaves it: the unknown minus ic while the result is held (the analysis
+ * does not integrate, or assert is nonzero), the offset of the last
+ * accepted point otherwise. For idtmod() it is the unknown minus the value
+ * that the call returns. q - r is therefore the result of the call in every
+ * evaluation, to the rounding of q. A call site in a conditional statement
+ * (its condition cannot change during a simulation) that does not run
+ * stores 0 for q and for r, and its node is collapsed.
+ *
+ * When r changes. r belongs to one eval(), not to a time point: it can
+ * change from one iteration to the next as well as from one time point to
+ * the next. While an idt(expr, ic, assert) is held, r follows the unknown
+ * (the unknown minus ic). For idtmod() r changes by the modulus wherever the
+ * unknown passes a wrap, with no reset and no event; q - r is then a
+ * sawtooth while q is continuous. A simulator therefore takes r from the
+ * eval() that gave q, in every iteration, and does not expect r to stand
+ * still between events. Behind a wrap, and behind a reset to an ic of 0,
+ * |q - r| is small at two time points in a row, and so is a tolerance that
+ * is taken from it, as for any quantity that passes through 0.
+ *
+ * Where r is. r is a double of its own in the instance data, which eval()
+ * writes with the reactive residuals and nowhere else. The one exception
+ * is an r that is the unknown itself (idt(expr, 0, assert) with an assert
+ * that is always nonzero: the result is 0): its entry is the offset of the
+ * reactive residual of the node, q and r being the same double.
+ */
 typedef struct OsdiDescriptor {
   char *name;
 
@@ -437,6 +511,7 @@ typedef struct OsdiDescriptor {
   uint32_t discontinuity_offset;
   uint32_t event_count;
   OsdiEvent *events;
+  uint32_t *react_ref_off;
 }OsdiDescriptor;
 
 /*

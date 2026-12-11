@@ -20,6 +20,13 @@ node "implicit_equation_3" units = "", runits = ""
 node "implicit_equation_4" units = "", runits = ""
 node "implicit_equation_5" units = "", runits = ""
 node "implicit_equation_6" units = "", runits = ""
+reference "implicit_equation_0"
+reference "implicit_equation_1"
+reference "implicit_equation_2"
+reference "implicit_equation_3"
+reference "implicit_equation_4"
+reference "implicit_equation_5"
+reference "implicit_equation_6"
 jacobian (ev, implicit_equation_0) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
 jacobian (neg, implicit_equation_1) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
 jacobian (track, c) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)

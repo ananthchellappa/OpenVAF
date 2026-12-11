@@ -37,8 +37,8 @@ use crate::metadata::osdi_0_5::{
     JACOBIAN_ENTRY_REACT_CONST, JACOBIAN_ENTRY_REACT_WEAK_CONST, JACOBIAN_ENTRY_RESIST,
     JACOBIAN_ENTRY_RESIST_CONST, JACOBIAN_ENTRY_RESIST_WEAK_CONST, MODULEFLAG_ABSTIME,
     MODULEFLAG_COMPACT, MODULEFLAG_FINAL_STEP, MODULEFLAG_HIDDEN_STATE, MODULEFLAG_INITIAL_STEP,
-    NOISE_TYPE_FLICKER, NOISE_TYPE_TABLE, NOISE_TYPE_WHITE, PARA_KIND_INST, PARA_KIND_MODEL,
-    PARA_KIND_OPVAR, PARA_TY_INT, PARA_TY_REAL, PARA_TY_STR,
+    MODULEFLAG_REACT_REF, NOISE_TYPE_FLICKER, NOISE_TYPE_TABLE, NOISE_TYPE_WHITE, PARA_KIND_INST,
+    PARA_KIND_MODEL, PARA_KIND_OPVAR, PARA_TY_INT, PARA_TY_REAL, PARA_TY_STR,
 };
 use crate::ty_len;
 
@@ -598,6 +598,12 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             if module.compact {
                 module_flags |= MODULEFLAG_COMPACT;
             }
+            // The references of the stored quantities: the flag and the array only if
+            // some node has one. Without them the member is NULL.
+            let react_ref_off = inst_data.react_ref_offsets(target_data);
+            if !react_ref_off.is_empty() {
+                module_flags |= MODULEFLAG_REACT_REF;
+            }
 
             OsdiDescriptor {
                 name: module.info.module.name(db),
@@ -665,6 +671,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 discontinuity_offset: self.inst_data.discontinuity_offset(target_data),
                 event_count: self.inst_data.events.len() as u32,
                 events: self.events(target_data),
+                react_ref_off,
             }
         }
     }

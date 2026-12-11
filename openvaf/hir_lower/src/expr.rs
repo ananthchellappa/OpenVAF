@@ -1280,6 +1280,29 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// by what is integrated between the resets, and the result is the
     /// difference of two numbers of that size.
     ///
+    /// The reference of the unknown. The unknown of `idt(expr, ic, assert)` and
+    /// that of `idtmod` grow without bound while the result stays small, and a
+    /// simulator that takes a tolerance from the size of what the module stores
+    /// (the truncation error of the time step) loosens it as the unknown grows.
+    /// Both forms therefore define a reference r of their equation
+    /// ([`PlaceKind::ReactRef`]) such that the unknown minus r is the result of
+    /// the call in every evaluation:
+    /// - `idt(expr, ic, assert)`: the offset as the evaluation leaves it, that is
+    ///   `unknown - ic` while the result is held and the accepted offset
+    ///   otherwise;
+    /// - `idtmod`: the unknown minus the value that the call returns.
+    ///
+    /// It is a value of its own in the instance data, which eval writes where it
+    /// writes the reactive residual, and the descriptor tells the simulator where
+    /// it is (`react_ref_off`, see the header of the osdi crate). The pending
+    /// slot of the offset holds the same number for the integral with a reset,
+    /// but it is not that value: eval writes the pending slots in every
+    /// evaluation, also in one that writes no reactive residual, so the stored
+    /// integral and a reference read from there need not belong to the same
+    /// evaluation, and the slot is part of the state that `accept()` handles.
+    /// Nothing reads the reference in the module, and the equations do not
+    /// change with it.
+    ///
     /// Where the integration starts when a reset ends:
     /// - `assert` falls to zero in the solution, between the last held point and
     ///   the first point that is not held. The integrand is 0 at the one and
@@ -1340,7 +1363,14 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let [rem] = self.lower_multi_select(above, |ctx, above| {
             [if above { ctx.ctx.ins().fsub(rem, modulus) } else { rem }]
         });
-        self.ctx.ins().fadd(rem, offset)
+        let result = self.ctx.ins().fadd(rem, offset);
+        // The unknown is not wrapped: it grows by the modulus with every period
+        // while the result stays within one modulus. The reference is what the
+        // unknown is ahead of the result, so that a simulator can take its
+        // tolerances from the size of the result.
+        let reference = self.ctx.ins().fsub(val, result);
+        self.ctx.def_react_ref(reference, equation);
+        result
     }
 
     /// The result and the equation of `idt(expr, ic, assert)`, see
@@ -1398,6 +1428,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
         self.ctx.def_place(PlaceKind::IdtOffsetOutput(idx), new_offset);
         self.ctx.def_resist_residual(resist, equation);
         self.ctx.def_react_residual(integral, equation);
+        // The offset as this evaluation leaves it is the reference of the unknown:
+        // the unknown minus it is the result, held or not.
+        self.ctx.def_react_ref(new_offset, equation);
         result
     }
 

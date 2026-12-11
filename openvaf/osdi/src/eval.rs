@@ -438,6 +438,11 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     for unknown in module.dae_system.unknowns.indices() {
                         inst_data.store_residual(unknown, instance, builder, reactive);
                     }
+                    // The reference of a stored quantity belongs to the reactive
+                    // residual of its node: an evaluation writes both or none.
+                    if reactive {
+                        inst_data.store_react_refs(instance, builder);
+                    }
                 };
                 Self::build_store_results(
                     &mut builder,

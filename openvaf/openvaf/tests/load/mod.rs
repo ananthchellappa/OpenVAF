@@ -71,6 +71,26 @@ impl OsdiDescriptor {
         unsafe { slice::from_raw_parts(self.events, self.event_count as usize) }
     }
 
+    /// The references of the stored quantities (`react_ref_off`): for every node the offset
+    /// of its reference in the instance data, `u32::MAX` if the node has none. Empty for a
+    /// module without `MODULEFLAG_REACT_REF`: its member has to be NULL.
+    pub fn react_refs(&self) -> &[u32] {
+        let name = unsafe { osdi_str(self.name) };
+        if self.module_flags & MODULEFLAG_REACT_REF == 0 {
+            assert!(
+                self.react_ref_off.is_null(),
+                "module '{name}': react_ref_off without MODULEFLAG_REACT_REF"
+            );
+            return &[];
+        }
+        assert!(
+            !self.react_ref_off.is_null(),
+            "module '{name}': MODULEFLAG_REACT_REF without react_ref_off"
+        );
+        // SAFETY: the descriptor is assumed valid
+        unsafe { slice::from_raw_parts(self.react_ref_off, self.num_nodes as usize) }
+    }
+
     pub fn check_init_result(&self, res: OsdiInitInfo) -> Result<()> {
         if (res.flags & EVAL_RET_FLAG_FATAL) != 0 {
             bail!("Verilog-A $fatal was called")
@@ -554,6 +574,13 @@ impl Debug for OsdiDescriptor {
                 );
                 // Residual offsets are arch-specific (depend on struct alignment)
                 // so we omit them from snapshots to allow cross-platform testing
+            }
+            // the nodes with a reference of their stored quantity (the offsets are
+            // arch-specific), nothing for a module without one
+            for (node, &offset) in zip(self.nodes(), self.react_refs()) {
+                if offset != u32::MAX {
+                    wn!("reference {:?}", osdi_str(node.name));
+                }
             }
             for matrix_entry in self.matrix_entries() {
                 let hi = self.nodes()[matrix_entry.nodes.node_1 as usize].name;
