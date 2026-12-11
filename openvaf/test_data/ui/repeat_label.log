@@ -1,0 +1,24 @@
+error: unexpected token 'repeat'; expected identifier
+  --> /repeat_label.va:9:20
+  |
+9 |     analog begin : repeat
+  |                    ^^^^^^ expected identifier
+
+error: unexpected token 'repeat'; expected identifier
+   --> /repeat_label.va:12:21
+   |
+12 |             begin : repeat
+   |                     ^^^^^^ expected identifier
+
+error: unexpected token 'while'; expected identifier
+   --> /repeat_label.va:29:17
+   |
+29 |         begin : while
+   |                 ^^^^^ expected identifier
+
+error: unexpected token integer; expected identifier
+   --> /repeat_label.va:33:20
+   |
+33 |     analog begin : 3
+   |                    ^ expected identifier
+

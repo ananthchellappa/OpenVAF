@@ -1,0 +1,79 @@
+analog begin: (Root)
+
+    x=0;
+    repeat(3)
+
+        x=x + 1;
+    repeat(n)
+
+        begin: (Root)
+
+            x=x + 1;
+            k=k + 1;
+        end
+    repeat(2)
+
+        begin: BlockId(0) (ScopeId { root_file: FileId(0), local_scope: Idx::<Scope>(1), src: Root })
+
+            t=2 * x;
+            x=x + t;
+        end
+    repeat(3)
+
+        ;
+    repeat(2.5)
+
+        x=x + 1;
+    repeat(V(a, b, ) + pw(2, n, ))
+
+        x=x + 1;
+    repeat(2)
+
+        repeat(k)
+
+            x=x + 1;
+    if n > 2
+    repeat(2)
+
+        x=x + 1;
+    else
+    repeat(3)
+
+        x=x + 1;
+    case(n
+        1, 
+        :repeat(2)
+
+            x=x + 1;
+        default:repeat(3)
+
+            x=x + 1;
+    endcase
+    while(i < 2)
+
+        repeat(2)
+
+            i=i + 1;
+    for(
+        i=0;
+        i < 2;
+        i=i + 1;
+    )
+    repeat(2)
+
+        x=x + 1;
+    @(Global { kind: InitialStep, phases: [] })
+    repeat(2)
+
+        x=x + 1;
+    repeat(1)
+
+        x=x + V(c[0], );
+    repeat(2)
+
+        x=x + V(c[1], );
+    repeat(3)
+
+        x=x + V(c[2], );
+    I(a, b, )<+x * V(a, b, );
+end

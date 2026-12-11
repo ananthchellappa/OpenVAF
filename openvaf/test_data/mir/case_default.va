@@ -1,0 +1,29 @@
+`include "disciplines.vams"
+
+// The default arm of a case with statements that leave its block for blocks of their own: an if, a while loop and
+// a repeat statement. The block of the default arm is the one that the last comparison goes to when it fails. The
+// statements read x, which is set in front of the case, through that block: it is sealed before they are lowered.
+module case_default(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer sel = 0;
+    integer i;
+    real x;
+    analog begin
+        x = 1.0;
+        case (sel)
+            0: x = 2.0;
+            default: begin
+                if (V(a, b) > 0.0)
+                    x = x + 1.0;
+                i = 0;
+                while (i < 2) begin
+                    x = x * 2.0;
+                    i = i + 1;
+                end
+                repeat (3) x = x + V(a, b);
+            end
+        endcase
+        I(a, b) <+ x;
+    end
+endmodule

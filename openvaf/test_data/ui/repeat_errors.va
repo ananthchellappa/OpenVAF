@@ -1,0 +1,153 @@
+`include "disciplines.vams"
+
+// The repeat statement: what is not allowed in it, and the type of its count (Verilog-AMS 2023).
+//   5.9      "The following restrictions are applied to looping statements (repeat, while and for) except for
+//             analog_for statements, refer 5.9.3
+//             - Analog filter functions are not allowed
+//             - Event control statements are not allowed
+//             - Contribution statements are not allowed"
+//   4.5.15   "Analog operators are not allowed in the repeat, while and non-genvar for looping statements."
+//   5.10.3.1 "cross() is not allowed in the repeat and while iteration statements."
+//   4.2.1.1  "Implicit conversion takes place when a real number is assigned to an integer."
+// A line that ends in a comment "error: <message>" gets that error and no other, a line without one gets none.
+module repeat_errors(a, b);
+    inout a, b;
+    electrical a, b;
+    branch (a, b) br;
+    parameter integer n = 3;
+    parameter real r = 2.5;
+    parameter string s = "three";
+    string t;
+    event hit;
+    integer i;
+    real x, y;
+    genvar g;
+    analog function real pw;
+        input v, k;
+        real v;
+        integer k;
+        begin
+            pw = 1.0;
+            repeat (k) pw = pw * v;
+            // what an analog function does not allow is reported as such
+            repeat (k) pw = ddt(pw); // error: analog operator 'ddt' is not allowed in analog functions
+            repeat (k) @(initial_step) pw = 1.0; // error: event control is not allowed in repeat statements
+        end
+    endfunction
+    analog initial begin
+        repeat (n) x = x + 1.0;
+        repeat (n) @(initial_step) x = 1.0; // error: event control is not allowed in analog initial block
+    end
+    analog begin
+        // allowed: probes, variables, parameters, functions that keep no state, system tasks
+        repeat (n) x = x + V(a, b) + I(br) + pw(x, 2) + exp(-x) + $abstime;
+        // allowed, as under a condition: ddx() of a variable that the loop changes, limexp(), a noise function
+        repeat (n) begin
+            x = x * V(a);
+            y = y + ddx(x, V(a)) + limexp(-x) + white_noise(1.0e-20);
+        end
+        repeat (2) $strobe("x = %g", x);
+        // allowed: a count that is an integer, a real number, a voltage or a comparison
+        repeat (i) x = x + 1.0;
+        repeat (r) x = x + 1.0;
+        repeat (V(a, b)) x = x + 1.0;
+        repeat (x > 1.0) x = x + 1.0;
+        // allowed: a repeat statement in the statement of an event, and a trigger in it
+        @(initial_step) repeat (2) x = x + 1.0;
+        @(cross(V(a, b) - 0.5, +1)) repeat (2) -> hit;
+        @(hit) repeat (2) x = x + 1.0;
+        // allowed: an analog operator in front of the loop and behind it
+        y = ddt(x);
+        repeat (2) x = x + y;
+        I(a, b) <+ idt(x, 0.0);
+
+        // analog operators and filter functions
+        repeat (2) x = x + ddt(V(a, b)); // error: analog operator 'ddt' is not allowed in repeat statements
+        repeat (2) x = idt(V(a, b), 0.0); // error: analog operator 'idt' is not allowed in repeat statements
+        repeat (2) x = idtmod(V(a, b), 0.0, 1.0); // error: analog operator 'idtmod' is not allowed in repeat statements
+        repeat (2) x = absdelay(V(a, b), 1n); // error: analog operator 'absdelay' is not allowed in repeat statements
+        repeat (2) x = transition(x, 0.0, 1n); // error: analog operator 'transition' is not allowed in repeat statements
+        repeat (2) x = slew(V(a, b), 1.0e6); // error: analog operator 'slew' is not allowed in repeat statements
+        repeat (2) x = last_crossing(V(a, b), +1); // error: analog operator 'last_crossing' is not allowed in repeat statements
+        repeat (2) x = laplace_nd(V(a, b), '{1.0}, '{1.0, 1.0e-6}); // error: analog operator 'laplace_nd' is not allowed in repeat statements
+        // ... in a block, in a nested loop, under a constant condition, in the count
+        repeat (2) begin
+            y = y + 1.0;
+            x = ddt(y); // error: analog operator 'ddt' is not allowed in repeat statements
+        end
+        repeat (2)
+            repeat (3)
+                x = ddt(y); // error: analog operator 'ddt' is not allowed in repeat statements
+        repeat (2)
+            if (n > 2)
+                x = ddt(y); // error: analog operator 'ddt' is not allowed in repeat statements
+        repeat (ddt(y)) x = x + 1.0; // error: analog operator 'ddt' is not allowed in repeat statements
+        // ... in an argument of a function, in $limit, in an arm of ?: (one error, not two), in an item expression
+        // of a case
+        repeat (2) x = x + pw(ddt(V(a, b)), 2); // error: analog operator 'ddt' is not allowed in repeat statements
+        repeat (2) x = $limit(V(a, b), "pnjlim", 0.025, 0.6); // error: analog operator '$limit' is not allowed in repeat statements
+        repeat (2) x = (n > 1) ? ddt(y) : 0.0; // error: analog operator 'ddt' is not allowed in repeat statements
+        repeat (2) x = (n > 1) ? 0.0 : ddt(y); // error: analog operator 'ddt' is not allowed in repeat statements
+        repeat (2)
+            case (x)
+                ddt(y): x = x + 1.0; // error: analog operator 'ddt' is not allowed in repeat statements
+                1.0, idt(y, 0.0): x = x + 3.0; // error: analog operator 'idt' is not allowed in repeat statements
+                default: x = x + 2.0;
+            endcase
+        // ... under a condition that is not constant: reported as such
+        repeat (2)
+            if (x > 2.0)
+                x = ddt(y); // error: analog operator 'ddt' is not allowed in conditions
+        repeat (2) x = (x > 1.0) ? ddt(y) : 0.0; // error: analog operator 'ddt' is not allowed in conditions
+
+        // event control statements, whatever the event
+        repeat (2) @(initial_step) x = 1.0; // error: event control is not allowed in repeat statements
+        repeat (2) @(final_step) x = 1.0; // error: event control is not allowed in repeat statements
+        repeat (2) @(cross(V(a, b) - 0.5, +1)) x = 1.0; // error: event control is not allowed in repeat statements
+        repeat (2) @(above(V(a, b) - 0.5)) x = 1.0; // error: event control is not allowed in repeat statements
+        repeat (2) @(timer(0.0, 1n)) x = 1.0; // error: event control is not allowed in repeat statements
+        repeat (2) @(hit) x = 1.0; // error: event control is not allowed in repeat statements
+        repeat (2) @(initial_step or cross(V(a, b), -1)) x = 1.0; // error: event control is not allowed in repeat statements
+        repeat (2) begin
+            x = x + 1.0;
+            @(initial_step) x = 1.0; // error: event control is not allowed in repeat statements
+        end
+        // ... with a trigger as its statement: the trigger stands in the statement of an event control
+        repeat (2) @(timer(0.0, 1n)) -> hit; // error: event control is not allowed in repeat statements
+        // ... in the statement of an event too
+        @(initial_step)
+            repeat (2)
+                @(final_step) x = 1.0; // error: event control is not allowed in repeat statements
+
+        // contribution statements
+        repeat (2) I(a, b) <+ 1.0e-3 * V(a, b); // error: branch contributions are not allowed in repeat statements
+        repeat (2) V(br) <+ 1.0; // error: branch contributions are not allowed in repeat statements
+        repeat (2) I(a, b) : V(a, b) == 0.0; // error: branch contributions are not allowed in repeat statements
+        repeat (2) begin
+            x = x + 1.0;
+            I(a, b) <+ x; // error: branch contributions are not allowed in repeat statements
+        end
+        repeat (2)
+            repeat (3)
+                I(a, b) <+ x; // error: branch contributions are not allowed in repeat statements
+        repeat (2)
+            if (x > 2.0)
+                I(a, b) <+ x; // error: branch contributions are not allowed in repeat statements
+        // ... in an analog for-loop that stands in a repeat statement: its passes stand there
+        repeat (2)
+            for (g = 0; g < 1; g = g + 1)
+                I(a, b) <+ x; // error: branch contributions are not allowed in repeat statements
+        // ... in the statement of an event: reported as such
+        @(initial_step)
+            repeat (2)
+                I(a, b) <+ x; // error: branch contributions are not allowed in events
+
+        // the count: a string is no number, nor is a net, a branch or a named event
+        repeat ("three") x = x + 1.0; // error: type mismatch: expected integer value but found string literal
+        repeat (s) x = x + 1.0; // error: type mismatch: expected integer value but found string parameter ref
+        repeat (t) x = x + 1.0; // error: type mismatch: expected integer value but found string variable reference
+        repeat (a) x = x + 1.0; // error: type mismatch: expected integer value but found net reference
+        repeat (br) x = x + 1.0; // error: type mismatch: expected integer value but found branch reference
+        repeat (hit) x = x + 1.0; // error: type mismatch: expected integer value but found named event
+    end
+endmodule

@@ -7,11 +7,11 @@ use hir_def::body::BodySourceMap;
 use hir_def::nameres::ScopeDefItem;
 use hir_def::{
     DisciplineAttr, ExprId, ItemLoc, ItemTree, ItemTreeNode, Lookup, NatureAttr, NodeId,
-    NodeTypeDecl,
+    NodeTypeDecl, StmtId,
 };
 use syntax::name::Name;
 use syntax::sourcemap::{FileSpan, SourceMap};
-use syntax::{Parse, SourceFile, TextRange};
+use syntax::{ast, Parse, SourceFile, TextRange};
 pub use types::TypeValidationDiagnostic;
 
 use crate::db::HirTyDB;
@@ -104,6 +104,45 @@ impl BodyValidationDiagnosticWrapped<'_> {
         let loc = id.lookup(self.db.upcast());
         let src = loc.ast_ptr(self.db.upcast()).range();
         (loc.name(self.db.upcast()), self.parse.to_file_span(src, self.sm))
+    }
+
+    /// The label that shows the repeat statement in which something is not allowed: its
+    /// head `repeat (count)`. `None` if `ctx` is not a repeat statement.
+    fn repeat_label(&self, ctx: BodyCtx) -> Option<Label> {
+        let BodyCtx::Repeat(stmt) = ctx else { return None };
+        let ptr = self.body_sm.stmt_map_back[stmt].as_ref()?;
+        let mut range = ptr.range();
+        if let ast::Stmt::RepeatStmt(stmt) = ptr.to_node(&self.parse.syntax_node()) {
+            if let (Some(start), Some(end)) = (stmt.repeat_token(), stmt.r_paren_token()) {
+                range = TextRange::new(start.text_range().start(), end.text_range().end());
+            }
+        }
+        let FileSpan { range, file } = self.parse.to_file_span(range, self.sm);
+        Some(Label {
+            style: LabelStyle::Secondary,
+            file_id: file,
+            range: range.into(),
+            message: "in this repeat statement".to_owned(),
+        })
+    }
+
+    /// The labels of the statement `stmt` that `ctx` does not allow: the statement and, if
+    /// `ctx` is a repeat statement, that statement. Next to the label of the repeat
+    /// statement the one of `stmt` is the primary one: the error is reported at its place.
+    fn refused_stmt_labels(&self, stmt: StmtId, ctx: BodyCtx) -> Vec<Label> {
+        let FileSpan { range, file } = self
+            .parse
+            .to_file_span(self.body_sm.stmt_map_back[stmt].as_ref().unwrap().range(), self.sm);
+        let repeat = self.repeat_label(ctx);
+        let style = if repeat.is_some() { LabelStyle::Primary } else { LabelStyle::Secondary };
+        let mut labels = vec![Label {
+            style,
+            file_id: file,
+            range: range.into(),
+            message: "not allowed here".to_owned(),
+        }];
+        labels.extend(repeat);
+        labels
     }
 }
 
@@ -210,42 +249,40 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     ])
             }
             BodyValidationDiagnostic::IllegalContribute { stmt, ctx } => {
-                let FileSpan { range, file } = self.parse.to_file_span(
-                    self.body_sm.stmt_map_back[stmt].as_ref().unwrap().range(),
-                    self.sm,
-                );
+                let notes = if matches!(ctx, BodyCtx::Repeat(_)) {
+                    vec![
+                        "help: contribution statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)".to_owned(),
+                        "help: add up in a variable in the loop and contribute it behind the loop, or use a for loop on a genvar (5.9.3)".to_owned(),
+                    ]
+                } else {
+                    vec![
+                        "help: branch contributions are only allowed in module-level analog blocks"
+                            .to_owned(),
+                    ]
+                };
 
                 Report::error()
                     .with_message(format!("branch contributions are not allowed in {}", ctx))
-                    .with_labels(vec![Label {
-                        style: LabelStyle::Secondary,
-                        file_id: file,
-                        range: range.into(),
-                        message: "not allowed here".to_owned(),
-                    }])
-                    .with_notes(vec![
-                        "help: branch contributions are only allowed in module-level analog blocks"
-                            .to_owned(),
-                    ])
+                    .with_labels(self.refused_stmt_labels(stmt, ctx))
+                    .with_notes(notes)
             }
             BodyValidationDiagnostic::IllegalEventControl { stmt, ctx } => {
-                let FileSpan { range, file } = self.parse.to_file_span(
-                    self.body_sm.stmt_map_back[stmt].as_ref().unwrap().range(),
-                    self.sm,
-                );
+                let notes = if matches!(ctx, BodyCtx::Repeat(_)) {
+                    vec![
+                        "help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)".to_owned(),
+                        "help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...".to_owned(),
+                    ]
+                } else {
+                    vec![
+                        "help: event control statements are only allowed in module-level analog blocks"
+                            .to_owned(),
+                    ]
+                };
 
                 Report::error()
                     .with_message(format!("event control is not allowed in {}", ctx))
-                    .with_labels(vec![Label {
-                        style: LabelStyle::Secondary,
-                        file_id: file,
-                        range: range.into(),
-                        message: "not allowed here".to_owned(),
-                    }])
-                    .with_notes(vec![
-                        "help: event control statements are only allowed in module-level analog blocks"
-                            .to_owned(),
-                    ])
+                    .with_labels(self.refused_stmt_labels(stmt, ctx))
+                    .with_notes(notes)
             }
             BodyValidationDiagnostic::IllegalEventTrigger { stmt } => {
                 let FileSpan { range, file } = self.parse.to_file_span(
@@ -422,6 +459,7 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     range: range.into(),
                     message: "not allowed here".to_owned(),
                 }]);
+                res.labels.extend(self.repeat_label(ctx));
 
                 match kind {
                     IllegalCtxAccessKind::NatureAccess => res
@@ -439,6 +477,11 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                             vec![
                                 "help: analog operators are only allowed in non-conditional behaviour".to_owned(),
                                 "help: only constant and analysis functions are allowed in conditions".to_owned()
+                            ]
+                        } else if matches!(ctx, BodyCtx::Repeat(_)) {
+                            vec![
+                                "help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)".to_owned(),
+                                "help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)".to_owned(),
                             ]
                         } else {
                             vec!["help: analog operators are only allowed in the main-analog block"

@@ -1,0 +1,24 @@
+`include "disciplines.vams"
+
+// The repeat statement after lowering (Verilog-AMS 2023, 5.9.1):
+//   "The repeat and while expressions shall be evaluated once before the execution of any statement in order to
+//    determine the number of times, if any, the statements are executed."
+// The count n + k, as an integer (4.2.1.1), is computed once in the block in front of the loop. The head of the
+// loop holds the number of passes that are left and compares it with zero; a pass takes one off. The body changes
+// k, which the count has read: the count is not computed again.
+module repeat_mir(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real n = 2.5;
+    integer k;
+    real x;
+    analog begin
+        k = 1;
+        x = 0.0;
+        repeat (n + k) begin
+            x = x + V(a, b);
+            k = k + 2;
+        end
+        I(a, b) <+ x + k;
+    end
+endmodule

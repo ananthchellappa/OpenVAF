@@ -144,6 +144,11 @@ impl Ctx<'_> {
             Stmt::ForLoop { cond, .. } | Stmt::If { cond, .. } | Stmt::WhileLoop { cond, .. } => {
                 self.infere_cond(stmt, cond)
             }
+            // the count is an integer: a value of another type is converted as if it were
+            // assigned to an integer variable (Verilog-AMS 2023, 4.2.1.1)
+            Stmt::RepeatLoop { count, .. } => {
+                self.infere_assignment(stmt, count, Some(Type::Integer))
+            }
 
             Stmt::EventControl { ref events, .. } => {
                 for event in events {

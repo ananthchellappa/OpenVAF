@@ -1,0 +1,34 @@
+function %(v16, v17, v18, v26, v37) {
+    v3 = fconst 0.0
+    v4 = iconst 0
+    v5 = iconst 1
+    v30 = iconst 2
+                                block0:
+@0006                               v19 = ifcast v5
+@0007                               v20 = fadd v18, v19
+@0007                               v21 = ficast v20
+                                    jmp block2
+
+                                block2:
+@0017                               v29 = phi [v5, block0], [v31, block3]
+@0016                               v25 = phi [v3, block0], [v27, block3]
+                                    v22 = phi [v21, block0], [v32, block3]
+                                    v23 = igt v22, v4
+                                    br v23, block3[loop], block4
+
+                                block3:
+@000d                               v27 = fadd v25, v26
+@0011                               v31 = iadd v29, v30
+                                    v32 = isub v22, v5
+                                    jmp block2
+
+                                block4:
+                                    v35 = ifcast v29
+                                    v36 = fadd v25, v35
+                                    v41 = optbarrier v29
+                                    v42 = optbarrier v25
+                                    v43 = optbarrier v36
+                                    jmp block1
+
+                                block1:
+}

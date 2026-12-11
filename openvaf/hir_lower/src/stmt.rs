@@ -3,7 +3,7 @@ use hir::{
     NamedEvent, Node, Stmt, StmtId, Type,
 };
 use mir::builder::InstBuilder;
-use mir::{Opcode, Value, FALSE, F_ONE, F_ZERO, TRUE, ZERO};
+use mir::{Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
 
 use crate::body::BodyLoweringCtx;
 use crate::{CallBackKind, CurrentKind, EventKind, EventSite, LoweringCtx, ParamKind, PlaceKind};
@@ -68,6 +68,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 });
             }
             Stmt::WhileLoop { cond, body } => self.lower_loop(cond, |s| s.lower_stmt(body)),
+            Stmt::RepeatLoop { count, body } => self.lower_repeat(count, body),
             Stmt::Case { discr, case_arms } => self.lower_case(discr, case_arms),
         }
     }
@@ -286,6 +287,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
         if let Some(default_case) =
             case_arms.iter().find(|arm| matches!(arm.cond, CaseCond::Default))
         {
+            // the block of the default arm has its one predecessor: a statement that leaves
+            // it for a block of its own (an if, a loop) reads its variables through it
+            self.ctx.ensured_sealed();
             self.lower_stmt(default_case.body);
         }
 
@@ -314,6 +318,51 @@ impl BodyLoweringCtx<'_, '_, '_> {
         self.ctx.ins().jump(loop_cond_head);
 
         self.ctx.seal_block(loop_cond_head);
+
+        self.ctx.switch_to_block(loop_end);
+    }
+
+    /// `repeat (count) body` runs `body` `count` times. "The repeat and while expressions
+    /// shall be evaluated once before the execution of any statement in order to determine
+    /// the number of times, if any, the statements are executed" (Verilog-AMS 2023, 5.9.1).
+    ///
+    /// The count is lowered once, in the block in front of the loop, as the integer that
+    /// inference has made of it (4.2.1.1). The head of the loop holds the number of passes
+    /// that are left: a phi of the count, from the block in front, and of one less than
+    /// itself, from the end of the body. The loop is left when no pass is left, so zero or
+    /// a negative count makes no pass.
+    ///
+    /// The passes that are left are a value and not a place (as a variable is): no
+    /// statement can assign them, so nothing that the body does to the variables of the
+    /// count changes the number of passes. Nor are they an output or a state of the
+    /// module, and being an integer they have no derivative. The phi is built here by hand
+    /// for that reason: its two edges are known as soon as the body is lowered.
+    fn lower_repeat(&mut self, count: ExprId, body: StmtId) {
+        let count = self.lower_expr(count);
+        let front = self.ctx.current_block();
+
+        let loop_head = self.ctx.create_block();
+        let loop_body_head = self.ctx.create_block();
+        let loop_end = self.ctx.create_block();
+
+        self.ctx.ins().jump(loop_head);
+        self.ctx.switch_to_block(loop_head);
+
+        let left = self.ctx.ins().phi(&[(front, count)]);
+        let cond = self.ctx.ins().igt(left, ZERO);
+        self.ctx.ins().br_loop(cond, loop_body_head, loop_end);
+        self.ctx.seal_block(loop_body_head);
+        self.ctx.seal_block(loop_end);
+
+        self.ctx.switch_to_block(loop_body_head);
+        self.lower_stmt(body);
+        let next = self.ctx.ins().isub(left, ONE);
+        let back = self.ctx.current_block();
+        self.ctx.ins().jump(loop_head);
+
+        let phi = self.ctx.dfg().value_def(left).unwrap_inst();
+        self.ctx.dfg_mut().insert_phi_edge(phi, back, next);
+        self.ctx.seal_block(loop_head);
 
         self.ctx.switch_to_block(loop_end);
     }

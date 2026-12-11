@@ -1,0 +1,487 @@
+error: event control is not allowed in analog initial block
+   --> /repeat_errors.va:39:20
+   |
+39 |         repeat (n) @(initial_step) x = 1.0; // error: event control is not allowed in analog initial block
+   |                    ------------------------ not allowed here
+   |
+   = help: event control statements are only allowed in module-level analog blocks
+
+error: type mismatch: expected integer value but found string literal
+    --> /repeat_errors.va:146:17
+    |
+146 |         repeat ("three") x = x + 1.0; // error: type mismatch: expected integer value but found string literal
+    |                 ^^^^^^^ expected integer value
+
+error: type mismatch: expected integer value but found string parameter ref
+    --> /repeat_errors.va:147:17
+    |
+147 |         repeat (s) x = x + 1.0; // error: type mismatch: expected integer value but found string parameter ref
+    |                 ^ expected integer value
+
+error: type mismatch: expected integer value but found string variable reference
+    --> /repeat_errors.va:148:17
+    |
+148 |         repeat (t) x = x + 1.0; // error: type mismatch: expected integer value but found string variable reference
+    |                 ^ expected integer value
+
+error: type mismatch: expected integer value but found net reference
+    --> /repeat_errors.va:149:17
+    |
+149 |         repeat (a) x = x + 1.0; // error: type mismatch: expected integer value but found net reference
+    |                 ^ expected integer value
+
+error: type mismatch: expected integer value but found branch reference
+    --> /repeat_errors.va:150:17
+    |
+150 |         repeat (br) x = x + 1.0; // error: type mismatch: expected integer value but found branch reference
+    |                 ^^ expected integer value
+
+error: type mismatch: expected integer value but found named event
+    --> /repeat_errors.va:151:17
+    |
+151 |         repeat (hit) x = x + 1.0; // error: type mismatch: expected integer value but found named event
+    |                 ^^^ expected integer value
+
+error: analog operator 'ddt' is not allowed in repeat statements
+   --> /repeat_errors.va:65:28
+   |
+65 |         repeat (2) x = x + ddt(V(a, b)); // error: analog operator 'ddt' is not allowed in repeat statements
+   |         ----------         ^^^^^^^^^^^^ not allowed here
+   |         |                   
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'idt' is not allowed in repeat statements
+   --> /repeat_errors.va:66:24
+   |
+66 |         repeat (2) x = idt(V(a, b), 0.0); // error: analog operator 'idt' is not allowed in repeat statements
+   |         ----------     ^^^^^^^^^^^^^^^^^ not allowed here
+   |         |               
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'idtmod' is not allowed in repeat statements
+   --> /repeat_errors.va:67:24
+   |
+67 |         repeat (2) x = idtmod(V(a, b), 0.0, 1.0); // error: analog operator 'idtmod' is not allowed in repeat statements
+   |         ----------     ^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |         |               
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'absdelay' is not allowed in repeat statements
+   --> /repeat_errors.va:68:24
+   |
+68 |         repeat (2) x = absdelay(V(a, b), 1n); // error: analog operator 'absdelay' is not allowed in repeat statements
+   |         ----------     ^^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |         |               
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'transition' is not allowed in repeat statements
+   --> /repeat_errors.va:69:24
+   |
+69 |         repeat (2) x = transition(x, 0.0, 1n); // error: analog operator 'transition' is not allowed in repeat statements
+   |         ----------     ^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |         |               
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'slew' is not allowed in repeat statements
+   --> /repeat_errors.va:70:24
+   |
+70 |         repeat (2) x = slew(V(a, b), 1.0e6); // error: analog operator 'slew' is not allowed in repeat statements
+   |         ----------     ^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |         |               
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'last_crossing' is not allowed in repeat statements
+   --> /repeat_errors.va:71:24
+   |
+71 |         repeat (2) x = last_crossing(V(a, b), +1); // error: analog operator 'last_crossing' is not allowed in repeat statements
+   |         ----------     ^^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |         |               
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'laplace_nd' is not allowed in repeat statements
+   --> /repeat_errors.va:72:24
+   |
+72 |         repeat (2) x = laplace_nd(V(a, b), '{1.0}, '{1.0, 1.0e-6}); // error: analog operator 'laplace_nd' is not allowed in repeat statements
+   |         ----------     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |         |               
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'ddt' is not allowed in repeat statements
+   --> /repeat_errors.va:76:17
+   |
+74 |         repeat (2) begin
+   |         ---------- in this repeat statement
+75 |             y = y + 1.0;
+76 |             x = ddt(y); // error: analog operator 'ddt' is not allowed in repeat statements
+   |                 ^^^^^^ not allowed here
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'ddt' is not allowed in repeat statements
+   --> /repeat_errors.va:80:21
+   |
+79 |             repeat (3)
+   |             ---------- in this repeat statement
+80 |                 x = ddt(y); // error: analog operator 'ddt' is not allowed in repeat statements
+   |                     ^^^^^^ not allowed here
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'ddt' is not allowed in repeat statements
+   --> /repeat_errors.va:83:21
+   |
+81 |         repeat (2)
+   |         ---------- in this repeat statement
+82 |             if (n > 2)
+83 |                 x = ddt(y); // error: analog operator 'ddt' is not allowed in repeat statements
+   |                     ^^^^^^ not allowed here
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'ddt' is not allowed in repeat statements
+   --> /repeat_errors.va:84:17
+   |
+84 |         repeat (ddt(y)) x = x + 1.0; // error: analog operator 'ddt' is not allowed in repeat statements
+   |         --------^^^^^^-
+   |         |       |
+   |         |       not allowed here
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'ddt' is not allowed in repeat statements
+   --> /repeat_errors.va:87:31
+   |
+87 |         repeat (2) x = x + pw(ddt(V(a, b)), 2); // error: analog operator 'ddt' is not allowed in repeat statements
+   |         ----------            ^^^^^^^^^^^^ not allowed here
+   |         |                      
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator '$limit' is not allowed in repeat statements
+   --> /repeat_errors.va:88:24
+   |
+88 |         repeat (2) x = $limit(V(a, b), "pnjlim", 0.025, 0.6); // error: analog operator '$limit' is not allowed in repeat statements
+   |         ----------     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |         |               
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'ddt' is not allowed in repeat statements
+   --> /repeat_errors.va:89:34
+   |
+89 |         repeat (2) x = (n > 1) ? ddt(y) : 0.0; // error: analog operator 'ddt' is not allowed in repeat statements
+   |         ----------               ^^^^^^ not allowed here
+   |         |                         
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'ddt' is not allowed in repeat statements
+   --> /repeat_errors.va:90:40
+   |
+90 |         repeat (2) x = (n > 1) ? 0.0 : ddt(y); // error: analog operator 'ddt' is not allowed in repeat statements
+   |         ----------                     ^^^^^^ not allowed here
+   |         |                               
+   |         in this repeat statement
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'ddt' is not allowed in repeat statements
+   --> /repeat_errors.va:93:17
+   |
+91 |         repeat (2)
+   |         ---------- in this repeat statement
+92 |             case (x)
+93 |                 ddt(y): x = x + 1.0; // error: analog operator 'ddt' is not allowed in repeat statements
+   |                 ^^^^^^ not allowed here
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'idt' is not allowed in repeat statements
+   --> /repeat_errors.va:94:22
+   |
+91 |         repeat (2)
+   |         ---------- in this repeat statement
+   .
+94 |                 1.0, idt(y, 0.0): x = x + 3.0; // error: analog operator 'idt' is not allowed in repeat statements
+   |                      ^^^^^^^^^^^ not allowed here
+   |
+   = help: analog operators are not allowed in a repeat statement (Verilog-AMS 2023, 4.5.15 and 5.9)
+   = help: use the operator in front of the loop or behind it, or use a for loop on a genvar: its statement may hold analog operators (5.9.3)
+
+error: analog operator 'ddt' is not allowed in conditions
+    --> /repeat_errors.va:100:21
+    |
+ 99 |             if (x > 2.0)
+    |                 - help: this condition is not a constant
+100 |                 x = ddt(y); // error: analog operator 'ddt' is not allowed in conditions
+    |                     ^^^^^^ not allowed here
+    |
+    = help: analog operators are only allowed in non-conditional behaviour
+    = help: only constant and analysis functions are allowed in conditions
+
+error: analog operator 'ddt' is not allowed in conditions
+    --> /repeat_errors.va:101:36
+    |
+101 |         repeat (2) x = (x > 1.0) ? ddt(y) : 0.0; // error: analog operator 'ddt' is not allowed in conditions
+    |                         -          ^^^^^^ not allowed here
+    |                         |           
+    |                         help: this condition is not a constant
+    |
+    = help: analog operators are only allowed in non-conditional behaviour
+    = help: only constant and analysis functions are allowed in conditions
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:104:20
+    |
+104 |         repeat (2) @(initial_step) x = 1.0; // error: event control is not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:105:20
+    |
+105 |         repeat (2) @(final_step) x = 1.0; // error: event control is not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:106:20
+    |
+106 |         repeat (2) @(cross(V(a, b) - 0.5, +1)) x = 1.0; // error: event control is not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:107:20
+    |
+107 |         repeat (2) @(above(V(a, b) - 0.5)) x = 1.0; // error: event control is not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:108:20
+    |
+108 |         repeat (2) @(timer(0.0, 1n)) x = 1.0; // error: event control is not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:109:20
+    |
+109 |         repeat (2) @(hit) x = 1.0; // error: event control is not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:110:20
+    |
+110 |         repeat (2) @(initial_step or cross(V(a, b), -1)) x = 1.0; // error: event control is not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:113:13
+    |
+111 |         repeat (2) begin
+    |         ---------- in this repeat statement
+112 |             x = x + 1.0;
+113 |             @(initial_step) x = 1.0; // error: event control is not allowed in repeat statements
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:116:20
+    |
+116 |         repeat (2) @(timer(0.0, 1n)) -> hit; // error: event control is not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: event control is not allowed in repeat statements
+    --> /repeat_errors.va:120:17
+    |
+119 |             repeat (2)
+    |             ---------- in this repeat statement
+120 |                 @(final_step) x = 1.0; // error: event control is not allowed in repeat statements
+    |                 ^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |
+    = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+
+error: branch contributions are not allowed in repeat statements
+    --> /repeat_errors.va:123:20
+    |
+123 |         repeat (2) I(a, b) <+ 1.0e-3 * V(a, b); // error: branch contributions are not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: contribution statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: add up in a variable in the loop and contribute it behind the loop, or use a for loop on a genvar (5.9.3)
+
+error: branch contributions are not allowed in repeat statements
+    --> /repeat_errors.va:124:20
+    |
+124 |         repeat (2) V(br) <+ 1.0; // error: branch contributions are not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: contribution statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: add up in a variable in the loop and contribute it behind the loop, or use a for loop on a genvar (5.9.3)
+
+error: branch contributions are not allowed in repeat statements
+    --> /repeat_errors.va:125:20
+    |
+125 |         repeat (2) I(a, b) : V(a, b) == 0.0; // error: branch contributions are not allowed in repeat statements
+    |         ---------- ^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+    |         |           
+    |         in this repeat statement
+    |
+    = help: contribution statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: add up in a variable in the loop and contribute it behind the loop, or use a for loop on a genvar (5.9.3)
+
+error: branch contributions are not allowed in repeat statements
+    --> /repeat_errors.va:128:13
+    |
+126 |         repeat (2) begin
+    |         ---------- in this repeat statement
+127 |             x = x + 1.0;
+128 |             I(a, b) <+ x; // error: branch contributions are not allowed in repeat statements
+    |             ^^^^^^^^^^^^^ not allowed here
+    |
+    = help: contribution statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: add up in a variable in the loop and contribute it behind the loop, or use a for loop on a genvar (5.9.3)
+
+error: branch contributions are not allowed in repeat statements
+    --> /repeat_errors.va:132:17
+    |
+131 |             repeat (3)
+    |             ---------- in this repeat statement
+132 |                 I(a, b) <+ x; // error: branch contributions are not allowed in repeat statements
+    |                 ^^^^^^^^^^^^^ not allowed here
+    |
+    = help: contribution statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: add up in a variable in the loop and contribute it behind the loop, or use a for loop on a genvar (5.9.3)
+
+error: branch contributions are not allowed in repeat statements
+    --> /repeat_errors.va:135:17
+    |
+133 |         repeat (2)
+    |         ---------- in this repeat statement
+134 |             if (x > 2.0)
+135 |                 I(a, b) <+ x; // error: branch contributions are not allowed in repeat statements
+    |                 ^^^^^^^^^^^^^ not allowed here
+    |
+    = help: contribution statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: add up in a variable in the loop and contribute it behind the loop, or use a for loop on a genvar (5.9.3)
+
+error: branch contributions are not allowed in repeat statements
+    --> /repeat_errors.va:139:17
+    |
+137 |         repeat (2)
+    |         ---------- in this repeat statement
+138 |             for (g = 0; g < 1; g = g + 1)
+139 |                 I(a, b) <+ x; // error: branch contributions are not allowed in repeat statements
+    |                 ^^^^^^^^^^^^^ not allowed here
+    |
+    = help: contribution statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+    = help: add up in a variable in the loop and contribute it behind the loop, or use a for loop on a genvar (5.9.3)
+
+error: branch contributions are not allowed in events
+    --> /repeat_errors.va:143:17
+    |
+143 |                 I(a, b) <+ x; // error: branch contributions are not allowed in events
+    |                 ------------- not allowed here
+    |
+    = help: branch contributions are only allowed in module-level analog blocks
+
+error: analog operator 'ddt' is not allowed in analog functions
+   --> /repeat_errors.va:33:29
+   |
+33 |             repeat (k) pw = ddt(pw); // error: analog operator 'ddt' is not allowed in analog functions
+   |                             ^^^^^^^ not allowed here
+   |
+   = help: analog operators are only allowed in the main-analog block
+
+error: event control is not allowed in repeat statements
+   --> /repeat_errors.va:34:24
+   |
+34 |             repeat (k) @(initial_step) pw = 1.0; // error: event control is not allowed in repeat statements
+   |             ---------- ^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |             |           
+   |             in this repeat statement
+   |
+   = help: event control statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+   = help: the repeat statement may stand in the statement of the event control: @(...) repeat (...) ...
+

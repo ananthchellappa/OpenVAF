@@ -6,6 +6,7 @@ use hir::CompilationDB;
 use hir_lower::{MirBuilder, PlaceKind};
 use lasso::Rodeo;
 use mini_harness::{harness, Result};
+use mir::{Block, ControlFlowGraph, Opcode};
 use mir_build::FunctionBuilderContext;
 use stdx::{ignore_dev_tests, ignore_never, is_va_file, openvaf_test_data, project_root};
 
@@ -113,8 +114,64 @@ fn genvar_twins(file: &Path, expected_pairs: usize) {
     assert_eq!(pairs, expected_pairs, "pairs of {}", file.display());
 }
 
+/// "The repeat and while expressions shall be evaluated once before the execution of any
+/// statement in order to determine the number of times, if any, the statements are executed"
+/// (Verilog-AMS 2023, 5.9.1). In the MIR of mir/repeat.va the conversion of the count to an
+/// integer is the only one of the function, and no pass of the loop runs through its block:
+/// that block is in front of the loop, the body of the loop cannot reach it.
+fn repeat_count_once_test() -> Result {
+    let file = openvaf_test_data("mir").join("repeat.va");
+    let db = CompilationDB::new_fs(AbsPathBuf::assert(file.canonicalize().unwrap()), &[], &[], &[])
+        .unwrap();
+    assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
+
+    let module = db.compilation_unit().modules(&db)[0];
+    let mut empty_iter = [].into_iter();
+    let func = MirBuilder::new(
+        &db,
+        module,
+        &|kind| matches!(kind, PlaceKind::Contribute { .. } | PlaceKind::Var(_)),
+        &mut empty_iter,
+    )
+    .build(&mut Rodeo::new())
+    .0;
+    let mut cfg = ControlFlowGraph::new();
+    cfg.compute(&func);
+    // the blocks that `from` reaches by one branch or more
+    let reached = |from: Block| {
+        let mut seen = Vec::new();
+        let mut todo: Vec<Block> = cfg.succ_iter(from).collect();
+        while let Some(bb) = todo.pop() {
+            if !seen.contains(&bb) {
+                seen.push(bb);
+                todo.extend(cfg.succ_iter(bb));
+            }
+        }
+        seen
+    };
+    let in_loop: Vec<Block> = func.layout.blocks().filter(|bb| reached(*bb).contains(bb)).collect();
+    assert!(!in_loop.is_empty(), "the repeat statement is a loop:\n{}", func.to_debug_string());
+
+    let casts: Vec<Block> = func
+        .layout
+        .blocks()
+        .flat_map(|bb| func.layout.block_insts(bb).map(move |inst| (bb, inst)))
+        .filter(|(_, inst)| func.dfg.insts[*inst].opcode() == Opcode::FIcast)
+        .map(|(bb, _)| bb)
+        .collect();
+    assert_eq!(casts.len(), 1, "one conversion of the count:\n{}", func.to_debug_string());
+    let front = casts[0];
+    assert!(!in_loop.contains(&front), "{front} is no block of the loop");
+    assert!(
+        in_loop.iter().all(|bb| reached(front).contains(bb)),
+        "{front} is in front of the loop"
+    );
+    Ok(())
+}
+
 harness! {
     Test::from_dir_filtered("integration", &integration_test, &Path::is_dir, &ignore_dev_tests, &project_root().join("integration_tests")),
     Test::from_dir_filtered("mir", &mir_test, &is_va_file, &ignore_never, &openvaf_test_data("mir")),
-    Test::new("genvar_twins", &genvar_twins_test)
+    Test::new("genvar_twins", &genvar_twins_test),
+    Test::new("repeat_count_once", &repeat_count_once_test)
 }

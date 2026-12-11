@@ -246,6 +246,11 @@ impl LowerCtx<'_> {
                 let body = self.collect_opt_stmt(stmt.body());
                 Stmt::WhileLoop { cond, body }
             }
+            ast::Stmt::RepeatStmt(stmt) => {
+                let count = self.collect_opt_expr(stmt.count());
+                let body = self.collect_opt_stmt(stmt.body());
+                Stmt::RepeatLoop { count, body }
+            }
             ast::Stmt::ForStmt(stmt) => {
                 let cond = self.collect_opt_expr(stmt.condition());
                 let init = self.collect_opt_stmt(stmt.init());

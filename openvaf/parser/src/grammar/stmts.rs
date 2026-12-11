@@ -1,12 +1,23 @@
 use super::*;
 use crate::grammar::paths::{path, PATH_SEGMENT_TS};
 
-pub(super) const STMT_TS: TokenSet =
-    TokenSet::new(&[IF_KW, WHILE_KW, FOR_KW, CASE_KW, BEGIN_KW, T![;], IDENT, SYSFUN, T![@]]);
+pub(super) const STMT_TS: TokenSet = TokenSet::new(&[
+    IF_KW,
+    WHILE_KW,
+    REPEAT_KW,
+    FOR_KW,
+    CASE_KW,
+    BEGIN_KW,
+    T![;],
+    IDENT,
+    SYSFUN,
+    T![@],
+]);
 pub(super) const STMT_RECOVER: TokenSet = TokenSet::new(&[EOF, ENDMODULE_KW, T![;]]);
 
 pub(super) const STMT_ATTR_RECOVER: TokenSet =
-    TokenSet::new(&[IF_KW, WHILE_KW, FOR_KW, CASE_KW, BEGIN_KW, T![;]]).union(STMT_RECOVER);
+    TokenSet::new(&[IF_KW, WHILE_KW, REPEAT_KW, FOR_KW, CASE_KW, BEGIN_KW, T![;]])
+        .union(STMT_RECOVER);
 
 pub(super) fn stmt_with_attrs(p: &mut Parser) {
     let m = p.start();
@@ -18,6 +29,7 @@ pub(super) fn stmt(p: &mut Parser, m: Marker, expected: TokenSet, recover: Token
         T![;] => empty_stmt(p, m),
         IF_KW => if_stmt(p, m),
         WHILE_KW => while_stmt(p, m),
+        REPEAT_KW => repeat_stmt(p, m),
         FOR_KW => for_stmt(p, m),
         CASE_KW => case_stmt(p, m),
         BEGIN_KW => block_stmt(p, m),
@@ -144,6 +156,16 @@ fn while_stmt(p: &mut Parser, m: Marker) {
     p.expect(T![')']);
     stmt_with_attrs(p);
     m.complete(p, WHILE_STMT);
+}
+
+/// `repeat (count) statement`
+fn repeat_stmt(p: &mut Parser, m: Marker) {
+    p.bump(REPEAT_KW);
+    p.expect(T!['(']);
+    expr(p);
+    p.expect(T![')']);
+    stmt_with_attrs(p);
+    m.complete(p, REPEAT_STMT);
 }
 
 fn for_stmt(p: &mut Parser, m: Marker) {

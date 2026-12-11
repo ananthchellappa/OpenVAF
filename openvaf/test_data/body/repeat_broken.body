@@ -1,0 +1,31 @@
+analog begin: (Root)
+
+    repeat(3)
+
+        x=x + 1;
+    y=1;
+    repeat(<missing>)
+
+        x=x + 1;
+    y=2;
+    repeat(3)
+
+        x=x + 1;
+    y=3;
+    repeat(3)
+
+        x=x + 1;
+    y=4;
+    repeat(<missing>)
+
+        ;
+    y=5;
+    repeat(3)
+
+        <missing>;
+    x=x + 1;
+    y=6;
+    repeat(3)
+
+        <missing>;
+end

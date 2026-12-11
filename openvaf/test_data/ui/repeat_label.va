@@ -1,0 +1,37 @@
+`include "disciplines.vams"
+
+// repeat is a keyword (Verilog-AMS 2023, Annex B): it does not name a block. The label of a block that is no
+// identifier is a syntax error; the block is then a block without a name.
+module repeat_label(a, b);
+    inout a, b;
+    electrical a, b;
+    real x;
+    analog begin : repeat
+        x = 1.0;
+        begin : inner
+            begin : repeat
+                real t;
+                t = 2.0;
+                x = x + t;
+            end
+        end
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule
+
+module while_label(a, b);
+    inout a, b;
+    electrical a, b;
+    real x;
+    analog function real twice;
+        input v;
+        real v;
+        begin : while
+            twice = 2.0 * v;
+        end
+    endfunction
+    analog begin : 3
+        x = twice(1.0);
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

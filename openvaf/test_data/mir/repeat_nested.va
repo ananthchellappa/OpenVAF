@@ -1,0 +1,28 @@
+`include "disciplines.vams"
+
+// Repeat statements after lowering: one in another, the count of the inner one from a variable that the outer one
+// changes, and one in an analog function that is called in a count (the function is lowered once, in front of the
+// loop of its caller).
+module repeat_nested(a, b);
+    inout a, b;
+    electrical a, b;
+    integer k;
+    real x;
+    analog function integer twice;
+        input n;
+        integer n;
+        begin
+            twice = 0;
+            repeat (n) twice = twice + 2;
+        end
+    endfunction
+    analog begin
+        k = 0;
+        x = 0.0;
+        repeat (twice(2)) begin
+            k = k + 1;
+            repeat (k) x = x + V(a, b);
+        end
+        I(a, b) <+ x;
+    end
+endmodule

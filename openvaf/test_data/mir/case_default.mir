@@ -1,0 +1,68 @@
+function %(v16, v17, v19, v24, v45) {
+    v3 = fconst 0.0
+    v4 = iconst 0
+    v5 = iconst 1
+    v6 = fconst 0x1.0000000000000p0
+    v11 = fconst 0x1.0000000000000p1
+    v26 = iconst 2
+    v35 = iconst 3
+                                block0:
+@0004                               v18 = ieq v4, v17
+                                    br v18, block3, block4
+
+                                block3:
+                                    jmp block2
+
+                                block4:
+@000b                               v20 = fgt v19, v3
+                                    br v20, block5, block6
+
+                                block5:
+@000f                               v23 = fadd v6, v6
+                                    jmp block7
+
+                                block6:
+                                    jmp block7
+
+                                block7:
+                                    v33 = phi [v23, block5], [v6, block6]
+                                    jmp block8
+
+                                block8:
+                                    v29 = phi [v33, block7], [v30, block9]
+                                    v25 = phi [v4, block7], [v32, block9]
+@0014                               v27 = ilt v25, v26
+                                    br v27, block9[loop], block10
+
+                                block9:
+@0018                               v30 = fmul v29, v11
+@001c                               v32 = iadd v25, v5
+                                    jmp block8
+
+                                block10:
+                                    jmp block11
+
+                                block11:
+                                    v39 = phi [v29, block10], [v40, block12]
+@0023                               v36 = phi [v35, block10], [v41, block12]
+                                    v37 = igt v36, v4
+                                    br v37, block12[loop], block13
+
+                                block12:
+                                    v40 = fadd v39, v19
+                                    v41 = isub v36, v5
+                                    jmp block11
+
+                                block13:
+                                    jmp block2
+
+                                block2:
+                                    v59 = phi [v24, block3], [v25, block13]
+                                    v43 = phi [v11, block3], [v39, block13]
+                                    v58 = optbarrier v43
+                                    v65 = optbarrier v59
+                                    v66 = optbarrier v43
+                                    jmp block1
+
+                                block1:
+}

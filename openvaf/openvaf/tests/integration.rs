@@ -26,6 +26,7 @@ mod load;
 mod mock_sim;
 mod natures;
 mod random;
+mod repeat;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
     const SRC: &str = r#"`include "constants.vams"
@@ -2348,6 +2349,7 @@ harness! {
         Test::new("genvar_event_functions", &genvar::event_functions),
         Test::new("genvar_macro_width", &genvar::macro_width),
         Test::new("genvar_instance", &genvar::instance),
+        Test::new("repeat_twins", &repeat::twins),
         Test::new("discontinuity", &discontinuity_test),
         Test::new("display_formats", &display::formats),
         Test::new("natures", &natures::tables_test),

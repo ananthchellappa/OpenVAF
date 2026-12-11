@@ -1,0 +1,56 @@
+// The repeat statement in the body (Verilog-AMS 2023, 5.9.1): the count and the statement, as they are written
+module rep_body (inout a, inout b, inout [0:2] c);
+    electrical a, b;
+    electrical [0:2] c;
+    parameter integer n = 3;
+    integer i, k;
+    real x;
+    genvar g;
+    analog function real pw;
+        input v, n;
+        real v;
+        integer n;
+        begin
+            pw = 1.0;
+            repeat (n) pw = pw * v;
+        end
+    endfunction
+    analog begin
+        x = 0.0;
+        // the body: one statement, a block, a named block with a variable, a null statement
+        repeat (3) x = x + 1.0;
+        repeat (n) begin
+            x = x + 1.0;
+            k = k + 1;
+        end
+        repeat (2) begin : pass
+            real t;
+            t = 2.0 * x;
+            x = x + t;
+        end
+        repeat (3) ;
+        // the count: any expression
+        repeat (2.5) x = x + 1.0;
+        repeat (V(a, b) + pw(2.0, n)) x = x + 1.0;
+        // nested
+        repeat (2) repeat (k) x = x + 1.0;
+        // in the other statements
+        if (n > 2)
+            repeat (2) x = x + 1.0;
+        else
+            repeat (3) x = x + 1.0;
+        case (n)
+            1: repeat (2) x = x + 1.0;
+            default: repeat (3) x = x + 1.0;
+        endcase
+        while (i < 2)
+            repeat (2) i = i + 1;
+        for (i = 0; i < 2; i = i + 1)
+            repeat (2) x = x + 1.0;
+        @(initial_step) repeat (2) x = x + 1.0;
+        // in an analog for-loop on a genvar: one statement per pass, the genvar in the count replaced by its value
+        for (g = 0; g < 3; g = g + 1)
+            repeat (g + 1) x = x + V(c[g]);
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

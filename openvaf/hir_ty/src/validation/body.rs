@@ -2,7 +2,7 @@ use std::mem::replace;
 
 use ahash::{HashMap, HashSet};
 use hir_def::body::Body;
-use hir_def::expr::Event;
+use hir_def::expr::{CaseCond, Event};
 use hir_def::nameres::ScopeDefItem;
 use hir_def::{
     BranchId, BuiltIn, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId, Literal, Lookup,
@@ -250,6 +250,8 @@ impl BodyValidationDiagnostic {
             infer: &infere,
             diagnostics: Vec::new(),
             ctx,
+            in_repeat: None,
+            in_refused_event_control: false,
             non_const_dominator: Box::default(),
             non_trivial_branches: HashSet::default(),
             trivial_probes: HashMap::default(),
@@ -282,6 +284,11 @@ pub enum BodyCtx {
     Function,
     ConstOrAnalysis,
     Const,
+    /// The repeat statement (the innermost one) around what is validated. Never the context
+    /// that a statement is validated in (that is the one around the loop): it stands in a
+    /// diagnostic for what the loop does not allow although the context around it does, see
+    /// `BodyValidator::refused_by`.
+    Repeat(StmtId),
 }
 
 impl BodyCtx {
@@ -320,6 +327,7 @@ impl_display! {
        BodyCtx::Function => "analog functions";
        BodyCtx::ConstOrAnalysis => "constant or analysis";
        BodyCtx::Const => "constants";
+       BodyCtx::Repeat(_) => "repeat statements";
     }
 }
 
@@ -330,36 +338,67 @@ struct BodyValidator<'a> {
     infer: &'a InferenceResult,
     diagnostics: Vec<BodyValidationDiagnostic>,
     ctx: BodyCtx,
+    /// The repeat statement that what is validated stands in (the innermost one): analog
+    /// operators, event control statements and contribution statements are not allowed
+    /// there, whatever `ctx` allows (Verilog-AMS 2023, 4.5.15 and 5.9)
+    in_repeat: Option<StmtId>,
+    /// Whether what is validated is the statement of an event control that was refused
+    /// (`ctx` is then not `BodyCtx::EventControl`): a trigger there is in its place
+    in_refused_event_control: bool,
     non_const_dominator: Box<[ExprId]>,
     non_trivial_branches: HashSet<BranchWrite>,
     trivial_probes: HashMap<BranchWrite, Vec<(StmtId, ExprId)>>,
 }
 
 impl BodyValidator<'_> {
+    /// The context that does not allow something a repeat statement must not hold: `ctx`
+    /// if it is not `allowed` there, else the repeat statement around it, if there is one
+    fn refused_by(&self, allowed: bool) -> Option<BodyCtx> {
+        if !allowed {
+            Some(self.ctx)
+        } else {
+            self.in_repeat.map(BodyCtx::Repeat)
+        }
+    }
+
     fn validate_stmt(&mut self, stmt: StmtId) {
         let cond = match self.body.stmts[stmt] {
             Stmt::Assignment { dst, val, assignment_kind } => {
                 self.validate_expr(val, stmt);
 
-                if assignment_kind == AssignOp::Contribute && !self.ctx.allow_contribute() {
-                    self.diagnostics
-                        .push(BodyValidationDiagnostic::IllegalContribute { stmt, ctx: self.ctx })
+                let refused_by = match assignment_kind {
+                    AssignOp::Contribute => self.refused_by(self.ctx.allow_contribute()),
+                    // contributes to its branch too: not in a repeat statement
+                    AssignOp::IndirectBranch => self.refused_by(true),
+                    _ => None,
+                };
+                if let Some(ctx) = refused_by {
+                    self.diagnostics.push(BodyValidationDiagnostic::IllegalContribute { stmt, ctx })
                 }
-                // avoid duplicate errors
-                else if self.infer.assignment_destination.contains_key(&stmt) {
+                // A destination that the context does not allow would be an error once more.
+                // What only the repeat statement refuses still drives its branch: a probe of
+                // that branch is not one of a branch that nothing drives.
+                let validate_dst = match refused_by {
+                    None => true,
+                    Some(BodyCtx::Repeat(_)) => self.ctx.allow_contribute(),
+                    Some(_) => false,
+                };
+                if validate_dst && self.infer.assignment_destination.contains_key(&stmt) {
                     self.validate_assignment_dst(dst, stmt);
                 }
 
                 return;
             }
             Stmt::EventControl { ref events, body } => {
-                // keep the analog initial context so that its body is still checked
-                if self.ctx == BodyCtx::AnalogInitialBlock {
-                    self.diagnostics.push(BodyValidationDiagnostic::IllegalEventControl {
-                        stmt,
-                        ctx: self.ctx,
-                    });
+                // not in an analog initial block and, whatever its events are, not in a
+                // repeat statement. The context is kept so that its body is still checked
+                // for what that context does not allow.
+                if let Some(ctx) = self.refused_by(self.ctx != BodyCtx::AnalogInitialBlock) {
+                    self.diagnostics
+                        .push(BodyValidationDiagnostic::IllegalEventControl { stmt, ctx });
+                    let old = replace(&mut self.in_refused_event_control, true);
                     self.validate_stmt(body);
+                    self.in_refused_event_control = old;
                     return;
                 }
                 // a monitored event must be reached in every evaluation
@@ -414,7 +453,7 @@ impl BodyValidator<'_> {
             }
             Stmt::EventTrigger { event } => {
                 // a named event is triggered by the statement of an event control only
-                if self.ctx != BodyCtx::EventControl {
+                if self.ctx != BodyCtx::EventControl && !self.in_refused_event_control {
                     self.diagnostics.push(BodyValidationDiagnostic::IllegalEventTrigger { stmt });
                 }
                 self.validate_named_event(event);
@@ -432,10 +471,36 @@ impl BodyValidator<'_> {
                 return;
             }
 
-            Stmt::If { cond, .. }
-            | Stmt::ForLoop { cond, .. }
-            | Stmt::WhileLoop { cond, .. }
-            | Stmt::Case { discr: cond, .. } => cond,
+            // The count is evaluated once, where the statement stands, so it makes no
+            // condition for the body. It is a part of the statement: what a repeat
+            // statement does not allow is not allowed in its count either.
+            Stmt::RepeatLoop { count, body } => {
+                let in_repeat = replace(&mut self.in_repeat, Some(stmt));
+                self.validate_expr(count, stmt);
+                self.validate_stmt(body);
+                self.in_repeat = in_repeat;
+                return;
+            }
+
+            Stmt::If { cond, .. } | Stmt::ForLoop { cond, .. } | Stmt::WhileLoop { cond, .. } => {
+                cond
+            }
+
+            Stmt::Case { discr, ref case_arms } => {
+                // The item expressions of a case statement in a repeat statement are a part
+                // of what the loop holds: they are validated where the case statement
+                // stands. (Outside of a repeat statement they are not looked at, as before.)
+                if self.in_repeat.is_some() {
+                    for arm in case_arms {
+                        if let CaseCond::Vals(ref vals) = arm.cond {
+                            for &val in vals {
+                                self.validate_expr(val, stmt);
+                            }
+                        }
+                    }
+                }
+                discr
+            }
         };
 
         self.validate_condition(cond, stmt, |s| {
@@ -523,18 +588,20 @@ impl ExprValidator<'_, '_> {
         self.report(BodyValidationDiagnostic::IllegalCtxAccess(err));
     }
 
+    /// `refused_by` is the context that does not allow the access, if there is one
     fn check_access(
         &mut self,
         kind: impl FnOnce(&Self) -> IllegalCtxAccessKind,
         expr: ExprId,
-        allowed: bool,
+        refused_by: Option<BodyCtx>,
     ) {
         if let Some(sink) = &mut self.cond_diagnostic_sink {
             sink.push(expr)
         }
 
-        if !allowed {
-            self.report_illegal_access(kind(self), expr)
+        if let Some(ctx) = refused_by {
+            let err = IllegalCtxAccess { kind: kind(self), ctx, expr };
+            self.report(BodyValidationDiagnostic::IllegalCtxAccess(err));
         }
     }
 
@@ -704,6 +771,8 @@ impl ExprValidator<'_, '_> {
                         sink.extend(non_const_dominators.to_vec())
                     }
                 }
+                // the condition and both values are validated: once is enough
+                return;
             }
 
             Expr::Path { port: false, .. } => {
@@ -722,7 +791,7 @@ impl ExprValidator<'_, '_> {
                         self.check_access(
                             |__| IllegalCtxAccessKind::Var(var),
                             expr,
-                            self.parent.ctx.allow_var_ref(),
+                            (!self.parent.ctx.allow_var_ref()).then_some(self.parent.ctx),
                         );
                     }
                     Ty::Param(_, param) => {
@@ -875,7 +944,7 @@ impl ExprValidator<'_, '_> {
             BuiltIn::potential | BuiltIn::flow => self.check_access(
                 |_| IllegalCtxAccessKind::NatureAccess,
                 expr,
-                self.parent.ctx.allow_nature_access(),
+                (!self.parent.ctx.allow_nature_access()).then_some(self.parent.ctx),
             ),
 
             _ if call.is_analog_operator() && call != BuiltIn::ddx
@@ -894,7 +963,7 @@ impl ExprValidator<'_, '_> {
                         non_const_dominator: sel.parent.non_const_dominator.clone(),
                     },
                     expr,
-                    self.parent.ctx.allow_analog_operator(),
+                    self.parent.refused_by(self.parent.ctx.allow_analog_operator()),
                 )
             }
 

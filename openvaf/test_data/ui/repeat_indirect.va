@@ -1,0 +1,11 @@
+`include "disciplines.vams"
+
+// An indirect branch contribution in a repeat statement: one error. The branch that it would have driven is not
+// said to be one that nothing drives ("Current probe always returns zero").
+module repeat_indirect(a, c);
+    inout a, c;
+    electrical a, c;
+    analog begin
+        repeat (2) V(a, c) : I(a, c) == 0.0;
+    end
+endmodule

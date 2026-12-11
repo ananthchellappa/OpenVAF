@@ -1,0 +1,28 @@
+// The repeat statement in the body: what is left of a broken form (the forms of syn_ui/repeat.va). The count or
+// the statement that is not there is missing, and the statement behind the broken one is in the body.
+module rep_broken (inout a, inout b);
+    electrical a, b;
+    real x, y;
+    analog begin
+        // no parentheses around the count
+        repeat 3 x = x + 1.0;
+        y = 1.0;
+        // no count
+        repeat () x = x + 1.0;
+        y = 2.0;
+        // the parenthesis is not closed
+        repeat (3 x = x + 1.0;
+        y = 3.0;
+        // no parenthesis is opened
+        repeat 3) x = x + 1.0;
+        y = 4.0;
+        // nothing but the keyword
+        repeat ;
+        y = 5.0;
+        // no body: a keyword that starts no statement follows
+        repeat (3) else x = x + 1.0;
+        y = 6.0;
+        // no body: the end of the block follows
+        repeat (3)
+    end
+endmodule

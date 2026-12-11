@@ -140,6 +140,9 @@ pub enum Stmt {
     If { cond: ExprId, then_branch: StmtId, else_branch: StmtId },
     ForLoop { init: StmtId, cond: ExprId, incr: StmtId, body: StmtId },
     WhileLoop { cond: ExprId, body: StmtId },
+    // `repeat (count) body`. `count` is evaluated once, before the first pass of `body`
+    // (Verilog-AMS 2023, 5.9.1): what `body` does to its variables changes no pass.
+    RepeatLoop { count: ExprId, body: StmtId },
     Case { discr: ExprId, case_arms: Vec<Case> }, // TODO lint on unreachable
 }
 
@@ -256,6 +259,7 @@ impl Stmt {
             Stmt::If { cond: expr, .. }
             | Stmt::ForLoop { cond: expr, .. }
             | Stmt::WhileLoop { cond: expr, .. }
+            | Stmt::RepeatLoop { count: expr, .. }
             | Stmt::Expr(expr) => f(expr),
             Stmt::Assignment { dst, val, .. } => {
                 f(dst);
@@ -282,7 +286,9 @@ impl Stmt {
             | Stmt::EventTrigger { .. }
             | Stmt::Missing
             | Stmt::Empty => (),
-            Stmt::WhileLoop { body, .. } | Stmt::EventControl { body, .. } => f(body),
+            Stmt::WhileLoop { body, .. }
+            | Stmt::RepeatLoop { body, .. }
+            | Stmt::EventControl { body, .. } => f(body),
             Stmt::If { then_branch: true_stmt, else_branch: false_stmt, .. } => {
                 f(true_stmt);
                 f(false_stmt);

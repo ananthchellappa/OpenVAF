@@ -29,6 +29,7 @@ Verilog-A constructs that do not introduce hidden state
   `input [0:3] d;`  
   The range and the index of a bit are known when the module is compiled: they are made of integer literals and integer operators (``[0:`W-1]``, ``d[`W-1]``), and the index may name a genvar inside a loop on it (see [Analog for-loops with a genvar](#analog-for-loops-with-a-genvar))
 - analog for-loops with a genvar: `genvar i;`, `for (i = 0; i < 4; i = i + 1) I(n[i]) <+ ...;` (see [Analog for-loops with a genvar](#analog-for-loops-with-a-genvar))
+- the repeat statement: `repeat (6) x = x - (x*x - V(a))/(2*x);` (see [The repeat statement](#the-repeat-statement)). The statement keeps nothing between two evaluations. A variable that is assigned only in its statement is hidden state with `-s`, as with a `while` or a `for` loop: assign it in front of the loop
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - module instantiation (via flattening)
 - `$discontinuity`
@@ -255,6 +256,50 @@ The language:
 Not supported: `generate` regions, loop and conditional generate constructs, arrays of parameters, parameters in the bounds of a loop or in the range of a bus. The range of an array variable, the range of an array of instances and the bit index in a `branch` declaration take integer literals only. In an instance that leaves a bus port open, a bit of that port is selected by an integer literal only (the instance is flattened as text before loops are unrolled, and an open port has no bus behind it).
 
 `-D NAME=VALUE` on the command line gives the macro `NAME` the text `VALUE`, as `` `define NAME VALUE `` in front of the source does; `-D NAME` defines a macro without a text. A source that guards its default with `` `ifndef NAME `` keeps the value of the command line.
+
+The repeat statement
+====================
+`repeat (count) statement` runs its statement a number of times that is fixed before the first pass: "repeat() executes a statement a fixed number of times. Evaluation of the expression decides how many times a statement is executed." (Verilog-AMS 2023, 5.9.1; the syntax is `repeat ( analog_expression ) analog_statement`, A.6.8, and the same with an `analog_function_statement` in an analog function).
+```verilog
+module sqroot(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1m;
+    real x;
+    analog begin
+        x = 1;
+        repeat (6) x = x - (x*x - V(a))/(2*x);    // six steps of Newton's method: x = sqrt(V(a))
+        I(b) <+ g*x;
+    end
+endmodule
+```
+The language:
+- The count is evaluated once, where the statement stands, before the first pass: "The repeat and while expressions shall be evaluated once before the execution of any statement in order to determine the number of times, if any, the statements are executed." (5.9.1). An assignment in the statement to a variable that the count reads does not change the number of passes: after `n = 2; repeat (n) n = n + 5;` the statement has run twice and `n` is 12. A function that the count calls runs once.
+- The count is an integer. A real count becomes one as a real that is assigned to an integer variable does: "Real numbers are converted to integers by rounding the real number to the nearest integer, rather than by truncating it. Implicit conversion takes place when a real number is assigned to an integer. If the fractional part of the real number is exactly 0.5, it shall be rounded away from zero." (4.2.1.1). So `repeat (2.4)` makes 2 passes, `repeat (2.5)` 3, `repeat (3.5)` 4, `repeat (0.5)` 1 and `repeat (0.49)` none.
+- A count that is zero or negative makes no pass (`repeat (-0.5)` is `repeat (-1)`).
+- The count may be a number, a parameter, a variable, a voltage or a current, a comparison, or any expression of these. A string is an error (`type mismatch: expected integer value but found string literal`), and so is a net, a branch or a named event.
+- Not allowed in a repeat statement, in its statement at any depth and in its count: "The following restrictions are applied to looping statements (repeat, while and for) except for analog_for statements, refer 5.9.3 - Analog filter functions are not allowed - Event control statements are not allowed - Contribution statements are not allowed" (5.9), "Analog operators are not allowed in the repeat, while and non-genvar for looping statements." (4.5.15), "cross() is not allowed in the repeat and while iteration statements." (5.10.3.1). Each is an error that names the repeat statement, marks it in the source next to what is not allowed (`in this repeat statement`, the innermost one), and says what to write instead:
+  - an analog operator or filter function (`ddt`, `idt`, `idtmod`, `absdelay`, `transition`, `slew`, `last_crossing`, the Laplace filters, `$limit`): `analog operator 'ddt' is not allowed in repeat statements`. These are the functions that are refused under a condition that is not constant. They are refused wherever they stand in the statement: in the argument of a function, in an arm of `?:`, in an item expression of a `case`.
+  - an event control statement, whatever its event (`initial_step`, `final_step`, `cross()`, `above()`, `timer()`, a named event, a list of events): `event control is not allowed in repeat statements`.
+  - a contribution statement, direct (`<+`) or indirect (`:`): `branch contributions are not allowed in repeat statements`.
+
+  One offence is one error. Where the surroundings of the repeat statement forbid the same thing, the error names them: an analog function, an analog initial block, a condition that is not constant, the statement of an event. An analog operator stands in front of the loop or behind it: `y = ddt(q); repeat (2) x = x + y; I(a, b) <+ idt(x, 0);`.
+- Allowed in a repeat statement, as under a condition that is not constant: `limexp()`, `ddx()` and the noise functions. The standard counts `limexp()` among the analog operators ("One special analog operator is the limexp() function", 4.5) and `ddx()` as well (4.5.6), of which it says that it "is the only exception to this rule as it does not require an internal state to be maintained" (4.5.15). The compiler refuses in a repeat statement exactly what it refuses in a conditional statement, and these three it does not refuse there.
+- A repeat statement stands wherever a statement does: in an analog block, in an analog initial block and in an analog function, in an `if`, in an arm of a `case` and in its default arm, in a `while` and a `for`, in an analog for-loop on a genvar (whose genvar the count may name), in the statement of an event control (where it may hold a trigger `-> a;`), and in another repeat statement. The count of an inner repeat statement is evaluated in every pass of the outer one, so it may depend on what the outer one changes. The statement may be the null statement (`repeat (3) ;`), a block, or a named block with variables of its own.
+- Derivatives go through the passes as through the passes of any loop. The count has no derivative: a count that is a voltage makes no entry in the Jacobian.
+- With `-s`, a variable whose only assignment is in a repeat statement is hidden state, also when the count is a positive constant (`repeat (3) x = V(a);`): the compiler does not conclude from the count that the loop makes a pass, so the variable may keep the value of the evaluation before. A `for` loop is the same. A variable that is assigned in front of the loop (`x = 0; repeat (3) x = x + V(a);`) is not hidden state.
+- `repeat` is a reserved word ("Verilog-AMS reserves the keywords listed in Table B.1", Annex B). It names nothing: `real repeat;` and `begin : repeat` are syntax errors (`unexpected token 'repeat'; expected identifier`). An escaped identifier (`\repeat `) is a name, as the standard says ("An escaped identifier shall not be treated as a keyword").
+- A `while` and a `for` on a variable are what they were. The standard forbids the same three things in them, and the compiler refuses a part of them: an analog operator, `@(cross())`, `@(timer())` and `@(a)` for a named event are refused in a loop whose condition is not constant (`analog operator 'ddt' is not allowed in conditions`). In a loop whose condition is the constant 0 they are accepted, except that `idt()` there, and with `-s` `@(initial_step)` there, stop the compiler with a panic. `@(initial_step)` in a loop whose condition is not constant and a contribution statement are accepted.
+
+The limits:
+- The passes are made at run time and take the time of a `while` loop that counts them: 10 000 000 passes of `x = x + 1u*V(a)` took about 10 ms per evaluation on the machine of the tests. A loop whose count and statement depend on parameters only runs once, in the setup of the instance; one that depends on a voltage or a current runs in every evaluation of the module. The count does not change the time of the compilation.
+- The count is a 32 bit integer. A count outside of -2147483648 ... 2147483647, an infinity or a NaN is not defined by the standard and not by this compiler: it makes the passes that an integer variable holds after the count is assigned to it (`integer k; k = n;`), whatever that is. Measured on x86-64:
+  - as the value of a parameter or of a voltage the count wraps around modulo 2^32: 4294967299 (2^32 + 3) makes 3 passes, -4294967293 (-2^32 + 3) makes 3 passes although it is negative, 5e9 makes 705032704 passes; 2147483648 (2^31) and 3e9 are negative after the wrap and make no pass; 1e30, -1e30, an infinity and a NaN make no pass.
+  - written as a number the count is converted by the compiler and stops at the largest integer: `repeat (1e30)` and `repeat (4294967299.0)` make 2147483647 passes (seconds for one evaluation).
+- `ddx()` whose result changes its own first argument in the loop, directly (`repeat (2) x = x + V(a) + ddx(x, V(a));`) or through another variable (`repeat (2) begin y = x*V(a); x = x + V(a) + ddx(y, V(a)); end`), makes the compiler run without end: the derivative of the loop variable then needs its own derivative of the next order, and so on without a highest order. A `while` and a `for` do the same; the same two statements written out without a loop compile. `ddx()` of a variable that the loop changes is fine where its result goes elsewhere (`repeat (3) begin x = x*V(a); y = y + ddx(x, V(a)); end`), and so is `ddx()` behind the loop.
+- A nest of hundreds of repeat statements, one in the other, takes long to compile (400 deep: 4 s, a `while` nest of that depth 1 s; the time is spent in the code generation of LLVM). Twelve deep (4096 passes) compiles in 0.1 s.
+
+Checked in ngspice and in VACASK, with and without `-s`, against modules without a repeat statement (the passes written out, a `while` loop with a counter of its own, the closed form) and against numbers worked out by hand: operating point, small signal, DC sweeps of a voltage and of the voltage that is the count (with every half from -0.5 V to 3.5 V), a sweep of the parameter that is the count, transients with `ddt()` and `idt()` behind the loop, a `timer()` event in ngspice with a trigger of a named event in the loop, the lines of a `$strobe` in the statement. The derivative of every output is also held against a finite difference of the operating points, and a count that does not fit an integer against an integer variable that is assigned the same value.
 
 Random generators
 =================

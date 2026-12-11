@@ -146,6 +146,12 @@ impl Printer<'_> {
                 wln!(self, ")");
                 self.indented(|sel| sel.pretty_print_stmt(body))
             }
+            Stmt::RepeatLoop { count, body } => {
+                w!(self, "repeat(");
+                self.pretty_print_expr(count);
+                wln!(self, ")");
+                self.indented(|sel| sel.pretty_print_stmt(body))
+            }
             Stmt::Case { discr, ref case_arms } => {
                 w!(self, "case(");
                 self.pretty_print_expr(discr);

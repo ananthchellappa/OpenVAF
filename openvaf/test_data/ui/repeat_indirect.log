@@ -1,0 +1,11 @@
+error: branch contributions are not allowed in repeat statements
+  --> /repeat_indirect.va:9:20
+  |
+9 |         repeat (2) V(a, c) : I(a, c) == 0.0;
+  |         ---------- ^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+  |         |           
+  |         in this repeat statement
+  |
+  = help: contribution statements are not allowed in a repeat statement (Verilog-AMS 2023, 5.9)
+  = help: add up in a variable in the loop and contribute it behind the loop, or use a for loop on a genvar (5.9.3)
+

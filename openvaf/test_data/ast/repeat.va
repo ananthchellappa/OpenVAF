@@ -1,0 +1,81 @@
+// The repeat statement, Verilog-AMS 2023, 5.9.1 (Syntax 5-10) and A.6.8:
+//   analog_loop_statement ::= repeat ( analog_expression ) analog_statement | ...
+//   analog_function_loop_statement ::= repeat ( analog_expression ) analog_function_statement | ...
+module repeat_stmt (inout a, inout b);
+    electrical a, b;
+    parameter integer n = 3;
+    integer i, k;
+    real x;
+    analog function real pw;
+        input v, n;
+        real v;
+        integer n;
+        begin
+            pw = 1.0;
+            repeat (n) pw = pw * v;
+        end
+    endfunction
+    analog begin
+        x = 0.0;
+        // the body: one statement, a block, a named block with a variable, a null statement
+        repeat (3) x = x + 1.0;
+        repeat (n) begin
+            x = x + 1.0;
+            k = k + 1;
+        end
+        repeat (2) begin : pass
+            real t;
+            t = 2.0 * x;
+            x = x + t;
+        end
+        repeat (3) ;
+        repeat(3)x = x + 1.0;
+        // the count: any expression
+        repeat (n + 1) x = x + 1.0;
+        repeat (2.5) x = x + 1.0;
+        repeat (-1) x = x + 1.0;
+        repeat (V(a, b)) x = x + 1.0;
+        repeat ((n > 2) ? n : 2) x = x + 1.0;
+        repeat (pw(2.0, 3)) x = x + 1.0;
+        repeat ((3)) x = x + 1.0;
+        // nested, with and without a block
+        repeat (2) repeat (3) x = x + 1.0;
+        repeat (2) begin
+            repeat (k) x = x + 1.0;
+            k = k + 1;
+        end
+        // in the other statements and around them
+        if (n > 2)
+            repeat (2) x = x + 1.0;
+        else
+            repeat (3) x = x + 1.0;
+        case (n)
+            1: repeat (2) x = x + 1.0;
+            default: repeat (3) x = x + 1.0;
+        endcase
+        while (i < 2) begin
+            repeat (2) x = x + 1.0;
+            i = i + 1;
+        end
+        for (i = 0; i < 2; i = i + 1)
+            repeat (2) x = x + 1.0;
+        repeat (2)
+            for (i = 0; i < 2; i = i + 1)
+                x = x + 1.0;
+        repeat (2)
+            if (x > 3.0)
+                x = x - 1.0;
+            else
+                x = x + 1.0;
+        repeat (2)
+            case (n)
+                1: x = x + 1.0;
+                default: ;
+            endcase
+        @(initial_step) repeat (2) x = x + 1.0;
+        // an attribute in front of the statement and in front of its body
+        (* why = "an attribute" *) repeat (2) x = x + 1.0;
+        repeat (2) (* why = "an attribute" *) x = x + 1.0;
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

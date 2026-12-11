@@ -821,9 +821,12 @@ impl Ctx {
                         match node {
                             ast::BlockStmt(block) => {
                                 let ast_id = self.source_ast_id_map.ast_id(&block);
+                                // A label that is no identifier (a keyword: `begin : repeat`) is a
+                                // syntax error: the block is then a block without a name.
                                 let name = block.block_scope().and_then(|it| Some(it.name()?.as_name()));
+                                let is_scope = name.is_some();
                                 let block_info = Block { name, scope_items: Vec::new()};
-                                if block.block_scope().is_some() {
+                                if is_scope {
                                     match block_scope_stack.last() {
                                         Some(block) => {
                                             let block = blocks.get_mut(block).unwrap();
@@ -863,7 +866,7 @@ impl Ctx {
                 WalkEvent::Leave(node) => {
                     if let Some(block) = ast::BlockStmt::cast(node) {
                         block_stack.pop();
-                        if block.block_scope().is_some() {
+                        if block.block_scope().and_then(|it| it.name()).is_some() {
                             block_scope_stack.pop();
                         }
                     }

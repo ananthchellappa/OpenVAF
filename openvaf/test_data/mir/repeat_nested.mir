@@ -1,0 +1,56 @@
+function %(v16, v17, v35, v52) {
+    v3 = fconst 0.0
+    v4 = iconst 0
+    v5 = iconst 1
+    v18 = iconst 2
+                                block0:
+@0006                               jmp block2
+
+                                block2:
+                                    v22 = phi [v4, block0], [v23, block3]
+@0006                               v19 = phi [v18, block0], [v24, block3]
+@0006                               v20 = igt v19, v4
+@0006                               br v20, block3[loop], block4
+
+                                block3:
+@0007                               v23 = iadd v22, v18
+@0006                               v24 = isub v19, v5
+@0006                               jmp block2
+
+                                block4:
+                                    jmp block5
+
+                                block5:
+                                    v39 = phi [v3, block4], [v34, block10]
+                                    v29 = phi [v4, block4], [v30, block10]
+                                    v26 = phi [v22, block4], [v40, block10]
+                                    v27 = igt v26, v4
+@000a                               br v27, block6[loop], block7
+
+                                block6:
+                                    v30 = iadd v29, v5
+                                    jmp block8
+
+                                block8:
+                                    v34 = phi [v39, block6], [v36, block9]
+                                    v31 = phi [v30, block6], [v37, block9]
+                                    v32 = igt v31, v4
+@0011                               br v32, block9[loop], block10
+
+                                block9:
+                                    v36 = fadd v34, v35
+                                    v37 = isub v31, v5
+                                    jmp block8
+
+                                block10:
+                                    v40 = isub v26, v5
+                                    jmp block5
+
+                                block7:
+                                    v63 = optbarrier v29
+                                    v64 = optbarrier v39
+                                    v65 = optbarrier v39
+                                    jmp block1
+
+                                block1:
+}

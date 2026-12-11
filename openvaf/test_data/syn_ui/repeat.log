@@ -1,0 +1,67 @@
+error: unexpected token integer; expected '('
+  --> /repeat.va:8:16
+  |
+8 |         repeat 3 x = x + 1.0;
+  |                ^ expected '('
+
+error: unexpected token ')'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /repeat.va:11:17
+   |
+11 |         repeat () x = x + 1.0;
+   |                 ^ unexpected_token
+
+error: unexpected token identifier; expected ')'
+   --> /repeat.va:14:19
+   |
+14 |         repeat (3 x = x + 1.0;
+   |                  -^ unexpected token
+   |                  | 
+   |                  expected ')'
+
+error: unexpected token integer; expected '('
+   --> /repeat.va:17:16
+   |
+17 |         repeat 3) x = x + 1.0;
+   |                ^ expected '('
+
+error: unexpected token ';'; expected '('
+   --> /repeat.va:20:16
+   |
+20 |         repeat ;
+   |                ^ expected '('
+
+error: unexpected token 'else'; expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', identifier or system function identifier
+   --> /repeat.va:23:20
+   |
+23 |         repeat (3) else x = x + 1.0;
+   |                   -^^^^ unexpected token
+   |                   | 
+   |                   expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', identifier or system function identifier
+
+error: unexpected token 'end'; expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', identifier or system function identifier
+   --> /repeat.va:27:5
+   |
+26 |         repeat (3)
+   |                   - expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', identifier or system function identifier
+27 |     end
+   |     ^^^ unexpected token
+   |
+   = you might be missing a 'begin' delimiter
+
+error: unexpected token 'repeat'; expected identifier
+   --> /repeat.va:33:10
+   |
+33 |     real repeat;
+   |          ^^^^^^ expected identifier
+
+error: unexpected token '='; expected '('
+   --> /repeat.va:34:19
+   |
+34 |     analog repeat = 1.0;
+   |                   ^ expected '('
+

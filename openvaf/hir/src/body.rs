@@ -305,6 +305,7 @@ impl<'a> BodyRef<'a> {
                 Some(Stmt::ForLoop { init, cond, incr, body })
             }
             hir_def::Stmt::WhileLoop { cond, body } => Some(Stmt::WhileLoop { cond, body }),
+            hir_def::Stmt::RepeatLoop { count, body } => Some(Stmt::RepeatLoop { count, body }),
             hir_def::Stmt::Case { discr, ref case_arms } => Some(Stmt::Case { discr, case_arms }),
         }
     }
@@ -365,6 +366,12 @@ pub enum Stmt<'a> {
     },
     WhileLoop {
         cond: ExprId,
+        body: StmtId,
+    },
+    /// `repeat (count) body`: `count` is an integer (inference casts it) that is evaluated
+    /// once, before the first pass of `body`
+    RepeatLoop {
+        count: ExprId,
         body: StmtId,
     },
     Case {
