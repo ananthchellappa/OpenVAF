@@ -466,6 +466,19 @@ error: branch contributions are not allowed in events
     |
     = help: branch contributions are only allowed in module-level analog blocks
 
+warning[L019]: 'x' does not keep the value that the statement of an event assigns to it
+   --> /repeat_errors.va:58:27
+   |
+43 |         repeat (n) x = x + V(a, b) + I(br) + pw(x, 2) + exp(-x) + $abstime;
+   |                        - read here: without an assignment in front of it in the same evaluation, 'x' has its initial value
+   .
+58 |         @(hit) repeat (2) x = x + 1.0;
+   |                           ^ assigned here, in the statement of an event
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'x' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
 error: analog operator 'ddt' is not allowed in analog functions
    --> /repeat_errors.va:33:29
    |

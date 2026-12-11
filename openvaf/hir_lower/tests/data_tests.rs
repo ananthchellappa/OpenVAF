@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use basedb::lints::LintLevel;
 use basedb::AbsPathBuf;
 use expect_test::expect_file;
 use hir::CompilationDB;
@@ -75,8 +76,17 @@ fn genvar_twins_test() -> Result {
 }
 
 fn genvar_twins(file: &Path, expected_pairs: usize) {
-    let db = CompilationDB::new_fs(AbsPathBuf::assert(file.canonicalize().unwrap()), &[], &[], &[])
-        .unwrap();
+    // The modules are lowered without hidden state, and some of them (the DAC and the
+    // counters of events) keep a value of an event statement only with it: the two lints
+    // that say so are true for them, and turned off as `--allow` does. Every other
+    // diagnostic fails the test.
+    let lints = [
+        ("event_value_not_kept".to_owned(), LintLevel::Allow),
+        ("event_value_not_solved".to_owned(), LintLevel::Allow),
+    ];
+    let db =
+        CompilationDB::new_fs(AbsPathBuf::assert(file.canonicalize().unwrap()), &[], &[], &lints)
+            .unwrap();
     assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
 
     let modules = db.compilation_unit().modules(&db);

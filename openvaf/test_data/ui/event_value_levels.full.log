@@ -1,0 +1,43 @@
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /event_value_levels.va:21:35
+   |
+18 |         x = 0;
+   |         - in every evaluation 'x' is assigned before it is read, as it is here
+   .
+21 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved
+   |                                   ^ assigned here, in the statement of an event
+   .
+24 |         V(out) <+ a + b + c + d + x + y + z;
+   |                                   - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events; for a pulse, contribute transition() of it
+   = event_value_not_solved is set to warn by default
+
+error[L020]: the value that the statement of an event assigns to 'z' exists only in the evaluation that runs the statement
+   --> /event_value_levels.va:23:81
+   |
+20 |         z = 0;
+   |         - in every evaluation 'z' is assigned before it is read, as it is here
+   .
+23 |         (* openvaf_deny = "event_value_not_solved" *) @(cross(V(in) - 0.7, +1)) z = 1;    // denied: event_value_not_solved
+   |                                                                                 ^ assigned here, in the statement of an event
+24 |         V(out) <+ a + b + c + d + x + y + z;
+   |                                           - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'z' outside of the statements of events; for a pulse, contribute transition() of it
+
+error[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /event_value_levels.va:35:35
+   |
+34 |         x = 0;
+   |         - in every evaluation 'x' is assigned before it is read, as it is here
+35 |         @(cross(V(in) - 0.5, +1)) x = 1;    // denied: event_value_not_solved
+   |                                   ^ assigned here, in the statement of an event
+36 |         V(out) <+ a + x;
+   |                       - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events; for a pulse, contribute transition() of it
+

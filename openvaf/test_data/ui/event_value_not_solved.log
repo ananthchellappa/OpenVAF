@@ -1,0 +1,172 @@
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /event_value_not_solved.va:18:35
+   |
+17 |         x = base;
+   |         - in every evaluation 'x' is assigned before it is read, as it is here
+18 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+19 |         I(out) <+ V(out) - x;
+   |                            - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /event_value_not_solved.va:34:35
+   |
+31 |             1: x = 0;
+   |                - in every evaluation 'x' is assigned before it is read, as it is here
+   .
+34 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+35 |         I(out) <+ V(out) - x;
+   |                            - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /event_value_not_solved.va:49:35
+   |
+48 |             x = 0;
+   |             - in every evaluation 'x' is assigned before it is read, as it is here
+49 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+50 |         I(out) <+ V(out) - x;
+   |                            - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /event_value_not_solved.va:61:35
+   |
+60 |         x = 0;
+   |         - in every evaluation 'x' is assigned before it is read, as it is here
+61 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+62 |         I(out) <+ V(out) - (V(in) > -1 ? 2*abs(x) : 0);
+   |                                                - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+warning[L019]: 'x' does not keep the value that the statement of an event assigns to it
+   --> /event_value_not_solved.va:75:35
+   |
+74 |         @(initial_step) x = 0;
+   |                         - without -s the statement of a global event runs in every evaluation: 'x' is assigned again here
+75 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_kept compact
+   |                                   ^ assigned here, in the statement of an event
+76 |         I(out) <+ V(out) - x;
+   |                            - read here: 'x' has the value of that assignment, and nothing that an event assigned in an earlier evaluation
+   |
+   = without -s nothing is kept from one evaluation to the next, and the statement of a global event (initial_step, final_step) runs in every evaluation
+   = help: compile with -s (--hidden-state): the statement of a global event then runs only at its event, and 'x' keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /event_value_not_solved.va:88:35
+   |
+87 |             x = 0;
+   |             - in every evaluation 'x' is assigned before it is read, as it is here
+88 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+89 |         I(out) <+ V(out) - x;
+   |                            - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+    --> /event_value_not_solved.va:103:35
+    |
+102 |         x = hold;
+    |         - in every evaluation 'x' is assigned before it is read, as it is here
+103 |         @(cross(V(in) - 0.5, +1)) x = V(in);    // warns: event_value_not_solved compact full
+    |                                   ^ assigned here, in the statement of an event
+104 |         hold = x;
+105 |         V(out) <+ x;
+    |                   - this contribution reads the value of the event only in the evaluation that runs the statement
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+    = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+    --> /event_value_not_solved.va:117:35
+    |
+116 |         x = 0;
+    |         - in every evaluation 'x' is assigned before it is read, as it is here
+117 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+    |                                   ^ assigned here, in the statement of an event
+118 |         I(out) <+ V(out) - x;
+    |                            - this contribution reads the value of the event only in the evaluation that runs the statement
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+    = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+    --> /event_value_not_solved.va:130:35
+    |
+129 |         x = 0;
+    |         - in every evaluation 'x' is assigned before it is read, as it is here
+130 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+    |                                   ^ assigned here, in the statement of an event
+    .
+133 |         I(out) <+ V(out) - x;
+    |                            - this contribution reads the value of the event only in the evaluation that runs the statement
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+    = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+    --> /event_value_not_solved.va:144:28
+    |
+143 |         x = 0;
+    |         - in every evaluation 'x' is assigned before it is read, as it is here
+144 |         @(timer(0.5u, 1u)) x = 1;    // warns: event_value_not_solved compact full
+    |                            ^ assigned here, in the statement of an event
+145 |         I(out) <+ V(out) - x;
+    |                            - this contribution reads the value of the event only in the evaluation that runs the statement
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+    = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+    --> /event_value_not_solved.va:158:35
+    |
+157 |         x = 0;
+    |         - in every evaluation 'x' is assigned before it is read, as it is here
+158 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact
+    |                                   ^ assigned here, in the statement of an event
+159 |         V(out) <+ transition(x, 0, 10n);
+    |                              - this contribution reads the value of the event only in the evaluation that runs the statement (without -s transition() and slew() are compiled as their first argument)
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+    = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+    --> /event_value_not_solved.va:179:28
+    |
+178 |         d = clear(x);
+    |                   - in every evaluation 'x' is assigned before it is read, as it is here
+179 |         @(timer(0.5u, 1u)) x = 1;    // warns: event_value_not_solved compact full
+    |                            ^ assigned here, in the statement of an event
+    .
+182 |             I(out) <+ V(out) - x;
+    |                                - this contribution reads the value of the event only in the evaluation that runs the statement
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+    = event_value_not_solved is set to warn by default
+

@@ -1,0 +1,75 @@
+`include "disciplines.vams"
+
+// The level of the lints event_value_not_kept and event_value_not_solved set by an attribute: on the statement of
+// the event, on the assignment, on the module. A line with a "warns:" comment gets a warning of the lint it names,
+// one with a "denied:" comment an error, in the modes that the comment names (see hir/tests/data_tests.rs).
+module l_stmt(in, out);
+    inout in, out;
+    electrical in, out;
+    real a, b, c, d;
+    real x, y, z;
+    analog begin
+        @(cross(V(in) - 0.1, +1)) a = V(in);    // warns: event_value_not_kept compact
+        (* openvaf_allow = "event_value_not_kept" *) @(cross(V(in) - 0.2, +1)) b = V(in);
+        (* openvaf_deny = "event_value_not_kept" *) @(cross(V(in) - 0.3, +1)) c = V(in);    // denied: event_value_not_kept compact
+        @(cross(V(in) - 0.4, +1)) begin
+            (* openvaf_allow = "event_value_not_kept" *) d = V(in);
+        end
+        x = 0;
+        y = 0;
+        z = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved
+        (* openvaf_allow = "event_value_not_solved" *) @(cross(V(in) - 0.6, +1)) y = 1;
+        (* openvaf_deny = "event_value_not_solved" *) @(cross(V(in) - 0.7, +1)) z = 1;    // denied: event_value_not_solved
+        V(out) <+ a + b + c + d + x + y + z;
+    end
+endmodule
+
+(* openvaf_allow = "event_value_not_kept", openvaf_deny = "event_value_not_solved" *) module l_module(in, out);
+    inout in, out;
+    electrical in, out;
+    real a, x;
+    analog begin
+        @(cross(V(in) - 0.1, +1)) a = V(in);
+        x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // denied: event_value_not_solved
+        V(out) <+ a + x;
+    end
+endmodule
+
+// An attribute on a block: around the event control statement, and inside the statement of the event (between the
+// event control and the assignment). The innermost attribute around the assignment sets the level.
+module l_block(in, out);
+    inout in, out;
+    electrical in, out;
+    real a, b, c;
+    analog begin
+        (* openvaf_allow = "event_value_not_kept" *) begin
+            @(cross(V(in) - 0.1, +1)) a = V(in);
+        end
+        @(cross(V(in) - 0.2, +1)) begin
+            (* openvaf_deny = "event_value_not_kept" *) begin
+                b = V(in);    // denied: event_value_not_kept compact
+            end
+        end
+        (* openvaf_deny = "event_value_not_kept" *) @(cross(V(in) - 0.3, +1)) begin
+            (* openvaf_allow = "event_value_not_kept" *) begin
+                c = V(in);
+            end
+        end
+        V(out) <+ a + b + c;
+    end
+endmodule
+
+// Both lints allowed for the module: no diagnostic, and a library.
+(* openvaf_allow = "event_value_not_kept", openvaf_allow = "event_value_not_solved" *) module l_allow(in, out);
+    inout in, out;
+    electrical in, out;
+    real a, x;
+    analog begin
+        @(cross(V(in) - 0.1, +1)) a = V(in);
+        x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;
+        V(out) <+ a + x;
+    end
+endmodule

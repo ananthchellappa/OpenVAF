@@ -1,0 +1,12 @@
+warning[L019]: 'x' does not keep the value that the statement of an event assigns to it
+    --> /event_value_no_warning.va:164:35
+    |
+164 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_kept compact
+    |                                   ^ assigned here, in the statement of an event
+165 |         I(out) <+ V(out) - x;
+    |                            - read here: without an assignment in front of it in the same evaluation, 'x' has its initial value
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 'x' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
+

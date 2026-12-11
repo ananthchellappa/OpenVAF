@@ -1,0 +1,11 @@
+error[L019]: 'held' does not keep the value that the statement of an event assigns to it
+   --> /event_value_cli.va:10:35
+   |
+10 |         @(cross(V(in) - 0.5, +1)) held = V(in);    // denied: event_value_not_kept compact
+   |                                   ^^^^ assigned here, in the statement of an event
+11 |         V(out) <+ held;
+   |                   ---- read here: without an assignment in front of it in the same evaluation, 'held' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'held' then keeps its value from one evaluation to the next
+

@@ -1,0 +1,24 @@
+`include "disciplines.vams"
+
+// The level of the lints set as the command line does: this file is compiled with
+// --deny event_value_not_kept --allow event_value_not_solved (see cli_lints in hir/tests/data_tests.rs).
+module c_kept(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // denied: event_value_not_kept compact
+        V(out) <+ held;
+    end
+endmodule
+
+module c_solved(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;
+        I(out) <+ V(out) - x;
+    end
+endmodule

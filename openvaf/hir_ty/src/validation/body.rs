@@ -25,6 +25,7 @@ use crate::db::HirTyDB;
 use crate::inference::{BranchWrite, InferenceResult, ResolvedFun};
 use crate::lower::{nets_slot_ok, BranchKind, DisciplineSlot, DisciplineTy, NatureKey};
 use crate::types::{Signature, Ty};
+use crate::validation::event_value::{self, NotKeptCause};
 
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub enum IllegalCtxAccessKind {
@@ -137,6 +138,48 @@ pub enum BodyValidationDiagnostic {
         kind: IllegalRandomKind,
         fun: Option<FunctionId>,
     },
+
+    /// The lint `event_value_not_kept`: `var` does not keep the value that is assigned to it
+    /// at `assign` (in the statement `stmt`) in the statement of the monitored event control
+    /// `event`. `read` is a read of `var` that no assignment precedes.
+    ///
+    /// `through`: `var` itself is assigned in every evaluation before it is read, and its
+    /// value goes on into another variable, which an assignment gives it at the expression
+    /// named here. It is that variable that does not keep the value, and `read` and `cause`
+    /// are about it.
+    ///
+    /// `set_back`: the statement of another monitored event sets `var` back to its initial
+    /// value there, which is why `var` is taken to be meant to keep the value. See
+    /// [`event_value`](super::event_value) for the rule.
+    EventValueNotKept {
+        var: VarId,
+        assign: ExprId,
+        stmt: StmtId,
+        event: StmtId,
+        read: ExprId,
+        cause: NotKeptCause,
+        through: Option<(VarId, ExprId)>,
+        set_back: Option<ExprId>,
+    },
+
+    /// The lint `event_value_not_solved`: the value that is assigned to `var` at `assign` (in
+    /// the statement `stmt`) in the statement of the `cross`/`timer` event control `event`
+    /// exists only in the evaluation that runs that statement. `read` is a read of `var` by
+    /// the right-hand side of the contribution `contribute` that the assignment reaches, and
+    /// `reset` an assignment that precedes that read in every evaluation.
+    /// `through_operator`: the read stands in the first argument of `transition()` or
+    /// `slew()`, which are compiled as that argument without `-s`. See
+    /// [`event_value`](super::event_value) for the rule.
+    EventValueNotSolved {
+        var: VarId,
+        assign: ExprId,
+        stmt: StmtId,
+        event: StmtId,
+        read: ExprId,
+        contribute: StmtId,
+        reset: ExprId,
+        through_operator: bool,
+    },
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
@@ -158,7 +201,7 @@ pub enum IllegalRandomKind {
 
 /// Signature of a call whose signature inference does not record (builtins with a
 /// single signature), the same as `BodyRef::get_call_signature` returns
-const NO_SIGNATURE: Signature = Signature(u32::MAX);
+pub(super) const NO_SIGNATURE: Signature = Signature(u32::MAX);
 
 /// Form of a `$random`/`$arandom`/`$dist_*`/`$rdist_*` call
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
@@ -271,7 +314,11 @@ impl BodyValidationDiagnostic {
             }
         }
 
-        validator.diagnostics
+        // a value from the statement of an event that the rest of the module does not get
+        let mut diagnostics = validator.diagnostics;
+        event_value::collect(db, def, &body, &infere, &mut diagnostics);
+
+        diagnostics
     }
 }
 

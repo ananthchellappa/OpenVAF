@@ -1,0 +1,186 @@
+`include "disciplines.vams"
+
+// The lint event_value_not_solved: the value that the statement of a cross() or timer() event assigns exists only
+// in the evaluation that runs the statement, because the variable is assigned again before it is read in every
+// evaluation. Compiled in both modes, see event_value_not_kept.va for the annotations.
+
+// (B) x is set from a variable that is kept with -s (base is assigned in the statement of @(initial_step) only),
+// but nothing of the monitored event goes into base: the 1 of the event exists only in the evaluation that runs
+// the statement, and the output is 0.25 V at every time point, with -s and without. A variable that is kept and
+// that no event writes does not turn the warning off.
+module b_base(in, out);
+    inout in, out;
+    electrical in, out;
+    real x, base;
+    analog begin
+        @(initial_step) base = 0.25;
+        x = base;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (B) A "case" with a default arm clears x: it is assigned on every path.
+module b_case(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter integer sel = 3;
+    real x;
+    analog begin
+        case (sel)
+            1: x = 0;
+            default: x = 0;
+        endcase
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (B) Both branches of an "if" assign x: it is assigned on every path.
+module b_else(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        if (V(in) > 2)
+            x = 0;
+        else
+            x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (B) The contribution reads x in an expression, through a function of the language and the arm of a "?:".
+module b_expr(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+        I(out) <+ V(out) - (V(in) > -1 ? 2*abs(x) : 0);
+    end
+endmodule
+
+// The pulse of b_pulse with the assignment that clears x in the statement of @(initial_step). Without -s that
+// statement runs in every evaluation and the 1 is lost; with -s it runs once, x is hidden state and keeps the 1.
+// Compiling with -s repairs it, so the warning is that of (A).
+module b_init(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        @(initial_step) x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_kept compact
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (B) An "if" whose condition is the literal 1 always assigns.
+module b_lit(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        if (1)
+            x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (B) The sample and hold of a_next with an output variable as the one that should carry the value: an output
+// variable is never kept, so x is 0 at the start of every evaluation, with -s as well, and the sample exists only
+// in the evaluation of the event.
+module b_next_op(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    (* desc = "held value" *) real hold;
+    analog begin
+        x = hold;
+        @(cross(V(in) - 0.5, +1)) x = V(in);    // warns: event_value_not_solved compact full
+        hold = x;
+        V(out) <+ x;
+    end
+endmodule
+
+// (B) The block assigns x again before anything reads it, in every evaluation: the 1 of the event exists only in
+// the evaluation that runs the statement, which ngspice does not solve. The output never moves, with -s and without.
+module b_pulse(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (B) The 1 is read by the contribution and by a condition with a $strobe. The $strobe gets the value (it prints
+// at both crossings), the contribution does not: the output never moves.
+module b_seen(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact full
+        if (x > 0.5)
+            $strobe("b_seen_hit at %g", $abstime);
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (B) with timer().
+module b_timer(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        x = 0;
+        @(timer(0.5u, 1u)) x = 1;    // warns: event_value_not_solved compact full
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (B) without -s, nothing with -s. With -s transition() takes up the 1 that exists for one evaluation: the output
+// leaves 0 for a pulse. Without -s transition() is compiled as its input, so the contribution reads x itself and the
+// output never moves.
+module b_tran(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved compact
+        V(out) <+ transition(x, 0, 10n);
+    end
+endmodule
+
+// (B) An analog function clears x through an output argument, and the contribution stands in a loop.
+module b_while(in, out);
+    inout in, out;
+    electrical in, out;
+    real x, d;
+    integer i;
+    analog function real clear;
+        output h;
+        real h;
+        begin
+            h = 0;
+            clear = 0;
+        end
+    endfunction
+    analog begin
+        d = clear(x);
+        @(timer(0.5u, 1u)) x = 1;    // warns: event_value_not_solved compact full
+        i = 0;
+        while (i < 2) begin
+            I(out) <+ V(out) - x;
+            i = i + 1;
+        end
+    end
+endmodule

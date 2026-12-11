@@ -1,0 +1,586 @@
+`include "disciplines.vams"
+
+// The lint event_value_not_kept: a variable does not keep the value that the statement of a monitored event
+// assigns to it. Compiled as a compact model (event_value_not_kept.log) and with full Verilog-A semantics (-s,
+// event_value_not_kept.full.log). A line that ends in "// warns: LINT [compact] [full]" gets one warning of LINT in
+// the modes that are named (in both if none is), and no other line gets one: see hir/tests/data_tests.rs.
+
+// (A) above(): in a transient it is a rising crossing.
+module a_above(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    analog begin
+        @(above(V(in) - 0.5)) held = V(in);    // warns: event_value_not_kept compact
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) absdelta(): the compiler accepts it in an analog block and describes it; ngspice does not schedule it and
+// refuses the module, so only the warning is checked.
+module a_absdelta(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    analog begin
+        @(absdelta(V(in), 0.1)) held = V(in);    // warns: event_value_not_kept compact
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) The elements of an array variable, each assigned by the event of one pass of an analog for-loop: two
+// variables, two warnings at the same place. With -s the elements hold 0.25 V and 0.75 V.
+module a_arr(in, out);
+    inout in, out;
+    electrical in, out;
+    real [0:1] h;
+    genvar i;
+    analog begin
+        for (i = 0; i < 2; i = i + 1)
+            @(cross(V(in) - 0.25 - 0.5*i, +1)) h[i] = V(in);    // warns: event_value_not_kept compact    // warns: event_value_not_kept compact
+        V(out) <+ h[0] + h[1];
+    end
+endmodule
+
+// (A), not (B): the assignment that clears x stands under an "if", so x is read where nothing has assigned it:
+// kept with -s, not kept without.
+module a_bif(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        if (V(in) > 2)
+            x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_kept compact
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (A) The assignments stand in a begin/end block: two variables, two warnings.
+module a_block(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    integer n;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) begin
+            held = V(in);    // warns: event_value_not_kept compact
+            n = n + 1;    // warns: event_value_not_kept compact
+        end
+        V(out) <+ held + n;
+    end
+endmodule
+
+// (A) The assignment stands in an arm of a "case" in the statement of the event.
+module a_case(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    integer sel;
+    analog begin
+        sel = 1;
+        @(cross(V(in) - 0.5, +1))
+            case (sel)
+                1: held = V(in);    // warns: event_value_not_kept compact
+                default: held = -1;
+            endcase
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) A "case" without a default arm clears x: with sel = 3 no arm is taken, so x is read where nothing has
+// assigned it. (With sel = 1 the arm runs in every evaluation and the value is lost with -s as well, without a warning
+// there: a condition that depends on a parameter is taken to go either way.)
+module a_case0(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter integer sel = 3;
+    real x;
+    analog begin
+        case (sel)
+            1: x = 0;
+            2: x = 0;
+        endcase
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_kept compact
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (A) A latch that only a condition reads, and the condition selects between contributions: nothing but the
+// contributions gets the value.
+module a_cond(in, out);
+    inout in, out;
+    electrical in, out;
+    integer on;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) on = 1;    // warns: event_value_not_kept compact
+        if (on)
+            V(out) <+ 1.0;
+        else
+            V(out) <+ 0.0;
+    end
+endmodule
+
+// (A) A counter: every rising crossing adds one. Two crossings in the run.
+// Without -s n is 0 where the statement reads it, so it is 1 in the evaluation of each event and 0 in every other.
+module a_count(in, out);
+    inout in, out;
+    electrical in, out;
+    integer n;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) n = n + 1;    // warns: event_value_not_kept compact
+        V(out) <+ n;
+    end
+endmodule
+
+// (A) The sample and hold with a $strobe that prints the held value in every evaluation. The $strobe gets the
+// value in the evaluation of the event, the contribution does not: the warning stays.
+module a_dbg(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
+        if (held > 2)
+            $strobe("a_dbg held=%g", held);
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) through another variable: the divider by two with a next-state variable. qn is assigned in every
+// evaluation, the event changes it, q takes it over, and the contribution reads q. With -s q is hidden state and
+// the output toggles; without -s q is 0 in every evaluation.
+module a_div2(in, out);
+    inout in, out;
+    electrical in, out;
+    integer q, qn;
+    analog begin
+        qn = q;
+        @(cross(V(in) - 0.5, +1)) qn = !q;    // warns: event_value_not_kept compact
+        q = qn;
+        V(out) <+ transition(q, 0, 10n, 10n);
+    end
+endmodule
+
+// (A) The counter of the standard (5.10.2, bitErrorRate): cleared at @(initial_step), counted at a timer. Without -s
+// the statement of @(initial_step) runs in every evaluation: the count is cleared in each and is 1 at every event.
+// (The standard prints the count at @(final_step); ngspice never runs that statement for a module compiled with -s,
+// so the statement of the timer prints it here.)
+module a_final(in, out);
+    inout in, out;
+    electrical in, out;
+    integer bits;
+    analog begin
+        @(initial_step) bits = 0;
+        @(timer(0.5u, 1u)) begin
+            bits = bits + 1;    // warns: event_value_not_kept compact
+            $strobe("bits=%d", bits);
+        end
+        V(out) <+ V(in);
+    end
+endmodule
+
+// (A) An analog function assigns the variables through its output arguments ("held" is an output, "cnt" an inout
+// argument). The warning is reported at the argument.
+module a_fun(in, out);
+    inout in, out;
+    electrical in, out;
+    real held, cnt, y;
+    analog function real sample;
+        input v;
+        output h;
+        inout k;
+        real v, h, k;
+        begin
+            h = v;
+            k = k + 1;
+            sample = v;
+        end
+    endfunction
+    analog begin
+        @(cross(V(in) - 0.5, +1))
+            y = sample(V(in), held,    // warns: event_value_not_kept compact
+                       cnt);    // warns: event_value_not_kept compact
+        V(out) <+ held + cnt;
+    end
+endmodule
+
+// (A) The held value goes through another variable to the contribution. Nothing but the contribution gets it.
+module a_gain(in, out);
+    inout in, out;
+    electrical in, out;
+    real held, y;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
+        y = 2 * held;
+        V(out) <+ y;
+    end
+endmodule
+
+// (A) A reset of idt() that one event begins and another one ends. Without -s the flag is 1 only in the evaluation
+// of the first event: the integral is reset there and not held, and the statement of the second event sets the
+// flag back to the 0 that it has already. idt() takes up a flag of one evaluation (m_idt_flag), but a flag that
+// another event sets back is written to be kept: the warning is given. With -s the output is held from 0.5 us
+// to 1.5 us and ends at 1.125; without -s it ends at 1.875 (the integral since 0.5 us).
+module a_gate(in, out);
+    inout in, out;
+    electrical in, out;
+    integer rst;
+    analog begin
+        @(timer(0.5u)) rst = 1;    // warns: event_value_not_kept compact
+        @(timer(1.5u)) rst = 0;
+        V(out) <+ 1e6 * idt(V(in), 0, rst);
+    end
+endmodule
+
+// (A) The event statement stands in an analog for-loop on a genvar: two cross() events, at 0.25 V and at 0.75 V,
+// each with two rising crossings in the run. One variable, one warning.
+module a_genvar(in, out);
+    inout in, out;
+    electrical in, out;
+    genvar i;
+    integer n;
+    analog begin
+        for (i = 0; i < 2; i = i + 1)
+            @(cross(V(in) - 0.25 - 0.5*i, +1)) n = n + 1;    // warns: event_value_not_kept compact
+        V(out) <+ n;
+    end
+endmodule
+
+// (A) The variable is also assigned under an "if" outside the events (a reset that never comes in this run): it is
+// still read where nothing has assigned it.
+module a_if(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    analog begin
+        if (V(in) > 2)
+            held = -1;
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) The variable is set in the statement of @(initial_step), as the standard does (5.10.2). With -s that
+// statement runs once. Without -s it runs in every evaluation and sets q again, so q is not read before it is assigned,
+// and still it does not keep what the crossing assigned.
+module a_init(in, out);
+    inout in, out;
+    electrical in, out;
+    real q;
+    analog begin
+        @(initial_step) q = 0;
+        @(cross(V(in) - 0.5, +1)) q = 1;    // warns: event_value_not_kept compact
+        V(out) <+ transition(q, 0, 10n);
+    end
+endmodule
+
+// (A) The time of the last crossing, printed at the end of the analysis. The statement of @(final_step) is written
+// for the last point: it needs what the variable has kept, also where it runs in every evaluation (without -s).
+module a_last(in, out);
+    inout in, out;
+    electrical in, out;
+    real tlast;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) tlast = $abstime;    // warns: event_value_not_kept compact
+        @(final_step) $strobe("a_last: the last crossing was at %g", tlast);
+        V(out) <+ V(in);
+    end
+endmodule
+
+// (A) An "if" whose condition is the literal 0 never assigns: x is read where nothing has assigned it.
+module a_lit(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        if (0)
+            x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_kept compact
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (A) A loop in the statement of an event whose first pass reads what the event before left in "prev". The read
+// stands under no condition, so the first pass does read it: with -s the second tick prints acc=3 (2 + 1), without
+// -s every tick prints acc=1.
+module a_loop_read(in, out);
+    inout in, out;
+    electrical in, out;
+    real acc, prev;
+    integer i;
+    analog begin
+        @(timer(0.5u, 1u)) begin
+            acc = 0;
+            for (i = 0; i < 2; i = i + 1) begin
+                acc = acc + prev;
+                prev = i + 1;    // warns: event_value_not_kept compact
+            end
+            $strobe("a_loop_acc=%g", acc);
+        end
+        V(out) <+ V(in);
+    end
+endmodule
+
+// (A) A named event: the crossing raises it, its statement samples. The statement of a named event runs in an
+// evaluation of its own.
+module a_named(in, out);
+    inout in, out;
+    electrical in, out;
+    event smp;
+    real held;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) -> smp;
+        @(smp) held = V(in);    // warns: event_value_not_kept compact
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) through another variable: a sample and hold with a variable that takes the held value at the start of
+// every evaluation. x is assigned before it is read in every evaluation (x = hold), the event samples into x and
+// hold takes x over. With -s hold is hidden state, the sample goes through it into the x of every later
+// evaluation: the output holds 0.5 V, and there is no warning. Without -s hold is not kept: the warning names it.
+module a_next(in, out);
+    inout in, out;
+    electrical in, out;
+    real x, hold;
+    analog begin
+        x = hold;
+        @(cross(V(in) - 0.5, +1)) x = V(in);    // warns: event_value_not_kept compact
+        hold = x;
+        V(out) <+ x;
+    end
+endmodule
+
+// (A) through another variable: a divider by two with a next-state variable, and a contribution that reads the
+// next-state variable. With -s q is hidden state and the output toggles; without -s q is 0 in every evaluation.
+module a_next_q(in, out);
+    inout in, out;
+    electrical in, out;
+    integer q, qn;
+    analog begin
+        qn = q;
+        @(cross(V(in) - 0.5, +1)) qn = !q;    // warns: event_value_not_kept compact
+        q = qn;
+        I(out) <+ V(out) - qn;
+    end
+endmodule
+
+// (A) What to write for an output variable: keep the value in a variable without attributes and assign that to the
+// output variable. With -s it holds; without -s "held" is lost like any other variable.
+module a_opfix(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    (* desc = "held value", units = "V" *) real shown;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
+        shown = held;
+        V(out) <+ shown;
+    end
+endmodule
+
+// (A) An output variable (one with a desc or units attribute) starts every evaluation from its initial value, with -s
+// as well: it is never hidden state. The value is lost in both modes.
+module a_opvar(in, out);
+    inout in, out;
+    electrical in, out;
+    (* desc = "held value", units = "V" *) real held;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact full
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) A variable with a desc attribute that is declared in a named block. The compiler treats it like an output
+// variable of the module: it is never hidden state (openvaf-r --dump-hs lists none for this module), and the
+// value is lost in both modes.
+module a_opvar_blk(in, out);
+    inout in, out;
+    electrical in, out;
+    analog begin : blk
+        (* desc = "held value" *) real held;
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact full
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) An output variable that only transition() reads. With -s transition() takes up the 1 of the evaluation of
+// the event, and the output variable is 0 again in the next one: a pulse of 0.5, and no warning (the module may be
+// written for it). Without -s transition() is compiled as its first argument: the output never moves.
+module a_opvar_tran(in, out);
+    inout in, out;
+    electrical in, out;
+    (* desc = "flag" *) real flag;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) flag = 1;    // warns: event_value_not_kept compact
+        V(out) <+ transition(flag, 0, 10n, 10n);
+    end
+endmodule
+
+// (A) The statement of the event prints what it has sampled, and the held value goes through another variable to
+// the contribution. What stands in the statement of the event runs at the event only: it says nothing about the
+// other evaluations, and the warning stays.
+module a_print(in, out);
+    inout in, out;
+    electrical in, out;
+    real held, y;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) begin
+            held = V(in);    // warns: event_value_not_kept compact
+            $strobe("a_print sampled %g", held);
+        end
+        y = 2 * held;
+        V(out) <+ y;
+    end
+endmodule
+
+// (A) the statement of the event keeps the sample in one variable (keep) and computes, in the same statement, the
+// variable that the contribution reads (held), as the start of every evaluation does. held is assigned before it
+// is read in every evaluation, but what precedes the read takes its value from keep, which the event assigns as
+// well. With -s keep is hidden state and brings the sample back into held in every later evaluation: the output
+// holds 0.5 V, and there is no warning (event_value_not_solved for held would be false). Without -s keep is not
+// kept: the warning names it, and compiling with -s repairs the module.
+module a_recomp(in, out);
+    inout in, out;
+    electrical in, out;
+    real held, keep;
+    analog begin
+        held = keep;
+        @(cross(V(in) - 0.5, +1)) begin keep = V(in); held = keep; end    // warns: event_value_not_kept compact
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) the same with a state that a condition reads: the level of the output is computed from st at the start of
+// every evaluation and again in the statement of the event that sets st. With -s st is hidden state and the output
+// stays at 1 V behind the first crossing: no warning. Without -s st is not kept, the output is 0.25 V at every
+// time point, and the warning names st.
+module a_recomp_if(in, out);
+    inout in, out;
+    electrical in, out;
+    integer st;
+    real vo;
+    analog begin
+        if (st)
+            vo = 1.0;
+        else
+            vo = 0.25;
+        @(cross(V(in) - 0.5, +1)) begin st = 1; vo = 1.0; end    // warns: event_value_not_kept compact
+        V(out) <+ vo;
+    end
+endmodule
+
+// (A) The assignment stands in a repeat statement in the statement of the event: two passes per crossing.
+module a_repeat(in, out);
+    inout in, out;
+    electrical in, out;
+    integer n;
+    analog begin
+        @(cross(V(in) - 0.5, +1))
+            repeat (2) n = n + 1;    // warns: event_value_not_kept compact
+        V(out) <+ n;
+    end
+endmodule
+
+// (A) A sample and hold: the statement of the event sets "held", the contribution reads it in every evaluation.
+// With -s "held" is hidden state and holds what was sampled (0.5 V, the threshold, at the rising crossings).
+// Without -s "held" is 0 in every evaluation that does not run the statement: the output stays at 0.
+module a_sh(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) A latch: one event sets it, another one clears it. Without -s it is 0 in every evaluation that runs neither.
+module a_sr(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        @(cross(V(in) - 0.5, -1)) x = 0;    // warns: event_value_not_kept compact
+        @(cross(V(in) - 0.5, +1)) x = 1;
+        I(out) <+ V(out) - x;
+    end
+endmodule
+
+// (A) Only the statement of the event reads the counter, and prints it. Without -s it prints n=1 at every crossing.
+module a_strobe(in, out);
+    inout in, out;
+    electrical in, out;
+    integer n;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) begin
+            n = n + 1;    // warns: event_value_not_kept compact
+            $strobe("n=%d", n);
+        end
+        V(out) <+ V(in);
+    end
+endmodule
+
+// (A) The example of Verilog-A.md: the threshold moves up with every crossing (0.3, 0.5, 0.7, 0.9 are crossed, 1.1 is
+// not reached). Only an argument of the event function and transition() read it. Without -s it is 0.3 in every
+// evaluation.
+module a_thresh(in, out);
+    inout in, out;
+    electrical in, out;
+    real th;
+    analog begin
+        @(initial_step) th = 0.3;
+        @(cross(V(in) - th, +1)) th = th + 0.2;    // warns: event_value_not_kept compact
+        V(out) <+ transition(th, 0, 10n);
+    end
+endmodule
+
+// (A) timer(): four events in the run, at 0.5, 1.5, 2.5 and 3.5 us.
+module a_timer(in, out);
+    inout in, out;
+    electrical in, out;
+    integer n;
+    analog begin
+        @(timer(0.5u, 1u)) n = n + 1;    // warns: event_value_not_kept compact
+        V(out) <+ n;
+    end
+endmodule
+
+// (A) The value is read only by transition(), as in the sample and hold of the standard (5.10.3.1). Without -s q is 1
+// in the evaluation of the event and 0 in the next one: the output does not stay at 1.
+module a_tran(in, out);
+    inout in, out;
+    electrical in, out;
+    real q;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) q = 1;    // warns: event_value_not_kept compact
+        V(out) <+ transition(q, 0, 10n);
+    end
+endmodule
+
+// (A) A value that one event sets and the statement of another event reads: the rising crossing sets s, the falling
+// one reads it. Both variables are lost without -s.
+module a_two(in, out);
+    inout in, out;
+    electrical in, out;
+    real s, held;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) s = 0.25;    // warns: event_value_not_kept compact
+        @(cross(V(in) - 0.5, -1)) held = s + 0.5;    // warns: event_value_not_kept compact
+        V(out) <+ held;
+    end
+endmodule
+
+// (A) The assignment stands under an "if" in the statement of the event.
+module a_under_if(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    analog begin
+        @(cross(V(in) - 0.5, +1))
+            if (V(in) > 0.25)
+                held = V(in);    // warns: event_value_not_kept compact
+        V(out) <+ held;
+    end
+endmodule

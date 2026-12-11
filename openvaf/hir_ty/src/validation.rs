@@ -1,5 +1,8 @@
 use basedb::diagnostics::{Diagnostic, Label, LabelStyle, Report};
-use basedb::lints::builtin::{const_simparam, trivial_probe, variant_const_simparam};
+use basedb::lints::builtin::{
+    const_simparam, event_value_not_kept, event_value_not_solved, trivial_probe,
+    variant_const_simparam,
+};
 use basedb::lints::{self, Lint, LintSrc};
 use basedb::{AstIdMap, BaseDB, FileId};
 pub use body::BodyValidationDiagnostic;
@@ -18,9 +21,11 @@ use crate::db::HirTyDB;
 use crate::inference::BranchWrite;
 pub use crate::validation::body::RandomForm;
 use crate::validation::body::{BodyCtx, IllegalCtxAccess, IllegalCtxAccessKind, IllegalRandomKind};
+pub use crate::validation::event_value::NotKeptCause;
 use crate::validation::types::{DuplicateItem, NatureDisciplineError};
 
 mod body;
+mod event_value;
 mod types;
 
 #[derive(PartialEq, Eq, Clone, Debug)]
@@ -106,6 +111,47 @@ impl BodyValidationDiagnosticWrapped<'_> {
         (loc.name(self.db.upcast()), self.parse.to_file_span(src, self.sm))
     }
 
+    /// The place of `expr` in the source. `None` for an expression that the compiler made
+    /// (it has no source).
+    fn expr_span(&self, expr: ExprId) -> Option<FileSpan> {
+        let ptr = self.body_sm.expr_map_back[expr].as_ref()?;
+        Some(self.parse.to_file_span(ptr.range(), self.sm))
+    }
+
+    /// A label at `expr`, if it has a place in the source
+    fn expr_label(&self, expr: ExprId, style: LabelStyle, message: String) -> Option<Label> {
+        let FileSpan { range, file } = self.expr_span(expr)?;
+        Some(Label { style, file_id: file, range: range.into(), message })
+    }
+
+    /// Where the level of a lint about the assignment of the statement `stmt` in the
+    /// statement of the event control `event` is set: an attribute of the assignment, else
+    /// one of a block of the statement of the event that the assignment stands in, else one
+    /// of the event control statement (and then of what is around all of them).
+    fn event_value_lint_src(
+        &self,
+        stmt: StmtId,
+        event: StmtId,
+        lint: Lint,
+        root_file: FileId,
+    ) -> LintSrc {
+        let src = self.body_sm.lint_src(stmt, lint);
+        if src.overwrite.is_some() {
+            return src;
+        }
+        let event_src = self.body_sm.lint_src(event, lint);
+        // the blocks of the statement of the event that the assignment stands in, from the
+        // innermost one outwards
+        if let (Some(inner), Some(outer)) = (src.ast, event_src.ast) {
+            let lvl =
+                self.db.lint_attr_tree(root_file).lint_lvl_within(self.map, inner, outer, lint);
+            if lvl.is_some() {
+                return LintSrc { overwrite: lvl, ast: Some(inner) };
+            }
+        }
+        event_src
+    }
+
     /// The label that shows the repeat statement in which something is not allowed: its
     /// head `repeat (count)`. `None` if `ctx` is not a repeat statement.
     fn repeat_label(&self, ctx: BodyCtx) -> Option<Label> {
@@ -170,6 +216,14 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
             BodyValidationDiagnostic::TrivialBranchAccess { stmt, .. } => {
                 let src = self.body_sm.lint_src(stmt, trivial_probe);
                 Some((trivial_probe, src))
+            }
+            BodyValidationDiagnostic::EventValueNotKept { stmt, event, .. } => {
+                let src = self.event_value_lint_src(stmt, event, event_value_not_kept, root_file);
+                Some((event_value_not_kept, src))
+            }
+            BodyValidationDiagnostic::EventValueNotSolved { stmt, event, .. } => {
+                let src = self.event_value_lint_src(stmt, event, event_value_not_solved, root_file);
+                Some((event_value_not_solved, src))
             }
             _ => None,
         }
@@ -750,6 +804,156 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                 ]);
 
                 res
+            }
+            BodyValidationDiagnostic::EventValueNotKept {
+                var,
+                assign,
+                read,
+                cause,
+                through,
+                set_back,
+                ..
+            } => {
+                let assigned = self.db.var_data(var).name.clone();
+                // the variable that does not keep the value: the one that the event
+                // assigns, or the one that takes the value over from it
+                let name = match through {
+                    Some((other, _)) => self.db.var_data(other).name.clone(),
+                    None => assigned.clone(),
+                };
+                let mut labels = Vec::new();
+                labels.extend(self.expr_label(
+                    assign,
+                    LabelStyle::Primary,
+                    "assigned here, in the statement of an event".to_owned(),
+                ));
+                if let Some((_, taken_over)) = through {
+                    labels.extend(self.expr_label(
+                        taken_over,
+                        LabelStyle::Secondary,
+                        format!("'{name}' takes the value over here"),
+                    ));
+                }
+                if let Some(set_back) = set_back {
+                    labels.extend(self.expr_label(
+                        set_back,
+                        LabelStyle::Secondary,
+                        format!("the statement of another event sets '{name}' back here: it is written for a value that is kept until then"),
+                    ));
+                }
+                let output_var_note = format!(
+                    "'{name}' is an output variable (it has a desc or units attribute): it starts every evaluation from its initial value, with -s as well"
+                );
+                let output_var_help = format!(
+                    "keep the value in a variable without these attributes and assign that to '{name}'"
+                );
+                let notes = match cause {
+                    NotKeptCause::Compact { output_var } => {
+                        labels.extend(self.expr_label(
+                            read,
+                            LabelStyle::Secondary,
+                            format!("read here: without an assignment in front of it in the same evaluation, '{name}' has its initial value"),
+                        ));
+                        let mut notes = vec![
+                            "without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event".to_owned(),
+                        ];
+                        if output_var {
+                            notes.push(output_var_note);
+                            notes.push(format!(
+                                "help: compile with -s (--hidden-state), {output_var_help}"
+                            ));
+                        } else {
+                            notes.push(format!("help: compile with -s (--hidden-state): '{name}' then keeps its value from one evaluation to the next"));
+                        }
+                        notes
+                    }
+                    NotKeptCause::CompactGlobal { reset, output_var } => {
+                        labels.extend(self.expr_label(
+                            reset,
+                            LabelStyle::Secondary,
+                            format!("without -s the statement of a global event runs in every evaluation: '{name}' is assigned again here"),
+                        ));
+                        labels.extend(self.expr_label(
+                            read,
+                            LabelStyle::Secondary,
+                            format!("read here: '{name}' has the value of that assignment, and nothing that an event assigned in an earlier evaluation"),
+                        ));
+                        let mut notes = vec![
+                            "without -s nothing is kept from one evaluation to the next, and the statement of a global event (initial_step, final_step) runs in every evaluation".to_owned(),
+                        ];
+                        if output_var {
+                            notes.push(output_var_note);
+                            notes.push(format!(
+                                "help: compile with -s (--hidden-state), {output_var_help}"
+                            ));
+                        } else {
+                            notes.push(format!("help: compile with -s (--hidden-state): the statement of a global event then runs only at its event, and '{name}' keeps its value from one evaluation to the next"));
+                        }
+                        notes
+                    }
+                    NotKeptCause::OutputVar => {
+                        labels.extend(self.expr_label(
+                            read,
+                            LabelStyle::Secondary,
+                            format!("read here: without an assignment in front of it in the same evaluation, '{name}' has its initial value"),
+                        ));
+                        vec![output_var_note, format!("help: {output_var_help}")]
+                    }
+                };
+
+                let message = if through.is_some() {
+                    format!("'{name}' does not keep the value that the statement of an event assigns to '{assigned}'")
+                } else {
+                    format!("'{name}' does not keep the value that the statement of an event assigns to it")
+                };
+                Report::warning().with_message(message).with_labels(labels).with_notes(notes)
+            }
+            BodyValidationDiagnostic::EventValueNotSolved {
+                var,
+                assign,
+                read,
+                reset,
+                through_operator,
+                ..
+            } => {
+                let name = self.db.var_data(var).name.clone();
+                let mut labels = Vec::new();
+                labels.extend(self.expr_label(
+                    assign,
+                    LabelStyle::Primary,
+                    "assigned here, in the statement of an event".to_owned(),
+                ));
+                labels.extend(self.expr_label(
+                    reset,
+                    LabelStyle::Secondary,
+                    format!(
+                        "in every evaluation '{name}' is assigned before it is read, as it is here"
+                    ),
+                ));
+                let through = if through_operator {
+                    " (without -s transition() and slew() are compiled as their first argument)"
+                } else {
+                    ""
+                };
+                labels.extend(self.expr_label(
+                    read,
+                    LabelStyle::Secondary,
+                    format!("this contribution reads the value of the event only in the evaluation that runs the statement{through}"),
+                ));
+
+                Report::warning()
+                    .with_message(format!(
+                        "the value that the statement of an event assigns to '{name}' exists only in the evaluation that runs the statement"
+                    ))
+                    .with_labels(labels)
+                    .with_notes(vec![
+                        "a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point".to_owned(),
+                        if self.db.full_semantics() {
+                            format!("help: to keep the value, do not assign '{name}' outside of the statements of events; for a pulse, contribute transition() of it")
+                        } else {
+                            format!("help: to keep the value, do not assign '{name}' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s")
+                        },
+                    ])
             }
         }
     }

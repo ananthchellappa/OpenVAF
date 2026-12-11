@@ -24,6 +24,11 @@ fn integration_test(dir: &Path) -> Result {
 fn cli_lints(file: &Path) -> Vec<(String, LintLevel)> {
     match file.file_stem().and_then(|stem| stem.to_str()) {
         Some("reserved_module_name") => vec![("reserved_module_name".to_owned(), LintLevel::Warn)],
+        // --deny event_value_not_kept --allow event_value_not_solved
+        Some("event_value_cli") => vec![
+            ("event_value_not_kept".to_owned(), LintLevel::Deny),
+            ("event_value_not_solved".to_owned(), LintLevel::Allow),
+        ],
         _ => Vec::new(),
     }
 }
@@ -86,8 +91,131 @@ fn is_annotated(file: &Path) -> bool {
     is_va_file(file) && std::fs::read_to_string(file).map_or(false, |src| src.contains(ANNOTATION))
 }
 
+/// A UI test of the lints about a value from an event statement (`event_value_*.va`). The
+/// source says where they are raised: a line that ends in the comment
+/// `// warns: <lint> [compact] [full]` gets exactly one warning of that lint, and one that
+/// ends in `// denied: <lint> [compact] [full]` exactly one error of it, in the modes that are
+/// named (in both if none is), and no other line gets a diagnostic of these lints. A line
+/// with two diagnostics has two such comments.
+///
+/// The file is compiled as a compact model, which is what [`ui_test`] records in
+/// `<name>.log`, and with full Verilog-A semantics (`-s`), which is recorded here in
+/// `<name>.full.log`.
+fn event_value_test(file: &Path) -> Result {
+    let src = std::fs::read_to_string(file).unwrap();
+    let code = |lint: &str| {
+        let data = basedb::lints::builtin::ALL
+            .iter()
+            .find(|data| data.name == lint)
+            .unwrap_or_else(|| panic!("the lint '{lint}' is not registered"));
+        format!("L{:03}", data.documentation_id)
+    };
+    for (mode, full) in [("compact", false), ("full", true)] {
+        let mut expected: Vec<(usize, String, String)> = Vec::new();
+        for (i, line) in src.lines().enumerate() {
+            // one comment for each diagnostic of the line
+            for comment in line.split("// ").skip(1) {
+                let mut words = comment.split_whitespace();
+                let severity = match words.next() {
+                    Some("warns:") => "warning",
+                    Some("denied:") => "error",
+                    _ => continue,
+                };
+                let lint = words.next().unwrap();
+                let modes: Vec<&str> = words.collect();
+                if modes.is_empty() || modes.contains(&mode) {
+                    expected.push((i + 1, severity.to_owned(), code(lint)));
+                }
+            }
+        }
+
+        let mut db = CompilationDB::new_fs(
+            AbsPathBuf::assert(file.canonicalize().unwrap()),
+            &[],
+            &[],
+            &cli_lints(file),
+        )
+        .unwrap();
+        db.set_full_semantics_flag(full);
+        let actual = db.compilation_unit().test_diagnostics(&db);
+
+        // warning[L019]: <message>
+        //   --> /<file>:<line>:<column>
+        let codes = [code("event_value_not_kept"), code("event_value_not_solved")];
+        let place = format!("--> /{}:", file.file_name().unwrap().to_str().unwrap());
+        let mut found = Vec::new();
+        let mut lines = actual.lines();
+        while let Some(line) = lines.next() {
+            let Some((severity, rest)) = line.split_once('[') else { continue };
+            let Some((code, _)) = rest.split_once("]: ") else { continue };
+            if !matches!(severity, "warning" | "error") || !codes.iter().any(|it| it == code) {
+                continue;
+            }
+            let line = lines
+                .next()
+                .and_then(|line| line.split_once(&place))
+                .and_then(|(_, pos)| pos.split(':').next()?.parse().ok())
+                .unwrap_or_else(|| panic!("the place of '{line}' is in {}", file.display()));
+            found.push((line, severity.to_owned(), code.to_owned()));
+        }
+        expected.sort();
+        found.sort();
+        assert_eq!(
+            found,
+            expected,
+            "(line, severity, lint) of {} compiled {}",
+            file.display(),
+            if full { "with full semantics (-s)" } else { "as a compact model" }
+        );
+        if full {
+            expect_file![file.with_extension("full.log")].assert_eq(&actual);
+        }
+    }
+    Ok(())
+}
+
+/// The lints about a value from an event statement walk each statement of the analog block
+/// once, the statement of a loop like that of an `if`: their time does not grow with the
+/// depth of the loops. (Walking the statement of a loop twice doubled it with every level:
+/// 22 loops around one read took 27 seconds, 24 take minutes.)
+fn event_value_nested_loops() -> Result {
+    const DEPTH: usize = 24;
+    let mut src = String::from(
+        "`include \"disciplines.vams\"\nmodule m(in, out);\n    inout in, out;\n    electrical in, out;\n    real x, acc;\n",
+    );
+    let counters: Vec<String> = (0..DEPTH).map(|k| format!("i{k}")).collect();
+    src += &format!("    integer {};\n    analog begin\n        acc = 0;\n", counters.join(", "));
+    src += "        @(cross(V(in) - 0.5, +1)) x = V(in);\n";
+    for i in &counters {
+        src += &format!("        for ({i} = 0; {i} < 1; {i} = {i} + 1) begin\n");
+    }
+    src += "        acc = acc + x;\n";
+    src += &"        end\n".repeat(DEPTH);
+    src += "        V(out) <+ x + 0*acc;\n    end\nendmodule\n";
+
+    let start = std::time::Instant::now();
+    let db = CompilationDB::new_virtual(&src).unwrap();
+    let actual = db.compilation_unit().test_diagnostics(&db);
+    let elapsed = start.elapsed();
+    // the sample and hold is found under the loops
+    assert_eq!(actual.matches("warning[L019]").count(), 1, "{actual}");
+    assert_eq!(actual.matches("warning[").count() + actual.matches("error").count(), 1, "{actual}");
+    assert!(elapsed.as_secs() < 30, "{DEPTH} nested loops took {elapsed:?}");
+    Ok(())
+}
+
+fn is_event_value_test(file: &Path) -> bool {
+    is_va_file(file)
+        && file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map_or(false, |stem| stem.starts_with("event_value"))
+}
+
 harness! {
     Test::from_dir_filtered("integration", &integration_test, &Path::is_dir, &ignore_dev_tests, &project_root().join("integration_tests")),
     Test::from_dir_filtered("ui", &ui_test, &is_va_file, &ignore_never, &openvaf_test_data("ui")),
-    Test::from_dir_filtered("annotated", &annotated_test, &is_annotated, &ignore_never, &openvaf_test_data("ui"))
+    Test::from_dir_filtered("annotated", &annotated_test, &is_annotated, &ignore_never, &openvaf_test_data("ui")),
+    Test::from_dir_filtered("event_value", &event_value_test, &is_event_value_test, &ignore_never, &openvaf_test_data("ui")),
+    Test::new("event_value_nested_loops", &event_value_nested_loops)
 }

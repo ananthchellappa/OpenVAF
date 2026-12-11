@@ -1,0 +1,80 @@
+warning[L019]: 'a' does not keep the value that the statement of an event assigns to it
+   --> /event_value_levels.va:12:35
+   |
+12 |         @(cross(V(in) - 0.1, +1)) a = V(in);    // warns: event_value_not_kept compact
+   |                                   ^ assigned here, in the statement of an event
+   .
+24 |         V(out) <+ a + b + c + d + x + y + z;
+   |                   - read here: without an assignment in front of it in the same evaluation, 'a' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'a' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+error[L019]: 'c' does not keep the value that the statement of an event assigns to it
+   --> /event_value_levels.va:14:79
+   |
+14 |         (* openvaf_deny = "event_value_not_kept" *) @(cross(V(in) - 0.3, +1)) c = V(in);    // denied: event_value_not_kept compact
+   |                                                                               ^ assigned here, in the statement of an event
+   .
+24 |         V(out) <+ a + b + c + d + x + y + z;
+   |                           - read here: without an assignment in front of it in the same evaluation, 'c' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'c' then keeps its value from one evaluation to the next
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /event_value_levels.va:21:35
+   |
+18 |         x = 0;
+   |         - in every evaluation 'x' is assigned before it is read, as it is here
+   .
+21 |         @(cross(V(in) - 0.5, +1)) x = 1;    // warns: event_value_not_solved
+   |                                   ^ assigned here, in the statement of an event
+   .
+24 |         V(out) <+ a + b + c + d + x + y + z;
+   |                                   - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+error[L020]: the value that the statement of an event assigns to 'z' exists only in the evaluation that runs the statement
+   --> /event_value_levels.va:23:81
+   |
+20 |         z = 0;
+   |         - in every evaluation 'z' is assigned before it is read, as it is here
+   .
+23 |         (* openvaf_deny = "event_value_not_solved" *) @(cross(V(in) - 0.7, +1)) z = 1;    // denied: event_value_not_solved
+   |                                                                                 ^ assigned here, in the statement of an event
+24 |         V(out) <+ a + b + c + d + x + y + z;
+   |                                           - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'z' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+
+error[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /event_value_levels.va:35:35
+   |
+34 |         x = 0;
+   |         - in every evaluation 'x' is assigned before it is read, as it is here
+35 |         @(cross(V(in) - 0.5, +1)) x = 1;    // denied: event_value_not_solved
+   |                                   ^ assigned here, in the statement of an event
+36 |         V(out) <+ a + x;
+   |                       - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+
+error[L019]: 'b' does not keep the value that the statement of an event assigns to it
+   --> /event_value_levels.va:52:17
+   |
+52 |                 b = V(in);    // denied: event_value_not_kept compact
+   |                 ^ assigned here, in the statement of an event
+   .
+60 |         V(out) <+ a + b + c;
+   |                       - read here: without an assignment in front of it in the same evaluation, 'b' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'b' then keeps its value from one evaluation to the next
+

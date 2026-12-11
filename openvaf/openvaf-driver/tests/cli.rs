@@ -109,6 +109,115 @@ endmodule
     Ok(())
 }
 
+/// The lints about a value from an event statement, through the command line: a warning by
+/// default (counted, with a library), nothing where the lint is allowed (and the same
+/// library), an error where it is denied (status 65, no library). `event_value_not_kept` is
+/// raised without `-s` only, `event_value_not_solved` in both modes.
+fn event_value_lints() -> Result {
+    // a sample and hold: "held" is not kept without -s
+    const NOT_KEPT: &str = r#"`include "disciplines.vams"
+module sh(in, out);
+    inout in, out;
+    electrical in, out;
+    real held;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) held = V(in);
+        V(out) <+ held;
+    end
+endmodule
+"#;
+    // "x" is assigned again in every evaluation before the contribution reads it
+    const NOT_SOLVED: &str = r#"`include "disciplines.vams"
+module pulse(in, out);
+    inout in, out;
+    electrical in, out;
+    real x;
+    analog begin
+        x = 0;
+        @(cross(V(in) - 0.5, +1)) x = 1;
+        I(out) <+ V(out) - x;
+    end
+endmodule
+"#;
+    const KEPT: (&str, &str) = ("event_value_not_kept", "[L019]");
+    const SOLVED: (&str, &str) = ("event_value_not_solved", "[L020]");
+    let openvaf = cargo_bin("openvaf-r");
+    let dir = target_dir().join("cli_event_value_lints");
+    std::fs::create_dir_all(&dir)?;
+    // (source, flags, the diagnostic: (lint, its code) and whether it is an error)
+    let runs: [(&str, &str, &[&str], Option<((&str, &str), bool)>); 12] = [
+        ("not_kept", NOT_KEPT, &[], Some((KEPT, false))),
+        ("not_kept", NOT_KEPT, &["-s"], None),
+        ("not_kept", NOT_KEPT, &["--allow", "event_value_not_kept"], None),
+        ("not_kept", NOT_KEPT, &["--allow", "warnings"], None),
+        ("not_kept", NOT_KEPT, &["--deny", "event_value_not_kept"], Some((KEPT, true))),
+        ("not_kept", NOT_KEPT, &["--deny", "warnings"], Some((KEPT, true))),
+        ("not_kept", NOT_KEPT, &["--deny", "event_value_not_solved"], Some((KEPT, false))),
+        ("not_solved", NOT_SOLVED, &[], Some((SOLVED, false))),
+        ("not_solved", NOT_SOLVED, &["-s"], Some((SOLVED, false))),
+        ("not_solved", NOT_SOLVED, &["--allow", "event_value_not_solved"], None),
+        ("not_solved", NOT_SOLVED, &["--deny", "event_value_not_solved"], Some((SOLVED, true))),
+        (
+            "not_solved",
+            NOT_SOLVED,
+            &["-s", "--deny", "event_value_not_solved"],
+            Some((SOLVED, true)),
+        ),
+    ];
+    // the library of a source in a mode, as it is without any lint flag
+    let mut libs: Vec<((&str, bool), Vec<u8>)> = Vec::new();
+    for (name, src, flags, diagnostic) in runs {
+        let source = dir.join(format!("{name}.va"));
+        let lib = dir.join(format!("{name}.osdi"));
+        std::fs::write(&source, src)?;
+        let _ = std::fs::remove_file(&lib);
+        let out = std::process::Command::new(&openvaf)
+            .args(["-O", "0"])
+            .args(flags)
+            .arg("-o")
+            .arg(&lib)
+            .arg(&source)
+            .output()?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let text = format!("{stdout}{stderr}");
+        let what = format!("{name} {flags:?}: {text}");
+        let full = flags.contains(&"-s");
+        match diagnostic {
+            None => {
+                assert_eq!(out.status.code(), Some(0), "{what}");
+                assert!(!text.contains("warning") && !text.contains("error"), "{what}");
+            }
+            Some(((lint, code), false)) => {
+                assert_eq!(out.status.code(), Some(0), "{what}");
+                assert!(text.contains(&format!("warning{code}")), "{what}");
+                assert!(text.contains("generated 1 warning"), "{what}");
+                // the default level is named only where no flag sets the level of the lint
+                let by_flag = flags.iter().any(|flag| *flag == lint || *flag == "warnings");
+                assert_eq!(
+                    text.contains(&format!("{lint} is set to warn by default")),
+                    !by_flag,
+                    "{what}"
+                );
+            }
+            Some(((_, code), true)) => {
+                assert_eq!(out.status.code(), Some(65), "{what}");
+                assert!(text.contains(&format!("error{code}")), "{what}");
+                assert!(!lib.exists(), "{what}");
+                continue;
+            }
+        }
+        // a lint changes nothing that is generated: the same library with every flag
+        let bytes = std::fs::read(&lib)?;
+        match libs.iter().find(|(key, _)| *key == (name, full)) {
+            Some((_, first)) => assert!(*first == bytes, "another library: {what}"),
+            None => libs.push(((name, full), bytes)),
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// Whether a WebAssembly linker can be found, the same way the linker crate
 /// looks for one (OPENVAF_WASM_LD, $EMSDK/upstream/bin/wasm-ld, wasm-ld).
 fn have_wasm_ld() -> bool {
@@ -167,6 +276,7 @@ fn link_diode_wasm() -> Result {
 harness! {
     Test::new("cli::link_diode", &link_diode),
     Test::new("cli::exit_status", &exit_status),
+    Test::new("cli::event_value_lints", &event_value_lints),
     Test::new("cli::link_diode_wasm", &link_diode_wasm),
     Test::from_list(
         "cli::smoke_test",

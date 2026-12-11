@@ -77,3 +77,19 @@ error: event function 'timer' is not allowed in events
    |
    = help: event functions are only allowed in the main-analog block
 
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /monitored_events.va:30:41
+   |
+28 |         x = cross(V(a));
+   |         - in every evaluation 'x' is assigned before it is read, as it is here
+29 |         // events may also be separated by commas
+30 |         @(cross(V(a) - 1.0), timer(1n)) x = 13.0;
+   |                                         ^ assigned here, in the statement of an event
+   .
+40 |         I(a, b) <+ x * V(a, b);
+   |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+

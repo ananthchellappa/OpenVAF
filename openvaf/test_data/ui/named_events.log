@@ -220,6 +220,33 @@ error: named event 'late' is used before it is declared
    |
    = help: an event name shall be declared before it is used (Verilog-AMS 2023, 5.10.4)
 
+warning[L019]: 'n' does not keep the value that the statement of an event assigns to it
+   --> /named_events.va:22:16
+   |
+22 |         @(hit) n = n + 1;
+   |                ^   - read here: without an assignment in front of it in the same evaluation, 'n' has its initial value
+   |                |    
+   |                assigned here, in the statement of an event
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'n' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'x' exists only in the evaluation that runs the statement
+   --> /named_events.va:62:23
+   |
+61 |         x = hit + 1.0;
+   |         - in every evaluation 'x' is assigned before it is read, as it is here
+62 |         @(cross(hit)) x = 4.0;
+   |                       ^ assigned here, in the statement of an event
+   .
+81 |         I(a, b) <+ x * V(a, b);
+   |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'x' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
 error: 'hit' was not found in the current scope
    --> /named_events.va:17:16
    |
@@ -246,6 +273,19 @@ error: 'hit' was not found in the current scope
 93 |         @(cross(V(a, b))) -> hit;
    |                              ^^^ not found
 
+warning[L019]: 'x' does not keep the value that the statement of an event assigns to it
+   --> /named_events.va:92:16
+   |
+92 |         @(hit) x = 1.0;
+   |                ^ assigned here, in the statement of an event
+93 |         @(cross(V(a, b))) -> hit;
+94 |         I(a, b) <+ x;
+   |                    - read here: without an assignment in front of it in the same evaluation, 'x' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'x' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
 error: a named event is triggered outside of the statement of an event control
     --> /named_events.va:117:9
     |
@@ -253,6 +293,18 @@ error: a named event is triggered outside of the statement of an event control
     |         ^^^^^^^^^ not allowed here
     |
     = help: a named event is triggered by the statement of an event control, for example @(cross(V(in))) -> name;
+
+warning[L019]: 'x' does not keep the value that the statement of an event assigns to it
+    --> /named_events.va:120:18
+    |
+120 |         @(start) x = 1.0;
+    |                  ^ assigned here, in the statement of an event
+121 |         I(a, b) <+ x * V(a, b);
+    |                    - read here: without an assignment in front of it in the same evaluation, 'x' has its initial value
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 'x' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
 
 error: type mismatch: expected value but found named event
     --> /named_events.va:133:15
@@ -387,4 +439,17 @@ error: named event 'hit' is waited for under a condition that is not constant
     |               ^^^ conditional event control
     |
     = help: event control statements are not allowed in conditional statements unless the condition is a constant expression, nor in loops (Verilog-AMS 2023, 5.8.4 and 5.9)
+
+warning[L019]: 'x' does not keep the value that the statement of an event assigns to it
+    --> /named_events.va:165:20
+    |
+165 |             @(hit) x = 1.0;
+    |                    ^ assigned here, in the statement of an event
+    .
+186 |         I(a, b) <+ x;
+    |                    - read here: without an assignment in front of it in the same evaluation, 'x' has its initial value
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 'x' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
 

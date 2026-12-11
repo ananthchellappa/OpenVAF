@@ -57,6 +57,26 @@ impl LintAttrTree {
             id = map.get_parent(id)?;
         }
     }
+
+    /// The level that an attribute of `id`, or of what `id` stands in, sets for `lint`:
+    /// like [`lint_lvl`](Self::lint_lvl), but only as far out as `outer`, which is not
+    /// looked at itself. `None` as well if `id` does not stand in `outer`.
+    pub fn lint_lvl_within(
+        &self,
+        map: &AstIdMap,
+        mut id: ErasedAstId,
+        outer: ErasedAstId,
+        lint: Lint,
+    ) -> Option<LintLevel> {
+        let mut found = None;
+        while id != outer {
+            if found.is_none() {
+                found = self.overwrites.get(&(id, lint)).copied();
+            }
+            id = map.get_parent(id)?;
+        }
+        found
+    }
 }
 
 pub fn resolve_overwrites(
