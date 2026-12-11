@@ -401,7 +401,12 @@ typedef struct OsdiEvent {
  *   keeps its tolerance on q above a small multiple of that rounding (of
  *   the order of 1e-12 |q|) whatever |q - r| is. The same holds for x and
  *   a tolerance that is taken from |x - r|: below the rounding of x an
- *   iteration could only pass by repeating bit for bit.
+ *   iteration could only pass by repeating bit for bit. The two floors
+ *   need not be the same multiple. The floor on x decides how early an
+ *   iteration is accepted, so it should stay close to the rounding of x:
+ *   the ngspice fork uses 1e-14 |x| there and 1e-12 |q| for the truncation
+ *   error (with 1e-12 |x| a result of the order 1 beside an x of 1e10 had
+ *   3.7 times the error).
  * - Writing r advances no state and does not change the order of
  *   evaluations. A simulator that ignores the member solves the same
  *   equations with the tolerances it had before.
