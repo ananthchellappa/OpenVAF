@@ -1,0 +1,47 @@
+param "$mfactor"
+units = "", desc = "Multiplier (Verilog-A $mfactor)", flags = ParameterFlags(PARA_KIND_INST)
+
+11 terminals
+node "in" units = "V", runits = "A"
+node "c" units = "V", runits = "A"
+node "rst" units = "V", runits = "A"
+node "rst2" units = "V", runits = "A"
+node "ev" units = "V", runits = "A"
+node "neg" units = "V", runits = "A"
+node "track" units = "V", runits = "A"
+node "tol" units = "V", runits = "A"
+node "nat" units = "V", runits = "A"
+node "g[0]" units = "V", runits = "A"
+node "g[1]" units = "V", runits = "A"
+node "implicit_equation_0" units = "", runits = ""
+node "implicit_equation_1" units = "", runits = ""
+node "implicit_equation_2" units = "", runits = ""
+node "implicit_equation_3" units = "", runits = ""
+node "implicit_equation_4" units = "", runits = ""
+node "implicit_equation_5" units = "", runits = ""
+node "implicit_equation_6" units = "", runits = ""
+jacobian (ev, implicit_equation_0) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (neg, implicit_equation_1) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (track, c) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (track, implicit_equation_2) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (tol, implicit_equation_3) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (nat, implicit_equation_4) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (g[0], implicit_equation_5) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (g[1], implicit_equation_6) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_0, in) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_0, implicit_equation_0) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_1, in) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_1, implicit_equation_1) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_2, in) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_2, c) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_2, implicit_equation_2) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_3, in) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_3, implicit_equation_3) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_4, in) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_4, implicit_equation_4) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_5, in) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_5, implicit_equation_5) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_6, in) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+jacobian (implicit_equation_6, implicit_equation_6) JacobianFlags(JACOBIAN_ENTRY_RESIST | JACOBIAN_ENTRY_REACT | JACOBIAN_ENTRY_REACT_CONST | JACOBIAN_ENTRY_REACT_WEAK_CONST)
+0 states
+has bound_step false

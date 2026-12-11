@@ -11,8 +11,9 @@ use stdx::{ignore_dev_tests, openvaf_test_data, project_root};
 use target::spec::Target;
 
 use crate::load::{
-    load_osdi_lib, EvalFlags, EvalRetFlags, OsdiDescriptor, OsdiInstance, MODULEFLAG_COMPACT,
-    MODULEFLAG_FINAL_STEP, MODULEFLAG_INITIAL_STEP,
+    load_osdi_lib, osdi_str, record_log, take_log, EvalFlags, EvalRetFlags, OsdiDescriptor,
+    OsdiInstance, LOG_LVL_WARN, MODULEFLAG_COMPACT, MODULEFLAG_FINAL_STEP, MODULEFLAG_HIDDEN_STATE,
+    MODULEFLAG_INITIAL_STEP,
 };
 use crate::mock_sim::{MockSimulation, ALPHA};
 
@@ -1412,6 +1413,8 @@ endmodule
         let close = |x: f64, y: f64| (x - y).abs() < 1e-12;
 
         // The initial condition: the equations are linear in the unknowns with a slope of one.
+        // The integral with a reset is held while the analysis does not integrate: its
+        // output is the initial condition itself and not the unknown.
         let (_, eq, _) = eval(EvalFlags::ANALYSIS_IC, [0.0; 3], 0.0);
         let start = [0, 1, 2].map(|k| -eq[k].0);
         let (out, at_start, slope) = eval(EvalFlags::ANALYSIS_IC, start, 0.0);
@@ -1424,7 +1427,13 @@ endmodule
                 out[k],
                 IC[k]
             );
-            assert!(close(slope[k], 1.0), "compact = {compact}, {}: slope {}", OUT[k], slope[k]);
+            let expected = if k == 1 { 0.0 } else { 1.0 };
+            assert!(
+                close(slope[k], expected),
+                "compact = {compact}, {}: slope {}",
+                OUT[k],
+                slope[k]
+            );
         }
 
         // The integration starts from the integral stored for the initial condition and
@@ -1465,14 +1474,755 @@ endmodule
             }
         }
 
-        // A reset returns the output to the initial condition.
+        // A reset returns the output to the initial condition. The unknown is not set
+        // back: it is still what the module stores, and the integrator integrates 0 while
+        // the reset is active. See idt_reset_test for what follows the reset.
         let advanced = [0, 1, 2].map(|k| start[k] + 1.7);
-        let (_, eq, _) = eval(EvalFlags::empty(), advanced, 1.0);
-        let mut reset = advanced;
-        reset[1] -= eq[1].0;
-        let (out, in_reset, _) = eval(EvalFlags::empty(), reset, 1.0);
-        assert!(close(in_reset[1].0, 0.0), "compact = {compact}: the reset is not solved");
+        let (out, in_reset, slope) = eval(EvalFlags::empty(), advanced, 1.0);
         assert!(close(out[1], IC[1]), "compact = {compact}: {} during the reset", out[1]);
+        assert!(close(slope[1], 0.0), "compact = {compact}: slope {} during the reset", slope[1]);
+        assert!(
+            close(in_reset[1].0, 0.0) && close(in_reset[1].1, at_start[1].1 + 1.7),
+            "compact = {compact}: the equation of the integral during a reset: {:?}",
+            in_reset[1]
+        );
+        assert!(close(out[0], IC[0] + 1.7), "compact = {compact}: {} without a reset", out[0]);
+    }
+    Ok(())
+}
+
+/// The time integral with a reset, `idt(expr, ic, assert)` (Verilog-AMS 2023, 4.5.4):
+/// "Returns the integral from t_a to t of x + c, where c is the value of ic at t_a, which
+/// is the time when assert was last nonzero or t_0 if assert was never nonzero", and "idt()
+/// returns the initial conditions during DC and IC analyses, and whenever assert is
+/// nonzero".
+///
+/// The unknown of a call site is a running integral that a reset does not set back. The
+/// call site keeps an offset as hidden state, with and without -s: an evaluation that is
+/// held (the analysis does not integrate, or assert is not zero) returns ic, writes
+/// unknown - ic and integrates 0; any other evaluation returns unknown - the offset of the
+/// last accepted point and integrates the integrand. The integrand does not count while
+/// a result is held. The module of test_data/osdi/idt_reset.va has every form of the call.
+fn idt_reset_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // the call sites in the order of the source: reset by an event, by a variable, a reset
+    // of its own (rst2) and an initial condition that moves (V(c)), a tolerance, a nature,
+    // two passes of a loop on a genvar
+    const SITES: usize = 7;
+    const OUT: [&str; SITES] = ["ev", "neg", "track", "tol", "nat", "g[0]", "g[1]"];
+    const GAIN: [f64; SITES] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0];
+    const TRACK: usize = 2;
+    // reset by V(rst)
+    const BY_RST: [usize; 5] = [1, 3, 4, 5, 6];
+    const INTEGRAND: f64 = 2.0;
+    let eq = |k: usize| format!("implicit_equation_{k}");
+    let ic = |c: f64| [0.5, 0.25, c, 0.25, 0.25, 0.0, 0.1];
+
+    let main_file = openvaf_test_data("osdi").join("idt_reset.va");
+    // nodes, matrix entries and their flags: the same with and without -s
+    let compact_desc = test_descriptor(&main_file)?;
+    let full_file =
+        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_idt_reset_full_test.va");
+    std::fs::write(&full_file, std::fs::read_to_string(&main_file)?)?;
+    let full_desc = &compile_and_load_modules(&full_file, false)[0];
+    assert_eq!(format!("{compact_desc:?}"), format!("{full_desc:?}"));
+
+    for (compact, desc) in [(true, compact_desc), (false, full_desc)] {
+        // the offsets are hidden state: accept() has to be called, in a compact model too
+        assert_ne!(desc.module_flags & MODULEFLAG_HIDDEN_STATE, 0, "compact = {compact}");
+        assert_eq!(desc.events().len(), 1, "compact = {compact}");
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        let instance = instance;
+
+        struct Point {
+            flags: EvalFlags,
+            unknowns: [f64; SITES],
+            input: f64,
+            c: f64,
+            rst: f64,
+            rst2: f64,
+            fire: bool,
+        }
+        // the results, the residuals (resistive, reactive) of the equations of the integrals
+        // and the derivatives of the results by their unknowns
+        let mut eval = |point: &Point| {
+            sim.clear();
+            sim.set_voltage("in", point.input);
+            sim.set_voltage("c", point.c);
+            sim.set_voltage("rst", point.rst);
+            sim.set_voltage("rst2", point.rst2);
+            for k in 0..SITES {
+                sim.set_voltage(OUT[k], 0.0);
+                sim.set_voltage(&eq(k), point.unknowns[k]);
+            }
+            instance.set_event_trigger(0, i32::from(point.fire));
+            instance.eval(&model, &mut sim, point.flags | EvalFlags::SCHEDULES_EVENTS);
+            instance.load_dae(&model, &mut sim);
+            let out: [f64; SITES] = std::array::from_fn(|k| sim.read_residual(OUT[k]).0);
+            let res: [(f64, f64); SITES] = std::array::from_fn(|k| sim.read_residual(&eq(k)));
+            let slope: [f64; SITES] = std::array::from_fn(|k| sim.read_jacobian(OUT[k], &eq(k)).0);
+            (out, res, slope, sim.read_jacobian(OUT[TRACK], "c").0)
+        };
+        let close = |x: f64, y: f64| (x - y).abs() < 1e-12;
+        let tran = |unknowns: [f64; SITES], c: f64, rst: f64, rst2: f64, fire: bool| Point {
+            flags: EvalFlags::ANALYSIS_TRAN,
+            unknowns,
+            input: INTEGRAND,
+            c,
+            rst,
+            rst2,
+            fire,
+        };
+        // the unknowns after the integrals advanced by `time` times the integrand
+        let advanced = |from: [f64; SITES], time: f64| -> [f64; SITES] {
+            std::array::from_fn(|k| from[k] + GAIN[k] * INTEGRAND * time)
+        };
+        // what a result is: the initial condition `c` of the instant `since` and the integral
+        // from there, or the initial condition itself (`since` is None: held)
+        let check = |what: &str,
+                     got: &([f64; SITES], [(f64, f64); SITES], [f64; SITES], f64),
+                     unknowns: [f64; SITES],
+                     expected: [(f64, Option<[f64; SITES]>); SITES]| {
+            let (out, res, slope, _) = got;
+            for k in 0..SITES {
+                let (c, since) = expected[k];
+                let (val, held) = match since {
+                    Some(since) => (c + unknowns[k] - since[k], false),
+                    None => (c, true),
+                };
+                assert!(
+                    close(out[k], val),
+                    "compact = {compact}, {what}, {}: {}, expected {val}",
+                    OUT[k],
+                    out[k]
+                );
+                // the result follows the unknown unless it is held
+                assert!(
+                    close(slope[k], if held { 0.0 } else { 1.0 }),
+                    "compact = {compact}, {what}, {}: slope {}",
+                    OUT[k],
+                    slope[k]
+                );
+                // the equation is that of an integral, whatever the reset does: of the
+                // integrand, and of 0 while the result is held
+                let integrated = if held { 0.0 } else { GAIN[k] * INTEGRAND };
+                assert!(
+                    close(res[k].0, -integrated) && close(res[k].1, unknowns[k]),
+                    "compact = {compact}, {what}, {}: the residuals are {:?}",
+                    eq(k),
+                    res[k]
+                );
+            }
+        };
+
+        // The initial condition: every result is held at ic. The equations are those of
+        // idt(x, ic), linear in the unknowns: unknown - ic = 0.
+        let ic0 = ic(0.7);
+        let at_zero = Point {
+            flags: EvalFlags::ANALYSIS_IC,
+            unknowns: [0.0; SITES],
+            input: INTEGRAND,
+            c: 0.7,
+            rst: 0.0,
+            rst2: 0.0,
+            fire: false,
+        };
+        let (_, res, ..) = eval(&at_zero);
+        let start: [f64; SITES] = std::array::from_fn(|k| -res[k].0);
+        let (out, res, slope, by_c) = eval(&Point { unknowns: start, ..at_zero });
+        for k in 0..SITES {
+            assert!(close(start[k], ic0[k]), "compact = {compact}, {}: {}", eq(k), start[k]);
+            assert!(close(res[k].0, 0.0), "compact = {compact}, {}: not solved", eq(k));
+            assert!(close(res[k].1, start[k]), "compact = {compact}, {}: {:?}", eq(k), res[k]);
+            assert!(close(out[k], ic0[k]), "compact = {compact}, {}: {}", OUT[k], out[k]);
+            assert!(close(slope[k], 0.0), "compact = {compact}, {}: slope {}", OUT[k], slope[k]);
+        }
+        assert!(close(by_c, 1.0), "compact = {compact}: the held result follows ic: {by_c}");
+        instance.accept(&model, 0.0, 0.0);
+        let from_start = |k: usize| (ic0[k], Some(start));
+        let all_from_start: [_; SITES] = std::array::from_fn(from_start);
+
+        // No reset: ic at the start + the integral. The initial condition is not looked at
+        // again (V(c) is 3 now), and accepting a point that is not held changes nothing.
+        for time in [0.0, 0.15, 0.85, -1.3] {
+            let unknowns = advanced(start, time);
+            let got = eval(&tran(unknowns, 3.0, 0.0, 0.0, false));
+            check(&format!("no reset, {time} s"), &got, unknowns, all_from_start);
+            assert!(close(got.3, 0.0), "compact = {compact}: ic counts without a reset");
+            instance.accept(&model, time, 0.1);
+        }
+
+        // V(rst) resets five of the seven. The other two go on.
+        let at_reset = advanced(start, 0.85);
+        let mut in_reset = all_from_start;
+        for k in BY_RST {
+            in_reset[k] = (ic0[k], None);
+        }
+        let got = eval(&tran(at_reset, 3.0, 1.0, 0.0, false));
+        check("reset", &got, at_reset, in_reset);
+        // That point is not accepted (the simulator rejected it, or it was an iteration
+        // on the way): the reset leaves no trace.
+        let later = advanced(start, 1.05);
+        let got = eval(&tran(later, 3.0, 0.0, 0.0, false));
+        check("a reset that was not accepted", &got, later, all_from_start);
+        // The integrand does not count while a result is held: with an integrand that is
+        // not a number the held call sites are what they were, results and equations.
+        let (out, res, slope, _) =
+            eval(&Point { input: f64::NAN, ..tran(at_reset, 3.0, 1.0, 0.0, false) });
+        for k in BY_RST {
+            assert!(
+                close(out[k], ic0[k]) && close(slope[k], 0.0),
+                "compact = {compact}, held with an integrand that is not a number, {}: {}",
+                OUT[k],
+                out[k]
+            );
+            assert!(
+                close(res[k].0, 0.0) && close(res[k].1, at_reset[k]),
+                "compact = {compact}, held with an integrand that is not a number, {}: {:?}",
+                eq(k),
+                res[k]
+            );
+        }
+        assert!(out[0].is_finite() && res[0].0.is_nan(), "compact = {compact}: {:?}", res[0]);
+        // The same point, accepted: the results go on from ic at that point. Each call site
+        // has an offset of its own: the two passes of the loop differ in gain and ic.
+        let got = eval(&tran(at_reset, 3.0, 1.0, 0.0, false));
+        check("reset", &got, at_reset, in_reset);
+        instance.accept(&model, 0.85, 0.1);
+        let mut after_reset = all_from_start;
+        for k in BY_RST {
+            after_reset[k] = (ic0[k], Some(at_reset));
+        }
+        for time in [1.05, 2.4] {
+            let unknowns = advanced(start, time);
+            let got = eval(&tran(unknowns, 3.0, 0.0, 0.0, false));
+            check(&format!("after the reset, {time} s"), &got, unknowns, after_reset);
+            instance.accept(&model, time, 0.1);
+        }
+
+        // A reset over several points with an initial condition that moves: the result
+        // follows it, and what counts after the reset is the last accepted point.
+        let mut held = after_reset;
+        let mut at_hold = start;
+        for (time, c) in [(2.5, 0.9), (2.6, 1.3)] {
+            at_hold = advanced(start, time);
+            held[TRACK] = (c, None);
+            let got = eval(&tran(at_hold, c, 0.0, 1.0, false));
+            check(&format!("held, {time} s"), &got, at_hold, held);
+            assert!(close(got.3, 1.0), "compact = {compact}: the held result follows ic");
+            instance.accept(&model, time, 0.1);
+        }
+        let rejected = advanced(start, 2.7);
+        held[TRACK] = (5.0, None);
+        let got = eval(&tran(rejected, 5.0, 0.0, 1.0, false));
+        check("held, not accepted", &got, rejected, held);
+        let mut after_hold = after_reset;
+        after_hold[TRACK] = (1.3, Some(at_hold));
+        let unknowns = advanced(start, 2.9);
+        let got = eval(&tran(unknowns, 5.0, 0.0, 0.0, false));
+        check("after the hold", &got, unknowns, after_hold);
+        instance.accept(&model, 2.9, 0.1);
+
+        // The reset by an event: the statement of the event runs in one evaluation, which
+        // returns ic and writes the offset. Accepted, it resets every later evaluation.
+        let at_event = advanced(start, 3.0);
+        let mut in_event = after_hold;
+        in_event[0] = (ic0[0], None);
+        let got = eval(&tran(at_event, 5.0, 0.0, 0.0, true));
+        check("the event", &got, at_event, in_event);
+        instance.accept(&model, 3.0, 0.0);
+        let mut after_event = after_hold;
+        after_event[0] = (ic0[0], Some(at_event));
+        let unknowns = advanced(start, 3.6);
+        let got = eval(&tran(unknowns, 5.0, 0.0, 0.0, false));
+        check("after the event", &got, unknowns, after_event);
+        instance.accept(&model, 3.6, 0.1);
+
+        // An analysis that does not integrate holds every result, whatever came before.
+        let got = eval(&Point { unknowns, c: 0.6, ..at_zero });
+        let now = ic(0.6);
+        for k in 0..SITES {
+            assert!(close(got.0[k], now[k]), "compact = {compact}, {}: {}", OUT[k], got.0[k]);
+            assert!(close(got.2[k], 0.0), "compact = {compact}, {}: slope", OUT[k]);
+            let (resist, react) = got.1[k];
+            assert!(
+                close(resist, unknowns[k] - now[k]) && close(react, unknowns[k]),
+                "compact = {compact}, {}: {:?}",
+                eq(k),
+                got.1[k]
+            );
+        }
+    }
+    Ok(())
+}
+
+/// What a module with an idt() that has a reset reports to a simulator that does not call
+/// accept()
+fn accept_not_called_msg(module: &str) -> String {
+    format!(
+        "module '{module}': this simulator does not call accept(), so the module keeps nothing \
+         from one time point to the next; idt(expr, ic, assert) goes on from the value it had \
+         before the reset when a reset ends\n"
+    )
+}
+
+/// The offset of `idt(expr, ic, assert)` is kept by accept(), with and without -s. A
+/// simulator that never calls it loses a reset when the reset ends: the result goes on
+/// from the value it had before the reset. The module cannot repair that, and it says so: the
+/// second time that it is evaluated at a time later than every time before, with no
+/// accept() in between, it reports once per module, as a warning through osdi_log that
+/// names the module. A simulator that calls accept() for every accepted time point gets
+/// no report, whatever it rejects (a rejected point is tried again at an earlier time).
+/// A module without a reset keeps nothing and never reports.
+fn idt_reset_accept_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module with_reset(in, rst, out);
+    inout in, rst, out;
+    electrical in, rst, out;
+    analog I(out) <+ idt(V(in), 0.25, V(rst));
+endmodule
+
+module without_reset(in, rst, out);
+    inout in, rst, out;
+    electrical in, rst, out;
+    analog I(out) <+ idt(V(in), 0.25) + 0.0 * V(rst);
+endmodule
+"#;
+    const IC: f64 = 0.25;
+    const INTEGRAND: f64 = 2.0;
+    const STEP: f64 = 0.01;
+    const POINTS: usize = 200;
+    // the reset is active at these points
+    const RESET: std::ops::RangeInclusive<usize> = 50..=60;
+    let close = |x: f64, y: f64| (x - y).abs() < 1e-12;
+    // what the test gives the unknown of the implicit equation at a time: the integral
+    // without a reset (the results do not depend on how the unknown got there)
+    let integral = |time: f64| IC + INTEGRAND * time;
+
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    // one file for each mode: the report is given once for as long as a library is loaded
+    for compact in [true, false] {
+        let root_file = tmp_dir.join(format!("openvaf_idt_reset_accept_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc =
+            |name: &str| libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == name).unwrap();
+        let with_reset = desc("with_reset");
+        let without_reset = desc("without_reset");
+        assert_ne!(with_reset.module_flags & MODULEFLAG_HIDDEN_STATE, 0, "compact = {compact}");
+        assert_eq!(without_reset.module_flags & MODULEFLAG_HIDDEN_STATE, 0, "compact = {compact}");
+
+        // the result of one evaluation at `time`, at which the integral has its exact value
+        let point = |instance: &OsdiInstance,
+                     model: &load::OsdiModel,
+                     sim: &mut MockSimulation,
+                     time: f64,
+                     rst: bool| {
+            sim.clear();
+            sim.abstime = time;
+            sim.dt = if time == 0.0 { 0.0 } else { STEP };
+            sim.set_voltage("in", INTEGRAND);
+            sim.set_voltage("rst", f64::from(u8::from(rst)));
+            sim.set_voltage("out", 0.0);
+            sim.set_voltage("implicit_equation_0", integral(time));
+            let flags = if time == 0.0 { EvalFlags::ANALYSIS_IC } else { EvalFlags::ANALYSIS_TRAN };
+            instance.eval(model, sim, flags);
+            instance.load_dae(model, sim);
+            sim.read_residual("out").0
+        };
+
+        // A simulator that calls accept(): no report, and the reset is kept.
+        let model = with_reset.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, with_reset.num_terminals, 300.0)?;
+        record_log();
+        // two transients one after the other: the time starts again, and the evaluation
+        // for the initial condition, which is held, takes the offset back to 0
+        for run in 0..2 {
+            let out = point(&instance, &model, &mut sim, 0.0, false);
+            assert!(close(out, IC), "compact = {compact}, run {run}: {out} at the start");
+            instance.accept(&model, 0.0, 0.0);
+            // the integral at the last accepted point of the reset, if there was one
+            let mut reset_at = None;
+            for k in 1..=POINTS {
+                let time = k as f64 * STEP;
+                let rst = RESET.contains(&k);
+                if k % 7 == 0 {
+                    // a point that the simulator rejects: tried too far, then again earlier
+                    point(&instance, &model, &mut sim, time + 5.0 * STEP, !rst);
+                    point(&instance, &model, &mut sim, time + 0.5 * STEP, !rst);
+                }
+                // two iterations, then the point is accepted
+                point(&instance, &model, &mut sim, time, rst);
+                let out = point(&instance, &model, &mut sim, time, rst);
+                instance.accept(&model, time, STEP);
+                if rst {
+                    reset_at = Some(integral(time));
+                }
+                let expected = match reset_at {
+                    _ if rst => IC,
+                    Some(reset_at) => IC + integral(time) - reset_at,
+                    None => integral(time),
+                };
+                assert!(
+                    close(out, expected),
+                    "compact = {compact}, run {run}, point {k}: {out}, expected {expected}"
+                );
+            }
+        }
+        let log = take_log();
+        assert!(log.is_empty(), "compact = {compact}, with accept(): {log:?}");
+
+        // A simulator that does not call accept(): one report, at the second new time. The
+        // reset is lost when it ends.
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, with_reset.num_terminals, 300.0)?;
+        record_log();
+        point(&instance, &model, &mut sim, 0.0, false);
+        // iterations at the first time point, and a rejected one: one new time
+        for time in [STEP, STEP, 0.5 * STEP, 0.5 * STEP, 0.25 * STEP] {
+            point(&instance, &model, &mut sim, time, false);
+        }
+        let log = take_log();
+        assert!(log.is_empty(), "compact = {compact}, one new time: {log:?}");
+        record_log();
+        for k in 2..=POINTS {
+            let time = k as f64 * STEP;
+            let rst = RESET.contains(&k);
+            let out = point(&instance, &model, &mut sim, time, rst);
+            let expected = if rst { IC } else { integral(time) };
+            assert!(
+                close(out, expected),
+                "compact = {compact}, without accept(), point {k}: {out}, expected {expected}"
+            );
+        }
+        // another instance of the module: it has reported, once per module
+        let mut other = model.new_instance();
+        let mut other_sim = other.mock_simulation(&model, with_reset.num_terminals, 300.0)?;
+        for k in 0..=POINTS {
+            point(&other, &model, &mut other_sim, k as f64 * STEP, false);
+        }
+        let log = take_log();
+        assert_eq!(log.len(), 1, "compact = {compact}, without accept(): {log:?}");
+        assert_eq!(log[0].lvl, LOG_LVL_WARN, "compact = {compact}");
+        assert_eq!(log[0].handle, "foo", "compact = {compact}");
+        assert_eq!(log[0].msg, accept_not_called_msg("with_reset"), "compact = {compact}");
+        assert!(log[0].msg.contains("does not call accept()"));
+
+        // A module without a reset keeps nothing: no report without accept().
+        let model = without_reset.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, without_reset.num_terminals, 300.0)?;
+        record_log();
+        for k in 0..=POINTS {
+            let time = k as f64 * STEP;
+            let out = point(&instance, &model, &mut sim, time, RESET.contains(&k));
+            assert!(close(out, integral(time)), "compact = {compact}, no reset, point {k}: {out}");
+        }
+        let log = take_log();
+        assert!(log.is_empty(), "compact = {compact}, without a reset: {log:?}");
+    }
+    Ok(())
+}
+
+/// An analog operator written inside an argument of `idt(expr, ic, assert)` (Verilog-AMS
+/// 2023, 4.5.15: "It is important to ensure that all analog operators are evaluated every
+/// iteration of a simulation to ensure that the internal state is maintained").
+///
+/// The reset form needs `expr` only while the result is not held, `ic` only while it is held
+/// and `assert` only while the analysis integrates. An argument with an analog operator in
+/// it is evaluated in every evaluation all the same: the module is then the one with the
+/// operator assigned to a variable first. Each module here has such a twin (`*_v`), and the
+/// two give the same result and the same residuals of every equation at every point. What
+/// the equation of an operator gets does not depend on whether the result is held.
+fn idt_reset_operator_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+// inside expr: a time derivative
+module x_ddt(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    analog I(out) <+ idt(ddt(V(in)), 0.25, V(rst)) + 0.0 * V(c);
+endmodule
+module x_ddt_v(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    real y;
+    analog begin
+        y = ddt(V(in));
+        I(out) <+ idt(y, 0.25, V(rst)) + 0.0 * V(c);
+    end
+endmodule
+
+// inside expr: another integrator with a reset
+module x_idt(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    analog I(out) <+ idt(3.0 * idt(V(in), 0.5, V(c)), 0.25, V(rst));
+endmodule
+module x_idt_v(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    real y;
+    analog begin
+        y = idt(V(in), 0.5, V(c));
+        I(out) <+ idt(3.0 * y, 0.25, V(rst));
+    end
+endmodule
+
+// inside expr: a circular integrator
+module x_mod(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    analog I(out) <+ idt(idtmod(V(in), 0.1, 1.0), 0.25, V(rst)) + 0.0 * V(c);
+endmodule
+module x_mod_v(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    real y;
+    analog begin
+        y = idtmod(V(in), 0.1, 1.0);
+        I(out) <+ idt(y, 0.25, V(rst)) + 0.0 * V(c);
+    end
+endmodule
+
+// inside expr: a Laplace filter
+module x_lap(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    analog I(out) <+ idt(laplace_nd(V(in), '{1.0}, '{1.0, 2.0}), 0.25, V(rst)) + 0.0 * V(c);
+endmodule
+module x_lap_v(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    real y;
+    analog begin
+        y = laplace_nd(V(in), '{1.0}, '{1.0, 2.0});
+        I(out) <+ idt(y, 0.25, V(rst)) + 0.0 * V(c);
+    end
+endmodule
+
+// inside ic
+module c_idt(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    analog I(out) <+ idt(V(in), idt(2.0 * V(in), 0.1, V(c)), V(rst));
+endmodule
+module c_idt_v(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    real y;
+    analog begin
+        y = idt(2.0 * V(in), 0.1, V(c));
+        I(out) <+ idt(V(in), y, V(rst));
+    end
+endmodule
+
+// inside assert
+module a_idt(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    analog I(out) <+ idt(V(in), 0.25, idt(V(c), 0.0) + V(rst) > 0.5);
+endmodule
+module a_idt_v(in, c, rst, out);
+    inout in, c, rst, out;
+    electrical in, c, rst, out;
+    real y;
+    analog begin
+        y = idt(V(c), 0.0);
+        I(out) <+ idt(V(in), 0.25, y + V(rst) > 0.5);
+    end
+endmodule
+"#;
+    // hidden state: with -s only
+    const SRC_STATE: &str = r#"`include "disciplines.vams"
+module s_sl(sw, rst, out);
+    inout sw, rst, out;
+    electrical sw, rst, out;
+    analog I(out) <+ idt(slew(V(sw), 1e3), 0.25, V(rst));
+endmodule
+module s_tr(sw, rst, out);
+    inout sw, rst, out;
+    electrical sw, rst, out;
+    analog I(out) <+ idt(transition(V(sw), 0, 4e-4), 0.25, V(rst));
+endmodule
+"#;
+    // The operator's equations come before the one of the integral in the twin when the
+    // operator makes its equation where it stands (idt, idtmod, laplace_nd), and behind it
+    // in both modules when it gets one later (ddt).
+    const PAIRS: [(&str, bool); 6] = [
+        ("x_ddt", false),
+        ("x_idt", true),
+        ("x_mod", true),
+        ("x_lap", true),
+        ("c_idt", true),
+        ("a_idt", true),
+    ];
+    let close = |x: f64, y: f64| (x - y).abs() < 1e-12;
+    let eq = |k: usize| format!("implicit_equation_{k}");
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+
+    for compact in [true, false] {
+        let root_file = tmp_dir.join(format!("openvaf_idt_reset_operator_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc =
+            |name: &str| libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == name).unwrap();
+
+        for (name, rotated) in PAIRS {
+            let descs = [desc(name), desc(&format!("{name}_v"))];
+            let models = descs.map(|desc| desc.new_model());
+            for model in &models {
+                model.process_params()?;
+            }
+            let mut instances = [models[0].new_instance(), models[1].new_instance()];
+            let mut sims = [
+                instances[0].mock_simulation(&models[0], descs[0].num_terminals, 300.0)?,
+                instances[1].mock_simulation(&models[1], descs[1].num_terminals, 300.0)?,
+            ];
+            let unknowns = sims[0].nodes.iter().filter(|n| n.starts_with("implicit_equation_"));
+            let num_eq = unknowns.count();
+            assert!(num_eq >= 2, "compact = {compact}, {name}: {num_eq} equations");
+            assert_eq!(sims[0].nodes.len(), sims[1].nodes.len(), "compact = {compact}, {name}");
+            // equation k of the module is equation twin(k) of the twin
+            let twin = |k: usize| if rotated { (k + num_eq - 1) % num_eq } else { k };
+
+            // (analysis, V(in), V(c), V(rst)): the initial condition, the integration, a reset
+            // over two points during which the inputs of the operators move, and the
+            // integration again
+            let points = [
+                (EvalFlags::ANALYSIS_IC, 2.0, 0.0, 0.0),
+                (EvalFlags::ANALYSIS_TRAN, 2.0, 0.0, 0.0),
+                (EvalFlags::ANALYSIS_TRAN, 3.0, 0.0, 1.0),
+                (EvalFlags::ANALYSIS_TRAN, -1.5, 1.0, 1.0),
+                (EvalFlags::ANALYSIS_TRAN, 0.5, 1.0, 0.0),
+                (EvalFlags::ANALYSIS_TRAN, 0.7, 0.0, 0.0),
+            ];
+            // the residuals (resistive, reactive) of the equations of the operator, per point
+            let mut operator = Vec::new();
+            for (i, &(flags, input, c, rst)) in points.iter().enumerate() {
+                let value = |k: usize| 0.3 + 0.2 * k as f64 + 0.1 * i as f64;
+                let mut got = Vec::new();
+                for (which, sim) in sims.iter_mut().enumerate() {
+                    sim.clear();
+                    sim.abstime = 0.1 * i as f64;
+                    sim.dt = if i == 0 { 0.0 } else { 0.1 };
+                    sim.set_voltage("in", input);
+                    sim.set_voltage("c", c);
+                    sim.set_voltage("rst", rst);
+                    sim.set_voltage("out", 0.0);
+                    let index = |k: usize| if which == 1 { twin(k) } else { k };
+                    for k in 0..num_eq {
+                        sim.set_voltage(&eq(index(k)), value(k));
+                    }
+                    instances[which].eval(&models[which], sim, flags);
+                    instances[which].load_dae(&models[which], sim);
+                    let mut res = vec![sim.read_residual("out")];
+                    res.extend((0..num_eq).map(|k| sim.read_residual(&eq(index(k)))));
+                    got.push(res);
+                    instances[which].accept(&models[which], sim.abstime, sim.dt);
+                }
+                for (k, (inside, variable)) in got[0].iter().zip(&got[1]).enumerate() {
+                    assert!(
+                        close(inside.0, variable.0) && close(inside.1, variable.1),
+                        "compact = {compact}, {name}, point {i}, {}: {inside:?} with the operator \
+                         inside the argument, {variable:?} with a variable",
+                        if k == 0 { "the result".to_owned() } else { eq(k - 1) }
+                    );
+                }
+                operator.push(got[0][2..].to_vec());
+            }
+            if name == "x_ddt" {
+                // The derivative is that of V(in) at every point of the transient, held or
+                // not: what its equation stores has the size of V(in).
+                for (i, &(_, input, ..)) in points.iter().enumerate().skip(1) {
+                    let stored = operator[i][0].1;
+                    assert!(
+                        close(stored.abs(), f64::abs(input)),
+                        "compact = {compact}, point {i}: the equation of ddt stores {stored} for \
+                         V(in) = {input}"
+                    );
+                }
+            }
+        }
+    }
+
+    // slew() and transition() keep their state through a reset
+    let root_file = tmp_dir.join("openvaf_idt_reset_operator_state_test.va");
+    std::fs::write(&root_file, SRC_STATE)?;
+    let libs = compile_and_load_modules(&root_file, false);
+    let desc =
+        |name: &str| libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == name).unwrap();
+    // (abstime, V(sw), V(rst)): the operating point, a reset of two points during which the
+    // input of the operator rises, and the first point behind it
+    let steps = [(0.0, 1.0, 0.0), (1e-4, 2.0, 1.0), (2e-4, 2.0, 1.0), (3e-4, 2.0, 0.0)];
+
+    // slew: 1e3 V/s, 0.1 V per step, from the operating point on and also while the result
+    // is held. The integrand behind the reset is where the slew has got to.
+    let slew = desc("s_sl");
+    let model = slew.new_model();
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, slew.num_terminals, 300.0)?;
+    let mut integrand = Vec::new();
+    for (abstime, sw, rst) in steps {
+        sim.clear();
+        sim.abstime = abstime;
+        sim.dt = if abstime == 0.0 { 0.0 } else { 1e-4 };
+        sim.set_voltage("sw", sw);
+        sim.set_voltage("rst", rst);
+        sim.set_voltage("out", 0.0);
+        sim.set_voltage("implicit_equation_0", 0.25);
+        let flags = if abstime == 0.0 { EvalFlags::ANALYSIS_IC } else { EvalFlags::ANALYSIS_TRAN };
+        instance.eval(&model, &mut sim, flags);
+        instance.load_dae(&model, &mut sim);
+        integrand.push(-sim.read_residual("implicit_equation_0").0);
+        instance.accept(&model, abstime, sim.dt);
+    }
+    assert!(close(integrand[0], 0.0), "slew, the operating point: {integrand:?}");
+    assert!(close(integrand[1], 0.0) && close(integrand[2], 0.0), "slew, held: {integrand:?}");
+    assert!(close(integrand[3], 1.3), "slew behind the reset: {integrand:?}, expected 1.3");
+
+    // transition: the change of its input during the reset is posted for the simulator and
+    // kept by accept()
+    let transition = desc("s_tr");
+    assert_eq!(transition.transitions().len(), 1);
+    let slot = &transition.transitions()[0];
+    let model = transition.new_model();
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, transition.num_terminals, 300.0)?;
+    for (abstime, sw, rst) in steps {
+        sim.clear();
+        sim.abstime = abstime;
+        sim.dt = if abstime == 0.0 { 0.0 } else { 1e-4 };
+        sim.set_voltage("sw", sw);
+        sim.set_voltage("rst", rst);
+        sim.set_voltage("out", 0.0);
+        sim.set_voltage("implicit_equation_0", 0.25);
+        instance.set_transition_output(0, 1.25);
+        let flags = if abstime == 0.0 { EvalFlags::ANALYSIS_IC } else { EvalFlags::ANALYSIS_TRAN };
+        instance.eval(&model, &mut sim, flags);
+        instance.load_dae(&model, &mut sim);
+        assert_eq!(instance.read_f64(slot.tbegin_offset), abstime, "transition, t = {abstime}");
+        assert_eq!(instance.read_f64(slot.input_pending_offset), sw, "transition, t = {abstime}");
+        instance.accept(&model, abstime, sim.dt);
+        assert_eq!(instance.read_f64(slot.input_accepted_offset), sw, "transition, t = {abstime}");
     }
     Ok(())
 }
@@ -1570,6 +2320,9 @@ harness! {
         Test::new("absdelay_maxdelay_offset", &absdelay_maxdelay_offset_test),
         Test::new("unsupported_in_equations", &unsupported_in_equations_test),
         Test::new("idt_initial_condition", &idt_initial_condition_test),
+        Test::new("idt_reset", &idt_reset_test),
+        Test::new("idt_reset_accept", &idt_reset_accept_test),
+        Test::new("idt_reset_operator", &idt_reset_operator_test),
         Test::new("string_param_range", &string_param_range_test),
         Test::new("indirect_opamp", &indirect_opamp_test),
         Test::new("step_events", &step_events_test),

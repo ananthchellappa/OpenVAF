@@ -435,6 +435,20 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         }
 
+        // the slots that tell whether the simulator calls accept(): no time seen yet
+        if let Some([latest, steps]) = inst_data.accept_watch_ptrs(builder.llbuilder, instance) {
+            for (ptr, ty, init) in [
+                (latest, cx.ty_double(), cx.const_real(0.0)),
+                (steps, cx.ty_int(), cx.const_int(0)),
+            ] {
+                unsafe {
+                    let old = builder.load(ty, ptr);
+                    let val = builder.select(init_hidden, init, old);
+                    builder.store(ptr, val)
+                };
+            }
+        }
+
         // Fill constants section of instance data
         unsafe { inst_data.store_consts(cx, instance, builder.llbuilder) };
 

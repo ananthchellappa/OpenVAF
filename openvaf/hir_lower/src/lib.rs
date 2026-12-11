@@ -98,6 +98,9 @@ pub enum HiddenStateKey {
     /// Generator state of the random number generator with site id `i`
     /// (`$random()`, `$arandom()`, `$arandom(constant)`)
     Random(u32),
+    /// Offset of the `i`-th `idt(expr, ic, assert)` call site: what is subtracted
+    /// from the integral to get the result (0 until the result is first held)
+    IdtOffset(u32),
 }
 
 /// What an entry of the events table describes
@@ -175,7 +178,8 @@ impl HiddenStateKey {
             HiddenStateKey::Var(var) => var.ty(db),
             HiddenStateKey::Slew(_)
             | HiddenStateKey::LastCrossing(..)
-            | HiddenStateKey::Transition(_) => Type::Real,
+            | HiddenStateKey::Transition(_)
+            | HiddenStateKey::IdtOffset(_) => Type::Real,
             HiddenStateKey::Random(_) => Type::Integer,
         }
     }
@@ -188,6 +192,7 @@ impl HiddenStateKey {
             HiddenStateKey::LastCrossing(i, slot) => PlaceKind::LastCrossingOutput(i, slot),
             HiddenStateKey::Transition(i) => PlaceKind::Transition(i, TransitionSlot::Input),
             HiddenStateKey::Random(i) => PlaceKind::RandomOutput(i),
+            HiddenStateKey::IdtOffset(i) => PlaceKind::IdtOffsetOutput(i),
         }
     }
 
@@ -351,6 +356,9 @@ pub enum PlaceKind {
     /// (`$arandom(constant)`). Only an output (never a place), init stores it in
     /// the accepted state slot.
     RandomInit(u32),
+    /// New offset of the `i`-th `idt(expr, ic, assert)` call site, stored in the
+    /// pending slot of its hidden state
+    IdtOffsetOutput(u32),
 }
 
 impl PlaceKind {
@@ -369,7 +377,8 @@ impl PlaceKind {
             | PlaceKind::LastCrossingOutput(..)
             | PlaceKind::Transition(..)
             | PlaceKind::EventArg(..)
-            | PlaceKind::EventRaised(_) => Type::Real,
+            | PlaceKind::EventRaised(_)
+            | PlaceKind::IdtOffsetOutput(_) => Type::Real,
             PlaceKind::ParamMin(param) | PlaceKind::ParamMax(param) | PlaceKind::Param(param) => {
                 param.ty(db)
             }

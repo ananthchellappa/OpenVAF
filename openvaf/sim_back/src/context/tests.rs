@@ -6,6 +6,7 @@ use lasso::Rodeo;
 use stdx::openvaf_test_data;
 
 use crate::context::Context;
+use crate::CompiledModule;
 
 /// Expected hidden state of each module in `hidden_state.va`.
 ///
@@ -79,6 +80,55 @@ endmodule
         .map(|var| var.name(&db).to_string())
         .collect();
     assert_eq!(found, ["seed"]);
+}
+
+/// The offset of each `idt(expr, ic, assert)` call site is hidden state, in the
+/// order of the call sites (one for each pass of a loop on a genvar), also in a
+/// compact model, which has no other hidden state. The list is the text of
+/// `--dump-hs`.
+#[test]
+fn hidden_state_idt_reset() {
+    let every_form = fs::read_to_string(openvaf_test_data("osdi").join("idt_reset.va")).unwrap();
+    // `n` is read before it is written: hidden state with full Verilog-A semantics
+    let beside_a_variable = r#"`include "disciplines.vams"
+module idt_reset_count(in, rst, out);
+    inout in, rst, out;
+    electrical in, rst, out;
+    integer n;
+    analog begin
+        if (V(rst) > 0.5)
+            n = n + 1;
+        I(out) <+ idt(V(in), n, V(rst) > 0.5);
+    end
+endmodule
+"#;
+    let dump = |src: &str, compact: bool| {
+        let mut db = CompilationDB::new_virtual(src).unwrap();
+        db.set_full_semantics_flag(!compact);
+        let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+        let mut literals = Rodeo::new();
+        let compiled =
+            CompiledModule::new(&db, &modules[0], &mut literals, false, false, compact, false);
+        assert_eq!(compiled.compact, compact);
+        crate::hidden_state_dump(&db, &modules[0], &compiled.hidden_state)
+    };
+
+    let seven_offsets = "Hidden state of idt_reset
+  idt offset #0
+  idt offset #1
+  idt offset #2
+  idt offset #3
+  idt offset #4
+  idt offset #5
+  idt offset #6
+";
+    assert_eq!(dump(&every_form, true), seven_offsets);
+    assert_eq!(dump(&every_form, false), seven_offsets);
+    assert_eq!(dump(beside_a_variable, true), "Hidden state of idt_reset_count\n  idt offset #0\n");
+    assert_eq!(
+        dump(beside_a_variable, false),
+        "Hidden state of idt_reset_count\n  n\n  idt offset #0\n"
+    );
 }
 
 #[test]

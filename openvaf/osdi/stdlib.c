@@ -877,6 +877,36 @@ void events_not_scheduled(void *handle, int *reported, char *msg) {
   }
 }
 
+// Called by every eval() of a module that keeps the offset of an idt() with a
+// reset, to find a simulator that does not call accept() (the offset is never
+// kept there). latest, the latest time of an evaluation so far, and steps
+// are slots of the instance, and accept() clears steps. A simulator that
+// calls accept() for every accepted time point gets to a time later than
+// latest at most once between two calls: a rejected point is tried again at
+// an earlier time. The second such time without an accept() in between is
+// reported, once per module, as events_not_scheduled does.
+void accept_not_called(void *handle, int *reported, char *msg, double abstime,
+                       double *latest, int *steps) {
+  if (!(abstime > *latest)) {
+    return;
+  }
+  *latest = abstime;
+  if (*steps == 0) {
+    *steps = 1;
+    return;
+  }
+  if (__atomic_load_n(reported, __ATOMIC_RELAXED) ||
+      __atomic_exchange_n(reported, 1, __ATOMIC_RELAXED)) {
+    return;
+  }
+  char *copy = concat(msg, "");
+  if (copy == NULL) {
+    osdi_log(handle, msg, LOG_LVL_WARN | LOG_FMT_ERR);
+  } else {
+    osdi_log(handle, copy, LOG_LVL_WARN);
+  }
+}
+
 void set_ret_flag_fatal(int *flags) { *flags |= EVAL_RET_FLAG_FATAL; }
 
 void set_ret_flag_finish(int *flags) { *flags |= EVAL_RET_FLAG_FINISH; }

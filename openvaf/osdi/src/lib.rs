@@ -465,6 +465,9 @@ impl OsdiModule<'_> {
         if !self.intern.events.is_empty() {
             literals.get_or_intern(self.events_not_scheduled_msg(db));
         }
+        if self.has_idt_offset() {
+            literals.get_or_intern(self.accept_not_called_msg(db));
+        }
         self.intern_node_strs(literals, db);
         literals.get_or_intern_static("Multiplier (Verilog-A $mfactor)");
         literals.get_or_intern_static("deg");

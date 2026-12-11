@@ -256,6 +256,12 @@ pub struct OsdiInstanceData<'ll> {
     /// eval) of all events and then one trigger slot (integer, written by the
     /// simulator) per event.
     pub events: Vec<EventSite>,
+    /// The module keeps the offset of an `idt(expr, ic, assert)`, which is lost in a
+    /// simulator that does not call `accept()`. Two slots at the end of the instance
+    /// data let eval find that out (see `accept_not_called` in stdlib.c): the latest
+    /// time of an evaluation (real) and the number of new times since the last
+    /// `accept()` (integer).
+    pub accept_watch: bool,
 }
 
 /// The discontinuity slot is needed if, after optimization, eval still calls
@@ -389,6 +395,8 @@ impl<'ll> OsdiInstanceData<'ll> {
                 as u32;
         let discontinuity = has_discontinuity_slot(module);
         let events = module.intern.events.clone();
+        let accept_watch =
+            hidden_state.keys().any(|key| matches!(key, HiddenStateKey::IdtOffset(_)));
 
         let state_idx = cx.ty_array(cx.ty_int(), module.intern.lim_state.len() as u32);
         let static_fields: [_; NUM_CONST_FIELDS as usize] = [
@@ -414,6 +422,8 @@ impl<'ll> OsdiInstanceData<'ll> {
             .chain(discontinuity.then_some(ty_u32))
             .chain(events.iter().flat_map(|event| (0..event.kind.num_args()).map(|_| ty_f64)))
             .chain(events.iter().map(|_| cx.ty_int()))
+            .chain(accept_watch.then_some(ty_f64))
+            .chain(accept_watch.then_some(cx.ty_int()))
             .collect();
 
         let name = &module.sym;
@@ -443,6 +453,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             num_transitions,
             discontinuity,
             events,
+            accept_watch,
         }
     }
 
@@ -1368,6 +1379,28 @@ impl<'ll> OsdiInstanceData<'ll> {
         ptr: &'ll llvm_sys::LLVMValue,
     ) -> MemLoc<'ll> {
         MemLoc::struct_gep(ptr, self.ty, cx.ty_int(), self.event_trigger_elem(i), cx)
+    }
+
+    /// Pointers to the two slots that tell whether the simulator calls `accept()`:
+    /// the latest time of an evaluation and the number of new times since the last
+    /// `accept()`. `None` if the module does not need them.
+    pub fn accept_watch_ptrs(
+        &self,
+        llbuilder: &llvm_sys::LLVMBuilder,
+        ptr: &'ll llvm_sys::LLVMValue,
+    ) -> Option<[&'ll llvm_sys::LLVMValue; 2]> {
+        let first = self.event_trigger_elem(self.events.len() as u32);
+        self.accept_watch.then(|| {
+            [first, first + 1].map(|elem| unsafe {
+                &*LLVMBuildStructGEP2(
+                    NonNull::from(llbuilder).as_ptr(),
+                    NonNull::from(self.ty).as_ptr(),
+                    NonNull::from(ptr).as_ptr(),
+                    elem,
+                    UNNAMED,
+                )
+            })
+        })
     }
 
     /// Stores the arguments of every event for the simulator: those of the event

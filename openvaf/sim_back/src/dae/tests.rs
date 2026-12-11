@@ -45,6 +45,15 @@ fn resistor() {
     run_test(&src);
 }
 
+/// Every form of `idt(expr, ic, assert)`: the equation of each call site is that of
+/// an integral, of the integrand and of 0 while the result is held. The reset is in
+/// the result and in the offset that the call site keeps.
+#[test]
+fn idt_reset() {
+    let src = fs::read_to_string(openvaf_test_data("osdi").join("idt_reset.va")).unwrap();
+    run_test(&src);
+}
+
 #[test]
 fn lim_rhs() {
     let src = indoc! {r#"

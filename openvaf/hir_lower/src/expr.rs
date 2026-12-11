@@ -21,8 +21,8 @@ use crate::body::BodyLoweringCtx;
 use crate::ctx::LoweringCtx;
 use crate::fmt::DisplayKind;
 use crate::{
-    CallBackKind, CrossingSlot, CurrentKind, HiddenStateKey, IdtKind, ImplicitEquationKind,
-    NoiseTable, ParamKind, PlaceKind, RandomGen, RetFlag, TransitionSlot,
+    CallBackKind, CrossingSlot, CurrentKind, HiddenStateKey, IdtKind, ImplicitEquation,
+    ImplicitEquationKind, NoiseTable, ParamKind, PlaceKind, RandomGen, RetFlag, TransitionSlot,
 };
 
 impl BodyLoweringCtx<'_, '_, '_> {
@@ -1252,31 +1252,68 @@ impl BodyLoweringCtx<'_, '_, '_> {
     ///
     /// The circular integrator takes the integral into its range
     /// `offset <= idtmod < offset + modulus`: the unknown itself is not limited.
+    ///
+    /// The integral with a reset, `idt(expr, ic, assert)`, keeps the reset out of
+    /// what the simulator integrates. Its unknown is a running integral that a
+    /// reset does not set back, so nothing that the simulator integrates ever
+    /// jumps. The reset is in the result. Each call site keeps one value of
+    /// hidden state, the offset, which is 0 after initialization. The result is
+    /// held while the analysis does not integrate, and while `assert` is not
+    /// zero:
+    /// - held: the result is `ic`, the evaluation writes `unknown - ic` as the
+    ///   new offset, and the integrator integrates 0;
+    /// - not held: the result is `unknown - offset`, with the offset of the last
+    ///   accepted point, which the evaluation leaves as it is, and the
+    ///   integrator integrates `expr`.
+    ///
+    /// The result is thus `ic` at every point of a reset, and after the reset it
+    /// is the value `ic` had at the last accepted point of the reset plus the
+    /// integral since the reset. If `assert` is never nonzero the offset stays 0
+    /// and the result is that of `idt(expr, ic)`.
+    ///
+    /// The integrand does not count while the result is held ("idt() returns the
+    /// initial conditions ... whenever assert is nonzero"), and it is not
+    /// evaluated there: it may be anything, also not finite. (An integrand with
+    /// an analog operator in it is evaluated all the same, for the operator, and
+    /// its value is not used: see `lower_integral_reset`.) The unknown stands
+    /// still during a reset. It is never taken back: over a long run it grows
+    /// by what is integrated between the resets, and the result is the
+    /// difference of two numbers of that size.
+    ///
+    /// Where the integration starts when a reset ends:
+    /// - `assert` falls to zero in the solution, between the last held point and
+    ///   the first point that is not held. The integrand is 0 at the one and
+    ///   `expr` at the other, so that step counts half with the trapezoidal rule
+    ///   and whole with backward Euler: the integration starts inside the step
+    ///   in which `assert` became zero, which is as far as the simulator has
+    ///   resolved that instant.
+    /// - A statement of an event sets `assert` to zero. The evaluation that runs
+    ///   the statement, at the time point of the event, is not held, and what
+    ///   it writes replaces the offset that the solution of that point wrote:
+    ///   the offset of the accepted point before. The unknown has not moved
+    ///   between these two points, so the two offsets differ only by what `ic`
+    ///   moved. With a constant `ic` the integration starts at the time of the
+    ///   event; an `ic` that moves is taken one time point early.
+    ///
+    /// The offset is kept in a compact model too, so such a model needs
+    /// `accept()`; the module reports a simulator that does not call it
+    /// (`accept_not_called` in the stdlib of the osdi crate). A tolerance or a
+    /// nature as fourth argument is not used.
     fn lower_integral(&mut self, kind: IdtKind, args: &[ExprId]) -> Value {
         let (equation, val) = self.ctx.implicit_equation(ImplicitEquationKind::Idt(kind));
 
         let enable_integral = self.ctx.use_param(ParamKind::EnableIntegration);
+        if kind.has_assert() {
+            return self.lower_integral_reset(equation, val, enable_integral, args);
+        }
+
         let residual = self.lower_multi_select(enable_integral, |mut ctx, enabled| {
             if !enabled {
                 let ic = if kind.has_ic() { ctx.lower_expr(args[1]) } else { F_ZERO };
                 return [ctx.ctx.ins().fsub(val, ic), val];
             }
-            if !kind.has_assert() {
-                let arg = ctx.lower_expr(args[0]);
-                return [ctx.ctx.ins().fneg(arg), val];
-            }
-            let assert = ctx.lower_expr(args[2]);
-            let integrate = ctx.ctx.ins().feq(assert, F_ZERO);
-            ctx.lower_multi_select(integrate, |mut ctx, integrate| {
-                if integrate {
-                    let arg = ctx.lower_expr(args[0]);
-                    [ctx.ctx.ins().fneg(arg), val]
-                } else {
-                    // a reset during the integration, as it was
-                    let ic = ctx.lower_expr(args[1]);
-                    [ctx.ctx.ins().fsub(val, ic), F_ZERO]
-                }
-            })
+            let arg = ctx.lower_expr(args[0]);
+            [ctx.ctx.ins().fneg(arg), val]
         });
 
         self.ctx.def_resist_residual(residual[0], equation);
@@ -1304,6 +1341,64 @@ impl BodyLoweringCtx<'_, '_, '_> {
             [if above { ctx.ctx.ins().fsub(rem, modulus) } else { rem }]
         });
         self.ctx.ins().fadd(rem, offset)
+    }
+
+    /// The result and the equation of `idt(expr, ic, assert)`, see
+    /// [`lower_integral`](Self::lower_integral). `integral` is the unknown of
+    /// `equation`. Each argument is lowered once: `assert` where the analysis
+    /// integrates, `ic` where the result is held, `expr` where it is not.
+    ///
+    /// An argument with an analog operator in it is lowered in front of all that
+    /// instead, where every evaluation gets to it: the operator keeps a state or
+    /// an equation, and "all analog operators are evaluated every iteration of a
+    /// simulation to ensure that the internal state is maintained" (Verilog-AMS
+    /// 2023, 4.5.15; 4.2.3 has the same for the operands that `&&`, `||` and `?:`
+    /// may leave out: only "as long as the expression contains no analog
+    /// operators"). The module is then the one with the argument assigned to a
+    /// variable first. Its value is still used only where the argument counts.
+    fn lower_integral_reset(
+        &mut self,
+        equation: ImplicitEquation,
+        integral: Value,
+        enable_integral: Value,
+        args: &[ExprId],
+    ) -> Value {
+        let idx = self.ctx.num_idt_offsets;
+        self.ctx.num_idt_offsets += 1;
+        let offset = self.ctx.use_param(ParamKind::HiddenState(HiddenStateKey::IdtOffset(idx)));
+
+        let [expr, ic, assert] = [args[0], args[1], args[2]];
+        let [early_assert, early_ic, early_expr] = [assert, ic, expr]
+            .map(|arg| self.body.contains_analog_operator(arg).then(|| self.lower_expr(arg)));
+
+        // held: the analysis does not integrate, or assert is not zero
+        let held = self.lower_select_with(
+            enable_integral,
+            |mut ctx| {
+                let assert = early_assert.unwrap_or_else(|| ctx.lower_expr(assert));
+                ctx.ctx.ins().fne(assert, F_ZERO)
+            },
+            |_| TRUE,
+        );
+        // The equation is that of an integral. What it integrates is `expr`, and 0
+        // while the result is held. An analysis that does not integrate holds the
+        // result and has the equation `integral = ic`: its residual is the new
+        // offset.
+        let [result, new_offset, resist] = self.lower_multi_select(held, |mut ctx, held| {
+            if held {
+                let ic = early_ic.unwrap_or_else(|| ctx.lower_expr(ic));
+                let new_offset = ctx.ctx.ins().fsub(integral, ic);
+                let resist = ctx.lower_select_with(enable_integral, |_| F_ZERO, |_| new_offset);
+                [ic, new_offset, resist]
+            } else {
+                let arg = early_expr.unwrap_or_else(|| ctx.lower_expr(expr));
+                [ctx.ctx.ins().fsub(integral, offset), offset, ctx.ctx.ins().fneg(arg)]
+            }
+        });
+        self.ctx.def_place(PlaceKind::IdtOffsetOutput(idx), new_offset);
+        self.ctx.def_resist_residual(resist, equation);
+        self.ctx.def_react_residual(integral, equation);
+        result
     }
 
     pub fn resolved_ty(&self, expr: ExprId) -> Type {

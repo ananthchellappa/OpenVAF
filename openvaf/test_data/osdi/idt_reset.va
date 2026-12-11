@@ -1,0 +1,31 @@
+`include "disciplines.vams"
+
+// Every form of idt(expr, ic, assert), the time integral with a reset (Verilog-AMS 2023, 4.5.4).
+// The results are currents: a test reads a result as the residual of its node.
+module idt_reset(in, c, rst, rst2, ev, neg, track, tol, nat, g);
+    inout in, c, rst, rst2, ev, neg, track, tol, nat;
+    inout [0:1] g;
+    electrical in, c, rst, rst2, ev, neg, track, tol, nat;
+    electrical [0:1] g;
+    integer hit;
+    real a;
+    genvar i;
+    analog begin
+        // assert is a variable that the statement of an event sets for one evaluation
+        hit = 0;
+        @(timer(1.0, 1.0))
+            hit = 1;
+        I(ev) <+ idt(V(in), 0.5, hit);
+        // assert is a real variable that is negative while the reset is active
+        a = (V(rst) > 0.5) ? -2.5 : 0.0;
+        I(neg) <+ idt(V(in), 0.25, a);
+        // assert from a voltage, a reset of its own, an initial condition that moves
+        I(track) <+ idt(V(in), V(c), V(rst2) > 0.5);
+        // a tolerance and a nature as the fourth argument
+        I(tol) <+ idt(V(in), 0.25, V(rst) > 0.5, 1e-6);
+        I(nat) <+ idt(V(in), 0.25, V(rst) > 0.5, Voltage);
+        // a call site in every pass of a loop on a genvar: gain i + 1, initial condition 0.1 i
+        for (i = 0; i < 2; i = i + 1)
+            I(g[i]) <+ idt((i + 1)*V(in), 0.1*i, V(rst) > 0.5);
+    end
+endmodule

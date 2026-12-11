@@ -104,6 +104,27 @@ impl<'a> BodyRef<'a> {
         }
     }
 
+    /// Whether a function that keeps a state or an equation from one evaluation to the
+    /// next is called inside `expr`: an analog operator (all of them but `ddx`,
+    /// Verilog-AMS 2023, 4.5.15) or `$limit`. These are the calls that the validation of a
+    /// body does not allow under a condition that can change.
+    pub fn contains_analog_operator(&self, expr: ExprId) -> bool {
+        let stateful = match self.infere.resolved_calls.get(&expr) {
+            Some(&inference::ResolvedFun::BuiltIn(fun)) => {
+                fun.is_analog_operator() && fun != BuiltIn::ddx || fun.is_analog_operator_sysfun()
+            }
+            Some(&inference::ResolvedFun::User { limit, .. }) => limit,
+            _ => false,
+        };
+        if stateful {
+            return true;
+        }
+        let mut found = false;
+        self.body.exprs[expr]
+            .walk_child_exprs(|child| found = found || self.contains_analog_operator(child));
+        found
+    }
+
     pub fn get_call_signature(&self, expr: ExprId) -> Signature {
         self.infere.resolved_signatures.get(&expr).copied().unwrap_or(Signature(u32::MAX))
     }

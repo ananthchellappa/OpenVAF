@@ -30,6 +30,8 @@ pub struct LoweringCtx<'a, 'c> {
     pub num_noise_sources: u32,
     /// Number of `slew()` call sites with hidden state lowered so far
     pub num_slews: u32,
+    /// Number of `idt(expr, ic, assert)` call sites lowered so far
+    pub num_idt_offsets: u32,
     /// Number of `last_crossing()` call sites with hidden state lowered so far
     pub num_last_crossings: u32,
     /// Number of `transition()` call sites with hidden state lowered so far
@@ -60,6 +62,7 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             intern,
             num_noise_sources: 0,
             num_slews: 0,
+            num_idt_offsets: 0,
             num_last_crossings: 0,
             num_transitions: 0,
             num_randoms: 0,
@@ -113,6 +116,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 }
                 PlaceKind::RandomOutput(i) => {
                     self.use_param(ParamKind::HiddenState(HiddenStateKey::Random(i)))
+                }
+                PlaceKind::IdtOffsetOutput(i) => {
+                    self.use_param(ParamKind::HiddenState(HiddenStateKey::IdtOffset(i)))
                 }
                 PlaceKind::ImplicitResidual { .. } | PlaceKind::Contribute { .. } => F_ZERO,
                 PlaceKind::CollapseImplicitEquation(_) => TRUE,

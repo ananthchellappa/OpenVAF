@@ -325,6 +325,31 @@ typedef struct OsdiTransition {
  * A simulator that sets the flag but does not schedule the events of some
  * kind must not run a module that uses that kind: its events would never
  * occur.
+ *
+ * Hidden state in a module compiled as a compact model. The time integral
+ * with a reset, idt(expr, ic, assert), keeps one double per call site, its
+ * offset, as hidden state, also in a module compiled as a compact model:
+ * such a module has MODULEFLAG_COMPACT and MODULEFLAG_HIDDEN_STATE both set
+ * and needs accept() after every accepted time point like any module with
+ * hidden state. MODULEFLAG_COMPACT still says how the global events run
+ * (their statements run in every evaluation).
+ * Without accept() the offset is lost: the result is ic while assert is
+ * nonzero, and when the reset ends it goes on from the value it had before
+ * the reset. A module with such an integral finds out that accept() is not
+ * called from the times of its evaluations. A simulator that calls accept()
+ * for every accepted time point evaluates at a time later than every time
+ * before at most once between two calls (a rejected time point is tried
+ * again at an earlier time). The second such eval() without an accept() in
+ * between reports through osdi_log at LOG_LVL_WARN, once per module, in the
+ * way described above for events. The message contains the module name and
+ * the words "does not call accept()":
+ *   module 'm': this simulator does not call accept(), so the module keeps
+ *   nothing from one time point to the next; idt(expr, ic, assert) goes on
+ *   from the value it had before the reset when a reset ends
+ * The module then goes on as before. The two values it keeps for this (the
+ * latest time, the number of new times since accept()) are behind the
+ * event slots of the instance and are set to 0 by setup_instance() with
+ * INIT_HIDDEN_STATE.
  */
 typedef struct OsdiEvent {
   uint32_t kind;

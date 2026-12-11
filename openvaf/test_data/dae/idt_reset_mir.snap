@@ -1,0 +1,303 @@
+function %(v16, v17, v19, v20, v21, v31, v49, v54, v55, v56, v92, v93, v94, v99, v140, v141, v195, v196, v259, v260, v337, v338, v2136) {
+    // v2 = bconst true
+    v3 = fconst 0.0
+    v4 = iconst 0
+    v5 = iconst 1
+    v6 = fconst 0x1.0000000000000p0
+    v7 = fconst -0x1.0000000000000p0
+    v11 = fconst 0x1.0000000000000p1
+    v28 = fconst 0x1.0000000000000p-1
+    v60 = fconst 0x1.0000000000000p-2
+    v265 = fconst 0x1.999999999999ap-4
+    v2135 = fconst -0x1.4000000000000p1
+    v2256 = fconst -0x1.0000000000000p1
+                                block71:
+                                    v18 = ine v17, v4
+                                    br v18, block4, block3
+
+                                block3:
+                                    jmp block4
+
+                                block4:
+@000d                               v23 = phi [v4, block3], [v5, block71]
+@000e                               br v20, block5, block7
+
+                                block5:
+@000e                               v25 = ifcast v23
+@000e                               v26 = fne v25, v3
+@000e                               jmp block7
+
+                                block7:
+@000e                               v27 = phi [v2, block4], [v26, block5]
+@000e                               br v27, block8, block9
+
+                                block8:
+@000e                               v29 = fsub v19, v28
+@000e                               br v20, block10, block12
+
+                                block12:
+@000e                               jmp block10
+
+                                block9:
+@000e                               v32 = fsub v19, v21
+@000e                               v33 = fneg v31
+@000e                               jmp block10
+
+                                block10:
+@000e                               v34 = phi [v28, block8], [v32, block9], [v28, block12]
+@fffffff2                           v2162 = phi [v3, block8], [v6, block9], [v3, block12]
+@000e                               v35 = phi [v29, block8], [v21, block9], [v29, block12]
+@0013                               v36 = phi [v3, block8], [v33, block9], [v29, block12]
+@ffffffed                           v2163 = phi [v3, block8], [v3, block9], [v6, block12]
+@ffffffed                           v2164 = phi [v3, block8], [v7, block9], [v3, block12]
+@0017                               v50 = fgt v49, v28
+@0015                               br v50, block16, block15
+
+                                block15:
+@0017                               jmp block16
+
+                                block16:
+@001e                               v53 = phi [v2135, block10], [v3, block15]
+@001e                               br v20, block17, block19
+
+                                block17:
+@001e                               v58 = fne v53, v3
+@001e                               jmp block19
+
+                                block19:
+@001e                               v59 = phi [v2, block16], [v58, block17]
+@001e                               br v59, block20, block21
+
+                                block20:
+@001e                               v61 = fsub v55, v60
+@001e                               br v20, block22, block24
+
+                                block24:
+@001e                               jmp block22
+
+                                block21:
+@001e                               v63 = fsub v55, v56
+@001e                               v64 = fneg v31
+@001e                               jmp block22
+
+                                block22:
+@001e                               v65 = phi [v60, block20], [v63, block21], [v60, block24]
+@ffffffe2                           v2169 = phi [v3, block20], [v6, block21], [v3, block24]
+@001e                               v66 = phi [v61, block20], [v56, block21], [v61, block24]
+@0029                               v67 = phi [v3, block20], [v64, block21], [v61, block24]
+@ffffffd7                           v2170 = phi [v3, block20], [v7, block21], [v3, block24]
+@ffffffd7                           v2171 = phi [v3, block20], [v3, block21], [v6, block24]
+@0028                               br v20, block26, block28
+
+                                block26:
+@0028                               v95 = fgt v94, v28
+@0029                               v96 = bfcast v95
+@0029                               v97 = fne v96, v3
+@0029                               jmp block28
+
+                                block28:
+@0029                               v98 = phi [v2, block22], [v97, block26]
+@0029                               br v98, block29, block30
+
+                                block29:
+@0029                               v100 = fsub v92, v99
+@0029                               br v20, block31, block33
+
+                                block33:
+@0029                               jmp block31
+
+                                block30:
+@0029                               v102 = fsub v92, v93
+@0029                               v103 = fneg v31
+@0029                               jmp block31
+
+                                block31:
+@0029                               v104 = phi [v99, block29], [v102, block30], [v99, block33]
+@ffffffd7                           v2178 = phi [v3, block29], [v6, block30], [v3, block33]
+@ffffffd7                           v2179 = phi [v6, block29], [v3, block30], [v6, block33]
+@0029                               v105 = phi [v100, block29], [v93, block30], [v100, block33]
+@0034                               v106 = phi [v3, block29], [v103, block30], [v100, block33]
+@ffffffcc                           v2180 = phi [v3, block29], [v7, block30], [v3, block33]
+@ffffffcc                           v2181 = phi [v3, block29], [v3, block30], [v6, block33]
+@ffffffcc                           v2182 = phi [v3, block29], [v3, block30], [v7, block33]
+@0032                               br v20, block35, block37
+
+                                block35:
+@0034                               v143 = bfcast v50
+@0034                               v144 = fne v143, v3
+@0034                               jmp block37
+
+                                block37:
+@0034                               v145 = phi [v2, block31], [v144, block35]
+@0034                               br v145, block38, block39
+
+                                block38:
+@0034                               v146 = fsub v140, v60
+@0034                               br v20, block40, block42
+
+                                block42:
+@0034                               jmp block40
+
+                                block39:
+@0034                               v148 = fsub v140, v141
+@0034                               v149 = fneg v31
+@0034                               jmp block40
+
+                                block40:
+@0034                               v150 = phi [v60, block38], [v148, block39], [v60, block42]
+@ffffffcc                           v2187 = phi [v3, block38], [v6, block39], [v3, block42]
+@0034                               v151 = phi [v146, block38], [v141, block39], [v146, block42]
+@003f                               v152 = phi [v3, block38], [v149, block39], [v146, block42]
+@ffffffc1                           v2188 = phi [v3, block38], [v7, block39], [v3, block42]
+@ffffffc1                           v2189 = phi [v3, block38], [v3, block39], [v6, block42]
+@003d                               br v20, block44, block46
+
+                                block44:
+@003f                               v198 = bfcast v50
+@003f                               v199 = fne v198, v3
+@003f                               jmp block46
+
+                                block46:
+@003f                               v200 = phi [v2, block40], [v199, block44]
+@003f                               br v200, block47, block48
+
+                                block47:
+@003f                               v201 = fsub v195, v60
+@003f                               br v20, block49, block51
+
+                                block51:
+@003f                               jmp block49
+
+                                block48:
+@003f                               v203 = fsub v195, v196
+@003f                               v204 = fneg v31
+@003f                               jmp block49
+
+                                block49:
+@003f                               v205 = phi [v60, block47], [v203, block48], [v60, block51]
+@ffffffc1                           v2194 = phi [v3, block47], [v6, block48], [v3, block51]
+@003f                               v206 = phi [v201, block47], [v196, block48], [v201, block51]
+@004e                               v207 = phi [v3, block47], [v204, block48], [v201, block51]
+@ffffffb2                           v2195 = phi [v3, block47], [v7, block48], [v3, block51]
+@ffffffb2                           v2196 = phi [v3, block47], [v3, block48], [v6, block51]
+@004d                               br v20, block53, block55
+
+                                block53:
+@004e                               v262 = bfcast v50
+@004e                               v263 = fne v262, v3
+@004e                               jmp block55
+
+                                block55:
+@004e                               v264 = phi [v2, block49], [v263, block53]
+@0048                               br v264, block56, block57
+
+                                block56:
+@004e                               br v20, block58, block60
+
+                                block60:
+@004e                               jmp block58
+
+                                block57:
+@004e                               v272 = fsub v259, v260
+@004e                               v273 = fneg v31
+@004e                               jmp block58
+
+                                block58:
+@004e                               v274 = phi [v3, block56], [v272, block57], [v3, block60]
+@ffffffb2                           v2200 = phi [v3, block56], [v6, block57], [v3, block60]
+@004e                               v275 = phi [v259, block56], [v260, block57], [v259, block60]
+@005d                               v276 = phi [v3, block56], [v273, block57], [v259, block60]
+@ffffffa3                           v2201 = phi [v3, block56], [v7, block57], [v3, block60]
+@ffffffa3                           v2202 = phi [v3, block56], [v3, block57], [v6, block60]
+@005c                               br v20, block62, block64
+
+                                block62:
+@005d                               v340 = bfcast v50
+@005d                               v341 = fne v340, v3
+@005d                               jmp block64
+
+                                block64:
+@005d                               v342 = phi [v2, block58], [v341, block62]
+@0057                               br v342, block65, block66
+
+                                block65:
+@005d                               v345 = fsub v337, v265
+@005d                               br v20, block67, block69
+
+                                block69:
+@005d                               jmp block67
+
+                                block66:
+@005d                               v349 = fmul v11, v31
+@005d                               v350 = fsub v337, v338
+@005d                               v351 = fneg v349
+@005d                               jmp block67
+
+                                block67:
+@005d                               v352 = phi [v265, block65], [v350, block66], [v265, block69]
+@ffffffa3                           v2207 = phi [v3, block65], [v6, block66], [v3, block69]
+@005d                               v353 = phi [v345, block65], [v338, block66], [v345, block69]
+                                    v354 = phi [v3, block65], [v351, block66], [v345, block69]
+                                    v2208 = phi [v3, block65], [v2256, block66], [v3, block69]
+                                    v2209 = phi [v3, block65], [v3, block66], [v6, block69]
+                                    v823 = optbarrier v35
+                                    v1211 = optbarrier v66
+                                    v1521 = optbarrier v105
+                                    v1768 = optbarrier v151
+                                    v1952 = optbarrier v206
+                                    v2073 = optbarrier v275
+                                    v2131 = optbarrier v353
+                                    v2240 = fmul v2136, v34
+                                    v2137 = optbarrier v2240
+                                    v2241 = fmul v2136, v65
+                                    v2138 = optbarrier v2241
+                                    v2242 = fmul v2136, v104
+                                    v2139 = optbarrier v2242
+                                    v2243 = fmul v2136, v150
+                                    v2140 = optbarrier v2243
+                                    v2244 = fmul v2136, v205
+                                    v2141 = optbarrier v2244
+                                    v2245 = fmul v2136, v274
+                                    v2142 = optbarrier v2245
+                                    v2246 = fmul v2136, v352
+                                    v2143 = optbarrier v2246
+                                    v2144 = optbarrier v36
+                                    v2146 = optbarrier v67
+                                    v2148 = optbarrier v106
+                                    v2150 = optbarrier v152
+                                    v2152 = optbarrier v207
+                                    v2154 = optbarrier v276
+                                    v2156 = optbarrier v354
+                                    v2248 = fmul v2136, v2162
+                                    v2210 = optbarrier v2248
+                                    v2249 = fmul v2136, v2169
+                                    v2211 = optbarrier v2249
+                                    v2251 = fmul v2136, v2178
+                                    v2212 = optbarrier v2251
+                                    v2250 = fmul v2136, v2179
+                                    v2213 = optbarrier v2250
+                                    v2252 = fmul v2136, v2187
+                                    v2214 = optbarrier v2252
+                                    v2253 = fmul v2136, v2194
+                                    v2215 = optbarrier v2253
+                                    v2254 = fmul v2136, v2200
+                                    v2216 = optbarrier v2254
+                                    v2255 = fmul v2136, v2207
+                                    v2217 = optbarrier v2255
+                                    v2218 = optbarrier v2163
+                                    v2220 = optbarrier v2164
+                                    v2221 = optbarrier v2170
+                                    v2222 = optbarrier v2171
+                                    v2224 = optbarrier v2180
+                                    v2225 = optbarrier v2181
+                                    v2227 = optbarrier v2182
+                                    v2228 = optbarrier v2188
+                                    v2229 = optbarrier v2189
+                                    v2231 = optbarrier v2195
+                                    v2232 = optbarrier v2196
+                                    v2234 = optbarrier v2201
+                                    v2235 = optbarrier v2202
+                                    v2237 = optbarrier v2208
+                                    v2238 = optbarrier v2209
+                                    v2247 = optbarrier v2136
+}

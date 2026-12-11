@@ -143,6 +143,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         if !inst_data.events.is_empty() {
             unsafe { self.build_events_not_scheduled(&mut builder, llfunc, &flags, handle) };
         }
+        unsafe { self.build_accept_not_called(&mut builder, handle, instance, sim_info) };
 
         let discontinuity = inst_data.discontinuity_ptr(builder.llbuilder, instance);
         if let Some(slot) = discontinuity {
@@ -542,6 +543,15 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 }
             }
 
+            // an accept(): the next evaluation at a new time is the first one behind it
+            if let Some([_, steps]) = inst_data.accept_watch_ptrs(&*llbuilder, inst) {
+                LLVMBuildStore(
+                    llbuilder,
+                    NonNull::from(cx.const_int(0)).as_ptr(),
+                    NonNull::from(steps).as_ptr(),
+                );
+            }
+
             for &var in inst_data.hidden_state.keys() {
                 let (pending, ty) = inst_data.hidden_state_ptr(&*llbuilder, var, true, inst);
                 let (accepted, _) = inst_data.hidden_state_ptr(&*llbuilder, var, false, inst);
@@ -612,6 +622,48 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         // the entry code of eval continues here
         LLVMPositionBuilderAtEnd(builder.llbuilder, next_bb);
         builder.prepend_pos = &*next_bb;
+    }
+
+    /// Builds the report of a module that keeps the offset of an idt() with a reset
+    /// and that is evaluated by a simulator which does not call `accept()`: the
+    /// offset is never kept there, so the result returns to the plain integral when
+    /// a reset ends. The stdlib function finds it out from the time of the
+    /// evaluations and reports through `osdi_log`, once per module: the flag it sets
+    /// is a global of the module, shared by all instances. Eval goes on as before.
+    ///
+    /// Must be called while the entry code of eval is built.
+    unsafe fn build_accept_not_called(
+        &self,
+        builder: &mut Builder<'_, '_, 'll>,
+        handle: &'ll llvm_sys::LLVMValue,
+        instance: &'ll llvm_sys::LLVMValue,
+        sim_info: &'ll llvm_sys::LLVMValue,
+    ) {
+        let OsdiCompilationUnit { inst_data, cx, module, db, tys, .. } = self;
+        let Some([latest, steps]) = inst_data.accept_watch_ptrs(builder.llbuilder, instance) else {
+            return;
+        };
+
+        let sym = cx.generate_local_symbol_name("accept_reported");
+        let reported = cx
+            .define_global(&sym, cx.ty_int())
+            .unwrap_or_else(|| unreachable!("symbol {sym} already defined"));
+        LLVMSetInitializer(
+            NonNull::from(reported).as_ptr(),
+            NonNull::from(cx.const_int(0)).as_ptr(),
+        );
+        LLVMSetLinkage(NonNull::from(reported).as_ptr(), LLVMLinkage::LLVMInternalLinkage);
+        let msg = cx.const_str_uninterned(&module.accept_not_called_msg(db));
+
+        // OsdiSimInfo.abstime
+        let abstime = builder.struct_gep(tys.osdi_sim_info, sim_info, 1);
+        let abstime = builder.load(cx.ty_double(), abstime);
+        let fun = cx
+            .get_func_by_name("accept_not_called")
+            .expect("stdlib function accept_not_called is missing");
+        let ptr = cx.ty_ptr();
+        let fun_ty = cx.ty_func(&[ptr, ptr, ptr, cx.ty_double(), ptr, ptr], cx.ty_void());
+        builder.call(fun_ty, fun, &[handle, reported, msg, abstime, latest, steps]);
     }
 
     unsafe fn build_store_results(

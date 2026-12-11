@@ -59,8 +59,9 @@ pub struct CompiledModule<'a> {
     pub model_param_intern: HirInterner,
     pub node_collapse: NodeCollapse,
     /// Values that must be kept between evaluations: detected variables and the
-    /// state of `slew()`, `last_crossing()`, and `transition()` call sites (empty
-    /// unless compiled with full Verilog-A semantics)
+    /// state of `slew()`, `last_crossing()`, and `transition()` call sites (none
+    /// of these unless compiled with full Verilog-A semantics), and the offset of
+    /// each `idt(expr, ic, assert)` call site (in a compact model too)
     pub hidden_state: Vec<HiddenStateKey>,
     /// Compiled as a compact model (without full Verilog-A semantics, `-s`)
     pub compact: bool,
@@ -167,6 +168,27 @@ pub fn print_mir(literals: &Rodeo, func: &Function) {
     println!("{}", func.print(&literals));
 }
 
+/// The text of `--dump-hs`: the hidden state of a module, one line for each value
+fn hidden_state_dump(
+    db: &CompilationDB,
+    module: &ModuleInfo,
+    hidden_state: &[HiddenStateKey],
+) -> String {
+    let mut dump = format!("Hidden state of {}\n", module.module.name(db));
+    for key in hidden_state {
+        let line = match *key {
+            HiddenStateKey::Var(var) => var.name(db).to_string(),
+            HiddenStateKey::Slew(i) => format!("slew #{i}"),
+            HiddenStateKey::LastCrossing(i, slot) => format!("last_crossing #{i} {slot:?}"),
+            HiddenStateKey::Transition(i) => format!("transition #{i}"),
+            HiddenStateKey::Random(i) => format!("random generator #{i}"),
+            HiddenStateKey::IdtOffset(i) => format!("idt offset #{i}"),
+        };
+        dump.push_str(&format!("  {line}\n"));
+    }
+    dump
+}
+
 impl<'a> CompiledModule<'a> {
     pub fn new(
         db: &CompilationDB,
@@ -185,13 +207,15 @@ impl<'a> CompiledModule<'a> {
         let mut cx = Context::new(db, literals, module, &hidden_vars, compact);
 
         // slew(), last_crossing(), transition(), and random number generator state
-        // is always hidden state
+        // is always hidden state. So is the offset of an idt() with a reset, the
+        // only hidden state that a compact model can have.
         let mut hidden_state: Vec<_> = hidden_vars.into_iter().map(HiddenStateKey::Var).collect();
         hidden_state.extend(cx.intern.params.raw.keys().filter_map(|kind| match *kind {
             ParamKind::HiddenState(
                 key @ (HiddenStateKey::Slew(_)
                 | HiddenStateKey::LastCrossing(..)
-                | HiddenStateKey::Random(_)),
+                | HiddenStateKey::Random(_)
+                | HiddenStateKey::IdtOffset(_)),
             ) => Some(key),
             _ => None,
         }));
@@ -201,18 +225,7 @@ impl<'a> CompiledModule<'a> {
             _ => None,
         }));
         if dump_hs {
-            println!("Hidden state of {}", module.module.name(db));
-            for key in &hidden_state {
-                match *key {
-                    HiddenStateKey::Var(var) => println!("  {}", var.name(db)),
-                    HiddenStateKey::Slew(i) => println!("  slew #{i}"),
-                    HiddenStateKey::LastCrossing(i, slot) => {
-                        println!("  last_crossing #{i} {slot:?}")
-                    }
-                    HiddenStateKey::Transition(i) => println!("  transition #{i}"),
-                    HiddenStateKey::Random(i) => println!("  random generator #{i}"),
-                }
-            }
+            print!("{}", hidden_state_dump(db, module, &hidden_state));
         }
 
         if dump_unopt_mir {

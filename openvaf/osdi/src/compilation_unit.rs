@@ -195,6 +195,23 @@ impl<'a> OsdiModule<'a> {
             self.info.module.name(db)
         )
     }
+
+    /// The module keeps the offset of an `idt(expr, ic, assert)` call site, which is
+    /// hidden state in a compact model too
+    pub fn has_idt_offset(&self) -> bool {
+        self.hidden_state.iter().any(|key| matches!(key, HiddenStateKey::IdtOffset(_)))
+    }
+
+    /// What a module with an idt() that has a reset reports if it is evaluated by a
+    /// simulator that does not call `accept()` (see `accept_not_called` in stdlib.c)
+    pub fn accept_not_called_msg(&self, db: &CompilationDB) -> String {
+        format!(
+            "module '{}': this simulator does not call accept(), so the module keeps \
+             nothing from one time point to the next; idt(expr, ic, assert) goes on \
+             from the value it had before the reset when a reset ends\n",
+            self.info.module.name(db)
+        )
+    }
 }
 
 pub fn general_callbacks<'ll>(
