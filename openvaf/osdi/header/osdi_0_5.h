@@ -399,7 +399,9 @@ typedef struct OsdiEvent {
  * - q - r is the difference of two numbers of the size of q, so the
  *   tolerance of q cannot be smaller than the rounding of q: a simulator
  *   keeps its tolerance on q above a small multiple of that rounding (of
- *   the order of 1e-12 |q|) whatever |q - r| is.
+ *   the order of 1e-12 |q|) whatever |q - r| is. The same holds for x and
+ *   a tolerance that is taken from |x - r|: below the rounding of x an
+ *   iteration could only pass by repeating bit for bit.
  * - Writing r advances no state and does not change the order of
  *   evaluations. A simulator that ignores the member solves the same
  *   equations with the tolerances it had before.
@@ -431,7 +433,10 @@ typedef struct OsdiEvent {
  * writes with the reactive residuals and nowhere else. The one exception
  * is an r that is the unknown itself (idt(expr, 0, assert) with an assert
  * that is always nonzero: the result is 0): its entry is the offset of the
- * reactive residual of the node, q and r being the same double.
+ * reactive residual of the node, q and r being the same double. An entry
+ * is the offset of a double member of the instance data, as the offsets of
+ * the residuals are: it is aligned as they are and the double lies inside
+ * the instance data (instance_size).
  */
 typedef struct OsdiDescriptor {
   char *name;
