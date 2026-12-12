@@ -92,6 +92,16 @@ pub enum ItemTreeDiagnostic {
     /// A parameter without a type and without a range whose default is an assignment
     /// pattern: `parameter c = '{1.0, 2.0};`. Only an array has such a value.
     ParamPatternNoRange { ast_id: ErasedAstId },
+    /// An argument of an analog function with a range behind its direction (`input [0:1]
+    /// a;`) whose declaration is no array with that range: `declared` is the range of the
+    /// array that is declared, `None` if the argument is declared as a single variable or
+    /// not at all.
+    FunctionArgRange {
+        ast_id: ErasedAstId,
+        name: Name,
+        range: (i32, i32),
+        declared: Option<(i32, i32)>,
+    },
     /// A `[msb:lsb]` instance-array range on a module instantiation
     /// (`resistor r[0:3](...)`) did not constant-fold to two integer
     /// literals; the instantiation was treated as a single (non-arrayed)
@@ -689,12 +699,29 @@ pub struct FunctionArg {
     pub is_input: bool,
     pub is_output: bool,
     pub declarations: Vec<ItemTreeId<Var>>,
+    /// The elements of an argument that is an array (`input a; real a[0:3];`, Verilog-AMS
+    /// 2023, 4.7.1), from its left bound to its right one. Unlike `declarations` they stay
+    /// items of the function: inside the function the argument is an array variable of the
+    /// function like any other, and a call copies the values of its array in before the
+    /// statements of the function and, for an `output` or `inout` argument, out behind them
+    /// (4.7.2.4: "inout arguments are not “pass by reference”, but more closely related to
+    /// “copy in” and “copy out”").
+    pub elems: Vec<ItemTreeId<Var>>,
+    /// The range behind the direction: `inout [0:1] a;`.
+    pub range: Option<(i32, i32)>,
     pub ast_ids: Vec<AstId<ast::FunctionArg>>,
 }
 
 impl FunctionArg {
+    /// The type of the argument, of its elements if it is an array.
     pub fn ty(&self, tree: &ItemTree) -> Type {
-        self.declarations.first().map_or(Type::Err, |decl| tree[*decl].ty.clone())
+        let decl = self.declarations.first().or(self.elems.first());
+        decl.map_or(Type::Err, |decl| tree[*decl].ty.clone())
+    }
+
+    /// The argument is an array: its declaration is that of an array variable.
+    pub fn is_array(&self) -> bool {
+        self.declarations.is_empty() && !self.elems.is_empty()
     }
 }
 

@@ -491,11 +491,38 @@ fn is_output_var(db: &dyn HirTyDB, var: VarId) -> bool {
 /// assignment, an output argument, a seed): the variable that it names, or all elements of
 /// an array if it is an element that an index selects when the module runs. `true` if the
 /// assignment may leave a variable of the list as it is (one element of them is assigned).
+///
+/// What is given to an output argument that is an array: all elements of the array that
+/// `expr` names, or the destinations of every value of an assignment pattern.
 fn as_dsts(body: &Body, infer: &InferenceResult, expr: ExprId) -> (Vec<VarId>, bool) {
-    match infer.array_selects.get(&expr) {
-        Some(select) => (select.elems.vars().to_vec(), true),
-        None => (as_var(body, infer, expr).into_iter().collect(), false),
+    if let Some(select) = infer.array_selects.get(&expr) {
+        return (select.elems.vars().to_vec(), true);
     }
+    if let Some(elems) = infer.array_refs.get(&expr) {
+        return (elems.vars().to_vec(), false);
+    }
+    if let Expr::Array { ref vals, .. } = body.exprs[expr] {
+        let mut dsts = Vec::new();
+        let mut partial = false;
+        for &val in vals {
+            let (vars, some) = as_dsts(body, infer, val);
+            dsts.extend(vars);
+            partial |= some;
+        }
+        return (dsts, partial);
+    }
+    (as_var(body, infer, expr).into_iter().collect(), false)
+}
+
+/// The indices that a destination computes: that of an element which an index selects when
+/// the module runs, alone or as a value of an assignment pattern (an output argument that
+/// is an array).
+fn dst_indices(body: &Body, infer: &InferenceResult, expr: ExprId) -> Vec<ExprId> {
+    let dsts = match body.exprs[expr] {
+        Expr::Array { ref vals, .. } => vals.as_slice(),
+        _ => std::slice::from_ref(&expr),
+    };
+    dsts.iter().filter_map(|dst| infer.array_selects.get(dst).map(|select| select.index)).collect()
 }
 
 /// The variable that `expr` names, if it names one
@@ -766,8 +793,10 @@ impl<'a> Flows<'a> {
                     }
                     if written.is_empty() || arg.is_input {
                         self.expr(expr, taken || takes)
-                    } else if let Some(select) = self.infer.array_selects.get(&expr) {
-                        self.expr(select.index, taken || takes)
+                    } else {
+                        for index in dst_indices(self.body, self.infer, expr) {
+                            self.expr(index, taken || takes)
+                        }
                     }
                     outputs.extend(written);
                 }
@@ -1417,8 +1446,8 @@ impl Walk<'_> {
                     }
                     // an element of an array that the index selects when the module runs:
                     // one of the elements is written
-                    if let Some(select) = self.infer.array_selects.get(&expr) {
-                        self.expr(select.index, state, definite);
+                    for index in dst_indices(self.body, self.infer, expr) {
+                        self.expr(index, state, definite);
                     }
                     for var in vars {
                         if arg.is_input {

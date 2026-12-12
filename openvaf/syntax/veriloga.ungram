@@ -302,8 +302,10 @@ Function =
 FunctionItem =
   ParamDecl | VarDecl | FunctionArg | Stmt
 
+// An argument that is an array has the range of the array behind the direction:
+// `inout [0:1] a;` (Verilog-AMS 2023, 4.7.1, example 3).
 FunctionArg =
-  AttrList* Direction (Name(',' Name)*)';'
+  AttrList* Direction width:Range? (Name(',' Name)*)';'
 
 
 

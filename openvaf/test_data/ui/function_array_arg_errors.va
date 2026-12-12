@@ -1,0 +1,89 @@
+// An argument of an analog function that is an array (Verilog-AMS 2023, 4.7.1) takes an
+// array of its size: "If the output argument is defined as an array then the argument
+// passed into the function must be an analog variable or an array assignment pattern of
+// analog variables of equivalent size." (4.7.2.3). What a call gives it instead is an error
+// at that argument.
+
+`include "disciplines.vams"
+
+module function_array_arg_errors(a, b);
+    inout a, b;
+    electrical a, b;
+
+    parameter real c[0:2] = '{1.0, 2.0, 3.0};
+    real u[0:2], w[1:3], two[0:1];
+    integer n[0:2];
+    real v, r, p0, p1, p2;
+    integer k;
+
+    analog function real dot;
+        input x, y;
+        real x[0:2], y[0:2];
+        dot = x[0]*y[0] + x[1]*y[1] + x[2]*y[2];
+    endfunction
+
+    analog function real spread;
+        input x;
+        output parts;
+        real x, parts[0:2];
+        begin
+            parts[0] = x;
+            parts[2] = x*x;
+            spread = 3;
+        end
+    endfunction
+
+    analog function real scale;
+        input x;
+        inout parts;
+        real x, parts[0:2];
+        begin
+            parts[1] = x*parts[1];
+            scale = parts[1];
+        end
+    endfunction
+
+    analog function real twice;
+        input x;
+        real x;
+        twice = 2*x;
+    endfunction
+
+    analog function real lim;
+        input new, old, x;
+        real new, old, x[0:2];
+        lim = new + x[0];
+    endfunction
+
+    analog begin
+        v = V(a, b);
+
+        // what is accepted
+        r = dot(u, w) + dot(c, '{v, 2.0, 3}) + dot('{3{v}}, u);
+        r = r + spread(v, u) + spread(v, '{p0, p1, p2}) + spread(v, '{u[k], p1, w[1]});
+        r = r + scale(v, w) + scale(v, '{p0, u[1], p2});
+
+        // another number of values or of elements
+        r = r + dot('{1.0, 2.0}, w); // error: the argument 'x' of 'dot' is an array of 3 elements and is given 2 values
+        r = r + dot(u, '{2{v, 1.0}}); // error: the argument 'y' of 'dot' is an array of 3 elements and is given 4 values
+        r = r + dot(two, w); // error: the argument 'x' of 'dot' is an array of 3 elements and is given an array of 2 elements
+        r = r + spread(v, two); // error: the argument 'parts' of 'spread' is an array of 3 elements and is given an array of 2 elements
+
+        // elements of another type; the values of a pattern are converted
+        r = r + dot(n, w); // error: the argument 'x' of 'dot' is an array of real elements and is given an array of integer elements
+        r = r + dot('{n[0], n[1], n[2]}, w);
+
+        // no array
+        r = r + dot(v, w); // error: the argument 'x' of 'dot' is an array and is given a value that is no array
+        r = r + dot(u, w[1]); // error: the argument 'y' of 'dot' is an array and is given a value that is no array
+        r = r + dot(u, 2*v); // error: the argument 'y' of 'dot' is an array and is given a value that is no array
+
+        // an output or inout argument: variables, each once, no parameters
+        r = r + spread(v, c); // error: the output argument 'parts' of 'spread' is given an array of parameters
+        r = r + scale(v, c); // error: the inout argument 'parts' of 'scale' is given an array of parameters
+        r = r + spread(v, '{3{p0}}); // error: the output argument 'parts' of 'spread' is given an assignment pattern with a replication
+        r = r + $limit(V(a, b), lim, u); // error: the function 'lim' of $limit has an argument that is an array
+
+        I(a, b) <+ r;
+    end
+endmodule

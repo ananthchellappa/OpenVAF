@@ -1,0 +1,69 @@
+// The declaration of an argument of an analog function that is an array (Verilog-AMS 2023,
+// 4.7.1): "inout [0:1]a; input [0:1]b; real a[0:1], b[0:1];". The range behind the
+// direction is that of the declaration of the array; it can be left out.
+
+`include "disciplines.vams"
+
+module function_array_arg_decl_errors(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer n = 2;
+    real u[0:1];
+
+    // the forms that are accepted: the range in both places, in the declaration only, in
+    // front of the names of the declaration
+    analog function real ok;
+        input [0:1] x;
+        input y, z;
+        real x[0:1], y[1:0];
+        real [0:1] z;
+        ok = x[0] + y[1] + z[1];
+    endfunction
+
+    analog function real other_range;
+        input [0:2] x; // error: the argument 'x' has the range [0:2] and is declared as an array with the range [0:1]
+        real x[0:1];
+        other_range = x[0];
+    endfunction
+
+    analog function real turned;
+        input [1:0] x; // error: the argument 'x' has the range [1:0] and is declared as an array with the range [0:1]
+        real x[0:1];
+        turned = x[0];
+    endfunction
+
+    analog function real no_array;
+        input [0:1] x; // error: the argument 'x' has the range [0:1] and is not declared as an array
+        real x;
+        no_array = x;
+    endfunction
+
+    analog function real not_constant;
+        input [0:n] x; // error: the range of an array variable is not a constant expression
+        real x[0:1];
+        not_constant = x[0];
+    endfunction
+
+    // an input argument is not written: an element, with any index, or the whole array
+    analog function real writes;
+        input x;
+        inout y;
+        output z;
+        real x[0:1], y[0:1], z[0:1];
+        integer i;
+        begin
+            i = 1;
+            y[0] = 1.0;
+            y[i] = 2.0;
+            z = y;
+            x[0] = 1.0; // error: write to input function argument 'x'
+            x[i] = 2.0; // error: write to input function argument 'x'
+            x = '{1.0, 2.0}; // error: write to input function argument 'x'
+            x = y; // error: write to input function argument 'x'
+            writes = x[0];
+        end
+    endfunction
+
+    analog I(a, b) <+ ok(u, u, u) + other_range(u) + turned(u) + no_array(1.0) + not_constant(u)
+                      + writes(u, u, u);
+endmodule

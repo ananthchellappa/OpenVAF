@@ -483,6 +483,17 @@ impl Ctx {
                     let ast_id = self.source_ast_id_map.ast_id(&arg);
                     let is_input = is_input(&arg.direction());
                     let is_output = is_output(&arg.direction());
+                    // `inout [0:1] a;`: the arguments of this declaration are arrays
+                    let range = arg.width().and_then(|range| {
+                        let folded = fold_bus_range(&range);
+                        if folded.is_none() {
+                            self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth {
+                                ast_id: ast_id.into(),
+                                owner: RangeOwner::ArrayVar,
+                            });
+                        }
+                        folded
+                    });
                     for (name_idx, name) in arg.names().enumerate() {
                         let name = name.as_name();
                         if let Some(arg) = args.iter_mut().find(|arg| arg.name == name) {
@@ -495,6 +506,8 @@ impl Ctx {
                             is_input,
                             is_output,
                             declarations: Vec::new(),
+                            elems: Vec::new(),
+                            range,
                             ast_ids: vec![ast_id],
                         });
                         items.push(arg.into());
@@ -511,9 +524,38 @@ impl Ctx {
                     arg.declarations.push(*var);
                     return false;
                 }
+                // An element of an array with the name of an argument: the argument is that
+                // array (`input a; real a[0:3];`). The elements stay variables of the
+                // function, see `FunctionArg::elems`.
+                if let Some(elem) = &self.tree[*var].elem {
+                    if let Some(arg) = args.iter_mut().find(|arg| arg.name == elem.array) {
+                        arg.elems.push(*var);
+                    }
+                }
             };
             true
         });
+
+        // The range behind the direction is that of the declaration: "inout [0:1]a; input
+        // [0:1]b; real a[0:1], b[0:1];" (Verilog-AMS 2023, 4.7.1). Without it the declaration
+        // alone makes the argument an array.
+        for arg in &args {
+            let Some(range) = arg.range else { continue };
+            let declared = arg
+                .elems
+                .first()
+                .filter(|_| arg.is_array())
+                .and_then(|elem| self.tree[*elem].elem.as_ref())
+                .map(|elem| (elem.left, elem.right));
+            if declared != Some(range) {
+                self.tree.diagnostics.push(ItemTreeDiagnostic::FunctionArgRange {
+                    ast_id: arg.ast_ids[0].into(),
+                    name: arg.name.clone(),
+                    range,
+                    declared,
+                });
+            }
+        }
 
         if let Some(name) = fun.name() {
             let fun = Function {

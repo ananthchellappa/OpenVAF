@@ -283,10 +283,15 @@ fn func_decl(p: &mut Parser, m: Marker) {
 }
 
 const FUNC_ARG_RECOVER: TokenSet = TokenSet::new(&[EOF, ENDMODULE_KW]);
+/// `input a, b;` or, for arguments that are arrays, `inout [0:1] a;` (Verilog-AMS 2023,
+/// 4.7.1: "inout [0:1]a; input [0:1]b; real a[0:1], b[0:1];").
 fn func_arg(p: &mut Parser, m: Marker) {
     let direction = p.start();
     p.bump_ts(DIRECTION_TS);
     direction.complete(p, DIRECTION);
+    if p.at(T!['[']) {
+        width_range(p);
+    }
 
     decl_list(p, T![;], decl_name, FUNC_ARG_RECOVER);
     p.eat(T![;]);

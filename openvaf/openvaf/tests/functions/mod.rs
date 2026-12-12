@@ -10,6 +10,9 @@
 //!
 //! "analog_function_type ::= integer | real | string" (Syntax 4-5): a function can have a
 //! string as its value and as an argument of any direction ([`strings`]).
+//!
+//! An argument can be an array (4.7.1, example 3): the call gives it an array variable, an
+//! array parameter or an assignment pattern of its size ([`array_arguments`]).
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -456,6 +459,300 @@ endmodule
                 assert!(
                     close(i, 1e-3 * g * v, 1e-12) && close(slope, 1e-3 * g, 1e-12),
                     "{what}: {i} ({slope}), the definition gives g = {g}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+// Arguments that are arrays (4.7.1): "inout [0:1]a; input [0:1]b; real a[0:1], b[0:1];",
+// called as `arrayadd(x,'{y,z})` (4.7.3), after which "the vector variable x" has the
+// values "x[0] = 8 and x[1] = 16". Inside the function the argument is an array variable of
+// the function; the call copies the values of its array in and, for an `output` or `inout`
+// argument, out ("copy in" and "copy out", 4.7.2.4).
+//
+// One module with every form: the example of the standard, input arrays with the range in
+// the declaration only (one descending), an array variable, an array parameter and
+// assignment patterns (with a conversion, with a replication, with a call of the same
+// function as a value) as what the call gives, an output array into an array, into a
+// pattern of variables and into a pattern with an element that an index selects, integer
+// and string elements, an inout array that the function leaves as it is, an argument that
+// is given on to another function and assigned as a whole. The twin has single variables
+// and single arguments.
+pub fn array_arguments() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module fn_arr(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:2] = '{1.0, -2.0, 0.5};
+    parameter integer k = 1;
+    real x[0:1], u[0:2], w[1:3], q[0:2];
+    integer m[0:3];
+    string names[0:1];
+    real v, y, z, r, dummy, p0, p1, p2;
+    integer n;
+
+    analog function real arrayadd;
+        inout [0:1]a;
+        input [0:1]b;
+        real a[0:1], b[0:1];
+        integer i;
+        begin
+            for(i = 0; i < 2; i = i + 1) begin
+                a[i] = a[i] + b[i];
+            end
+        end
+    endfunction
+
+    analog function real dot;
+        input x, y;
+        real x[3:1], y[1:3];
+        integer i;
+        begin
+            dot = 0;
+            for (i = 1; i <= 3; i = i + 1)
+                dot = dot + x[i]*y[i]*i;
+        end
+    endfunction
+
+    analog function integer spread;
+        input x;
+        output parts;
+        real x;
+        real parts[0:2];
+        begin
+            parts[0] = x;
+            parts[2] = x*x;
+            spread = 3;
+        end
+    endfunction
+
+    analog function integer isum;
+        input a;
+        integer a[0:3];
+        isum = a[0] + 2*a[1] + 4*a[2] + 8*a[3];
+    endfunction
+
+    analog function integer find;
+        input names, key;
+        string names[0:1];
+        string key;
+        begin
+            find = -1;
+            if (names[0] == key)
+                find = 0;
+            if (names[1] == key)
+                find = 1;
+        end
+    endfunction
+
+    analog function real maybe;
+        input k;
+        inout a;
+        integer k;
+        real a[0:2];
+        begin
+            maybe = a[0] + a[1] + a[2];
+            if (k > 1)
+                a[1] = 10*a[1];
+        end
+    endfunction
+
+    analog function real norm;
+        input a;
+        output twice;
+        real a[0:2], twice[0:2];
+        real t[1:3];
+        begin
+            t = a;
+            twice = '{2*a[0], 2*a[1], 2*a[2]};
+            norm = dot(a, t);
+        end
+    endfunction
+
+    analog begin
+        v = V(a, b);
+        x[0] = 5; x[1] = 10;
+        y = 3; z = 6;
+        dummy = arrayadd(x,'{y,z});
+        r = x[0] + 2*x[1] + dummy;
+
+        u = '{v, 2.0, 3.0};
+        w = '{1.0, v, v*v};
+        r = r + dot(u, w);
+        r = r + dot('{v, 2, 3.5}, w);
+        r = r + dot(c, u);
+        r = r + dot('{3{v}}, c);
+        r = r + dot('{dot(u, w), 1.0, 2.0}, w);
+
+        q = '{9.0, 9.0, 9.0};
+        n = spread(v, q);
+        r = r + n + q[0] + 10*q[1] + 100*q[2];
+        p0 = 9.0; p1 = 9.0; p2 = 9.0;
+        n = spread(2*v, '{p0, p1, p2});
+        r = r + p0 + 10*p1 + 100*p2;
+        q = '{9.0, 9.0, 9.0};
+        p1 = 9.0;
+        n = spread(v, '{q[k], p1, q[0]});
+        r = r + q[0] + 10*q[1] + 100*q[2] + 1000*p1;
+
+        r = r + isum('{1.4, 2.5, -2.5, k});
+        m = '{1, 2, 3, 4};
+        r = r + isum(m);
+
+        names = '{"lo", "hi"};
+        r = r + 1000*find(names, "hi") + 100*find('{"a", "b"}, "a") + 10*find(names, "none");
+
+        u = '{v, 2.0, 3.0};
+        r = r + maybe(k, u);
+        r = r + u[1];
+
+        r = r + norm(u, q);
+        r = r + q[0] + q[1] + q[2];
+        I(a, b) <+ 1m*r;
+    end
+endmodule
+
+module fn_arr_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c0 = 1.0;
+    parameter real c1 = -2.0;
+    parameter real c2 = 0.5;
+    parameter integer k = 1;
+    real x0, x1, u0, u1, u2, w1, w2, w3, q0, q1, q2, d;
+    real v, y, z, r, dummy, p0, p1, p2;
+    integer n;
+
+    analog function real dot;
+        input x3, x2, x1, y1, y2, y3;
+        real x3, x2, x1, y1, y2, y3;
+        dot = x1*y1*1 + x2*y2*2 + x3*y3*3;
+    endfunction
+
+    analog function integer isum;
+        input a0, a1, a2, a3;
+        integer a0, a1, a2, a3;
+        isum = a0 + 2*a1 + 4*a2 + 8*a3;
+    endfunction
+
+    analog begin
+        v = V(a, b);
+        x0 = 5; x1 = 10;
+        y = 3; z = 6;
+        x0 = x0 + y;
+        x1 = x1 + z;
+        dummy = 0;
+        r = x0 + 2*x1 + dummy;
+
+        u0 = v; u1 = 2.0; u2 = 3.0;
+        w1 = 1.0; w2 = v; w3 = v*v;
+        r = r + dot(u0, u1, u2, w1, w2, w3);
+        r = r + dot(v, 2, 3.5, w1, w2, w3);
+        r = r + dot(c0, c1, c2, u0, u1, u2);
+        r = r + dot(v, v, v, c0, c1, c2);
+        d = dot(u0, u1, u2, w1, w2, w3);
+        r = r + dot(d, 1.0, 2.0, w1, w2, w3);
+
+        q0 = v; q1 = 0; q2 = v*v;
+        n = 3;
+        r = r + n + q0 + 10*q1 + 100*q2;
+        p0 = 2*v; p1 = 0; p2 = (2*v)*(2*v);
+        r = r + p0 + 10*p1 + 100*p2;
+        q0 = 9.0; q1 = 9.0; q2 = 9.0;
+        if (k == 1)
+            q1 = v;
+        else
+            q2 = v;
+        p1 = 0;
+        q0 = v*v;
+        r = r + q0 + 10*q1 + 100*q2 + 1000*p1;
+
+        r = r + isum(1, 3, -3, k);
+        r = r + isum(1, 2, 3, 4);
+
+        r = r + 1000*1 + 100*0 + 10*(-1);
+
+        u0 = v; u1 = 2.0; u2 = 3.0;
+        r = r + (u0 + u1 + u2);
+        if (k > 1)
+            u1 = 10*u1;
+        r = r + u1;
+
+        r = r + dot(u0, u1, u2, u0, u1, u2);
+        q0 = 2*u0; q1 = 2*u1; q2 = 2*u2;
+        r = r + q0 + q1 + q2;
+        I(a, b) <+ 1m*r;
+    end
+endmodule
+"#;
+    let root_file: Utf8PathBuf =
+        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_functions_array_arguments.va");
+    std::fs::write(&root_file, SRC)?;
+
+    // what the definitions give for r, statement by statement
+    let expected = |v: f64, k: i32| {
+        let u1 = if k > 1 { 20.0 } else { 2.0 };
+        let d = 3.0 + 4.0 * v + 3.0 * v * v * v;
+        let k = f64::from(k);
+        // the example of the standard: x = {8, 16}
+        8.0 + 2.0 * 16.0
+            // dot(X, Y) = X3*Y1 + 2*X2*Y2 + 3*X1*Y3 for the values in the order of the call
+            + d
+            + (3.5 + 4.0 * v + 3.0 * v * v * v)
+            + (0.5 * v + 1.0)
+            + (-1.5 * v)
+            + (2.0 + 2.0 * v + 3.0 * d * v * v)
+            // spread: {x, 0, x*x}
+            + (3.0 + v + 100.0 * v * v)
+            + (2.0 * v + 400.0 * v * v)
+            + if k == 1.0 { v * v + 10.0 * v + 900.0 } else { v * v + 90.0 + 100.0 * v }
+            // isum: 1.4, 2.5, -2.5 become 1, 3, -3
+            + (-5.0 + 8.0 * k)
+            + 49.0
+            // find: 1, 0, -1
+            + 990.0
+            // maybe, and what it leaves in u[1]
+            + (v + 5.0)
+            + u1
+            // norm = 4*a0*a2 + 2*a1*a1 with a = {v, u1, 3}, and twice
+            + (12.0 * v + 2.0 * u1 * u1)
+            + (2.0 * v + 2.0 * u1 + 6.0)
+    };
+
+    // with and without -s
+    for compact in [true, false] {
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 2);
+        let (module, twin) = (module(libs, "fn_arr"), module(libs, "fn_arr_ref"));
+        for k in [1, 2] {
+            for v in [-1.5, -0.25, 0.3, 2.0] {
+                let (i, slope) = current_with(module, &[("k", k)], v)?;
+                let (i_ref, slope_ref) = current_with(twin, &[("k", k)], v)?;
+                let r = expected(v, k);
+                let h = 1e-6;
+                let dr = (expected(v + h, k) - expected(v - h, k)) / (2.0 * h);
+                let what = format!("compact = {compact}, k = {k}, V = {v}");
+                assert!(
+                    close(i_ref, 1e-3 * r, 1e-12) && close(slope_ref, 1e-3 * dr, 1e-6),
+                    "{what}: the twin gives {i_ref} ({slope_ref}), the definition {} ({})",
+                    1e-3 * r,
+                    1e-3 * dr
+                );
+                assert!(
+                    close(i, 1e-3 * r, 1e-12) && close(slope, 1e-3 * dr, 1e-6),
+                    "{what}: {i} ({slope}), the definition gives {} ({})",
+                    1e-3 * r,
+                    1e-3 * dr
+                );
+                assert!(
+                    close(i, i_ref, 1e-12) && close(slope, slope_ref, 1e-12),
+                    "{what}: {i} ({slope}), the twin gives {i_ref} ({slope_ref})"
                 );
             }
         }

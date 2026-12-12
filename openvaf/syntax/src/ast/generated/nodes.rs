@@ -991,6 +991,9 @@ impl FunctionArg {
     pub fn direction(&self) -> Option<Direction> {
         support::child(&self.syntax)
     }
+    pub fn width(&self) -> Option<Range> {
+        support::child(&self.syntax)
+    }
     pub fn names(&self) -> AstChildren<Name> {
         support::children(&self.syntax)
     }

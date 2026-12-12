@@ -22,7 +22,7 @@ use crate::builtin::{
     RDIST_UNIFORM_TYPED, TRANSITION_DELAY_RISET_FALLT_TOL,
 };
 use crate::db::HirTyDB;
-use crate::inference::{BranchWrite, InferenceResult, ResolvedFun};
+use crate::inference::{AssignDst, BranchWrite, InferenceResult, ResolvedFun};
 use crate::lower::{nets_slot_ok, BranchKind, DisciplineSlot, DisciplineTy, NatureKey};
 use crate::types::{Signature, Ty};
 use crate::validation::event_value::{self, NotKeptCause};
@@ -444,6 +444,7 @@ impl BodyValidator<'_> {
                 if validate_dst && self.infer.assignment_destination.contains_key(&stmt) {
                     self.validate_assignment_dst(dst, stmt);
                 }
+                self.validate_array_arg_write(stmt, dst);
 
                 return;
             }
@@ -620,6 +621,39 @@ impl BodyValidator<'_> {
 
         f(self);
         None
+    }
+
+    /// The write to an `input` argument of an analog function that is an array. The
+    /// elements of such an argument are variables of the function
+    /// (`FunctionData::arg_array`), so the assignment to one of them is found here: with a
+    /// constant index, with an index that is known when the module runs, and of the whole
+    /// array.
+    fn validate_array_arg_write(&mut self, stmt: StmtId, dst: ExprId) {
+        let DefWithBodyId::FunctionId(fun) = self.owner else { return };
+        let written: &[VarId] = match self.infer.assignment_destination.get(&stmt) {
+            Some(AssignDst::Var(var)) => std::slice::from_ref(var),
+            Some(AssignDst::ArrayElem(elem)) => self.infer.array_selects[elem].elems.vars(),
+            Some(_) => return,
+            None => match self.infer.array_assigns.get(&stmt) {
+                Some(assign) => &assign.dst,
+                None => return,
+            },
+        };
+        let fun_info = self.db.function_data(fun);
+        for (id, arg) in fun_info.args.iter_enumerated() {
+            if arg.is_output {
+                continue;
+            }
+            let Some(array) = fun_info.arg_array(self.db.upcast(), fun, id) else { continue };
+            let elems = array.elements(self.db.upcast());
+            if written.iter().any(|var| elems.vars().contains(var)) {
+                self.diagnostics.push(BodyValidationDiagnostic::WriteToInputArg {
+                    expr: dst,
+                    arg: FunctionArgLoc { fun, id },
+                });
+                return;
+            }
+        }
     }
 
     fn validate_expr(&mut self, expr: ExprId, stmt: StmtId) {

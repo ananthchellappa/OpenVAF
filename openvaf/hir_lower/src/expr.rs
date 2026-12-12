@@ -26,6 +26,24 @@ use crate::{
     ImplicitEquationKind, NoiseTable, ParamKind, PlaceKind, RandomGen, RetFlag, TransitionSlot,
 };
 
+/// What a call gives an argument of an analog function that is an array, for its elements
+/// from the left bound to the right one.
+enum ArrayArgSrc {
+    /// The values of an assignment pattern: the list stands as often as the argument has
+    /// elements for it (`'{2{a, b}}`); for an `output` or `inout` argument once.
+    Pattern(Vec<ExprId>),
+    /// The elements of an array of variables or of parameters.
+    Vars(Vec<hir::Variable>),
+    Params(Vec<hir::Parameter>),
+}
+
+/// What an argument of an analog function starts with at a call: its value, or one value
+/// for each element of an argument that is an array.
+enum ArgInit {
+    Value(Value),
+    Elements(Vec<Value>),
+}
+
 impl BodyLoweringCtx<'_, '_, '_> {
     pub fn lower_expr(&mut self, expr: ExprId) -> Value {
         let old_loc = self.ctx.get_srcloc();
@@ -255,6 +273,14 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// expression."), so the values of all arguments are computed before the first is put
     /// in its place: the inner call would otherwise leave its own `b` where the outer one
     /// reads `a`.
+    ///
+    /// An argument that is an array is an array variable of the function (`real a[0:1];`
+    /// for `inout [0:1] a;`, 4.7.1). The call gives its elements the values of the array
+    /// or of the assignment pattern it is called with, and behind the statements of the
+    /// function writes the elements of an `output` or `inout` argument to the variables of
+    /// the call: "inout arguments are not “pass by reference”, but more closely related to
+    /// “copy in” and “copy out”" (4.7.2.4). The elements of an `output` argument start
+    /// as zero or as the empty string, like a single `output` argument.
     fn lower_user_fun_impl(
         &mut self,
         fun: hir::Function,
@@ -265,7 +291,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let mut path = self.path.to_owned();
         path.push_str(&fun.name(self.ctx.db));
 
-        let mut args = zip(fun.args(self.ctx.db), args);
+        let db = self.ctx.db;
+        let mut args = zip(fun.args(db), args.iter().copied());
         let lim_args: Vec<_> = lim
             .into_iter()
             .flatten()
@@ -274,44 +301,135 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 (arg, val)
             })
             .collect();
-        // the element of an array as an output: its index is that of the call
-        let output_index: Vec<_> = args
-            .clone()
-            .map(|(arg, &expr)| {
-                let select = self.body.array_select(expr).filter(|_| arg.is_output(self.ctx.db));
-                select.map(|select| self.lower_expr(select.index))
-            })
-            .collect();
-        let inits: Vec<_> = args
-            .clone()
-            .map(|(arg, expr)| {
-                let init = if arg.is_input(self.ctx.db) {
-                    self.lower_expr(*expr)
-                } else {
-                    self.initial_value(&arg.ty(self.ctx.db))
+        let args: Vec<(hir::FunctionArg, ExprId)> = args.collect();
+
+        // An argument that is an array (Verilog-AMS 2023, 4.7.1): its elements are variables
+        // of the function, and the call gives one value for each of them.
+        let arrays: Vec<Option<(Vec<hir::Variable>, ArrayArgSrc)>> = args
+            .iter()
+            .map(|&(arg, expr)| {
+                let elems = arg.array(db)?;
+                // the name of an array is no expression with a value: it is looked up first
+                let src = match self.body.array_ref(expr) {
+                    Some(ArrayElements::Vars(vars)) => ArrayArgSrc::Vars(vars),
+                    Some(ArrayElements::Params(params)) => ArrayArgSrc::Params(params),
+                    None => match self.body.get_expr(expr) {
+                        Expr::Array { vals, .. } => ArrayArgSrc::Pattern(vals.to_vec()),
+                        _ => unreachable!("an argument that is an array is given an array"),
+                    },
                 };
-                (arg, init)
+                Some((elems, src))
             })
             .collect();
-        for (arg, init) in lim_args.into_iter().chain(inits) {
+
+        // the element of an array as an output, alone or as a value of an assignment
+        // pattern: its index is that of the call
+        let output_index: Vec<Vec<Option<Value>>> = zip(&args, &arrays)
+            .map(|(&(arg, expr), array)| {
+                if !arg.is_output(db) {
+                    return Vec::new();
+                }
+                let dsts = match array {
+                    None => std::slice::from_ref(&expr),
+                    Some((_, ArrayArgSrc::Pattern(dsts))) => dsts.as_slice(),
+                    Some(_) => &[],
+                };
+                dsts.iter()
+                    .map(|&dst| {
+                        self.body.array_select(dst).map(|select| self.lower_expr(select.index))
+                    })
+                    .collect()
+            })
+            .collect();
+
+        // the values of all arguments, then their places
+        let inits: Vec<ArgInit> = zip(&args, &arrays)
+            .map(|(&(arg, expr), array)| {
+                let is_input = arg.is_input(db);
+                match array {
+                    None if is_input => ArgInit::Value(self.lower_expr(expr)),
+                    None => ArgInit::Value(self.initial_value(&arg.ty(db))),
+                    Some((elems, _)) if !is_input => {
+                        let init = self.initial_value(&arg.ty(db));
+                        ArgInit::Elements(vec![init; elems.len()])
+                    }
+                    // a list that stands several times ('{n{a, b}}): each value is computed
+                    // once
+                    Some((elems, ArrayArgSrc::Pattern(vals))) => {
+                        let vals: Vec<Value> =
+                            vals.iter().map(|&val| self.lower_expr(val)).collect();
+                        ArgInit::Elements(vals.iter().copied().cycle().take(elems.len()).collect())
+                    }
+                    Some((_, ArrayArgSrc::Vars(vars))) => ArgInit::Elements(
+                        vars.iter().map(|&var| self.ctx.read_variable(var)).collect(),
+                    ),
+                    Some((_, ArrayArgSrc::Params(params))) => ArgInit::Elements(
+                        params
+                            .iter()
+                            .map(|&param| self.ctx.use_param(ParamKind::Param(param)))
+                            .collect(),
+                    ),
+                }
+            })
+            .collect();
+        for (arg, init) in lim_args {
             self.ctx.def_place(PlaceKind::FunctionArg(arg), init);
         }
+        for ((&(arg, _), array), init) in zip(zip(&args, &arrays), inits) {
+            match (array, init) {
+                (None, ArgInit::Value(init)) => {
+                    self.ctx.def_place(PlaceKind::FunctionArg(arg), init)
+                }
+                (Some((elems, _)), ArgInit::Elements(inits)) => {
+                    for (&elem, init) in zip(elems, inits) {
+                        self.ctx.def_place(PlaceKind::Var(elem), init);
+                    }
+                }
+                _ => unreachable!("an array has elements and a single argument a value"),
+            }
+        }
 
-        let init = self.initial_value(&fun.return_ty(self.ctx.db));
+        let init = self.initial_value(&fun.return_ty(db));
         self.ctx.def_place(PlaceKind::FunctionReturn(fun), init);
 
-        let body = fun.body(self.ctx.db);
+        let body = fun.body(db);
         BodyLoweringCtx { body: body.borrow(), path: self.path, ctx: self.ctx }.lower_entry_stmts();
 
         // write outputs back to original (including possibly required cast)
-        for ((arg, &expr), index) in zip(args, output_index) {
-            if arg.is_output(self.ctx.db) {
-                let mut val = self.ctx.use_place(PlaceKind::FunctionArg(arg));
-                // casting in reverse here since we write back
-                if let Some((dst, src)) = self.body.needs_cast(expr) {
-                    val = self.ctx.insert_cast(val, src, &dst)
+        for ((&(arg, expr), array), index) in zip(zip(&args, &arrays), output_index) {
+            if !arg.is_output(db) {
+                continue;
+            }
+            match array {
+                None => {
+                    let mut val = self.ctx.use_place(PlaceKind::FunctionArg(arg));
+                    // casting in reverse here since we write back
+                    if let Some((dst, src)) = self.body.needs_cast(expr) {
+                        val = self.ctx.insert_cast(val, src, &dst)
+                    }
+                    self.assign(expr, index[0], val);
                 }
-                self.assign(expr, index, val);
+                // what the function left in the elements, then the variables of the call:
+                // "copy out" (4.7.2.4)
+                Some((elems, src)) => {
+                    let vals: Vec<Value> =
+                        elems.iter().map(|&elem| self.ctx.read_variable(elem)).collect();
+                    match src {
+                        ArrayArgSrc::Pattern(dsts) => {
+                            for ((&dst, index), val) in zip(zip(dsts, index), vals) {
+                                self.assign(dst, index, val)
+                            }
+                        }
+                        ArrayArgSrc::Vars(vars) => {
+                            for (&var, val) in zip(vars, vals) {
+                                self.ctx.def_place(PlaceKind::Var(var), val)
+                            }
+                        }
+                        ArrayArgSrc::Params(_) => {
+                            unreachable!("an array of parameters is given to no output argument")
+                        }
+                    }
+                }
             }
         }
 

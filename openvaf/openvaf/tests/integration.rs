@@ -2586,6 +2586,7 @@ harness! {
         Test::new("ddt_value_used_twice", &ddt::value_used_twice),
         Test::new("functions_nested_calls", &functions::nested_calls),
         Test::new("functions_strings", &functions::strings),
+        Test::new("functions_array_arguments", &functions::array_arguments),
         Test::new("arrays_declaration", &arrays::declaration),
         Test::new("arrays_runtime_index", &arrays::runtime_index),
         Test::new("arrays_evaluation_order", &arrays::evaluation_order),

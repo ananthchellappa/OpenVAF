@@ -1,0 +1,76 @@
+error: the argument 'x' has the range [0:2] and is declared as an array with the range [0:1]
+   --> /function_array_arg_decl_errors.va:24:9
+   |
+24 |         input [0:2] x; // error: the argument 'x' has the range [0:2] and is declared as an array with the range [0:1]
+   |         ^^^^^^^^^^^^^^ 'x' is declared with [0:1]
+   |
+   = help: an argument that is an array is declared as one with its type: `input [0:2] x; real x[0:2];` (Verilog-AMS 2023, 4.7.1). The range behind the direction can be left out: `input x; real x[0:2];`
+
+error: the argument 'x' has the range [1:0] and is declared as an array with the range [0:1]
+   --> /function_array_arg_decl_errors.va:30:9
+   |
+30 |         input [1:0] x; // error: the argument 'x' has the range [1:0] and is declared as an array with the range [0:1]
+   |         ^^^^^^^^^^^^^^ 'x' is declared with [0:1]
+   |
+   = help: an argument that is an array is declared as one with its type: `input [1:0] x; real x[1:0];` (Verilog-AMS 2023, 4.7.1). The range behind the direction can be left out: `input x; real x[1:0];`
+
+error: the argument 'x' has the range [0:1] and is not declared as an array
+   --> /function_array_arg_decl_errors.va:36:9
+   |
+36 |         input [0:1] x; // error: the argument 'x' has the range [0:1] and is not declared as an array
+   |         ^^^^^^^^^^^^^^ no array 'x[0:1]' is declared in the function
+   |
+   = help: an argument that is an array is declared as one with its type: `input [0:1] x; real x[0:1];` (Verilog-AMS 2023, 4.7.1). The range behind the direction can be left out: `input x; real x[0:1];`
+
+error: the range of an array variable is not a constant expression
+   --> /function_array_arg_decl_errors.va:42:9
+   |
+42 |         input [0:n] x; // error: the range of an array variable is not a constant expression
+   |         ^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the range of an array variable is made of integer literals and integer operators and fits in 32 bits: the variables of a module are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), a parameter cannot; the declaration was treated as a single variable
+
+error: write to input function argument 'x'
+   --> /function_array_arg_decl_errors.va:59:13
+   |
+49 |         input x;
+   |         -------- help: 'x' is defined here
+   .
+59 |             x[0] = 1.0; // error: write to input function argument 'x'
+   |             ^^^^ write to input argument
+   |
+   = help: change direction of 'x' to inout
+
+error: write to input function argument 'x'
+   --> /function_array_arg_decl_errors.va:60:13
+   |
+49 |         input x;
+   |         -------- help: 'x' is defined here
+   .
+60 |             x[i] = 2.0; // error: write to input function argument 'x'
+   |             ^^^^ write to input argument
+   |
+   = help: change direction of 'x' to inout
+
+error: write to input function argument 'x'
+   --> /function_array_arg_decl_errors.va:61:13
+   |
+49 |         input x;
+   |         -------- help: 'x' is defined here
+   .
+61 |             x = '{1.0, 2.0}; // error: write to input function argument 'x'
+   |             ^ write to input argument
+   |
+   = help: change direction of 'x' to inout
+
+error: write to input function argument 'x'
+   --> /function_array_arg_decl_errors.va:62:13
+   |
+49 |         input x;
+   |         -------- help: 'x' is defined here
+   .
+62 |             x = y; // error: write to input function argument 'x'
+   |             ^ write to input argument
+   |
+   = help: change direction of 'x' to inout
+

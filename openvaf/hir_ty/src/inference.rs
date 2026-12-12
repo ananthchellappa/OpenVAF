@@ -136,6 +136,25 @@ pub enum ArrayAssignError {
     NoArray { name: Name },
 }
 
+/// Why an argument of an analog function that is an array does not take what a call gives
+/// it (`ArrayArgMismatch`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArrayArgError {
+    /// An assignment pattern with another number of values.
+    Values { expected: usize, found: u64 },
+    /// An array with another number of elements.
+    Len { expected: usize, found: usize },
+    /// An array with elements of another type.
+    ElemTy { expected: Type, found: Type },
+    /// A value that is no array.
+    NoArray,
+    /// An assignment pattern with a replication (`'{2{x}}`) for an `output` or `inout`
+    /// argument: the function would write two of its elements to the one variable.
+    RepeatedOutput,
+    /// An array parameter for an `output` or `inout` argument.
+    ParamOutput,
+}
+
 /// `array[index]` with an index that is only known when the module runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArraySelect {
@@ -164,15 +183,29 @@ impl InferenceResult {
             }
         }
         let mut vars = Vec::new();
-        let assigned = |vars: &mut Vec<VarId>, expr: ExprId| {
+        let assigned_one = |vars: &mut Vec<VarId>, expr: ExprId| {
             // an element that an index selects when the module runs: any element
             if let Some(select) = self.array_selects.get(&expr) {
                 for &var in select.elems.vars() {
                     add(vars, var);
                 }
+            } else if let Some(elems) = self.array_refs.get(&expr) {
+                // a whole array, as an output argument that is an array
+                for &var in elems.vars() {
+                    add(vars, var);
+                }
             } else if let Ty::Var(_, var) = self.expr_types[expr] {
                 add(vars, var);
             }
+        };
+        let assigned = |vars: &mut Vec<VarId>, expr: ExprId| match body.exprs[expr] {
+            // an assignment pattern of variables, as an output argument that is an array
+            Expr::Array { ref vals, .. } => {
+                for &val in vals {
+                    assigned_one(vars, val)
+                }
+            }
+            _ => assigned_one(vars, expr),
         };
 
         let mut stmts: Vec<StmtId> = body
@@ -905,18 +938,24 @@ impl Ctx<'_> {
             return Some(Ty::Val(fun_info.return_ty.clone()));
         }
 
-        let signature = fun_info
-            .args
-            .iter()
-            .map(|arg| {
-                if arg.is_output {
-                    // Output arguments must be variables
-                    TyRequirement::Var(arg.ty.clone())
-                } else {
-                    TyRequirement::Val(arg.ty.clone())
-                }
-            })
-            .collect();
+        // An argument that is an array takes an array; the others are checked together
+        // against the types of their declarations.
+        let mut values = Vec::with_capacity(args.len());
+        let mut signature = Vec::with_capacity(args.len());
+        for ((id, arg), &val) in zip(fun_info.args.iter_enumerated(), args) {
+            if let Some(array) = fun_info.arg_array(self.db.upcast(), func, id) {
+                self.infere_array_arg(stmt, val, func, id, array);
+                continue;
+            }
+            values.push(val);
+            signature.push(if arg.is_output {
+                // Output arguments must be variables
+                TyRequirement::Var(arg.ty.clone())
+            } else {
+                TyRequirement::Val(arg.ty.clone())
+            });
+        }
+        let args = &values;
 
         self.resolve_function_args(
             stmt,
@@ -929,6 +968,90 @@ impl Ctx<'_> {
             Some(func),
         )
         .0
+    }
+
+    /// `val` for the argument `arg` of `func`, which is the array `array` of variables of
+    /// the function (Verilog-AMS 2023, 4.7.1: "inout [0:1]a; input [0:1]b; real a[0:1],
+    /// b[0:1];"). It takes an array with as many elements, as the assignment of a whole
+    /// array does (`infere_array_assignment`): the name of an array with elements of its
+    /// type, or an assignment pattern, whose values are converted one by one. "If the
+    /// output argument is defined as an array then the argument passed into the function
+    /// must be an analog variable or an array assignment pattern of analog variables of
+    /// equivalent size." (4.7.2.3), and the same holds for an `inout` argument (4.7.2.4).
+    ///
+    /// The name of an array is recorded in `InferenceResult::array_refs`.
+    fn infere_array_arg(
+        &mut self,
+        stmt: StmtId,
+        val: ExprId,
+        func: FunctionId,
+        arg: LocalFunctionArgId,
+        array: ArrayDecl,
+    ) {
+        let db = self.db;
+        let fun_info = db.function_data(func);
+        let (elem_ty, is_output) = (fun_info.args[arg].ty.clone(), fun_info.args[arg].is_output);
+        let len = array.len() as usize;
+        let mismatch = |err| InferenceDiagnostic::ArrayArgMismatch { val, func, arg, err };
+
+        match self.body.exprs[val] {
+            Expr::Array { ref vals, repeat } => {
+                for &elem in vals {
+                    if is_output {
+                        // a variable of the type of the elements: what the function leaves
+                        // in the element is written to it
+                        if let Some(ty) = self.infere_expr(stmt, elem) {
+                            let req = vec![TyRequirement::Var(elem_ty.clone())];
+                            self.expect::<false>(elem, None, ty, Cow::Owned(req));
+                        }
+                    } else {
+                        self.infere_assignment(stmt, elem, Some(elem_ty.clone()));
+                    }
+                }
+                let found = vals.len() as u64 * u64::from(repeat);
+                if found != len as u64 {
+                    let err = ArrayArgError::Values { expected: len, found };
+                    self.result.diagnostics.push(mismatch(err));
+                } else if is_output && repeat != 1 {
+                    self.result.diagnostics.push(mismatch(ArrayArgError::RepeatedOutput));
+                }
+            }
+            // a pattern without a value, which was reported
+            Expr::Missing => (),
+            _ => {
+                let src = match self.body.exprs[val] {
+                    Expr::Path { ref path, port: false } => {
+                        path.as_ident().and_then(|name| self.find_array(stmt, &name))
+                    }
+                    _ => None,
+                };
+                let Some(src) = src else {
+                    // errors of the value itself first
+                    self.infere_expr(stmt, val);
+                    self.result.diagnostics.push(mismatch(ArrayArgError::NoArray));
+                    return;
+                };
+                let src_ty = match src.first {
+                    ArrayElemId::Var(first) => db.var_data(first).ty.clone(),
+                    ArrayElemId::Param(first) => db.param_ty(first),
+                };
+                if !src_ty.is_semantically_equivalent(&elem_ty) {
+                    let err = ArrayArgError::ElemTy { expected: elem_ty, found: src_ty };
+                    self.result.diagnostics.push(mismatch(err));
+                    return;
+                }
+                if src.len() != array.len() {
+                    let err = ArrayArgError::Len { expected: len, found: src.len() as usize };
+                    self.result.diagnostics.push(mismatch(err));
+                    return;
+                }
+                if is_output && matches!(src.first, ArrayElemId::Param(_)) {
+                    self.result.diagnostics.push(mismatch(ArrayArgError::ParamOutput));
+                    return;
+                }
+                self.result.array_refs.insert(val, src.elements(db.upcast()));
+            }
+        }
     }
 
     fn infere_nature_access(
@@ -1245,6 +1368,14 @@ impl Ctx<'_> {
                     expr,
                     exact: true,
                 });
+                return;
+            }
+
+            // the arguments of a function that $limit calls are single values
+            if fun_info.args.iter().any(|arg| arg.is_array) {
+                self.result
+                    .diagnostics
+                    .push(InferenceDiagnostic::LimitFunctionArrayArg { expr, func });
                 return;
             }
 
@@ -1941,6 +2072,19 @@ pub enum InferenceDiagnostic {
         len: usize,
     },
 
+    /// `val` is given to the argument `arg` of the analog function `func`, which is an
+    /// array, and is not what such an argument takes.
+    ArrayArgMismatch {
+        val: ExprId,
+        func: FunctionId,
+        arg: LocalFunctionArgId,
+        err: ArrayArgError,
+    },
+    /// The function `func` that `$limit` calls at `expr` has an argument that is an array.
+    LimitFunctionArrayArg {
+        expr: ExprId,
+        func: FunctionId,
+    },
     /// `dst = val;` where `dst` names an array variable as a whole and `val` is not what
     /// it can be assigned.
     ArrayAssignMismatch {

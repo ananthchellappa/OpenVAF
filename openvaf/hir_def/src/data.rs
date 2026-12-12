@@ -9,6 +9,7 @@ use crate::db::HirDefDB;
 use crate::item_tree::{
     self, ArrayElem, BranchKind, DisciplineAttrKind, DisciplineSlot, Domain, NatureRef,
 };
+use crate::nameres::ArrayDecl;
 use crate::{
     AliasParamId, BranchId, DisciplineId, FunctionId, Intern, ItemTree, LocalFunctionArgId,
     LocalNatureAttrId, Lookup, ModuleId, NatureId, NodeId, NodeLoc, ParamId, Path, Type, VarId,
@@ -255,9 +256,12 @@ impl BranchData {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionArg {
     pub name: Name,
+    /// The type of the argument, of its elements if it is an array.
     pub ty: Type,
     pub is_input: bool,
     pub is_output: bool,
+    /// The argument is an array (`input a; real a[0:3];`): [`FunctionData::arg_array`].
+    pub is_array: bool,
 }
 
 impl FunctionArg {
@@ -267,6 +271,7 @@ impl FunctionArg {
             ty: arg.ty(tree),
             is_input: arg.is_input,
             is_output: arg.is_output,
+            is_array: arg.is_array(),
         }
     }
 }
@@ -289,6 +294,23 @@ impl FunctionData {
             return_ty: item_tree[loc.id].ty.clone(),
             args,
         })
+    }
+
+    /// The array that the argument `arg` of the function `id` is, `None` for an argument
+    /// that is a single value. The elements of the array are variables of the function: a
+    /// call gives them the values of its array before the statements of the function and
+    /// takes those of an `output` or `inout` argument back behind them.
+    pub fn arg_array(
+        &self,
+        db: &dyn HirDefDB,
+        id: FunctionId,
+        arg: LocalFunctionArgId,
+    ) -> Option<ArrayDecl> {
+        if !self.args[arg].is_array {
+            return None;
+        }
+        let def_map = db.function_def_map(id);
+        def_map[def_map.entry()].arrays.get(&self.args[arg].name).copied()
     }
 }
 

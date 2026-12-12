@@ -1,0 +1,96 @@
+error: the argument 'x' of 'dot' is an array of 3 elements and is given 2 values
+   --> /function_array_arg_errors.va:67:21
+   |
+67 |         r = r + dot('{1.0, 2.0}, w); // error: the argument 'x' of 'dot' is an array of 3 elements and is given 2 values
+   |                     ^^^^^^^^^^^ 2 values
+   |
+   = help: an assignment pattern has one value for each element of the array, from its left bound to its right one
+
+error: the argument 'y' of 'dot' is an array of 3 elements and is given 4 values
+   --> /function_array_arg_errors.va:68:24
+   |
+68 |         r = r + dot(u, '{2{v, 1.0}}); // error: the argument 'y' of 'dot' is an array of 3 elements and is given 4 values
+   |                        ^^^^^^^^^^^^ 4 values
+   |
+   = help: an assignment pattern has one value for each element of the array, from its left bound to its right one
+
+error: the argument 'x' of 'dot' is an array of 3 elements and is given an array of 2 elements
+   --> /function_array_arg_errors.va:69:21
+   |
+69 |         r = r + dot(two, w); // error: the argument 'x' of 'dot' is an array of 3 elements and is given an array of 2 elements
+   |                     ^^^ an array of 2 elements
+   |
+   = help: an argument that is an array takes an array of its size: "an analog variable or an array assignment pattern of analog variables of equivalent size" (Verilog-AMS 2023, 4.7.2.3)
+
+error: the argument 'parts' of 'spread' is an array of 3 elements and is given an array of 2 elements
+   --> /function_array_arg_errors.va:70:27
+   |
+70 |         r = r + spread(v, two); // error: the argument 'parts' of 'spread' is an array of 3 elements and is given an array of 2 elements
+   |                           ^^^ an array of 2 elements
+   |
+   = help: an argument that is an array takes an array of its size: "an analog variable or an array assignment pattern of analog variables of equivalent size" (Verilog-AMS 2023, 4.7.2.3)
+
+error: the argument 'x' of 'dot' is an array of real elements and is given an array of integer elements
+   --> /function_array_arg_errors.va:73:21
+   |
+73 |         r = r + dot(n, w); // error: the argument 'x' of 'dot' is an array of real elements and is given an array of integer elements
+   |                     ^ an array of integer elements
+   |
+   = help: an array is given to an argument with elements of its type; a value of an assignment pattern '{...} is converted
+
+error: the argument 'x' of 'dot' is an array and is given a value that is no array
+   --> /function_array_arg_errors.va:77:21
+   |
+77 |         r = r + dot(v, w); // error: the argument 'x' of 'dot' is an array and is given a value that is no array
+   |                     ^ no array
+   |
+   = help: give it the name of an array of the same size or an assignment pattern '{...} with one value for each element
+
+error: the argument 'y' of 'dot' is an array and is given a value that is no array
+   --> /function_array_arg_errors.va:78:24
+   |
+78 |         r = r + dot(u, w[1]); // error: the argument 'y' of 'dot' is an array and is given a value that is no array
+   |                        ^^^^ no array
+   |
+   = help: give it the name of an array of the same size or an assignment pattern '{...} with one value for each element
+
+error: the argument 'y' of 'dot' is an array and is given a value that is no array
+   --> /function_array_arg_errors.va:79:24
+   |
+79 |         r = r + dot(u, 2*v); // error: the argument 'y' of 'dot' is an array and is given a value that is no array
+   |                        ^^^ no array
+   |
+   = help: give it the name of an array of the same size or an assignment pattern '{...} with one value for each element
+
+error: the output argument 'parts' of 'spread' is given an array of parameters
+   --> /function_array_arg_errors.va:82:27
+   |
+82 |         r = r + spread(v, c); // error: the output argument 'parts' of 'spread' is given an array of parameters
+   |                           ^ an array of parameters
+   |
+   = help: the function writes the elements of the argument back: give it an array of variables or an assignment pattern of variables
+
+error: the inout argument 'parts' of 'scale' is given an array of parameters
+   --> /function_array_arg_errors.va:83:26
+   |
+83 |         r = r + scale(v, c); // error: the inout argument 'parts' of 'scale' is given an array of parameters
+   |                          ^ an array of parameters
+   |
+   = help: the function writes the elements of the argument back: give it an array of variables or an assignment pattern of variables
+
+error: the output argument 'parts' of 'spread' is given an assignment pattern with a replication
+   --> /function_array_arg_errors.va:84:27
+   |
+84 |         r = r + spread(v, '{3{p0}}); // error: the output argument 'parts' of 'spread' is given an assignment pattern with a replication
+   |                           ^^^^^^^^ the same variables several times
+   |
+   = help: the function writes every element of the argument to the variable at its place in the pattern: name each variable once
+
+error: the function 'lim' of $limit has an argument that is an array
+   --> /function_array_arg_errors.va:85:17
+   |
+85 |         r = r + $limit(V(a, b), lim, u); // error: the function 'lim' of $limit has an argument that is an array
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^ 'lim' is used in $limit here
+   |
+   = help: the arguments of a function that $limit calls are single values
+

@@ -316,6 +316,21 @@ impl FunctionArg {
     pub fn is_output(self, db: &CompilationDB) -> bool {
         db.function_data(self.fun_id).args[self.arg_id].is_output
     }
+
+    /// The elements of an argument that is an array (`input a; real a[0:3];`, Verilog-AMS
+    /// 2023, 4.7.1), from its left bound to its right one; `None` for an argument that is
+    /// a single value. The elements are variables of the function: a call gives them the
+    /// values of its array before the statements of the function, and writes those of an
+    /// `output` or `inout` argument back behind them.
+    pub fn array(self, db: &CompilationDB) -> Option<Vec<Variable>> {
+        let array = db.function_data(self.fun_id).arg_array(db, self.fun_id, self.arg_id)?;
+        match array.elements(db) {
+            hir_def::nameres::ArrayElems::Vars(elems) => {
+                Some(elems.into_iter().map(|id| Variable { id }).collect())
+            }
+            hir_def::nameres::ArrayElems::Params(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Copy, Hash)]

@@ -259,6 +259,39 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                             .to_owned(),
                     ])
             }
+            ItemTreeDiagnostic::FunctionArgRange { ast_id, name, range, declared } => {
+                let src_range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(src_range, self.sm);
+                let (left, right) = *range;
+                let (message, label) = match declared {
+                    Some((dleft, dright)) => (
+                        format!(
+                            "the argument '{name}' has the range [{left}:{right}] and is declared as an array with the range [{dleft}:{dright}]"
+                        ),
+                        format!("'{name}' is declared with [{dleft}:{dright}]"),
+                    ),
+                    None => (
+                        format!(
+                            "the argument '{name}' has the range [{left}:{right}] and is not declared as an array"
+                        ),
+                        format!("no array '{name}[{left}:{right}]' is declared in the function"),
+                    ),
+                };
+                Report::error()
+                    .with_message(message)
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: label,
+                    }])
+                    .with_notes(vec![format!(
+                        "help: an argument that is an array is declared as one with its type: \
+                         `input [{left}:{right}] {name}; real {name}[{left}:{right}];` \
+                         (Verilog-AMS 2023, 4.7.1). The range behind the direction can be left \
+                         out: `input {name}; real {name}[{left}:{right}];`"
+                    )])
+            }
             ItemTreeDiagnostic::ParamPatternNoRange { ast_id } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);

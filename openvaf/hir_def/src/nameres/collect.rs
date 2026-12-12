@@ -196,6 +196,12 @@ impl DefCollector<'_> {
                 FunctionItem::Parameter(id) => self.insert_param_decl(scope, id),
                 FunctionItem::Variable(id) => self.insert_var_decl(scope, id),
                 FunctionItem::FunctionArg(arg) => {
+                    // an argument that is an array: its name is that of the array of its
+                    // elements, which are variables of the function
+                    // (`item_tree::FunctionArg::elems`)
+                    if self.tree[item_tree].args[arg].is_array() {
+                        continue;
+                    }
                     let id = FunctionArgLoc { fun: id, id: arg }.intern(self.db);
                     self.insert_decl(scope, self.tree[item_tree].args[arg].name.clone(), id)
                 }

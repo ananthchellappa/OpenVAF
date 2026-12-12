@@ -19,7 +19,7 @@ use syntax::{Parse, SourceFile, TextSize};
 use typed_index_collections::TiSlice;
 
 use crate::db::HirTyDB;
-use crate::inference::{ArrayAssignError, InferenceDiagnostic};
+use crate::inference::{ArrayArgError, ArrayAssignError, InferenceDiagnostic};
 use crate::types::{Signature, SignatureData, Ty, TyRequirement};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -529,6 +529,107 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     ])
                     .with_message(message)
                     .with_notes(vec![note])
+            }
+            InferenceDiagnostic::ArrayArgMismatch { val, func, arg, ref err } => {
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[val].as_ref().unwrap().range(),
+                    self.sm,
+                );
+                let fun_info = self.db.function_data(func);
+                let (fun, name) = (&fun_info.name, &fun_info.args[arg].name);
+                let direction = match (fun_info.args[arg].is_input, fun_info.args[arg].is_output) {
+                    (true, true) => "inout",
+                    (false, true) => "output",
+                    _ => "input",
+                };
+                let (message, found, note) = match err {
+                    ArrayArgError::Values { expected, found } => (
+                        format!(
+                            "the argument '{name}' of '{fun}' is an array of {expected} elements and is given {found} values"
+                        ),
+                        format!("{found} values"),
+                        "help: an assignment pattern has one value for each element of the array, \
+                         from its left bound to its right one"
+                            .to_owned(),
+                    ),
+                    ArrayArgError::Len { expected, found } => (
+                        format!(
+                            "the argument '{name}' of '{fun}' is an array of {expected} elements and is given an array of {found} elements"
+                        ),
+                        format!("an array of {found} elements"),
+                        "help: an argument that is an array takes an array of its size: \"an \
+                         analog variable or an array assignment pattern of analog variables of \
+                         equivalent size\" (Verilog-AMS 2023, 4.7.2.3)"
+                            .to_owned(),
+                    ),
+                    ArrayArgError::ElemTy { expected, found } => (
+                        format!(
+                            "the argument '{name}' of '{fun}' is an array of {expected} elements and is given an array of {found} elements"
+                        ),
+                        format!("an array of {found} elements"),
+                        "help: an array is given to an argument with elements of its type; a \
+                         value of an assignment pattern '{...} is converted"
+                            .to_owned(),
+                    ),
+                    ArrayArgError::NoArray => (
+                        format!(
+                            "the argument '{name}' of '{fun}' is an array and is given a value that is no array"
+                        ),
+                        "no array".to_owned(),
+                        "help: give it the name of an array of the same size or an assignment \
+                         pattern '{...} with one value for each element"
+                            .to_owned(),
+                    ),
+                    ArrayArgError::RepeatedOutput => (
+                        format!(
+                            "the {direction} argument '{name}' of '{fun}' is given an assignment pattern with a replication"
+                        ),
+                        "the same variables several times".to_owned(),
+                        "help: the function writes every element of the argument to the \
+                         variable at its place in the pattern: name each variable once"
+                            .to_owned(),
+                    ),
+                    ArrayArgError::ParamOutput => (
+                        format!(
+                            "the {direction} argument '{name}' of '{fun}' is given an array of parameters"
+                        ),
+                        "an array of parameters".to_owned(),
+                        "help: the function writes the elements of the argument back: give it \
+                         an array of variables or an assignment pattern of variables"
+                            .to_owned(),
+                    ),
+                };
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: found,
+                    }])
+                    .with_message(message)
+                    .with_notes(vec![note])
+            }
+            InferenceDiagnostic::LimitFunctionArrayArg { expr, func } => {
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+                let name = &self.db.function_data(func).name;
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: format!("'{name}' is used in $limit here"),
+                    }])
+                    .with_message(format!(
+                        "the function '{name}' of $limit has an argument that is an array"
+                    ))
+                    .with_notes(vec![
+                        "help: the arguments of a function that $limit calls are single values"
+                            .to_owned(),
+                    ])
             }
             InferenceDiagnostic::InvalidLimitFunction {
                 expr,
