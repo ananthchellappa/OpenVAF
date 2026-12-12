@@ -127,15 +127,21 @@ impl CtxSpan {
         sm.lookup_expansion(*self)
     }
 
+    /// Where the text of this span stands in a file. A span of a text that the preprocessor
+    /// made (see [`SourceMap::made_text`]) stands in no file: it has the place of what it
+    /// was made for, as a whole.
     #[must_use]
     pub fn to_file_span(self, sm: &SourceMap) -> FileSpan {
-        sm.ctx_tree[self.ctx].decl.with_subrange(self.range)
+        sm.ctx_tree[self.ctx].file_span(self.range)
     }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub struct SourceMap {
     ctx_tree: TiVec<SourceContext, SourceContextData>,
+    /// The text of each context that the preprocessor made, in the order of the contexts
+    /// (see [`SourceMap::made_text`])
+    made: Vec<(SourceContext, Arc<str>)>,
     // ranges: Vec<(TextRange, SourceContext, isize)>,
 }
 
@@ -145,8 +151,10 @@ impl SourceMap {
             ctx_tree: vec![SourceContextData {
                 decl: FileSpan { range: TextRange::up_to(root_file_len), file: root_file },
                 call_site: None,
+                made: false,
             }]
             .into(),
+            made: Vec::new(),
         }
     }
 
@@ -159,6 +167,10 @@ impl SourceMap {
     pub fn lookup_expansion_until(&self, span: CtxSpan, until: SourceContext) -> Vec<FileSpan> {
         let mut res = Vec::with_capacity(8);
         let mut current = span;
+        // a text that the preprocessor made has the place of its call, which follows
+        if let (true, Some(call_site)) = (span.ctx != until, self.made_call_site(span.ctx)) {
+            current = call_site;
+        }
 
         loop {
             res.push(current.to_file_span(self));
@@ -227,9 +239,9 @@ impl SourceMap {
 
     pub fn to_file_spans(&self, spans: &mut [CtxSpan]) -> (FileId, Vec<TextRange>) {
         let ctx = self.to_same_ctx(spans);
-        let decl = self.ctx_data(ctx).decl;
-        let ranges = spans.iter_mut().map(|span| decl.with_subrange(span.range).range).collect();
-        (decl.file, ranges)
+        let data = self.ctx_data(ctx);
+        let ranges = spans.iter_mut().map(|span| data.file_span(span.range).range).collect();
+        (data.decl.file, ranges)
     }
 
     pub fn ctx_data(&self, ctx: SourceContext) -> &SourceContextData {
@@ -237,7 +249,40 @@ impl SourceMap {
     }
 
     pub(crate) fn add_ctx(&mut self, decl: FileSpan, call_site: CtxSpan) -> SourceContext {
-        self.ctx_tree.push_and_get_key(SourceContextData { decl, call_site: Some(call_site) })
+        let data = SourceContextData { decl, call_site: Some(call_site), made: false };
+        self.ctx_tree.push_and_get_key(data)
+    }
+
+    /// A context for a text that stands in no file: the preprocessor made it at
+    /// `call_site`, as `` `__LINE__ `` is the number of its line. Returns the span of the
+    /// whole text.
+    ///
+    /// Such a context is that of a macro whose text nobody wrote: its tokens have the text
+    /// that is kept here ([`SourceMap::made_text`]), and for a message they stand where
+    /// they were made.
+    pub(crate) fn add_made_ctx(&mut self, text: Arc<str>, call_site: CtxSpan) -> CtxSpan {
+        let range = TextRange::up_to(TextSize::of(&*text));
+        let decl = call_site.to_file_span(self);
+        let data = SourceContextData { decl, call_site: Some(call_site), made: true };
+        let ctx = self.ctx_tree.push_and_get_key(data);
+        self.made.push((ctx, text));
+        CtxSpan { range, ctx }
+    }
+
+    /// The text of a context that the preprocessor made, `None` for the context of a file
+    /// or of a macro, whose text is that of the file at [`SourceContextData::decl`]. The
+    /// range of a [`CtxSpan`] of such a context is a range of this text.
+    pub fn made_text(&self, ctx: SourceContext) -> Option<&Arc<str>> {
+        if !self.ctx_tree[ctx].made {
+            return None;
+        }
+        let pos = self.made.binary_search_by_key(&ctx, |(ctx, _)| *ctx).ok()?;
+        Some(&self.made[pos].1)
+    }
+
+    fn made_call_site(&self, ctx: SourceContext) -> Option<CtxSpan> {
+        let data = &self.ctx_tree[ctx];
+        data.call_site.filter(|_| data.made)
     }
 }
 
@@ -259,6 +304,21 @@ impl SourceContext {
 // (currently requires full preprocessor and parser rerun)
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Copy)]
 pub struct SourceContextData {
+    /// The text of the context: a file, or the definition of a macro. For a context that
+    /// the preprocessor made, the place in a file that it was made at.
     pub decl: FileSpan,
     pub call_site: Option<CtxSpan>,
+    /// The text of this context stands in no file: see [`SourceMap::made_text`]
+    pub made: bool,
+}
+
+impl SourceContextData {
+    /// Where `range` of this context stands in a file
+    fn file_span(&self, range: TextRange) -> FileSpan {
+        if self.made {
+            self.decl
+        } else {
+            self.decl.with_subrange(range)
+        }
+    }
 }

@@ -34,6 +34,77 @@ pub(crate) struct Processor<'a> {
     /// `` `default_transition ``: how many tokens stand in front of the directive in the
     /// text that leaves the preprocessor, and its transition time
     pub(crate) default_transitions: Vec<(usize, f64)>,
+    /// The files that are being read, the one that includes before the one that is
+    /// included: the last is "the current input file" of `` `__FILE__ `` and `` `__LINE__ ``
+    inputs: Vec<Input<'a>>,
+}
+
+/// A file that is being read, for `` `__FILE__ `` and `` `__LINE__ `` (Verilog-AMS 2023, 10.7)
+struct Input<'a> {
+    ctx: SourceContext,
+    file: FileId,
+    src: &'a str,
+    /// A place in `src` and the number of its line: the lines are counted from there
+    counted: (TextSize, u32),
+    /// The name of the file that a `` `line `` directive gave, as the string literal that
+    /// it is there
+    name: Option<&'a str>,
+}
+
+impl<'a> Input<'a> {
+    /// "`__LINE__ expands to the current input line number, in the form of a simple decimal
+    /// number." The number of the line that `offset` stands in.
+    fn line(&mut self, offset: TextSize) -> u32 {
+        let offset = offset.min(TextSize::of(self.src));
+        let (at, line) = self.counted;
+        let lines = |range: TextRange| self.src[range].bytes().filter(|c| *c == b'\n').count();
+        if offset >= at {
+            let line = line.saturating_add(lines(TextRange::new(at, offset)) as u32);
+            self.counted = (offset, line);
+            line
+        } else {
+            // the call of a macro, behind a call among its arguments on a later line
+            line.saturating_sub(lines(TextRange::new(offset, at)) as u32)
+        }
+    }
+
+    /// "`__FILE__ expands to the name of the current input file, in the form of a string
+    /// literal. This is the path by which a tool opened the file, not the short name
+    /// specified in `include or as a tool's input file name argument."
+    fn name(&self, sources: &dyn SourceProvider) -> Arc<str> {
+        if let Some(literal) = self.name {
+            return Arc::from(literal);
+        }
+        let path = sources.file_path(self.file).to_string();
+        let mut literal = String::with_capacity(path.len() + 2);
+        literal.push('"');
+        for c in path.chars() {
+            // a path of Windows has the character that begins an escape sequence
+            if matches!(c, '"' | '\\') {
+                literal.push('\\')
+            }
+            literal.push(c)
+        }
+        literal.push('"');
+        Arc::from(literal)
+    }
+
+    /// `` `line number "name" level ``: the line that follows the directive has that number
+    /// and belongs to that file (IEEE Std 1364). `args_end` is where the arguments of the
+    /// directive end.
+    fn renumber(&mut self, args_end: TextSize, number: u32, name: &'a str) {
+        let rest = &self.src[usize::from(args_end)..];
+        let next_line = rest.find('\n').map_or(rest.len(), |pos| pos + 1);
+        self.counted = (args_end + TextSize::try_from(next_line).unwrap(), number);
+        self.name = Some(name);
+    }
+}
+
+/// `` `__FILE__ `` and `` `__LINE__ `` are called as macros are. Their names are those of
+/// compiler directives ("The following compiler directives are supported", Verilog-AMS
+/// 2023, 10.1), which no macro can have.
+pub(crate) fn is_file_or_line(name: &str) -> bool {
+    matches!(name, "__FILE__" | "__LINE__")
 }
 
 /// How deep files may include one another. IEEE Std 1364-2005 (19.5) lets an implementation
@@ -69,6 +140,7 @@ impl<'a> Processor<'a> {
             active_macros: Vec::new(),
             include_depth: 0,
             default_transitions: Vec::new(),
+            inputs: Vec::new(),
         };
         Ok(res)
     }
@@ -120,7 +192,8 @@ impl<'a> Processor<'a> {
     }
 
     pub(crate) fn is_macro_defined(&mut self, name: &'a str) -> bool {
-        self.macros.contains_key(name)
+        // `__FILE__ and `__LINE__ expand to a text as a macro does: `ifdef finds them
+        self.macros.contains_key(name) || is_file_or_line(name)
     }
 
     pub(crate) fn include_file(
@@ -208,6 +281,10 @@ impl<'a> Processor<'a> {
         dst: &mut Vec<Token>,
         errors: &mut Diagnostics,
     ) {
+        if is_file_or_line(call.name) {
+            self.file_or_line(call, span, args, dst, errors);
+            return;
+        }
         // A macro whose text calls the macro again, itself or by way of another macro, has
         // no end: the call is an error and gives no text
         if self.active_macros.contains(&call.name) {
@@ -215,21 +292,8 @@ impl<'a> Processor<'a> {
                 .push(PreprocessorDiagnostic::MacroRecursion { name: call.name.to_owned(), span });
             return;
         }
-        let parent_ctx_span = self.source_map.ctx_data(span.ctx).decl.range.start();
         if let Some(def) = self.macros.get(&call.name).cloned() {
-            let new_args: TiVec<_, _> = call
-                .arg_bindings
-                .iter()
-                .map(|(arg, _decl)| {
-                    let mut dst = Vec::new();
-                    for ParsedToken { kind, range } in arg {
-                        // trace!(range = debug(range), "Arg token");
-                        let span = CtxSpan { range: range - parent_ctx_span, ctx: span.ctx };
-                        self.process_macro_token(kind, span, args, &mut dst, errors)
-                    }
-                    dst
-                })
-                .collect();
+            let new_args = self.call_arguments(call, span, args, errors);
 
             if new_args.len() == def.arg_cnt || def.arg_cnt == 0 {
                 let ctx = self.source_map.add_ctx(def.span.to_file_span(&self.source_map), span);
@@ -255,6 +319,68 @@ impl<'a> Processor<'a> {
         } else {
             errors.push(MacroNotFound { name: call.name.to_owned(), span })
         }
+    }
+
+    /// The text of each argument of a call, with the macros in it expanded
+    fn call_arguments(
+        &mut self,
+        call: &MacroCall<'a>,
+        span: CtxSpan,
+        args: &TiSlice<MacroArg, Vec<Token>>,
+        errors: &mut Diagnostics,
+    ) -> TiVec<MacroArg, Vec<Token>> {
+        let parent_ctx_span = self.source_map.ctx_data(span.ctx).decl.range.start();
+        call.arg_bindings
+            .iter()
+            .map(|(arg, _decl)| {
+                let mut dst = Vec::new();
+                for ParsedToken { kind, range } in arg {
+                    // trace!(range = debug(range), "Arg token");
+                    let span = CtxSpan { range: range - parent_ctx_span, ctx: span.ctx };
+                    self.process_macro_token(kind, span, args, &mut dst, errors)
+                }
+                dst
+            })
+            .collect()
+    }
+
+    /// `` `__FILE__ `` and `` `__LINE__ `` (Verilog-AMS 2023, 10.7): "`__FILE__ expands to the
+    /// name of the current input file, in the form of a string literal." "`__LINE__ expands
+    /// to the current input line number, in the form of a simple decimal number."
+    ///
+    /// The text is that of no file. It is kept with the source map
+    /// ([`SourceMap::add_made_ctx`]) as the text of a macro is, and for a message it stands
+    /// where the call stands.
+    ///
+    /// The current input file is the one that is being read, and its current line is that
+    /// of the call. In the text of a macro that is the line where the macro is called in
+    /// that file: the text of a macro is no input.
+    fn file_or_line(
+        &mut self,
+        call: &MacroCall<'a>,
+        span: CtxSpan,
+        args: &TiSlice<MacroArg, Vec<Token>>,
+        dst: &mut Vec<Token>,
+        errors: &mut Diagnostics,
+    ) {
+        let Some(input) = self.inputs.last_mut() else { return };
+        let mut at = span;
+        while at.ctx != input.ctx {
+            match self.source_map.ctx_data(at.ctx).call_site {
+                Some(call_site) => at = call_site,
+                None => break,
+            }
+        }
+        let (kind, text) = if call.name == "__LINE__" {
+            (SyntaxKind::INT_NUMBER, Arc::from(input.line(at.range.start()).to_string()))
+        } else {
+            (SyntaxKind::STR_LIT, input.name(self.sources))
+        };
+        let made = self.source_map.add_made_ctx(text, span);
+        dst.push(Token { kind, span: made });
+        // neither has an argument: a list behind the call is none of it
+        let new_args = self.call_arguments(call, span, args, errors);
+        self.keep_list(call, span, new_args, dst);
     }
 
     /// The list that follows the call of a macro without formal arguments (`` `define FUNC max ``,
@@ -318,6 +444,10 @@ impl<'a> Processor<'a> {
             .iter()
             .filter(|token| !token.kind.is_trivia())
             .filter_map(|token| {
+                // `__LINE__ is a number too
+                if let Some(made) = self.source_map.made_text(token.span.ctx) {
+                    return Some((token.kind, made.clone(), token.span.range));
+                }
                 let FileSpan { file, range } = token.span.to_file_span(&self.source_map);
                 Some((token.kind, self.sources.file_text(file).ok()?, range))
             })
@@ -335,16 +465,29 @@ impl<'a> Processor<'a> {
     }
 
     pub(crate) fn process_file(&mut self, mut p: Parser<'a, '_>, err: &mut Diagnostics) {
+        self.inputs.push(Input {
+            ctx: p.ctx(),
+            file: self.source_map.ctx_data(p.ctx()).decl.file,
+            src: p.src(),
+            counted: (0.into(), 1),
+            name: None,
+        });
         while !p.at(PreprocessorToken::Eof) {
             self.process_token(&mut p, err)
         }
+        // "the expansions of `__FILE__ and `__LINE__ revert to the values they had before
+        // the `include"
+        self.inputs.pop();
     }
 
     pub(crate) fn process_token(&mut self, p: &mut Parser<'a, '_>, err: &mut Diagnostics) {
         match p.current() {
             PreprocessorToken::Define { end } => {
                 if let Some((name, def)) = parse_define(p, err, &mut self.source_map, end) {
-                    if name == "define" || CompilerDirective::of(name) != CompilerDirective::Macro {
+                    if name == "define"
+                        || CompilerDirective::of(name) != CompilerDirective::Macro
+                        || is_file_or_line(name)
+                    {
                         // The names of the directives are taken: such a macro could not be
                         // called, `line is the directive (IEEE Std 1364-2005, 19.3.1)
                         err.push(PreprocessorDiagnostic::MacroNamedLikeDirective {
@@ -449,6 +592,14 @@ impl<'a> Processor<'a> {
                             name: args[0].to_owned(),
                             span,
                         });
+                    } else if directive == LineDirective::Line && !calls_macro {
+                        // "A `line directive (as defined in IEEE Std 1364 Verilog) changes
+                        // `__LINE__ and may change `__FILE__ as well." (Verilog-AMS 2023,
+                        // 10.7). A message names the real file and line all the same.
+                        if let (Some(input), Ok(number)) = (self.inputs.last_mut(), args[0].parse())
+                        {
+                            input.renumber(range.end(), number, args[1]);
+                        }
                     }
                 }
                 CompilerDirective::Macro => {

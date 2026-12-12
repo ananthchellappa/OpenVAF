@@ -1,0 +1,15 @@
+// What is wrong with a `__FILE__ or a `__LINE__ is reported at its place in the file; in the text
+// of a macro that is the place in the `define, as for the other tokens of such a text.
+`include "disciplines.vams"
+`define WHERE `__FILE__ // error: type mismatch: expected real value but found string literal
+`define __LINE__ 5 // error: `__LINE__ is a compiler directive: it cannot be the name of a macro
+module file_line_errors(a, b);
+    inout a, b;
+    electrical a, b;
+    real x;
+    analog begin
+        x = `__FILE__; // error: type mismatch: expected real value but found string literal
+        x = `WHERE;
+        I(a, b) <+ `__LINE__ `__LINE__ * V(a, b); // error: unexpected token integer; expected ';'
+    end
+endmodule

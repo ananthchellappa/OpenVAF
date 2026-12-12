@@ -1,0 +1,26 @@
+error: `__LINE__ is a compiler directive: it cannot be the name of a macro
+  --> /file_line_errors.va:5:1
+  |
+5 | `define __LINE__ 5 // error: `__LINE__ is a compiler directive: it cannot be the name of a macro
+  | ^^^^^^^^^^^^^^^^ the name is taken
+
+error: unexpected token integer; expected ';'
+   --> /file_line_errors.va:13:30
+   |
+13 |         I(a, b) <+ `__LINE__ `__LINE__ * V(a, b); // error: unexpected token integer; expected ';'
+   |                             -^^^^^^^^^ unexpected token
+   |                             | 
+   |                             expected ';'
+
+error: type mismatch: expected real value but found string literal
+   --> /file_line_errors.va:11:13
+   |
+11 |         x = `__FILE__; // error: type mismatch: expected real value but found string literal
+   |             ^^^^^^^^^ expected real value
+
+error: type mismatch: expected real value but found string literal
+  --> /file_line_errors.va:4:15
+  |
+4 | `define WHERE `__FILE__ // error: type mismatch: expected real value but found string literal
+  |               ^^^^^^^^^ expected real value
+

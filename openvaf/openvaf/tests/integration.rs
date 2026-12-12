@@ -3043,6 +3043,7 @@ harness! {
         Test::new("discontinuity", &discontinuity_test),
         Test::new("display_formats", &display::formats),
         Test::new("display_widths", &display::widths),
+        Test::new("display_file_and_line", &display::file_and_line),
         Test::new("natures", &natures::tables_test),
         Test::new("random", &random::generators),
         Test::new("random_errors", &random::errors),

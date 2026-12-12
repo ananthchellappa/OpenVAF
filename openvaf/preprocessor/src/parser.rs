@@ -317,6 +317,11 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.ctx
     }
 
+    /// The text of the file that is read
+    pub(crate) fn src(&self) -> &'a str {
+        self.src
+    }
+
     /// Consume the next token if `kind` matches.
     pub(crate) fn eat(&mut self, token: PreprocessorToken) -> bool {
         if !self.at(token) {

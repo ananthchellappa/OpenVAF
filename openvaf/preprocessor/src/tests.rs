@@ -362,6 +362,11 @@ fn expanded_tokens(src: &str) -> (Vec<(SyntaxKind, String)>, Vec<String>, Prepro
     // a file to include: a directive in it holds for what follows the `include
     let header = "`default_transition 4n\n`define HEADER_TIME 6n\n";
     sources.vfs.borrow_mut().add_virt_file("/times.vams", header.to_owned().into());
+    // files that say where they are read
+    let place = "// the first line\n`define THERE `__FILE__, `__LINE__\n`__FILE__ `__LINE__;\n\n`__LINE__\n;";
+    sources.vfs.borrow_mut().add_virt_file("/dir/place.vams", place.to_owned().into());
+    let outer = "`__LINE__ `include \"dir/place.vams\"\n`__FILE__ `__LINE__;\n";
+    sources.vfs.borrow_mut().add_virt_file("/outer.vams", outer.to_owned().into());
     let file =
         sources.vfs.borrow_mut().add_virt_file("/default_transition.va", src.to_owned().into());
     let res = preprocess(&sources, file);
@@ -370,8 +375,14 @@ fn expanded_tokens(src: &str) -> (Vec<(SyntaxKind, String)>, Vec<String>, Prepro
         .ts
         .iter()
         .map(|token| {
-            let filespan = token.span.to_file_span(&res.sm);
-            (token.kind, vfs.file_contents(filespan.file).unwrap()[filespan.range].to_owned())
+            let text = match res.sm.made_text(token.span.ctx) {
+                Some(made) => made[token.span.range].to_owned(),
+                None => {
+                    let filespan = token.span.to_file_span(&res.sm);
+                    vfs.file_contents(filespan.file).unwrap()[filespan.range].to_owned()
+                }
+            };
+            (token.kind, text)
         })
         .collect();
     let messages = res.diagnostics.iter().map(|diagnostic| diagnostic.to_string()).collect();
@@ -508,6 +519,141 @@ fn blanks_behind_macros_are_kept() {
         .map(|(_, text)| text.as_str())
         .collect();
     assert_eq!(read_again, written);
+}
+
+/// The statements of the text that leaves the preprocessor for `src`: the texts of the tokens
+/// of each, with one blank between two. The source has no message.
+fn statements(src: &str) -> Vec<String> {
+    let (tokens, messages, _) = expanded_tokens(src);
+    assert_eq!(messages, [] as [String; 0], "{src}");
+    let texts: Vec<&str> = tokens
+        .iter()
+        .filter(|(kind, _)| !kind.is_trivia())
+        .map(|(_, text)| text.as_str())
+        .collect();
+    texts
+        .split(|text| *text == ";")
+        .filter(|statement| !statement.is_empty())
+        .map(|statement| statement.join(" "))
+        .collect()
+}
+
+/// `` `__FILE__ `` and `` `__LINE__ `` (Verilog-AMS 2023, 10.7): "`__FILE__ expands to the name
+/// of the current input file, in the form of a string literal. This is the path by which a
+/// tool opened the file, not the short name specified in `include or as a tool's input file
+/// name argument." "`__LINE__ expands to the current input line number, in the form of a
+/// simple decimal number."
+///
+/// Before, each was "macro '`__FILE__' has not been declared".
+#[test]
+fn file_and_line() {
+    let (tokens, messages, _) = expanded_tokens("`__FILE__\n\n  `__LINE__ `__LINE__\n");
+    assert_eq!(messages, [] as [String; 0]);
+    let tokens: Vec<_> = tokens.into_iter().filter(|(kind, _)| !kind.is_trivia()).collect();
+    assert_eq!(
+        tokens,
+        [
+            (SyntaxKind::STR_LIT, "\"/default_transition.va\"".to_owned()),
+            (SyntaxKind::INT_NUMBER, "3".to_owned()),
+            (SyntaxKind::INT_NUMBER, "3".to_owned()),
+        ]
+    );
+
+    // the line of the call, whatever stands in front of it: comments of several lines, a
+    // line that goes on behind a backslash, directives, a condition that does not hold
+    assert_eq!(
+        statements(
+            "/* 1\n 2\n 3 */ `__LINE__;\n\
+             `define TWO 1 + \\\n 1\n\
+             `__LINE__;\n\
+             `ifdef NOT_DEFINED\n`__LINE__;\n`else\n`__LINE__;\n`endif\n\
+             `timescale 1ns / 1ps\n\
+             a = `__LINE__ + `TWO; b = `__LINE__\n;\n\
+             \"a string\n`__LINE__\";\r\n`__LINE__;\n"
+        ),
+        ["3", "6", "10", "a = 13 + 1 + 1", "b = 13", "\"a string\n`__LINE__\"", "17"]
+    );
+
+    // "An `include directive changes the expansions of `__FILE__ and `__LINE__ to
+    // correspond to the included file. At the end of that file, when processing resumes on
+    // the input file that contained the `include directive, the expansions of `__FILE__ and
+    // `__LINE__ revert to the values they had before the `include (but `__LINE__ is then
+    // incremented by one as processing moves to the line after the `include)."
+    assert_eq!(
+        statements("`__LINE__;\n`include \"outer.vams\"\n`__FILE__ `__LINE__;\n"),
+        [
+            "1",
+            // outer.vams, its first line; then place.vams, which it includes there
+            "1 \"/dir/place.vams\" 3",
+            "5",
+            "\"/outer.vams\" 2",
+            "\"/default_transition.va\" 3",
+        ]
+    );
+
+    // In the text of a macro: the line where the macro is called in the file that is read.
+    // The text of a macro is no input: the file and the line are not those of its `define.
+    assert_eq!(
+        statements(
+            "`define HERE `__LINE__\n\
+             `define AT(x) x: `__FILE__ `HERE\n\
+             `include \"dir/place.vams\"\n\
+             \n\
+             `HERE;\n\
+             `AT(a);\n\
+             `AT(\n`__LINE__\n);\n\
+             `THERE;\n"
+        ),
+        [
+            "\"/dir/place.vams\" 3",
+            "5",
+            "5",
+            "a : \"/default_transition.va\" 6",
+            // an argument is read where it stands, the text of the macro where it is called
+            "8 : \"/default_transition.va\" 7",
+            "\"/default_transition.va\" , 10",
+        ]
+    );
+
+    // "A `line directive (as defined in IEEE Std 1364 Verilog) changes `__LINE__ and may
+    // change `__FILE__ as well.": the line that follows the directive has its number, and
+    // the file its name. An included file is its own, and the directive holds again behind it.
+    assert_eq!(
+        statements(
+            "`__LINE__;\n\
+             `line 100 \"made/from.va\" 1\n\
+             `__FILE__ `__LINE__;\n\
+             \n\
+             `__LINE__;\n\
+             `include \"dir/place.vams\"\n\
+             `__FILE__ `__LINE__;\n\
+             `line 7 \"other.va\" 2 // back\n\
+             `__FILE__ `__LINE__;\n"
+        ),
+        [
+            "1",
+            "\"made/from.va\" 100",
+            "102",
+            "\"/dir/place.vams\" 3",
+            "5",
+            "\"made/from.va\" 104",
+            "\"other.va\" 7",
+        ]
+    );
+
+    // `ifdef finds them; neither is the name of a macro that `undef could take away
+    assert_eq!(
+        statements(
+            "`ifdef __FILE__\n`ifdef __LINE__\n`__LINE__;\n`endif\n`endif\n\
+             `ifndef __FILE__\nnot_there;\n`endif\n"
+        ),
+        ["3"]
+    );
+    let (tokens, messages, _) = expanded_tokens("`undef __LINE__\n`__LINE__\n");
+    assert_eq!(messages, ["cannot undefine macro '`__LINE__'"]);
+    assert_eq!(tokens.iter().filter(|(kind, _)| !kind.is_trivia()).count(), 1);
+    // neither has an argument: a list behind the call is none of it
+    assert_eq!(statements("f(`__LINE__, `__LINE__(a, b));\n"), ["f ( 1 , 1 ( a , b ) )"]);
 }
 
 /// `` `default_transition `` (Verilog-AMS 2023, 10.3): "the default rise and fall times for a
@@ -761,6 +907,8 @@ fn macro_named_like_directive() {
         "line",
         "begin_keywords",
         "end_keywords",
+        "__FILE__",
+        "__LINE__",
     ];
     for name in directives {
         assert_eq!(
@@ -777,7 +925,7 @@ fn macro_named_like_directive() {
     // other names
     assert_eq!(
         diagnostics(
-            "`define LINE 1\n`define timescales 2\n`define __FILE__ \"f\"\n`LINE `timescales `__FILE__\n"
+            "`define LINE 1\n`define timescales 2\n`define __FILE \"f\"\n`LINE `timescales `__FILE\n"
         ),
         [] as [String; 0]
     );

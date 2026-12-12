@@ -38,9 +38,15 @@ fn hash(db: &CompilationDB, defines: &[String]) -> md5::Digest {
     let vfs = db.vfs().read();
     for token in &*preprocess.ts {
         if !token.kind.is_trivia() {
-            let filespan = token.span.to_file_span(&preprocess.sm);
-            let src = vfs.file_contents_unchecked(filespan.file);
-            hash_builder.consume(&src[filespan.range]);
+            match preprocess.sm.made_text(token.span.ctx) {
+                // `__FILE__ and `__LINE__: the name and the number, which stand in no file
+                Some(made) => hash_builder.consume(&made[token.span.range]),
+                None => {
+                    let filespan = token.span.to_file_span(&preprocess.sm);
+                    let src = vfs.file_contents_unchecked(filespan.file);
+                    hash_builder.consume(&src[filespan.range]);
+                }
+            }
             hash_builder.consume(" ");
         }
     }

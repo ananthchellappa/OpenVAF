@@ -40,6 +40,7 @@ Verilog-A constructs that do not introduce hidden state
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
 - module instantiation (via flattening)
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
+- `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
 - the escape sequences of a string literal: `\n`, `\t`, `\\`, `\"` and `\ddd` (see [Special characters in strings](#special-characters-in-strings))
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
@@ -919,7 +920,7 @@ Compiler directives
 - The arguments of such a directive are what follows on its line, and they are checked: `` `timescale 2ns / 1ps `` is "invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps". So is anything else on the line (`` `timescale 1ns / 1ps module m; ``): a line that is not the directive is not dropped without a word. A macro among the arguments is taken as it is. A version of `` `begin_keywords `` that the standard does not list (it lists "1364-1995", "1364-2001", "1364-2005", "VAMS-2.3" and "VAMS-2023") is a warning.
 - In the text of a macro such a directive has no effect either and leaves nothing: `` `define HEADER `timescale 1ns / 1ps ``.
 - `` `default_transition 1n `` is the one of them that changes an analog block: the rise and fall time of a `transition()` that has none (10.3). See [The default transition time](#the-default-transition-time). Before, the directive was read and a warning said that it is not supported.
-- `` `__FILE__ `` and `` `__LINE__ `` (10.7) are not supported.
+- `` `__FILE__ `` and `` `__LINE__ `` (10.7) are the name of the file and the number of the line. See [`__FILE__` and `__LINE__`](#__file__-and-__line__). Before, each was "macro '`__LINE__' has not been declared".
 - The name of a compiler directive cannot be the name of a macro: `` `define line(x) x `` is "`line is a compiler directive: it cannot be the name of a macro". IEEE Std 1364-2005 (19.3.1) has the directives as macro names that are taken; its text was not at hand, this is not a quotation. Before, such a macro could be defined and, for the directives that the compiler did not know, called.
 - `__VAMS_ENABLE__` is defined, as the standard asks ("This macro shall always be defined during the parsing of Verilog-AMS source text", 10.5), beside `__OPENVAF__`, `__VAMS__` and `__VAMS_COMPACT_MODELING__`. `` `undef `` of a macro whose name begins with `__VAMS_` does nothing: "The `undef compiler directive shall have no effect on predefined Verilog-AMS macros" (10.4).
 
@@ -986,6 +987,36 @@ A filter whose rise or fall time is written as a positive number (`transition(x,
 The Z-transform filters name the directive too (`zi_nd` and the others, 4.5.12: "the transition time is taken to be one (1) unit of time (as defined by the `default_transition compiler directive)"); the compiler does not have them.
 
 Tests: `default_transition` in `openvaf/preprocessor/src/tests.rs` (the time by its place, 15 forms of it, macros, an included file, `` `resetall ``, 11 times that are refused, the directive inside a module and behind a condition), `default_transition_of_a_flattened_file` and `default_transition_times_of_a_hierarchy_differ` in `openvaf/hir/src/elaborate.rs`, `default_transition` in `openvaf/openvaf/tests/integration.rs` (the times that the model hands to the simulator, against the same module with the times written); the ui tests `directives.va` (no message) and `directives_errors.va` (the six that are refused). In ngspice and VACASK: `local-probes/ngspice-ver_55/default-transition/run.py`, with times from 1 ps to 20 ms; the measured rise and fall times are within 7e-14 of the time of the standard, and the wave of each file is byte for byte that of the file with the times written.
+
+`__FILE__` and `__LINE__`
+=======================
+"`__FILE__ expands to the name of the current input file, in the form of a string literal." "`__LINE__ expands to the current input line number, in the form of a simple decimal number." (Verilog-AMS 2023, 10.7)
+
+```verilog
+`define CHECK(cond) if (!(cond)) $strobe("%s:%d: %m: cond is not kept", `__FILE__, `__LINE__)
+
+module res(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real r = 1k;
+    analog begin
+        `CHECK(r > 0);        // prints /models/res.va:8: ...
+        I(a, b) <+ V(a, b) / r;
+    end
+endmodule
+```
+
+- The name: "This is the path by which a tool opened the file, not the short name specified in `include or as a tool’s input file name argument. The format of this path name may be implementation dependent." It is the path that the messages of the compiler name: the absolute path of the file. It is a string like any other, so it is part of the library that is made: two machines with the model in different directories make different libraries from a model that uses `` `__FILE__ ``. A backslash or a quote in the path is written with its escape sequence.
+- The number is that of the line on which `` `__LINE__ `` stands, counted from 1. A line that ends in a backslash and a comment over several lines count as the lines that they are.
+- In an included file both are those of that file: "An `include directive changes the expansions of `__FILE__ and `__LINE__ to correspond to the included file. At the end of that file, when processing resumes on the input file that contained the `include directive, the expansions of `__FILE__ and `__LINE__ revert to the values they had before the `include (but `__LINE__ is then incremented by one as processing moves to the line after the `include)."
+- In the text of a macro both are those of the place where the macro is called, as in the example: the text of a macro is no input line. With calls inside of calls it is the outermost call in the file that is read. An argument of a call has its own line: in a call over several lines, `` `__LINE__ `` in the argument on the third line is the third line. The standard does not say this in so many words; it is what its example needs, and what a C compiler does with `__LINE__`.
+- "A `line directive (as defined in IEEE Std 1364 Verilog) changes `__LINE__ and may change `__FILE__ as well." `` `line 500 "generated/from.va" 1 `` makes the line behind it line 500 of `generated/from.va`, up to the end of the file that it stands in. The messages of the compiler keep the file and the line that the text really has.
+- `` `ifdef __FILE__ `` and `` `ifdef __LINE__ `` are true. Neither can be defined or undefined: `` `define __LINE__ 3 `` is "`__LINE__ is a compiler directive: it cannot be the name of a macro".
+- A list behind one of them is none of it and stays: `` `__LINE__(x) `` is the number and `(x)`.
+- In a file with an instantiation both are those of the file as it was written, not of the text that the modules are flattened to.
+- Each is a literal where it stands: `` `__LINE__ `` can be the default of a parameter, a bound of a range, a factor; `` `__FILE__ `` the default of a string parameter or an argument of `$strobe`. A message about one of them points at the place where it is written.
+
+Tests: `file_and_line` in `openvaf/preprocessor/src/tests.rs` (the kind and the text of each, lines behind comments, continuations and conditions, two files deep, macro texts and arguments, `` `line ``, `` `ifdef ``, `` `undef ``, a list), `file_and_line_of_a_flattened_file` in `openvaf/hir/src/elaborate.rs`, `display_file_and_line` in `openvaf/openvaf/tests/integration.rs` (what a module prints and the current that a line number scales, with `-s` and without), the ui tests `file_line.va` (no message) and `file_line_errors.va` (4 errors, each on its line). In ngspice and VACASK: `local-probes/ngspice-ver_55/file-line/run.py`, 46 checks: a module that prints where it is in the file, in an included file, in a macro and behind `` `line ``; the same with two instances; `` `__LINE__ `` on each of 3000 lines as the terms of one sum.
 
 Random generators
 =================

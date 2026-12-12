@@ -175,3 +175,84 @@ pub fn widths() -> Result<()> {
     }
     Ok(())
 }
+
+const FILE_LINE_SRC: &str = r#"`include "disciplines.vams"
+`define WHERE(tag) $strobe("%s at %s:%d", tag, `__FILE__, `__LINE__)
+module file_line(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter integer line = `__LINE__;
+    parameter string file = `__FILE__;
+    integer n;
+    analog begin
+        `WHERE("first");
+        n = `__LINE__;
+        `include "openvaf_file_line_included.vams"
+        $strobe("%d %d %s", line, n,
+            file);
+        `WHERE(
+            "last");
+        I(in, out) <+ `__LINE__ * V(in, out);
+    end
+endmodule
+"#;
+
+const FILE_LINE_INCLUDED: &str = r#"// a file that is included in an analog block
+$strobe("%s:%d", `__FILE__, `__LINE__);
+"#;
+
+// "`__FILE__ expands to the name of the current input file, in the form of a string literal.
+// This is the path by which a tool opened the file, not the short name specified in `include
+// or as a tool's input file name argument." "`__LINE__ expands to the current input line
+// number, in the form of a simple decimal number." "An `include directive changes the
+// expansions of `__FILE__ and `__LINE__ to correspond to the included file." (Verilog-AMS
+// 2023, 10.7)
+//
+// Before, each was "macro '`__FILE__' has not been declared".
+pub fn file_and_line() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let included = tmp_dir.join("openvaf_file_line_included.vams");
+    std::fs::write(&included, FILE_LINE_INCLUDED)?;
+    let opened = |path: &Utf8PathBuf| -> Result<String> {
+        Ok(std::fs::canonicalize(path)?.to_str().expect("the path is UTF-8").to_owned())
+    };
+    let included = opened(&included)?;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_file_line_{compact}_test.va"));
+        std::fs::write(&root_file, FILE_LINE_SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc = &libs[0];
+        assert_eq!(unsafe { osdi_str(desc.name) }, "file_line");
+        let file = opened(&root_file)?;
+
+        record_log();
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        sim.set_voltage("in", 0.5);
+        sim.clear();
+        let ret = instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_TRAN);
+        assert!(ret.is_empty(), "compact={compact}: eval returned {ret:?}");
+        instance.load_dae(&model, &mut sim);
+        let log: Vec<String> = take_log().into_iter().map(|msg| msg.msg).collect();
+        let expected = [
+            // the text of a macro is read where the macro is called
+            format!("first at {file}:10\n"),
+            format!("{included}:2\n"),
+            // "(but `__LINE__ is then incremented by one as processing moves to the line
+            // after the `include)"
+            format!("6 11 {file}\n"),
+            // a call over two lines: the line of its name
+            format!("last at {file}:15\n"),
+        ];
+        assert_eq!(log, expected, "compact={compact}");
+        // the number is one of an expression
+        assert_eq!(sim.read_residual("in").0, 17.0 * 0.5, "compact={compact}");
+    }
+    Ok(())
+}

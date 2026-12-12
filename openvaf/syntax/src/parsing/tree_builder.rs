@@ -213,16 +213,20 @@ impl<'a> SyntaxTreeBuilder<'a> {
             self.ranges.push((range, old_range.ctx, old_range.range.start()))
         }
 
+        // `__FILE__ and `__LINE__: a text that the preprocessor made and that stands in no file
+        let sm = self.sm;
+        let made = sm.made_text(span.ctx);
         if !same_ctx {
             // We are in a different ctx and therefore the text comes from somewhere else...
             // Switch the src code
             // Unwrap is okay here because the file was already read succesffully by he preprocessor or the SourceContext wouldn't exist
-            let decl = self.sm.ctx_data(span.ctx).decl;
-            let src = self.db.file_text(decl.file).unwrap();
-            self.current_src = src;
+            self.current_src = match made {
+                Some(text) => text.clone(),
+                None => self.db.file_text(self.sm.ctx_data(span.ctx).decl.file).unwrap(),
+            };
         }
 
-        let range = span.to_file_span(self.sm).range;
+        let range = if made.is_some() { span.range } else { span.to_file_span(self.sm).range };
         let text = &self.current_src[range];
         self.text_pos += range.len();
         self.token_pos += 1;

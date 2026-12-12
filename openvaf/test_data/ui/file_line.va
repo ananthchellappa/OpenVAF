@@ -1,0 +1,21 @@
+// `__FILE__ and `__LINE__ (Verilog-AMS 2023, 10.7) are a string literal and a number: no message.
+`include "disciplines.vams"
+`define WHERE(tag) $strobe("%s at %s:%d", tag, `__FILE__, `__LINE__)
+`ifdef __FILE__
+`ifdef __LINE__
+module file_line(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer line = `__LINE__ from [`__LINE__:`__LINE__];
+    parameter string file = `__FILE__;
+    integer n;
+    analog begin
+        `WHERE("first");
+        n = `__LINE__ + line;
+        if (n < 0)
+            $fatal(0, "%s:%d: n is %d", `__FILE__, `__LINE__, n);
+        I(a, b) <+ `__LINE__ * V(a, b);
+    end
+endmodule
+`endif
+`endif

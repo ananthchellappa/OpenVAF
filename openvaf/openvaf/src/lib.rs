@@ -134,21 +134,27 @@ pub fn expand(opts: &Opts) -> Result<CompilationTermination> {
 
     let preprocess = cu.preprocess(&db);
     for token in preprocess.ts.iter() {
-        let span = token.span.to_file_span(&preprocess.sm);
-        let text = db.file_text(span.file).unwrap();
+        // `__FILE__ and `__LINE__ are the name and the number, which stand in no file
+        let (text, range) = match preprocess.sm.made_text(token.span.ctx) {
+            Some(made) => (made.clone(), token.span.range),
+            None => {
+                let span = token.span.to_file_span(&preprocess.sm);
+                (db.file_text(span.file).unwrap(), span.range)
+            }
+        };
         match token.kind {
             tokens::parser::SyntaxKind::COMMENT => {
                 // Block comments are ok
                 // Line comments should be dumped with a newline
-                if !text[span.range].starts_with("/*") {
-                    println!("{}", &text[span.range])
+                if !text[range].starts_with("/*") {
+                    println!("{}", &text[range])
                 } else {
-                    print!("{}", &text[span.range])
+                    print!("{}", &text[range])
                 }
             }
             _ => {
                 // Add a space after each token
-                print!("{} ", &text[span.range])
+                print!("{} ", &text[range])
             }
         };
     }

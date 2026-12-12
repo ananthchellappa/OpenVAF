@@ -1740,6 +1740,39 @@ endmodule
         assert!(text.contains("real x1__scale;"), "{text}");
     }
 
+    // "`__FILE__ expands to the name of the current input file", "`__LINE__ expands to the
+    // current input line number" (Verilog-AMS 2023, 10.7): in a file with an instantiation
+    // they are the name and the lines of the file as it was written, and not those of the
+    // flattened text.
+    #[test]
+    fn file_and_line_of_a_flattened_file() {
+        let source = r#"`include "disciplines.vams"
+`define WHERE $strobe("%s:%d", `__FILE__, `__LINE__)
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter integer line = `__LINE__;
+    analog begin
+        `WHERE;
+        I(p, n) <+ `__LINE__ * V(p, n);
+    end
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, b);
+    analog I(a, b) <+ `__LINE__ * V(a, b);
+endmodule
+"#;
+        let text = flattened(source);
+        let top = &text[text.find("module top").unwrap()..];
+        assert!(top.contains("parameter integer x1__line = 6;"), "{top}");
+        assert!(top.contains(r#"$strobe("%s:%d", "/root.va", 8)"#), "{top}");
+        assert!(top.contains("I(a, b) <+ 9 * V(a, b);"), "{top}");
+        assert!(top.contains("analog I(a, b) <+ 16 * V(a, b);"), "{top}");
+        assert!(!text.contains("__LINE__") && !text.contains("__FILE__"), "{text}");
+    }
+
     /// Modules with their text in front of them: `leaf` has `filter` in its analog block,
     /// `top` and `over` have an instance of `leaf`, `over` one of `top` too
     fn transition_hierarchy(front: [&str; 4], filter: &str) -> String {
