@@ -163,6 +163,13 @@ pub enum Stmt {
     // `repeat (count) body`. `count` is evaluated once, before the first pass of `body`
     // (Verilog-AMS 2023, 5.9.1): what `body` does to its variables changes no pass.
     RepeatLoop { count: ExprId, body: StmtId },
+    // `break;` leaves the loop around it and `continue;` ends a pass of it; `return expr;`
+    // is the assignment of `expr` to the name of its function and `Return`, which leaves
+    // the function (Verilog-AMS 2023, 5.11). The body has them only where they can stand:
+    // a jump anywhere else is an error of the lowering (`body::JumpDiagnostic`).
+    Break,
+    Continue,
+    Return,
     Case { discr: ExprId, case_arms: Vec<Case> }, // TODO lint on unreachable
 }
 
@@ -268,7 +275,13 @@ impl Stmt {
     #[inline]
     pub fn walk_child_exprs(&self, mut f: impl FnMut(ExprId)) {
         match *self {
-            Stmt::Empty | Stmt::Missing | Stmt::Block { .. } | Stmt::EventTrigger { .. } => (),
+            Stmt::Empty
+            | Stmt::Missing
+            | Stmt::Block { .. }
+            | Stmt::EventTrigger { .. }
+            | Stmt::Break
+            | Stmt::Continue
+            | Stmt::Return => (),
             Stmt::EventControl { ref events, .. } => {
                 for event in events {
                     if let Event::Monitored { args, .. } = event {
@@ -304,6 +317,9 @@ impl Stmt {
             Stmt::Expr(_)
             | Stmt::Assignment { .. }
             | Stmt::EventTrigger { .. }
+            | Stmt::Break
+            | Stmt::Continue
+            | Stmt::Return
             | Stmt::Missing
             | Stmt::Empty => (),
             Stmt::WhileLoop { body, .. }

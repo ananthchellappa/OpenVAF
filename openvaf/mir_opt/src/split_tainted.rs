@@ -1,60 +1,115 @@
 use bitset::{BitSet, HybridBitSet, SparseBitMatrix};
 use mir::{Block, ControlFlowGraph, DominatorTree, Function, Inst, InstructionData, Value};
 use std::collections::{HashMap, HashSet};
+use typed_index_collections::TiVec;
+
+#[cfg(test)]
+mod tests;
 
 // Constructs
-// - a map from block to corresponding top level loop header block
 // - a map from top level loop header block to all blocks
 //   within that loop (including the header block).
+// - a map from block to corresponding top level loop header block
+//
+// A top level loop is a set of blocks that lead to each other and that no further block does
+// that with: a strongly connected component of the control flow graph with more than one
+// block, or a block that leads to itself. A loop inside of a loop is in the set of the outer
+// one. The header is the block of the set that is reached first from the entry of the
+// function: the block that the loop is entered at.
+//
+// Nothing here looks at the loop_entry mark of a branch: the branch of a loop whose
+// condition is a constant is folded to a jump, and a loop is not only left at its head
+// (the break statement, the return statement of an analog function).
 pub fn loop_block_map(
     func: &Function,
     cfg: &ControlFlowGraph,
 ) -> (HashMap<Block, Vec<Block>>, HashMap<Block, Block>) {
     let mut loop_blocks_map: HashMap<Block, Vec<Block>> = HashMap::new();
     let mut header_map: HashMap<Block, Block> = HashMap::new();
+    let entry = match func.layout.entry_block() {
+        Some(entry) => entry,
+        None => return (loop_blocks_map, header_map),
+    };
 
-    // Reverse postordering
-    let mut rpo = cfg.reverse_postorder(func);
-    rpo.reset();
+    // The components by Tarjan's algorithm, without recursion: the depth of the search is
+    // the number of blocks of the longest path.
+    let mut search = ComponentSearch::new(func.layout.num_blocks());
+    search.reach(entry);
+    while let Some(&(bb, done)) = search.path.last() {
+        if let Some(succ) = cfg.succ_iter(bb).nth(done) {
+            search.path.last_mut().unwrap().1 += 1;
+            if search.number[succ] == UNSEEN {
+                search.reach(succ);
+            } else if search.is_open[succ] {
+                search.low[bb] = search.low[bb].min(search.number[succ]);
+            }
+            continue;
+        }
 
-    // Scan function's blocks in reverse postorder
-    for bb in rpo {
-        // Go through instructions of a block
-        let mut bb_cursor = func.layout.block_inst_cursor(bb);
-        let mut head: Option<Block> = None;
-        let mut tail: Option<Block> = None;
-        while let Some(inst) = bb_cursor.next(&func.layout) {
-            // Is it a branch
-            match func.dfg.insts[inst] {
-                InstructionData::Branch { else_dst, loop_entry, .. } => {
-                    if loop_entry {
-                        head = bb.into();
-                        tail = else_dst.into();
-                        loop_blocks_map.insert(bb, Vec::new());
-                    }
-                }
-                _ => (),
-            }
-            // Did we reach end of the loop
-            if Some(bb) == tail {
-                // No head, no tail
-                head = None;
-                tail = None;
-            }
+        // all successors of bb are done
+        search.path.pop();
+        if let Some(&(parent, _)) = search.path.last() {
+            search.low[parent] = search.low[parent].min(search.low[bb]);
+        }
+        if search.low[bb] != search.number[bb] {
+            continue;
+        }
 
-            // Are we within a loop
-            if let Some(bb) = head {
-                // Add to header_map
-                header_map.insert(bb, head.unwrap());
-                // Add to vector of loop blocks
-                loop_blocks_map
-                    .get_mut(&head.unwrap())
-                    .expect("Blocks vector not in map.")
-                    .push(bb);
+        // bb is the first block of its component: the blocks that were reached after it
+        // and are still open are the rest of it
+        let start = search.open.iter().rposition(|&it| it == bb).unwrap();
+        let blocks: Vec<Block> = search.open.drain(start..).collect();
+        for &it in &blocks {
+            search.is_open[it] = false;
+        }
+        if blocks.len() > 1 || cfg.succ_iter(bb).any(|succ| succ == bb) {
+            for &it in &blocks {
+                header_map.insert(it, bb);
             }
+            loop_blocks_map.insert(bb, blocks);
         }
     }
-    return (loop_blocks_map, header_map);
+
+    (loop_blocks_map, header_map)
+}
+
+const UNSEEN: u32 = u32::MAX;
+
+/// The state of the search for the strongly connected components
+struct ComponentSearch {
+    /// The number of a block in the order in which the search reaches the blocks
+    number: TiVec<Block, u32>,
+    /// The lowest number of a block that the search has reached from the block and whose
+    /// component is not finished
+    low: TiVec<Block, u32>,
+    /// The blocks whose component is not finished, in the order of their numbers
+    open: Vec<Block>,
+    is_open: TiVec<Block, bool>,
+    /// The path of the search: a block and the number of its successors that are done
+    path: Vec<(Block, usize)>,
+    next: u32,
+}
+
+impl ComponentSearch {
+    fn new(num_blocks: usize) -> ComponentSearch {
+        ComponentSearch {
+            number: vec![UNSEEN; num_blocks].into(),
+            low: vec![UNSEEN; num_blocks].into(),
+            open: Vec::new(),
+            is_open: vec![false; num_blocks].into(),
+            path: Vec::new(),
+            next: 0,
+        }
+    }
+
+    fn reach(&mut self, bb: Block) {
+        self.number[bb] = self.next;
+        self.low[bb] = self.next;
+        self.next += 1;
+        self.open.push(bb);
+        self.is_open[bb] = true;
+        self.path.push((bb, 0));
+    }
 }
 
 pub fn propagate_taint(

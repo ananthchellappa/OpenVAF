@@ -33,6 +33,7 @@ Verilog-A constructs that do not introduce hidden state
 - arrays of parameters: `parameter real c[0:3] = '{1.0, 2.0, 3.0, 4.0};`, set by the simulator as one parameter with four values (see [Arrays of parameters](#arrays-of-parameters))
 - local parameters: `localparam real area = w * l;` and the parameters of a named block have the value of their expression and cannot be set, not by the simulator and not by an instantiation (see [Local parameters](#local-parameters))
 - the repeat statement: `repeat (6) x = x - (x*x - V(a))/(2*x);` (see [The repeat statement](#the-repeat-statement)). The statement keeps nothing between two evaluations. A variable that is assigned only in its statement is hidden state with `-s`, as with a `while` or a `for` loop: assign it in front of the loop
+- jump statements: `break;` and `continue;` in a `while`, a `repeat` and a `for` loop on a variable, `return expr;` in an analog function (see [Jump statements](#jump-statements))
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - `analysis()` with one name or with a list: `analysis("ac", "noise")` is 1 if one of the names is the analysis that runs (Verilog-AMS 2023, 4.6.1). Which names are true in which evaluation is the simulator's side
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
@@ -620,6 +621,66 @@ The limits:
 
 Checked in ngspice and in VACASK, with and without `-s`, against modules without a repeat statement (the passes written out, a `while` loop with a counter of its own, the closed form) and against numbers worked out by hand: operating point, small signal, DC sweeps of a voltage and of the voltage that is the count (with every half from -0.5 V to 3.5 V), a sweep of the parameter that is the count, transients with `ddt()` and `idt()` behind the loop, a `timer()` event in ngspice with a trigger of a named event in the loop, the lines of a `$strobe` in the statement. The derivative of every output is also held against a finite difference of the operating points, and a count that does not fit an integer against an integer variable that is assigned the same value.
 
+Jump statements
+===============
+`break;` leaves the loop around it, `continue;` ends the pass of that loop, and `return expr;` leaves an analog function with its value: "Verilog-AMS HDL provides C-like jump statements break, continue, and return." "The continue and break statements can only be used in a loop. The continue statement jumps to the end of the loop and executes the loop control if present. The break statement jumps out of the loop. The continue and break statements cannot be used inside an analog for loop. Refer 5.9.3" "The return statement can only be used from within an analog user-defined function. In a function returning a value, the return statement shall have an expression of the correct type." (Verilog-AMS 2023, 5.11; the syntax is `return [ expression ] ; | break ; | continue ;`, A.6.5).
+```verilog
+module sqroot(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1m;
+    parameter real tol = 1e-12 from (0:1);
+    real x, d;
+
+    analog function real clip;
+        input x, lo, hi;
+        real x, lo, hi;
+        begin
+            if (x < lo) return lo;
+            if (x > hi) return hi;
+            return x;
+        end
+    endfunction
+
+    analog begin
+        x = V(a) > 1 ? V(a) : 1;
+        repeat (100) begin                    // Newton's method: x = sqrt(V(a))
+            d = (x*x - V(a))/(2*x);
+            x = x - d;
+            if (abs(d) <= tol*x) break;       // the step is small: done
+        end
+        I(b) <+ g*clip(x, 0, 10);
+    end
+endmodule
+```
+The language:
+- `break;` and `continue;` belong to the innermost `while`, `repeat` or `for` loop on a variable around them, also from inside an `if`, an arm of a `case` or a block of that loop. `break;` goes on behind the loop. `continue;` goes on with the condition of a `while`, with the step of a `for` (`i = i + 1`) and then its condition, and with the count of a `repeat`: a pass that `continue;` ends is one of the passes that the count allows.
+- A loop may be one that only a jump leaves: `while (1) begin ... if (done) break; ... end`, or a `for` whose condition is a constant. The condition of a `break` may depend on a parameter, on a variable or on a voltage, and a loop may have several.
+- `return expr;` gives the function the value `expr` and leaves it: "The return statement shall override any value assigned to the function name. When the return statement is used, the function shall specify an expression with the return of the correct type for the function." (4.7.2.2). The value is converted as that of the assignment `name = expr;` is: a real value for an integer function is rounded, a half away from zero (4.2.1.1), so that `return 2.5;` gives 3 and `return -2.5;` gives -3. A function whose value is a string returns one. An output argument has what the function left in it at that point. A function may still assign to its name and end without a `return`.
+- What stands behind a jump in its block is never reached. It is compiled and checked, and is no error.
+- Errors, each marked at the jump:
+  - outside of a loop: `the break statement is outside of a loop`, `the continue statement is outside of a loop`;
+  - in an analog for-loop on a genvar: `the break statement cannot be used in an analog for loop`. That loop has no pass left when the module runs: its statements stand there once for every value of the genvar. In a loop on a variable inside of an analog for-loop a jump belongs to that loop;
+  - leaving the statement of an event control: `the break statement cannot leave the statement of an event control` for `while (...) @(initial_step) break;`. A jump is none of the statements that the statement of an event control can be (analog_event_statement, A.6.4). A loop inside of that statement has its own jumps;
+  - `return` outside of an analog function: `the return statement is outside of an analog function`;
+  - `return;` without a value: `the return statement of an analog function has no value`. Every analog function returns a value;
+  - a value of the wrong type is the error of the assignment: `type mismatch: expected real value but found string literal`.
+- `break`, `continue` and `return` are reserved words (Annex B): they name nothing, and an escaped identifier (`\break `) is a name.
+- Derivatives go through a loop with jumps as through any loop: the passes that ran are the ones that are differentiated. The condition of a jump has no derivative. A loop that is left on a voltage makes its result a function of the voltage with steps, as an `if` on a voltage does.
+- With `-s`, a variable whose only assignment is in a loop is hidden state as it was, with a jump in the loop or without: assign it in front of the loop.
+- A `while` or a `for` loop whose condition is a number that is not zero, and that has no `break;` of its own and no `return`, is an error: `the loop is never left`. This is the lint `infinite_loop`: `(* openvaf_allow = "infinite_loop" *)` in front of the loop or `--allow infinite_loop` on the command line turns it off. Only the number is seen there: `while (1 == 1)`, `while (p)` with a parameter and a loop with a `break;` that is never reached pass.
+- A module whose analog block cannot come to its end is refused, with its name and without the place of the loop: `the analog block of module 'm' never ends`. That is a loop that every evaluation comes to and whose condition the compiler finds to be always true: `while (1 == 1) x = x + 1;`, `i = 1; while (i) ...`, a function with such a loop that is called, and `while (1) ;` with the lint allowed. Before, the compiler stopped with a panic on each of these.
+- What is left is a loop that the compiler cannot see through, like `while (p)` with a parameter that is not zero, and a loop without an end under a condition. They are compiled as they are written. Where such a loop does not end, the evaluation does not end and neither does the simulation, unless nothing uses what the loop works out: such a loop is removed like other code without an effect, whether it ends or not.
+
+How it is compiled:
+- A jump is a jump of the control flow graph: to the block behind the loop, to the block of the step or the condition, to the end of the function's statements where it is called. A loop or a function without a jump is compiled to what it was before.
+- The compiler computes what does not depend on the operating point once, when an instance is set up, and a loop with a statement that does depend on it runs in the evaluation as a whole. It used to see such a loop by the branch at its head. A loop that is only left by a `break` has none there, so that the loops are now found as what they are in the control flow graph, sets of blocks that lead back to each other. That also corrected loops without any jump: a loop whose only statement that depends on a voltage is a `$strobe`, or an `if` with one, never ran its statement (`for (i = 0; i < 3; i = i + 1) $strobe("%d %g", i, V(a));` printed nothing).
+- Where a branch is not needed (the set-up has none that depends on the operating point, and a loop whose values nothing uses is removed) it became a jump to its else side. In a loop without a branch at its head that leads around the loop for ever. The jump now goes to the side on which the function ends.
+
+Tests: `jumps_loops` (nine loops with `break` and `continue`, eleven counts from -1 to 1000, three voltages: the current and its derivative), `jumps_heads` (eleven loops that only a jump leaves, the same counts, three limits and five voltages), `jumps_newton` (a loop that is left when the step is small: five tolerances from 1e-3 to 1e-15, from 1 to 100 000 passes allowed, seven voltages from 1 µV to 1 GV, with the derivative), `jumps_functions` (seven uses of `return`, four ranges, thirteen voltages), `jumps_strings`, `jumps_endless` (loops that nothing leaves: allowed and not reached, and six modules that are refused because their analog block never ends), `loops_prints` (the lines of five loops without a jump, seven counts from 0 to 1000, four voltages, two evaluations), each with `-s` and without; the errors in `test_data/ui/jump_errors.va` and `test_data/ui/infinite_loop.va`, the broken forms in `test_data/syn_ui/jumps.va`; in `mir_opt` the tests of `split_tainted` (which blocks are a loop, and that a statement in the body takes the whole loop to the evaluation) and of `branch_jumps` (which side a branch that becomes a jump takes).
+
+Checked in ngspice with `-s` and without: 4282 checks in `local-probes/ngspice-ver_55/jumps`. 1960 operating points of the modules of the tests; 15 transient analyses of the loop of Newton's method, with tolerances from 1e-3 to 1e-15, from 10 µs to 1 s, up to 1000 periods (100 008 points), from 1 µV to 1e9 V, and behind a resistor, where the simulator needs the derivative of the loop (the root and the number of passes of every point against the same loop in Python); the lines of 75 loops that print; the example above. The compiler from before refuses the modules with a jump, and 31 of the 75 loops printed their lines.
+
 Analog functions
 ================
 "An analog user-defined function call is an operand within an expression." (Verilog-AMS 2023, 4.7.3). A call is compiled in place: the arguments get their values, the statements of the function follow, and the `output` and `inout` arguments are written back to the variables of the call.
@@ -639,7 +700,7 @@ Analog functions
 
 - An argument can be an array with more than one range: `input x; real x[0:1][0:2];`, without a range behind the direction. A call gives it the name of an array whose ranges have the same numbers of elements, or a pattern of patterns.
 
-Not supported yet: the jump statements (`return expression;` in a function, 4.7.2.2, `break` and `continue` in a loop, 5.11).
+A function can be left with `return expression;` (4.7.2.2), see [Jump statements](#jump-statements).
 
 Tests: `functions_nested_calls` (13 forms: a call in the second argument, in both, four deep, in three arguments, of an integer function, with output arguments, inside a function, through another function, in a condition, in a loop; each a module and its twin with every such call assigned to a variable first: the same current and derivative, those of the definition) and `functions_strings` (a string as the value, unassigned, as an input, an output and an inout argument, against a twin without functions), with `-s` and without; the errors of a ring of calls in `test_data/ui/function_recursion.va`. Checked in ngspice with the modules of the first test over a DC sweep.
 

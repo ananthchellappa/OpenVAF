@@ -187,6 +187,48 @@ impl RepeatStmt {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BreakStmt {
+    pub(crate) syntax: SyntaxNode,
+}
+impl ast::AttrsOwner for BreakStmt {}
+impl BreakStmt {
+    pub fn break_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![break])
+    }
+    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![;])
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ContinueStmt {
+    pub(crate) syntax: SyntaxNode,
+}
+impl ast::AttrsOwner for ContinueStmt {}
+impl ContinueStmt {
+    pub fn continue_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![continue])
+    }
+    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![;])
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ReturnStmt {
+    pub(crate) syntax: SyntaxNode,
+}
+impl ast::AttrsOwner for ReturnStmt {}
+impl ReturnStmt {
+    pub fn return_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![return])
+    }
+    pub fn val(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    pub fn semicolon_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![;])
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ForStmt {
     pub(crate) syntax: SyntaxNode,
 }
@@ -1113,6 +1155,9 @@ pub enum Stmt {
     IfStmt(IfStmt),
     WhileStmt(WhileStmt),
     RepeatStmt(RepeatStmt),
+    BreakStmt(BreakStmt),
+    ContinueStmt(ContinueStmt),
+    ReturnStmt(ReturnStmt),
     ForStmt(ForStmt),
     CaseStmt(CaseStmt),
     EventStmt(EventStmt),
@@ -1339,6 +1384,51 @@ impl AstNode for WhileStmt {
 impl AstNode for RepeatStmt {
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == REPEAT_STMT
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for BreakStmt {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == BREAK_STMT
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for ContinueStmt {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == CONTINUE_STMT
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for ReturnStmt {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == RETURN_STMT
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         if Self::can_cast(syntax.kind()) {
@@ -2286,6 +2376,21 @@ impl From<RepeatStmt> for Stmt {
         Stmt::RepeatStmt(node)
     }
 }
+impl From<BreakStmt> for Stmt {
+    fn from(node: BreakStmt) -> Stmt {
+        Stmt::BreakStmt(node)
+    }
+}
+impl From<ContinueStmt> for Stmt {
+    fn from(node: ContinueStmt) -> Stmt {
+        Stmt::ContinueStmt(node)
+    }
+}
+impl From<ReturnStmt> for Stmt {
+    fn from(node: ReturnStmt) -> Stmt {
+        Stmt::ReturnStmt(node)
+    }
+}
 impl From<ForStmt> for Stmt {
     fn from(node: ForStmt) -> Stmt {
         Stmt::ForStmt(node)
@@ -2315,7 +2420,8 @@ impl AstNode for Stmt {
     fn can_cast(kind: SyntaxKind) -> bool {
         match kind {
             EMPTY_STMT | ASSIGN_STMT | EXPR_STMT | IF_STMT | WHILE_STMT | REPEAT_STMT
-            | FOR_STMT | CASE_STMT | EVENT_STMT | TRIGGER_STMT | BLOCK_STMT => true,
+            | BREAK_STMT | CONTINUE_STMT | RETURN_STMT | FOR_STMT | CASE_STMT | EVENT_STMT
+            | TRIGGER_STMT | BLOCK_STMT => true,
             _ => false,
         }
     }
@@ -2327,6 +2433,9 @@ impl AstNode for Stmt {
             IF_STMT => Stmt::IfStmt(IfStmt { syntax }),
             WHILE_STMT => Stmt::WhileStmt(WhileStmt { syntax }),
             REPEAT_STMT => Stmt::RepeatStmt(RepeatStmt { syntax }),
+            BREAK_STMT => Stmt::BreakStmt(BreakStmt { syntax }),
+            CONTINUE_STMT => Stmt::ContinueStmt(ContinueStmt { syntax }),
+            RETURN_STMT => Stmt::ReturnStmt(ReturnStmt { syntax }),
             FOR_STMT => Stmt::ForStmt(ForStmt { syntax }),
             CASE_STMT => Stmt::CaseStmt(CaseStmt { syntax }),
             EVENT_STMT => Stmt::EventStmt(EventStmt { syntax }),
@@ -2344,6 +2453,9 @@ impl AstNode for Stmt {
             Stmt::IfStmt(it) => &it.syntax,
             Stmt::WhileStmt(it) => &it.syntax,
             Stmt::RepeatStmt(it) => &it.syntax,
+            Stmt::BreakStmt(it) => &it.syntax,
+            Stmt::ContinueStmt(it) => &it.syntax,
+            Stmt::ReturnStmt(it) => &it.syntax,
             Stmt::ForStmt(it) => &it.syntax,
             Stmt::CaseStmt(it) => &it.syntax,
             Stmt::EventStmt(it) => &it.syntax,
@@ -2767,6 +2879,21 @@ impl std::fmt::Display for WhileStmt {
     }
 }
 impl std::fmt::Display for RepeatStmt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.syntax(), f)
+    }
+}
+impl std::fmt::Display for BreakStmt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.syntax(), f)
+    }
+}
+impl std::fmt::Display for ContinueStmt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.syntax(), f)
+    }
+}
+impl std::fmt::Display for ReturnStmt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(self.syntax(), f)
     }

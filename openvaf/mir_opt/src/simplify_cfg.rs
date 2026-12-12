@@ -274,6 +274,17 @@ impl<'a> SimplifyCfg<'a> {
             return false;
         }
 
+        // The last block of the layout is the exit of the function: what follows this pass
+        // appends to it (the outputs, the DAE system) and takes it for the block that every
+        // path ends in. Merged into a predecessor that does not stand directly in front of
+        // it, it would leave another block last: the one that jumps back to the head of a
+        // loop, when the loop is only left with a break statement.
+        if self.func.layout.last_block() == Some(bb)
+            && self.func.layout.prev_block(bb) != Some(pred)
+        {
+            return false;
+        }
+
         // in case the terminator is an unoptimized br _, bb, bb
         if let Some(terminator) = self.func.layout.last_inst(pred) {
             debug_assert!(self.func.dfg.insts[terminator].is_terminator());
@@ -451,6 +462,12 @@ impl<'a> SimplifyCfg<'a> {
     /// If a block only contains phis and a unconditional jump the used phis can be merged with
     /// their
     fn simplify_unconditional_jmp_term(&mut self, src: Block, dst: Block) {
+        // A block that jumps to itself is a loop that is never left (`while (1) ;`): it has
+        // no other block to go into.
+        if src == dst {
+            return;
+        }
+
         if self.cfg.single_predecessor(dst).is_some() {
             // block has only one predecessor
             // trivial case let `merge_block_into_predecessor` handle this

@@ -190,5 +190,8 @@ pub mod builtin {
         // the evaluation that runs the statement: the variable is assigned again before it
         // is read
         pub const event_value_not_solved = LintData{default_lvl: Warn, documentation_id: 20};
+        // a while or for loop whose condition is a number that is not zero, and that no
+        // break statement of its own and no return statement leaves
+        pub const infinite_loop = LintData{default_lvl: Deny, documentation_id: 21};
     }
 }

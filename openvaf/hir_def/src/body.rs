@@ -7,6 +7,8 @@ use basedb::lints::{Lint, LintSrc};
 use basedb::{AttrDiagnostic, LintAttrs};
 use genvar::Genvars;
 pub use genvar::{GenvarDiagnostic, GenvarDiagnosticWrapped, MAX_PASSES};
+use jump::Jumps;
+pub use jump::{JumpDiagnostic, JumpDiagnosticWrapped};
 use lower::LowerCtx;
 use stdx::Ieee64;
 use syntax::{ast, AstNode, AstPtr};
@@ -21,6 +23,7 @@ use crate::{
 };
 
 mod genvar;
+mod jump;
 mod lower;
 mod pretty;
 
@@ -47,6 +50,8 @@ pub struct BodySourceMap {
 
     /// What is wrong with the genvars and the analog for-loops of the body
     pub genvar_diagnostics: Vec<GenvarDiagnostic>,
+    /// The jump statements of the body that stand where they cannot be one
+    pub jump_diagnostics: Vec<JumpDiagnostic>,
     /// An analog for-loop has left more than one pass in the body: a piece of syntax
     /// stands for several statements, and what is wrong with it is found once per pass.
     pub unrolled: bool,
@@ -92,6 +97,7 @@ impl Body {
                     curr_scope,
                     registry: &registry,
                     genvars: Genvars::new(&tree),
+                    jumps: Jumps::default(),
                 };
                 // an analog for-loop that is the statement of an analog block leaves its
                 // passes here
@@ -130,6 +136,7 @@ impl Body {
                     curr_scope,
                     registry: &registry,
                     genvars: Genvars::new(&tree),
+                    jumps: Jumps::function(tree[item_tree].name.clone()),
                 };
                 body.entry_stmts = ast.body().map(|stmt| ctx.collect_stmt(stmt)).collect();
             }
@@ -148,6 +155,7 @@ impl Body {
                     curr_scope,
                     registry: &registry,
                     genvars: Genvars::new(&tree),
+                    jumps: Jumps::default(),
                 };
 
                 // the initial value of an element of an array is its value in the
@@ -196,6 +204,7 @@ impl Body {
                     curr_scope,
                     registry: &registry,
                     genvars: Genvars::new(&tree),
+                    jumps: Jumps::default(),
                 };
                 let expr = ctx.collect_opt_expr(ast.val());
                 let stmt = ctx.alloc_stmt_desugared(Stmt::Expr(expr));
@@ -219,6 +228,7 @@ impl Body {
                     curr_scope,
                     registry: &registry,
                     genvars: Genvars::new(&tree),
+                    jumps: Jumps::default(),
                 };
                 let expr = ctx.collect_opt_expr(ast.val());
                 let stmt = ctx.alloc_stmt_desugared(Stmt::Expr(expr));
@@ -254,6 +264,7 @@ impl Body {
             curr_scope: (scope, ast_id.into()),
             registry: &registry,
             genvars: Genvars::new(&tree),
+            jumps: Jumps::default(),
         };
 
         // the default of an element of an array is its value in the assignment pattern of

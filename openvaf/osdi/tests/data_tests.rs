@@ -34,7 +34,8 @@ fn test_compile(root_file: &Path) {
         false,
         true,
         false,
-    );
+    )
+    .unwrap();
 }
 
 fn integration_test(dir: &Path) -> Result {

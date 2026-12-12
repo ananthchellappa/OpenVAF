@@ -34,7 +34,8 @@
 //! - A read of `v` is *not preceded by an assignment* if there is a path through the analog
 //!   block from its start to the read on which `v` is not assigned. On a path every
 //!   monitored statement runs or not, like an `if` without `else`; a loop (`while`, `for`,
-//!   `repeat`) makes no pass or one; a `case` without `default` takes an arm or none; an
+//!   `repeat`) makes no pass or one, and a `break` or a `continue` in it ends no path (what
+//!   stands behind the jump counts as reached); a `case` without `default` takes an arm or none; an
 //!   `if` whose condition is an integer literal takes the branch that the literal selects,
 //!   any other `if` either branch. An assignment that is evaluated only under a condition
 //!   of an expression (an arm of `?:`, the right side of `&&` and `||`) is not on every
@@ -894,7 +895,11 @@ impl<'a> Flows<'a> {
     fn stmt(&mut self, stmt: StmtId) {
         match self.body.stmts[stmt] {
             Stmt::Missing | Stmt::Empty => (),
-            Stmt::EventTrigger { .. } => self.take_conditions(),
+            // a jump decides what runs behind it: the conditions that it stands under are
+            // taken up, as they are by a statement that acts where it stands
+            Stmt::EventTrigger { .. } | Stmt::Break | Stmt::Continue | Stmt::Return => {
+                self.take_conditions()
+            }
             // a call that is a statement acts where it stands
             Stmt::Expr(expr) => {
                 for var in self.reads(expr) {
@@ -1690,6 +1695,10 @@ impl Walk<'_> {
     fn stmt(&mut self, stmt: StmtId, state: &mut State) {
         match self.body.stmts[stmt] {
             Stmt::Missing | Stmt::Empty | Stmt::EventTrigger { .. } => (),
+            // A jump ends no path here: what stands behind it counts as reached. A loop
+            // makes no pass or one in any case, so that nothing that a pass assigns is
+            // assigned behind the loop, with a `break` in it or without.
+            Stmt::Break | Stmt::Continue | Stmt::Return => (),
             Stmt::Expr(expr) => self.rhs(stmt, expr, Sink::None, state),
             // a whole array: every value is read before an element changes
             Stmt::Assignment { dst, val, .. } if self.infer.array_assigns.contains_key(&stmt) => {

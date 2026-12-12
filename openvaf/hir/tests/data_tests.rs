@@ -71,7 +71,9 @@ fn annotated_test(file: &Path) -> Result {
     let mut found = Vec::new();
     let mut lines = actual.lines();
     while let Some(line) = lines.next() {
-        let Some(message) = line.strip_prefix("error: ") else { continue };
+        // a lint that is denied has its code: error[L021]: <message>
+        let lint = || line.strip_prefix("error[")?.split_once("]: ").map(|(_, message)| message);
+        let Some(message) = line.strip_prefix("error: ").or_else(lint) else { continue };
         let line = lines
             .next()
             .and_then(|line| line.split_once(&place))

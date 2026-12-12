@@ -1,0 +1,51 @@
+// Jump statements (Verilog-AMS 2023, 5.11) where they cannot stand: "The continue and break
+// statements can only be used in a loop.", "The continue and break statements cannot be used
+// inside an analog for loop.", "The return statement can only be used from within an analog
+// user-defined function. In a function returning a value, the return statement shall have an
+// expression of the correct type."
+`include "disciplines.vams"
+
+module jump_errors(a, b);
+    inout a, b;
+    electrical a, b;
+    genvar g;
+    integer i;
+    real s;
+
+    analog function real f;
+        input x;
+        real x;
+        begin
+            f = x;
+            if (x > 1) return; // error: the return statement of an analog function has no value
+            if (x > 2) break; // error: the break statement is outside of a loop
+            if (x > 3) return "three"; // error: type mismatch: expected real value but found string literal
+        end
+    endfunction
+
+    analog begin
+        s = 0;
+        if (V(a, b) > 0) break; // error: the break statement is outside of a loop
+        if (V(a, b) > 1) continue; // error: the continue statement is outside of a loop
+        if (V(a, b) > 2) return 1.0; // error: the return statement is outside of an analog function
+        for (g = 0; g < 2; g = g + 1) begin
+            s = s + g;
+            if (s > 5) break; // error: the break statement cannot be used in an analog for loop
+            if (s > 6) continue; // error: the continue statement cannot be used in an analog for loop
+            // a loop on a variable in the loop on the genvar has its own jumps
+            for (i = 0; i < 3; i = i + 1) begin
+                if (i == g) break;
+                continue;
+            end
+        end
+        while (s < 3) begin
+            s = s + 1;
+            @(initial_step) if (s > 1) break; // error: the break statement cannot leave the statement of an event control
+            @(initial_step) while (s < 2) begin
+                s = s + 1;
+                break;
+            end
+        end
+        I(a, b) <+ s * f(V(a, b));
+    end
+endmodule

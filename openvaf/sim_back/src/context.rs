@@ -356,6 +356,11 @@ impl<'a> Context<'a> {
         } else {
             simplify_cfg_no_phi_merge(&mut self.func, &mut self.cfg);
         }
+        // What follows takes the last block for the one that every path ends in. See
+        // `end_is_reached`: the caller gives the module up.
+        if !self.end_is_reached() {
+            return GVN::default();
+        }
         self.compute_domtree(true, true, false);
 
         let mut gvn = GVN::default();
@@ -376,6 +381,20 @@ impl<'a> Context<'a> {
         }
 
         gvn
+    }
+
+    /// Whether a path leads from the first block to the last one, the end of the analog
+    /// block, where the results of the module are taken from. None does if a loop is never
+    /// left and stands where every evaluation comes to it: `while (1 == 1) x = x + 1;`.
+    /// The constant propagation has found the condition to be true and the branch at the
+    /// head of the loop is a jump into it.
+    ///
+    /// Such a module is not compiled (see [`NeverEnds`](crate::NeverEnds)). The passes and
+    /// the code generation are not made for it: they would read values of a block that
+    /// they never came to.
+    pub fn end_is_reached(&self) -> bool {
+        let end = self.func.layout.last_block();
+        self.cfg.postorder(&self.func).any(|bb| Some(bb) == end)
     }
 
     pub fn compute_cfg(&mut self) {

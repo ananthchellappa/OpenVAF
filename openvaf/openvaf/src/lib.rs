@@ -17,7 +17,7 @@ use std::io::Write;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use basedb::diagnostics::{ConsoleSink, DiagnosticSink};
+use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Report};
 pub use basedb::lints::{builtin as builtin_lints, LintLevel};
 use basedb::BaseDB;
 use camino::Utf8PathBuf;
@@ -206,7 +206,7 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
         return Ok(CompilationTermination::Compiled { lib_file });
     }
     // HIR lowering into MIR happens here
-    let (paths, compiled_modules, literals) = osdi::compile(
+    let compiled = osdi::compile(
         &db,
         &modules,
         &lib_file,
@@ -221,6 +221,17 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
         opts.compact,
         opts.dump_hs,
     );
+    let (paths, compiled_modules, literals) = match compiled {
+        Ok(compiled) => compiled,
+        // an error that is only seen in the compiled module: it has no place in the source
+        Err(err) => {
+            let mut sink = ConsoleSink::new(&db);
+            let report = Report::error().with_message(err.to_string()).with_notes(err.notes());
+            sink.add_report(report);
+            sink.summary(&db.compilation_unit().name(&db));
+            return Ok(CompilationTermination::FatalDiagnostic);
+        }
+    };
 
     // Dump natures, disciplines, and their attributes
     /*

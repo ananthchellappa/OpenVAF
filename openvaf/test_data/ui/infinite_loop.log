@@ -1,0 +1,45 @@
+error[L021]: the loop is never left
+   --> /infinite_loop.va:34:16
+   |
+34 |         while (1) ; // error: the loop is never left
+   |                ^ the condition is always true
+   |
+   = help: such a loop is left by a break statement, or by a return statement in an analog function: while (1) begin ... if (done) break; ... end
+   = infinite_loop is set to deny by default
+
+error[L021]: the loop is never left
+   --> /infinite_loop.va:35:16
+   |
+35 |         while (2.5) s = s + 1; // error: the loop is never left
+   |                ^^^ the condition is always true
+   |
+   = help: such a loop is left by a break statement, or by a return statement in an analog function: while (1) begin ... if (done) break; ... end
+   = infinite_loop is set to deny by default
+
+error[L021]: the loop is never left
+   --> /infinite_loop.va:36:21
+   |
+36 |         for (i = 0; 1; i = i + 1) s = s + 1; // error: the loop is never left
+   |                     ^ the condition is always true
+   |
+   = help: such a loop is left by a break statement, or by a return statement in an analog function: while (1) begin ... if (done) break; ... end
+   = infinite_loop is set to deny by default
+
+error[L021]: the loop is never left
+   --> /infinite_loop.va:38:16
+   |
+38 |         while (1) begin // error: the loop is never left
+   |                ^ the condition is always true
+   |
+   = help: such a loop is left by a break statement, or by a return statement in an analog function: while (1) begin ... if (done) break; ... end
+   = infinite_loop is set to deny by default
+
+error[L021]: the loop is never left
+   --> /infinite_loop.va:28:20
+   |
+28 |             while (1) k = k + 1; // error: the loop is never left
+   |                    ^ the condition is always true
+   |
+   = help: such a loop is left by a break statement, or by a return statement in an analog function: while (1) begin ... if (done) break; ... end
+   = infinite_loop is set to deny by default
+

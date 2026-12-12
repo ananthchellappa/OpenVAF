@@ -3,9 +3,10 @@ use hir::{
     GlobalEvent, MonitoredEvent, NamedEvent, Node, Stmt, StmtId, Type,
 };
 use mir::builder::InstBuilder;
-use mir::{Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
+use mir::{Block, Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
 
 use crate::body::BodyLoweringCtx;
+use crate::ctx::LoopTargets;
 use crate::{CallBackKind, CurrentKind, EventKind, EventSite, LoweringCtx, ParamKind, PlaceKind};
 
 impl BodyLoweringCtx<'_, '_, '_> {
@@ -95,13 +96,37 @@ impl BodyLoweringCtx<'_, '_, '_> {
             }
             Stmt::ForLoop { init, cond, incr, body } => {
                 self.lower_stmt(init);
-                self.lower_loop(cond, |s| {
-                    s.lower_stmt(body);
-                    s.lower_stmt(incr);
-                });
+                self.lower_loop(cond, body, Some(incr));
             }
-            Stmt::WhileLoop { cond, body } => self.lower_loop(cond, |s| s.lower_stmt(body)),
+            Stmt::WhileLoop { cond, body } => self.lower_loop(cond, body, None),
             Stmt::RepeatLoop { count, body } => self.lower_repeat(count, body),
+            Stmt::Break => {
+                let target = self.ctx.loops.last().expect("a break stands in a loop").break_to;
+                self.lower_jump(target)
+            }
+            Stmt::Continue => {
+                let target = match self.ctx.loops.last().expect("a continue stands in a loop") {
+                    LoopTargets { continue_to: Some(target), .. } => *target,
+                    LoopTargets { continue_to: None, .. } => {
+                        let target = self.ctx.create_block();
+                        self.ctx.loops.last_mut().unwrap().continue_to = Some(target);
+                        target
+                    }
+                };
+                self.lower_jump(target)
+            }
+            Stmt::Return => {
+                let exit = match *self.ctx.returns.last().expect("a return stands in a function")
+                {
+                    Some(exit) => exit,
+                    None => {
+                        let exit = self.ctx.create_block();
+                        *self.ctx.returns.last_mut().unwrap() = Some(exit);
+                        exit
+                    }
+                };
+                self.lower_jump(exit)
+            }
             Stmt::Case { discr, case_arms } => self.lower_case(discr, case_arms),
         }
     }
@@ -345,7 +370,23 @@ impl BodyLoweringCtx<'_, '_, '_> {
         self.ctx.switch_to_block(end);
     }
 
-    fn lower_loop(&mut self, cond: ExprId, lower_body: impl FnOnce(&mut Self)) {
+    /// A jump statement (Verilog-AMS 2023, 5.11): the block ends with the jump to `target`.
+    /// What stands behind the statement is never reached. It is lowered into a block of
+    /// its own that nothing leads to, and is gone with that block.
+    fn lower_jump(&mut self, target: Block) {
+        self.ctx.ins().jump(target);
+        let behind = self.ctx.create_block();
+        self.ctx.switch_to_block(behind);
+        self.ctx.seal_block(behind);
+    }
+
+    /// `while (cond) body` and, with `incr`, the loop of `for (init; cond; incr) body`.
+    ///
+    /// `break` jumps to the block behind the loop, which has all its predecessors only
+    /// when the body is lowered. `continue` "jumps to the end of the loop and executes the
+    /// loop control if present" (5.11): to the condition of a `while` loop, and to the step
+    /// of a `for` loop, which gets a block of its own if a `continue` jumps to it.
+    fn lower_loop(&mut self, cond: ExprId, body: StmtId, incr: Option<StmtId>) {
         let loop_cond_head = self.ctx.create_block();
         let loop_body_head = self.ctx.create_block();
         let loop_end = self.ctx.create_block();
@@ -356,13 +397,24 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let cond = self.lower_expr(cond);
         self.ctx.ins().br_loop(cond, loop_body_head, loop_end);
         self.ctx.seal_block(loop_body_head);
-        self.ctx.seal_block(loop_end);
 
         self.ctx.switch_to_block(loop_body_head);
-        lower_body(self);
+        let continue_to = if incr.is_some() { None } else { Some(loop_cond_head) };
+        self.ctx.loops.push(LoopTargets { break_to: loop_end, continue_to });
+        self.lower_stmt(body);
+        let targets = self.ctx.loops.pop().unwrap();
+        if let Some(incr) = incr {
+            if let Some(step) = targets.continue_to {
+                self.ctx.ins().jump(step);
+                self.ctx.switch_to_block(step);
+                self.ctx.seal_block(step);
+            }
+            self.lower_stmt(incr);
+        }
         self.ctx.ins().jump(loop_cond_head);
 
         self.ctx.seal_block(loop_cond_head);
+        self.ctx.seal_block(loop_end);
 
         self.ctx.switch_to_block(loop_end);
     }
@@ -397,10 +449,17 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let cond = self.ctx.ins().igt(left, ZERO);
         self.ctx.ins().br_loop(cond, loop_body_head, loop_end);
         self.ctx.seal_block(loop_body_head);
-        self.ctx.seal_block(loop_end);
 
         self.ctx.switch_to_block(loop_body_head);
+        // `break` leaves the loop; `continue` ends a pass, which is counted: it jumps to
+        // the block that counts, made by the first `continue` (5.11)
+        self.ctx.loops.push(LoopTargets { break_to: loop_end, continue_to: None });
         self.lower_stmt(body);
+        if let Some(count_pass) = self.ctx.loops.pop().unwrap().continue_to {
+            self.ctx.ins().jump(count_pass);
+            self.ctx.switch_to_block(count_pass);
+            self.ctx.seal_block(count_pass);
+        }
         let next = self.ctx.ins().isub(left, ONE);
         let back = self.ctx.current_block();
         self.ctx.ins().jump(loop_head);
@@ -408,6 +467,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let phi = self.ctx.dfg().value_def(left).unwrap_inst();
         self.ctx.dfg_mut().insert_phi_edge(phi, back, next);
         self.ctx.seal_block(loop_head);
+        self.ctx.seal_block(loop_end);
 
         self.ctx.switch_to_block(loop_end);
     }

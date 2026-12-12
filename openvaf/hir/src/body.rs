@@ -347,6 +347,9 @@ impl<'a> BodyRef<'a> {
             }
             hir_def::Stmt::WhileLoop { cond, body } => Some(Stmt::WhileLoop { cond, body }),
             hir_def::Stmt::RepeatLoop { count, body } => Some(Stmt::RepeatLoop { count, body }),
+            hir_def::Stmt::Break => Some(Stmt::Break),
+            hir_def::Stmt::Continue => Some(Stmt::Continue),
+            hir_def::Stmt::Return => Some(Stmt::Return),
             hir_def::Stmt::Case { discr, ref case_arms } => Some(Stmt::Case { discr, case_arms }),
         }
     }
@@ -420,6 +423,13 @@ pub enum Stmt<'a> {
         count: ExprId,
         body: StmtId,
     },
+    /// `break;` leaves the loop around it (Verilog-AMS 2023, 5.11)
+    Break,
+    /// `continue;` ends a pass of the loop around it: a `for` loop goes on with its step
+    Continue,
+    /// Leaves the analog function whose body this is. `return expr;` is the assignment of
+    /// `expr` to the function and this.
+    Return,
     Case {
         discr: ExprId,
         case_arms: &'a [Case],

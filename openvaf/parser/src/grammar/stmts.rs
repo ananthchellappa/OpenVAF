@@ -5,6 +5,9 @@ pub(super) const STMT_TS: TokenSet = TokenSet::new(&[
     IF_KW,
     WHILE_KW,
     REPEAT_KW,
+    BREAK_KW,
+    CONTINUE_KW,
+    RETURN_KW,
     FOR_KW,
     CASE_KW,
     BEGIN_KW,
@@ -16,8 +19,19 @@ pub(super) const STMT_TS: TokenSet = TokenSet::new(&[
 pub(super) const STMT_RECOVER: TokenSet = TokenSet::new(&[EOF, ENDMODULE_KW, T![;]]);
 
 pub(super) const STMT_ATTR_RECOVER: TokenSet =
-    TokenSet::new(&[IF_KW, WHILE_KW, REPEAT_KW, FOR_KW, CASE_KW, BEGIN_KW, T![;]])
-        .union(STMT_RECOVER);
+    TokenSet::new(&[
+        IF_KW,
+        WHILE_KW,
+        REPEAT_KW,
+        BREAK_KW,
+        CONTINUE_KW,
+        RETURN_KW,
+        FOR_KW,
+        CASE_KW,
+        BEGIN_KW,
+        T![;],
+    ])
+    .union(STMT_RECOVER);
 
 pub(super) fn stmt_with_attrs(p: &mut Parser) {
     let m = p.start();
@@ -30,6 +44,9 @@ pub(super) fn stmt(p: &mut Parser, m: Marker, expected: TokenSet, recover: Token
         IF_KW => if_stmt(p, m),
         WHILE_KW => while_stmt(p, m),
         REPEAT_KW => repeat_stmt(p, m),
+        BREAK_KW => jump_stmt(p, m, BREAK_KW, BREAK_STMT),
+        CONTINUE_KW => jump_stmt(p, m, CONTINUE_KW, CONTINUE_STMT),
+        RETURN_KW => return_stmt(p, m),
         FOR_KW => for_stmt(p, m),
         CASE_KW => case_stmt(p, m),
         BEGIN_KW => block_stmt(p, m),
@@ -166,6 +183,23 @@ fn repeat_stmt(p: &mut Parser, m: Marker) {
     p.expect(T![')']);
     stmt_with_attrs(p);
     m.complete(p, REPEAT_STMT);
+}
+
+/// `break;` and `continue;` (Verilog-AMS 2023, 5.11)
+fn jump_stmt(p: &mut Parser, m: Marker, keyword: SyntaxKind, stmt: SyntaxKind) {
+    p.bump(keyword);
+    p.expect(T![;]);
+    m.complete(p, stmt);
+}
+
+/// `return [ expression ] ;` (Verilog-AMS 2023, 5.11)
+fn return_stmt(p: &mut Parser, m: Marker) {
+    p.bump(RETURN_KW);
+    if !p.at(T![;]) {
+        expr(p);
+    }
+    p.expect(T![;]);
+    m.complete(p, RETURN_STMT);
 }
 
 fn for_stmt(p: &mut Parser, m: Marker) {

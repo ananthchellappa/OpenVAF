@@ -24,9 +24,11 @@ mod events;
 mod functions;
 mod genvar;
 mod jacobian_const;
+mod jumps;
 mod laplace;
 mod load;
 mod local_params;
+mod loops;
 mod mock_sim;
 mod natures;
 mod random;
@@ -2874,6 +2876,13 @@ harness! {
         Test::new("functions_nested_calls", &functions::nested_calls),
         Test::new("functions_strings", &functions::strings),
         Test::new("functions_array_arguments", &functions::array_arguments),
+        Test::new("jumps_loops", &jumps::loops),
+        Test::new("jumps_heads", &jumps::heads),
+        Test::new("jumps_newton", &jumps::newton),
+        Test::new("jumps_functions", &jumps::functions),
+        Test::new("jumps_strings", &jumps::strings),
+        Test::new("jumps_endless", &jumps::endless),
+        Test::new("loops_prints", &loops::prints),
         Test::new("local_params_hidden", &local_params::hidden),
         Test::new("local_params_out_of_range", &local_params::out_of_range),
         Test::new("local_params_by_order", &local_params::by_order),

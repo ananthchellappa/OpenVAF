@@ -8,6 +8,7 @@ use syntax::AstPtr;
 
 // use tracing::debug;
 use super::genvar::Genvars;
+use super::jump::{JumpDiagnostic, JumpScope, Jumps};
 use super::{Body, BodySourceMap};
 use crate::db::HirDefDB;
 use crate::expr::{CaseCond, Event, GlobalEvent, MonitoredEvent};
@@ -23,6 +24,8 @@ pub(super) struct LowerCtx<'a> {
     pub(super) registry: &'a LintRegistry,
     /// The genvars of the file and the analog for-loops around what is lowered
     pub(super) genvars: Genvars,
+    /// The function, the loops and the event controls around what is lowered
+    pub(super) jumps: Jumps,
 }
 
 impl LowerCtx<'_> {
@@ -294,21 +297,24 @@ impl LowerCtx<'_> {
             }
             ast::Stmt::WhileStmt(stmt) => {
                 let cond = self.collect_opt_expr(stmt.condition());
-                let body = self.collect_opt_stmt(stmt.body());
+                let body = self.collect_loop_body(stmt.body());
                 Stmt::WhileLoop { cond, body }
             }
             ast::Stmt::RepeatStmt(stmt) => {
                 let count = self.collect_opt_expr(stmt.count());
-                let body = self.collect_opt_stmt(stmt.body());
+                let body = self.collect_loop_body(stmt.body());
                 Stmt::RepeatLoop { count, body }
             }
             ast::Stmt::ForStmt(stmt) => {
                 let cond = self.collect_opt_expr(stmt.condition());
                 let init = self.collect_opt_stmt(stmt.init());
                 let incr = self.collect_opt_stmt(stmt.incr());
-                let body = self.collect_opt_stmt(stmt.for_body());
+                let body = self.collect_loop_body(stmt.for_body());
                 Stmt::ForLoop { init, cond, incr, body }
             }
+            ast::Stmt::BreakStmt(_) => self.collect_jump("break", Stmt::Break, &stmt),
+            ast::Stmt::ContinueStmt(_) => self.collect_jump("continue", Stmt::Continue, &stmt),
+            ast::Stmt::ReturnStmt(ret) => return self.collect_return(ret, &stmt),
             ast::Stmt::CaseStmt(stmt) => self.collect_case_stmt(stmt),
             ast::Stmt::EventStmt(stmt) => return self.collect_event_stmt(stmt),
             ast::Stmt::TriggerStmt(stmt) => {
@@ -323,6 +329,73 @@ impl LowerCtx<'_> {
         self.alloc_stmt(s, AstPtr::new(&stmt), stmt.attrs())
     }
 
+    /// The statement of a loop that `break` leaves and `continue` ends a pass of
+    fn collect_loop_body(&mut self, body: Option<ast::Stmt>) -> StmtId {
+        self.jumps.scopes.push(JumpScope::Loop);
+        let body = self.collect_opt_stmt(body);
+        self.jumps.scopes.pop();
+        body
+    }
+
+    /// `break;` and `continue;` belong to the loop around them (Verilog-AMS 2023, 5.11).
+    /// Without such a loop the statement is an error and nothing.
+    fn collect_jump(&mut self, keyword: &'static str, jump: Stmt, stmt: &ast::Stmt) -> Stmt {
+        let stmt = AstPtr::new(stmt).syntax_node_ptr();
+        let diagnostic = match self.jumps.scopes.last() {
+            Some(JumpScope::Loop) => return jump,
+            Some(JumpScope::AnalogFor) => JumpDiagnostic::InAnalogFor { keyword, stmt },
+            Some(JumpScope::Event) => JumpDiagnostic::LeavesEvent { keyword, stmt },
+            None => JumpDiagnostic::OutsideLoop { keyword, stmt },
+        };
+        self.jump_diagnostic(diagnostic);
+        Stmt::Missing
+    }
+
+    /// The statements of an analog for loop are lowered once for every pass: what is wrong
+    /// with a jump is reported once.
+    fn jump_diagnostic(&mut self, diagnostic: JumpDiagnostic) {
+        if !self.source_map.jump_diagnostics.contains(&diagnostic) {
+            self.source_map.jump_diagnostics.push(diagnostic);
+        }
+    }
+
+    /// `return expr;` in an analog function: "The return statement can only be used from
+    /// within an analog user-defined function. In a function returning a value, the return
+    /// statement shall have an expression of the correct type." (Verilog-AMS 2023, 5.11).
+    /// It is the assignment of `expr` to the name of the function, whose value that is,
+    /// and the jump out of the function.
+    fn collect_return(&mut self, ret: &ast::ReturnStmt, stmt: &ast::Stmt) -> StmtId {
+        let ptr = AstPtr::new(stmt);
+        let s = match (self.jumps.function.clone(), ret.val()) {
+            (Some(function), Some(val)) => {
+                let dst = self.alloc_expr_desugared(Expr::Path {
+                    path: Path::new_ident(function),
+                    port: false,
+                });
+                let val = self.collect_expr(val);
+                let assign = Stmt::Assignment { dst, val, assignment_kind: ast::AssignOp::Assign };
+                let attrs = LintAttrs::empty(self.curr_scope.1);
+                let assign = self.make_stmt(assign, Some(ptr.clone()), attrs.clone());
+                let jump = self.make_stmt(Stmt::Return, Some(ptr.clone()), attrs);
+                Stmt::Block { body: vec![assign, jump] }
+            }
+            (function, val) => {
+                let stmt = ptr.syntax_node_ptr();
+                self.jump_diagnostic(if function.is_some() {
+                    JumpDiagnostic::ReturnWithoutValue { stmt }
+                } else {
+                    JumpDiagnostic::ReturnOutsideFunction { stmt }
+                });
+                // what is wrong with the expression is reported as well
+                match val {
+                    Some(val) => Stmt::Expr(self.collect_expr(val)),
+                    None => Stmt::Missing,
+                }
+            }
+        };
+        self.alloc_stmt(s, ptr, stmt.attrs())
+    }
+
     fn collect_event_stmt(&mut self, event_stmt: &ast::EventStmt) -> StmtId {
         let events: Vec<_> =
             event_stmt.events().filter_map(|event| self.collect_event(&event)).collect();
@@ -330,7 +403,11 @@ impl LowerCtx<'_> {
             // a syntax error was reported
             return self.collect_opt_stmt(event_stmt.stmt());
         }
-        let stmt = Stmt::EventControl { events, body: self.collect_opt_stmt(event_stmt.stmt()) };
+        // a jump in the statement of an event control belongs to a loop in that statement
+        self.jumps.scopes.push(JumpScope::Event);
+        let body = self.collect_opt_stmt(event_stmt.stmt());
+        self.jumps.scopes.pop();
+        let stmt = Stmt::EventControl { events, body };
 
         self.alloc_stmt(stmt, AstPtr::new(event_stmt).cast().unwrap(), event_stmt.attrs())
     }

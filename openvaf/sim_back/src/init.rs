@@ -11,7 +11,9 @@ use mir::{
     strip_optbarrier, Block, ControlFlowGraph, DominatorTree, FuncRef, Function, Inst,
     InstructionData, Opcode, Value, FALSE,
 };
-use mir_opt::{aggressive_dead_code_elimination, simplify_cfg, simplify_cfg_init, ClassId, GVN};
+use mir_opt::{
+    aggressive_dead_code_elimination, simplify_cfg, simplify_cfg_init, BranchJumps, ClassId, GVN,
+};
 use rustc_hash::FxHasher;
 use stdx::packed_option::PackedOption;
 use stdx::{impl_debug_display, impl_idx_from};
@@ -63,6 +65,11 @@ impl Initialization {
             // The block is empty and not linked to other blocks in the layout
             builder.init.func.layout.make_block();
         }
+        // A branch that depends on the operating point is a jump in init: to its else
+        // destination, to its then destination where that would not end
+        builder.jumps = Some(BranchJumps::plan(builder.func, &|_, inst| {
+            builder.op_dependent_insts.contains(inst)
+        }));
         // Start at first block of module MIR (cursor points to the first block with its next field)
         let mut blocks = builder.func.layout.blocks_cursor();
         // Traverse blocks in the module MIR
@@ -84,6 +91,8 @@ struct Builder<'a> {
     init_cache: IndexMap<Value, Inst, BuildHasherDefault<FxHasher>>,
     /// Values stored in the accepted state slots of the hidden state variables
     hidden_state_init: AHashSet<Value>,
+    /// Which destination an operating point dependent branch is a jump to in init
+    jumps: Option<BranchJumps>,
     // inputs
     func: &'a mut Function,
     cfg: &'a mut ControlFlowGraph,
@@ -114,6 +123,7 @@ impl<'a> Builder<'a> {
                 BuildHasherDefault::<FxHasher>::default(),
             ),
             hidden_state_init: AHashSet::new(),
+            jumps: None,
             func: &mut ctx.func,
             cfg: &mut ctx.cfg,
             dom_tree: &mut ctx.dom_tree,
@@ -138,14 +148,22 @@ impl<'a> Builder<'a> {
             // function
             if self.op_dependent_insts.contains(inst) {
                 // Instruction depends on op
-                // Branch that depends on op is converted into a jump to the else block.
+                // Branch that depends on op is converted into a jump to the else block
+                // (to the then block where the else block leads back to the branch, see
+                // BranchJumps).
                 // Therefore the whole branch and its successors cannot be copied to init...
                 // we just create a jump to the else branch and remove this whole branch and
                 // its successors later.
                 match self.func.dfg.insts[inst] {
                     // We need to copy terminators to ensure the control structure remains intact
-                    InstructionData::Branch { else_dst: destination, .. }
-                    | InstructionData::Jump { destination } => {
+                    InstructionData::Branch { then_dst, else_dst, .. } => {
+                        let takes_then = self.jumps.as_ref().is_some_and(|it| it.takes_then(bb));
+                        let destination = if takes_then { then_dst } else { else_dst };
+                        FuncCursor::new(&mut self.init.func).at_bottom(bb).ins().jump(destination);
+                        let srcloc = self.func.srclocs.get(inst).copied().unwrap_or_default();
+                        self.init.func.srclocs.push(srcloc);
+                    }
+                    InstructionData::Jump { destination } => {
                         FuncCursor::new(&mut self.init.func).at_bottom(bb).ins().jump(destination);
                         let srcloc = self.func.srclocs.get(inst).copied().unwrap_or_default();
                         self.init.func.srclocs.push(srcloc);

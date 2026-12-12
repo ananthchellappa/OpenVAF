@@ -1,7 +1,7 @@
 pub use basedb::diagnostics::*;
 use basedb::AstIdMap;
 pub use basedb::{BaseDB, FileId};
-use hir_def::body::GenvarDiagnosticWrapped;
+use hir_def::body::{GenvarDiagnosticWrapped, JumpDiagnosticWrapped};
 use hir_def::db::HirDefDB;
 use hir_def::item_tree::diagnostics::ItemTreeDiagnosticWrapped;
 use hir_def::nameres::diagnostics::DefDiagnosticWrapped;
@@ -154,6 +154,12 @@ fn collect_body_diagnostcs(
     // what is wrong with the genvars and the analog for-loops of the body
     for diag in &body_sm.genvar_diagnostics {
         let diag = GenvarDiagnosticWrapped { diag, parse, sm };
+        dst.add_diagnostic(&diag, root_file, base_db)
+    }
+
+    // the jump statements that stand where they cannot be one
+    for diag in &body_sm.jump_diagnostics {
+        let diag = JumpDiagnosticWrapped { diag, parse, sm };
         dst.add_diagnostic(&diag, root_file, base_db)
     }
 

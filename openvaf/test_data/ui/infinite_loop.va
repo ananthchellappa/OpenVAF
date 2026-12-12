@@ -1,0 +1,61 @@
+// A loop that is never left: its condition is a number that is not zero, and it has no break
+// statement of its own and no return statement. That is the lint infinite_loop, an error
+// unless it is allowed.
+`include "disciplines.vams"
+
+module infinite_loop(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer p = 1;
+    integer i, j;
+    real s;
+
+    analog function real f;
+        input x;
+        real x;
+        integer k;
+        begin
+            k = 0;
+            // a return statement leaves the loop
+            while (1) begin
+                k = k + 1;
+                if (k > x) return k;
+            end
+            // from a loop of the loop as well
+            while (1)
+                for (k = 0; k < 3; k = k + 1)
+                    if (k > x) return k;
+            while (1) k = k + 1; // error: the loop is never left
+        end
+    endfunction
+
+    analog begin
+        s = 0;
+        while (1) ; // error: the loop is never left
+        while (2.5) s = s + 1; // error: the loop is never left
+        for (i = 0; 1; i = i + 1) s = s + 1; // error: the loop is never left
+        // a break statement of a loop of the loop leaves that one
+        while (1) begin // error: the loop is never left
+            for (j = 0; j < 3; j = j + 1)
+                if (j == 1) break;
+        end
+        // these are left
+        while (1) begin
+            i = i + 1;
+            if (i > 3) break;
+        end
+        for (i = 0; 1; i = i + 1)
+            case (i)
+                5: break;
+                default: s = s + 1;
+            endcase
+        // the condition is no number: not seen
+        while (p) s = s + 1;
+        while (1 == 1) s = s + 1;
+        // zero: no pass
+        while (0) s = s + 1;
+        // allowed
+        (* openvaf_allow = "infinite_loop" *) while (1) s = s + 1;
+        I(a, b) <+ s * f(V(a, b));
+    end
+endmodule

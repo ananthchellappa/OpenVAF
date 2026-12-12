@@ -410,8 +410,17 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let init = self.initial_value(&fun.return_ty(db));
         self.ctx.def_place(PlaceKind::FunctionReturn(fun), init);
 
+        // A `return` of the function jumps to the block behind its body (Verilog-AMS 2023,
+        // 5.11), which the first `return` makes. The loops of the function are its own: a
+        // jump in it never belongs to a loop around the call.
+        self.ctx.returns.push(None);
         let body = fun.body(db);
         BodyLoweringCtx { body: body.borrow(), path: self.path, ctx: self.ctx }.lower_entry_stmts();
+        if let Some(exit) = self.ctx.returns.pop().unwrap() {
+            self.ctx.ins().jump(exit);
+            self.ctx.switch_to_block(exit);
+            self.ctx.seal_block(exit);
+        }
 
         // write outputs back to original (including possibly required cast)
         for ((&(arg, expr), array), index) in zip(zip(&args, &arrays), output_index) {

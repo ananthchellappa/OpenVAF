@@ -152,6 +152,9 @@ impl Printer<'_> {
                 wln!(self, ")");
                 self.indented(|sel| sel.pretty_print_stmt(body))
             }
+            Stmt::Break => wln!(self, "break"),
+            Stmt::Continue => wln!(self, "continue"),
+            Stmt::Return => wln!(self, "return"),
             Stmt::Case { discr, ref case_arms } => {
                 w!(self, "case(");
                 self.pretty_print_expr(discr);

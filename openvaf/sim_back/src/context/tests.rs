@@ -233,7 +233,8 @@ endmodule
         let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
         let mut literals = Rodeo::new();
         let module =
-            CompiledModule::new(&db, &modules[0], &mut literals, false, false, compact, false);
+            CompiledModule::new(&db, &modules[0], &mut literals, false, false, compact, false)
+                .unwrap();
         let table: Vec<String> = module
             .intern
             .events
@@ -289,7 +290,8 @@ endmodule
         let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
         let mut literals = Rodeo::new();
         let compiled =
-            CompiledModule::new(&db, &modules[0], &mut literals, false, false, compact, false);
+            CompiledModule::new(&db, &modules[0], &mut literals, false, false, compact, false)
+                .unwrap();
         assert_eq!(compiled.compact, compact);
         crate::hidden_state_dump(&db, &modules[0], &compiled.hidden_state)
     };

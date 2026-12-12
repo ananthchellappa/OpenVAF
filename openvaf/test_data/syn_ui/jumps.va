@@ -1,0 +1,38 @@
+// Jump statements in the parser (Verilog-AMS 2023, 5.11, A.6.5): forms that are broken. Each is reported
+// where it is broken, and the statement behind it is parsed as if nothing had happened.
+module jmp_broken (inout a, inout b);
+    electrical a, b;
+    real x, y;
+    integer i;
+    analog function real f;
+        input u;
+        real u;
+        begin
+            // no semicolon behind the value
+            return u
+        end
+    endfunction
+    analog begin
+        // no semicolon
+        while (i < 3) begin
+            break
+        end
+        y = 1.0;
+        // a value behind a break and behind a continue
+        while (i < 3) break 1;
+        y = 2.0;
+        while (i < 3) continue i;
+        y = 3.0;
+        // a return where an expression stands
+        x = f(return 1.0, 2.0;);
+        y = 4.0;
+    end
+endmodule
+
+// break, continue and return are keywords (Table B.1): they are no names
+module jmp_name (inout a, inout b);
+    electrical a, b;
+    real break;
+    real continue;
+    real return;
+endmodule

@@ -32,22 +32,22 @@ error: unexpected token ';'; expected '('
    |                ^ expected '('
 
 error: unexpected token 'else'; expected ';', '@', 'begin', 'case', 'for', 
-'if', 'while', 'repeat', identifier or system function identifier
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
    --> /repeat.va:23:20
    |
 23 |         repeat (3) else x = x + 1.0;
    |                   -^^^^ unexpected token
    |                   | 
    |                   expected ';', '@', 'begin', 'case', 'for', 
-'if', 'while', 'repeat', identifier or system function identifier
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
 
 error: unexpected token 'end'; expected ';', '@', 'begin', 'case', 'for', 
-'if', 'while', 'repeat', identifier or system function identifier
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
    --> /repeat.va:27:5
    |
 26 |         repeat (3)
    |                   - expected ';', '@', 'begin', 'case', 'for', 
-'if', 'while', 'repeat', identifier or system function identifier
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
 27 |     end
    |     ^^^ unexpected token
    |

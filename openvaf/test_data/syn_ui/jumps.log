@@ -1,0 +1,74 @@
+error: unexpected token 'end'; expected ';'
+   --> /jumps.va:13:9
+   |
+12 |             return u
+   |                     - expected ';'
+13 |         end
+   |         ^^^ unexpected token
+   |
+   = you might be missing a 'begin' delimiter
+
+error: unexpected token 'end'; expected ';'
+   --> /jumps.va:19:9
+   |
+18 |             break
+   |                  - expected ';'
+19 |         end
+   |         ^^^ unexpected token
+   |
+   = you might be missing a 'begin' delimiter
+
+error: unexpected token integer; expected ';'
+   --> /jumps.va:22:29
+   |
+22 |         while (i < 3) break 1;
+   |                            -^ unexpected token
+   |                            | 
+   |                            expected ';'
+
+error: unexpected token identifier; expected ';'
+   --> /jumps.va:24:32
+   |
+24 |         while (i < 3) continue i;
+   |                               -^ unexpected token
+   |                               | 
+   |                               expected ';'
+
+error: unexpected token 'return'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /jumps.va:27:15
+   |
+27 |         x = f(return 1.0, 2.0;);
+   |               ^^^^^^ unexpected_token
+
+error: unexpected token ')'; expected ';', '@', 'begin', 'case', 'for', 
+'if', 'integer', 'parameter', 'localparam', 'real', 'string', 'while', 'repeat', 'break', 'continue', 
+'return', identifier or system function identifier
+   --> /jumps.va:27:31
+   |
+27 |         x = f(return 1.0, 2.0;);
+   |                               ^
+   |                               |
+   |                               expected ';', '@', 'begin', 'case', 'for', 
+'if', 'integer', 'parameter', 'localparam', 'real', 'string', 'while', 'repeat', 'break', 'continue', 
+'return', identifier or system function identifier
+   |                               unexpected token
+
+error: unexpected token 'break'; expected identifier
+   --> /jumps.va:35:10
+   |
+35 |     real break;
+   |          ^^^^^ expected identifier
+
+error: unexpected token 'continue'; expected identifier
+   --> /jumps.va:36:10
+   |
+36 |     real continue;
+   |          ^^^^^^^^ expected identifier
+
+error: unexpected token 'return'; expected identifier
+   --> /jumps.va:37:10
+   |
+37 |     real return;
+   |          ^^^^^^ expected identifier
+

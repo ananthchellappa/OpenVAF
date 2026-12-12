@@ -1,0 +1,70 @@
+error: the break statement is outside of a loop
+   --> /jump_errors.va:28:26
+   |
+28 |         if (V(a, b) > 0) break; // error: the break statement is outside of a loop
+   |                          ^^^^^^ no loop is around it
+   |
+   = help: break and continue stand in a while, repeat or for loop
+
+error: the continue statement is outside of a loop
+   --> /jump_errors.va:29:26
+   |
+29 |         if (V(a, b) > 1) continue; // error: the continue statement is outside of a loop
+   |                          ^^^^^^^^^ no loop is around it
+   |
+   = help: break and continue stand in a while, repeat or for loop
+
+error: the return statement is outside of an analog function
+   --> /jump_errors.va:30:26
+   |
+30 |         if (V(a, b) > 2) return 1.0; // error: the return statement is outside of an analog function
+   |                          ^^^^^^^^^^^ there is nothing to return from
+   |
+   = help: the return statement leaves an analog function with its value
+
+error: the break statement cannot be used in an analog for loop
+   --> /jump_errors.va:33:24
+   |
+33 |             if (s > 5) break; // error: the break statement cannot be used in an analog for loop
+   |                        ^^^^^^ its loop is one on a genvar
+   |
+   = help: the passes of such a loop are known when the module is compiled; a loop on an integer variable can be left
+
+error: the continue statement cannot be used in an analog for loop
+   --> /jump_errors.va:34:24
+   |
+34 |             if (s > 6) continue; // error: the continue statement cannot be used in an analog for loop
+   |                        ^^^^^^^^^ its loop is one on a genvar
+   |
+   = help: the passes of such a loop are known when the module is compiled; a loop on an integer variable can be left
+
+error: the break statement cannot leave the statement of an event control
+   --> /jump_errors.va:43:40
+   |
+43 |             @(initial_step) if (s > 1) break; // error: the break statement cannot leave the statement of an event control
+   |                                        ^^^^^^ its loop is around the event control
+   |
+   = help: a loop inside of the statement of the event control can be left
+
+error: the return statement of an analog function has no value
+   --> /jump_errors.va:20:24
+   |
+20 |             if (x > 1) return; // error: the return statement of an analog function has no value
+   |                        ^^^^^^^ expected an expression
+   |
+   = help: an analog function has a value: return expression;
+
+error: the break statement is outside of a loop
+   --> /jump_errors.va:21:24
+   |
+21 |             if (x > 2) break; // error: the break statement is outside of a loop
+   |                        ^^^^^^ no loop is around it
+   |
+   = help: break and continue stand in a while, repeat or for loop
+
+error: type mismatch: expected real value but found string literal
+   --> /jump_errors.va:22:31
+   |
+22 |             if (x > 3) return "three"; // error: type mismatch: expected real value but found string literal
+   |                               ^^^^^^^ expected real value
+

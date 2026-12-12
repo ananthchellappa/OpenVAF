@@ -72,6 +72,13 @@ pub enum BodyValidationDiagnostic {
     IllegalEventTrigger {
         stmt: StmtId,
     },
+    /// The lint `infinite_loop`: the condition `cond` of the while or for loop `stmt` is a
+    /// number that is not zero, and no break statement of the loop and no return statement
+    /// leaves it
+    InfiniteLoop {
+        stmt: StmtId,
+        cond: ExprId,
+    },
     /// `@(name)` in the statement of another event control
     NestedNamedEvent {
         name: ExprId,
@@ -523,7 +530,7 @@ impl BodyValidator<'_> {
                 return;
             }
 
-            Stmt::Missing | Stmt::Empty => return,
+            Stmt::Missing | Stmt::Empty | Stmt::Break | Stmt::Continue | Stmt::Return => return,
 
             Stmt::Expr(e) => {
                 self.validate_expr(e, stmt);
@@ -541,9 +548,12 @@ impl BodyValidator<'_> {
                 return;
             }
 
-            Stmt::If { cond, .. } | Stmt::ForLoop { cond, .. } | Stmt::WhileLoop { cond, .. } => {
+            Stmt::ForLoop { cond, body, .. } | Stmt::WhileLoop { cond, body } => {
+                self.validate_loop_is_left(stmt, cond, body);
                 cond
             }
+
+            Stmt::If { cond, .. } => cond,
 
             Stmt::Case { discr, ref case_arms } => {
                 // The item expressions of a case statement in a repeat statement are a part
@@ -565,6 +575,24 @@ impl BodyValidator<'_> {
         self.validate_condition(cond, stmt, |s| {
             s.body.stmts[stmt].walk_child_stmts(|stmt| s.validate_stmt(stmt))
         });
+    }
+
+    /// The lint `infinite_loop`: a loop whose condition is a number that is not zero is only
+    /// left by a jump statement, `while (1) begin ... if (done) break; ... end`. Without
+    /// one the evaluation of the module does not end.
+    ///
+    /// Only the number is seen. A condition that is always true for another reason (a
+    /// parameter, `1 == 1`) is not, and neither is a break statement that is never reached.
+    fn validate_loop_is_left(&mut self, stmt: StmtId, cond: ExprId, body: StmtId) {
+        let always = match self.body.exprs[cond] {
+            Expr::Literal(Literal::Int(val)) => val != 0,
+            Expr::Literal(Literal::Float(val)) => f64::from(val) != 0.0,
+            Expr::Literal(Literal::Inf) => true,
+            _ => false,
+        };
+        if always && !leaves_loop(self.body, body, true) {
+            self.diagnostics.push(BodyValidationDiagnostic::InfiniteLoop { stmt, cond });
+        }
     }
 
     /// "An event name shall be declared explicitly before it is used" (Verilog-AMS 2023,
@@ -1352,4 +1380,22 @@ fn calls_untyped_random(
         ResolvedFun::User { func, .. } => calls_untyped_random(db, func, allow_const, visited),
         _ => false,
     })
+}
+
+/// Whether a jump statement in `stmt` leaves the loop whose body `stmt` is a part of: a
+/// break statement of that loop (`own` is false inside of a loop of the loop, whose break
+/// statements leave that one), or a return statement, which leaves the function.
+fn leaves_loop(body: &Body, stmt: StmtId, own: bool) -> bool {
+    match body.stmts[stmt] {
+        Stmt::Break => own,
+        Stmt::Return => true,
+        Stmt::ForLoop { body: inner, .. }
+        | Stmt::WhileLoop { body: inner, .. }
+        | Stmt::RepeatLoop { body: inner, .. } => leaves_loop(body, inner, false),
+        ref other => {
+            let mut leaves = false;
+            other.walk_child_stmts(|child| leaves = leaves || leaves_loop(body, child, own));
+            leaves
+        }
+    }
 }

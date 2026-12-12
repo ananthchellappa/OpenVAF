@@ -1,6 +1,6 @@
 use basedb::diagnostics::{Diagnostic, Label, LabelStyle, Report};
 use basedb::lints::builtin::{
-    const_simparam, event_value_not_kept, event_value_not_solved, trivial_probe,
+    const_simparam, event_value_not_kept, event_value_not_solved, infinite_loop, trivial_probe,
     variant_const_simparam,
 };
 use basedb::lints::{self, Lint, LintSrc};
@@ -225,6 +225,10 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                 let src = self.event_value_lint_src(stmt, event, event_value_not_solved, root_file);
                 Some((event_value_not_solved, src))
             }
+            BodyValidationDiagnostic::InfiniteLoop { stmt, .. } => {
+                let src = self.body_sm.lint_src(stmt, infinite_loop);
+                Some((infinite_loop, src))
+            }
             _ => None,
         }
     }
@@ -337,6 +341,21 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     .with_message(format!("event control is not allowed in {}", ctx))
                     .with_labels(self.refused_stmt_labels(stmt, ctx))
                     .with_notes(notes)
+            }
+            BodyValidationDiagnostic::InfiniteLoop { cond, .. } => {
+                let FileSpan { range, file } = self.expr_src(cond);
+                Report::error()
+                    .with_message("the loop is never left".to_owned())
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "the condition is always true".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: such a loop is left by a break statement, or by a return statement in an analog function: while (1) begin ... if (done) break; ... end"
+                            .to_owned(),
+                    ])
             }
             BodyValidationDiagnostic::IllegalEventTrigger { stmt } => {
                 let FileSpan { range, file } = self.parse.to_file_span(

@@ -189,6 +189,16 @@ fn hidden_state_dump(
     dump
 }
 
+/// The analog block of a module has no end: a loop in it is never left, and every evaluation
+/// of the module comes to that loop. The module is not compiled.
+///
+/// The lint `infinite_loop` finds such a loop in the source where its condition is a number
+/// (`while (1)`), with the place of the loop. This is found in the control flow graph, with
+/// what the constant propagation knows: a condition like `1 == 1`, or a variable that is 1
+/// wherever the loop is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeverEnds;
+
 impl<'a> CompiledModule<'a> {
     pub fn new(
         db: &CompilationDB,
@@ -198,7 +208,7 @@ impl<'a> CompiledModule<'a> {
         dump_mir: bool,
         compact: bool,
         dump_hs: bool,
-    ) -> CompiledModule<'a> {
+    ) -> Result<CompiledModule<'a>, NeverEnds> {
         // full Verilog-A semantics (hidden state, events) unless compiling a compact model
         let hidden_vars =
             if compact { Vec::new() } else { Context::detect_hidden_state(db, literals, module) };
@@ -237,6 +247,9 @@ impl<'a> CompiledModule<'a> {
         cx.compute_outputs(true);
         cx.compute_cfg();
         cx.optimize(OptimiziationStage::Initial);
+        if !cx.end_is_reached() {
+            return Err(NeverEnds);
+        }
         debug_assert!(cx.func.validate());
         // The blocks that are never reached are known now
         cx.remove_unreached_events();
@@ -257,6 +270,9 @@ impl<'a> CompiledModule<'a> {
         // Optimization
         cx.compute_cfg();
         let gvn = cx.optimize(OptimiziationStage::PostDerivative);
+        if !cx.end_is_reached() {
+            return Err(NeverEnds);
+        }
         dae_system.sparsify(&mut cx);
         debug_assert!(cx.func.validate());
 
@@ -314,7 +330,7 @@ impl<'a> CompiledModule<'a> {
             println!();
         }
 
-        CompiledModule {
+        Ok(CompiledModule {
             eval: cx.func,
             intern: cx.intern,
             info: module,
@@ -326,6 +342,6 @@ impl<'a> CompiledModule<'a> {
             node_collapse,
             hidden_state,
             compact,
-        }
+        })
     }
 }

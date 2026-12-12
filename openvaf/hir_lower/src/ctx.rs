@@ -44,6 +44,24 @@ pub struct LoweringCtx<'a, 'c> {
     pub random_seeds: Vec<(u32, hir::Body, hir::ExprId)>,
     /// Number of monitored and named events of event controls lowered so far
     pub num_event_waits: u32,
+    /// The loops around the statement that is lowered, the innermost last: where its
+    /// `break` and its `continue` jump to (Verilog-AMS 2023, 5.11)
+    pub(crate) loops: Vec<LoopTargets>,
+    /// The analog functions whose bodies are lowered where they are called, the innermost
+    /// last: the block that a `return` of the function jumps to. It is made by the first
+    /// `return`, so that a function without one is lowered as it was.
+    pub(crate) returns: Vec<Option<Block>>,
+}
+
+/// Where the jumps of a loop go
+pub(crate) struct LoopTargets {
+    /// `break`: the block behind the loop
+    pub(crate) break_to: Block,
+    /// `continue`: the block in which the next pass begins. For a `while` loop that is the
+    /// block of its condition. A `for` loop has its step in front of the condition and a
+    /// `repeat` loop the count of its passes: the block for them is made by the first
+    /// `continue`, so that a loop without one is lowered as it was.
+    pub(crate) continue_to: Option<Block>,
 }
 
 impl<'a, 'c> LoweringCtx<'a, 'c> {
@@ -71,6 +89,8 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             pure_random: false,
             random_seeds: Vec::new(),
             num_event_waits: 0,
+            loops: Vec::new(),
+            returns: Vec::new(),
         }
     }
 

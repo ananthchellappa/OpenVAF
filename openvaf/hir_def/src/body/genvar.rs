@@ -19,6 +19,7 @@ use syntax::name::Name;
 use syntax::sourcemap::SourceMap;
 use syntax::{AstNode, AstPtr, Parse, SourceFile, SyntaxNodePtr, TextRange};
 
+use super::jump::JumpScope;
 use super::lower::LowerCtx;
 use crate::genvar_expr::{self, NoValue};
 use crate::item_tree::ItemTree;
@@ -157,7 +158,11 @@ impl LowerCtx<'_> {
                 for value in values {
                     let Some(body) = body.clone() else { break };
                     self.genvars.active.push((head.genvar, value));
+                    // "The continue and break statements cannot be used inside an analog
+                    // for loop." (Verilog-AMS 2023, 5.11)
+                    self.jumps.scopes.push(JumpScope::AnalogFor);
                     self.collect_stmts(body, dst);
+                    self.jumps.scopes.pop();
                     self.genvars.active.pop();
                     // one error, and no work on passes that are not compiled anyway
                     if self.genvars.over_limit {

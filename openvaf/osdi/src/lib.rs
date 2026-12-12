@@ -31,7 +31,7 @@ use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::{CodegenCx, LLVMBackend};
 use ndatable::nda_arrays;
 use salsa::ParallelDatabase;
-use sim_back::{CompiledModule, ModuleInfo};
+use sim_back::{CompiledModule, ModuleInfo, NeverEnds};
 use stdx::{impl_debug_display, impl_idx_from};
 use target::spec::Target;
 use typed_indexmap::TiSet;
@@ -81,6 +81,36 @@ fn initialize_llvm() {
     });
 }
 
+/// What stops the compilation of modules whose source has no error
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompileError {
+    /// The analog block of the module has no end: a loop in it is never left, and every
+    /// evaluation comes to that loop (see [`NeverEnds`])
+    NeverEnds { module: String },
+}
+
+impl std::fmt::Display for CompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CompileError::NeverEnds { module } => {
+                write!(f, "the analog block of module '{module}' never ends")
+            }
+        }
+    }
+}
+
+impl CompileError {
+    /// What to do about it, for the lines below the message
+    pub fn notes(&self) -> Vec<String> {
+        match self {
+            CompileError::NeverEnds { .. } => vec![
+                "a loop that every evaluation comes to is never left: its condition is always true, and no break statement that is reached leaves it"
+                    .to_owned(),
+            ],
+        }
+    }
+}
+
 pub fn compile<'a>(
     db: &'a CompilationDB,
     modules: &'a [ModuleInfo],
@@ -95,7 +125,7 @@ pub fn compile<'a>(
     dump_unopt_ir: bool,
     compact: bool,
     dump_hs: bool,
-) -> (Vec<Utf8PathBuf>, Vec<CompiledModule<'a>>, Rodeo) {
+) -> Result<(Vec<Utf8PathBuf>, Vec<CompiledModule<'a>>, Rodeo), CompileError> {
     initialize_llvm();
     let mut literals = Rodeo::new();
     let mut lim_table = TiSet::default();
@@ -111,15 +141,18 @@ pub fn compile<'a>(
                 dump_mir,
                 compact,
                 dump_hs,
-            );
+            )
+            .map_err(|NeverEnds| CompileError::NeverEnds {
+                module: module.module.name(db).to_string(),
+            })?;
             for cb in mir.intern.callbacks.iter() {
                 if let CallBackKind::BuiltinLimit { name, num_args } = *cb {
                     lim_table.ensure(OsdiLimFunction { name, num_args: num_args - 2 });
                 }
             }
-            mir
+            Ok(mir)
         })
-        .collect();
+        .collect::<Result<_, CompileError>>()?;
 
     let name = dst.file_stem().expect("destination is a file").to_owned();
 
@@ -457,7 +490,7 @@ pub fn compile<'a>(
 
     paths.push(main_file);
     unsafe { LLVMDisposeTargetData(NonNull::from(target_data).as_ptr()) };
-    (paths, compiled_modules, literals)
+    Ok((paths, compiled_modules, literals))
 }
 
 impl OsdiModule<'_> {

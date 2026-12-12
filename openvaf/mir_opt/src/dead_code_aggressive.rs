@@ -1,6 +1,8 @@
 use bitset::{BitSet, SparseBitMatrix};
 use mir::{Block, ControlFlowGraph, Function, Inst, InstructionData, Value, ValueDef};
 
+use crate::BranchJumps;
+
 pub type PostDominanceFrontiers = SparseBitMatrix<Block, Block>;
 
 pub fn aggressive_dead_code_elimination(
@@ -64,12 +66,39 @@ pub fn aggressive_dead_code_elimination_with_param_edges(
         }
     }
 
+    // The branch of a dead block becomes a jump to its else destination, to its then
+    // destination where the else destination leads back to the branch (see BranchJumps)
+    let jumps = BranchJumps::plan(func, &|_, term| dead_instructions.contains(term));
     for bb in dead_blocks.iter() {
         if let Some(term) = func.layout.last_inst(bb) {
-            if let InstructionData::Branch { else_dst, .. } = func.dfg.insts[term] {
-                func.dfg.insts[term] = InstructionData::Jump { destination: else_dst };
+            if let InstructionData::Branch { then_dst, else_dst, .. } = func.dfg.insts[term] {
+                let destination = if jumps.takes_then(bb) { then_dst } else { else_dst };
+                func.dfg.insts[term] = InstructionData::Jump { destination };
                 cfg.recompute_block(func, bb);
             }
+        }
+    }
+
+    // A dead branch of a block that is not dead has lost its condition. It stays a branch:
+    // nothing live depends on which way it goes, so that its destinations lead to the same
+    // block through dead blocks, and the simplification of the control flow graph makes
+    // one jump of that. It cannot where one destination leads into a loop that is never
+    // left (`if (c) while (1) ;`): there the branch becomes the jump to the other one.
+    let live_blocks: Vec<Block> =
+        func.layout.blocks().filter(|&bb| !dead_blocks.contains(bb)).collect();
+    for bb in live_blocks {
+        let Some(term) = func.layout.last_inst(bb) else { continue };
+        if !dead_instructions.contains(term) {
+            continue;
+        }
+        if let InstructionData::Branch { then_dst, else_dst, .. } = func.dfg.insts[term] {
+            let destination = match (jumps.ends(then_dst), jumps.ends(else_dst)) {
+                (true, false) => then_dst,
+                (false, true) => else_dst,
+                _ => continue,
+            };
+            func.dfg.insts[term] = InstructionData::Jump { destination };
+            cfg.recompute_block(func, bb);
         }
     }
 }
