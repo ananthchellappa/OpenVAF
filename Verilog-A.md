@@ -50,7 +50,7 @@ Hidden state is persistent for all NR iterations of the same timepoint.
 - `initial_step` and `final_step` global events
 - `slew()`
 - `last_crossing()`
-- `transition()`
+- `transition()`, and `` `default_transition 1n `` for the rise and fall time of the calls that have none (see [The default transition time](#the-default-transition-time))
 - `$random` and `$arandom` (`type` argument for `$arandom` not supported yet)
 - `$dist_*` and `$rdist_*` family (`type` argument not supported yet)
 - `idt(expr, ic, assert)`, the time integral with a reset. Its hidden state is kept without `-s` as well (see [Time integral with a reset](#time-integral-with-a-reset))
@@ -894,10 +894,10 @@ Compiler directives
 ===================
 "The following compiler directives are supported" (Verilog-AMS 2023, 10.1) lists 23 of them. The directives of macros, conditions and files work as they did: `` `define ``, `` `undef ``, `` `ifdef ``, `` `ifndef ``, `` `else ``, `` `elsif ``, `` `endif ``, `` `include ``. Of the others, each was "macro '`timescale' has not been declared" before, and `` `resetall `` a warning. A file that is written for more than one tool has them, and no longer has to be edited:
 
-- `` `timescale 1ns / 1ps ``, `` `celldefine `` and `` `endcelldefine ``, `` `default_nettype none ``, `` `default_discipline [discipline [qualifier]] ``, `` `unconnected_drive pull1 `` and `` `nounconnected_drive ``, `` `pragma name ... ``, `` `line 3 "file.va" 1 ``, `` `begin_keywords "VAMS-2023" `` and `` `end_keywords ``, `` `resetall `` are read and change nothing. The time unit of digital delays, cells, the type of implicit nets, the discipline of discrete signals ("applied by discipline resolution ... to all discrete signals without a discipline declaration", 10.2) and the drive of unconnected ports have no meaning for a module that has an analog block only. A message names the real file and line whatever `` `line `` says, and the reserved words are those of this compiler whatever the version of `` `begin_keywords `` is.
+- `` `timescale 1ns / 1ps ``, `` `celldefine `` and `` `endcelldefine ``, `` `default_nettype none ``, `` `default_discipline [discipline [qualifier]] ``, `` `unconnected_drive pull1 `` and `` `nounconnected_drive ``, `` `pragma name ... ``, `` `line 3 "file.va" 1 ``, `` `begin_keywords "VAMS-2023" `` and `` `end_keywords ``, `` `resetall `` are read and change nothing, but for the one thing that `` `resetall `` has to set back, the default transition time. The time unit of digital delays, cells, the type of implicit nets, the discipline of discrete signals ("applied by discipline resolution ... to all discrete signals without a discipline declaration", 10.2) and the drive of unconnected ports have no meaning for a module that has an analog block only. A message names the real file and line whatever `` `line `` says, and the reserved words are those of this compiler whatever the version of `` `begin_keywords `` is.
 - The arguments of such a directive are what follows on its line, and they are checked: `` `timescale 2ns / 1ps `` is "invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps". So is anything else on the line (`` `timescale 1ns / 1ps module m; ``): a line that is not the directive is not dropped without a word. A macro among the arguments is taken as it is. A version of `` `begin_keywords `` that the standard does not list (it lists "1364-1995", "1364-2001", "1364-2005", "VAMS-2.3" and "VAMS-2023") is a warning.
 - In the text of a macro such a directive has no effect either and leaves nothing: `` `define HEADER `timescale 1ns / 1ps ``.
-- `` `default_transition 1n `` is the one of them that changes an analog block, the rise and fall time of a `transition()` that has none (10.3). It is not supported: the directive is read and a warning says so.
+- `` `default_transition 1n `` is the one of them that changes an analog block: the rise and fall time of a `transition()` that has none (10.3). See [The default transition time](#the-default-transition-time). Before, the directive was read and a warning said that it is not supported.
 - `` `__FILE__ `` and `` `__LINE__ `` (10.7) are not supported.
 - The name of a compiler directive cannot be the name of a macro: `` `define line(x) x `` is "`line is a compiler directive: it cannot be the name of a macro". IEEE Std 1364-2005 (19.3.1) has the directives as macro names that are taken; its text was not at hand, this is not a quotation. Before, such a macro could be defined and, for the directives that the compiler did not know, called.
 - `__VAMS_ENABLE__` is defined, as the standard asks ("This macro shall always be defined during the parsing of Verilog-AMS source text", 10.5), beside `__OPENVAF__`, `__VAMS__` and `__VAMS_COMPACT_MODELING__`. `` `undef `` of a macro whose name begins with `__VAMS_` does nothing: "The `undef compiler directive shall have no effect on predefined Verilog-AMS macros" (10.4).
@@ -909,6 +909,58 @@ Three sources that the compiler did not come back from are errors now:
 - Files that include one another more than 100 deep, which a file that includes itself does: "files are included more than 100 deep". Before, a full stack as well.
 
 Tests: in `openvaf/preprocessor/src/tests.rs` `ignored_directives`, `directive_arguments` (20 lines that are refused, 16 that are accepted, the two warnings), `directive_in_macro`, `macro_recursion`, `include_depth`, `macro_named_like_directive`, `undef_of_predefined_macro`; the ui tests `directives.va` (no message), `directives_errors.va`, `preprocessor_errors.va` and `include_self.va`. In ngspice: `local-probes/ngspice-ver_55/directives/run.py`, every case with `-s` and without, and the module with all the directives around it in an operating point.
+
+The default transition time
+===========================
+"This directive specifies the default value for rise and fall time for the transition filter (see 4.5.8)." (Verilog-AMS 2023, 10.3)
+
+```verilog
+`default_transition 1n
+
+module buffer(in, out);
+    input in;
+    output out;
+    electrical in, out;
+    // rises and falls in 1 ns
+    analog V(out) <+ transition(V(in) > 0.5 ? 1.0 : 0.0);
+endmodule
+```
+
+Which filters get the time: "If neither rise_time nor fall_time are specified or are equal to zero (0.0), the rise and fall time default to the value defined by `default_transition." (4.5.8) That is
+
+- `transition(x)` and `transition(x, td)`, which have neither time,
+- `transition(x, td, tr, tf)` where `tr` and `tf` are both zero in the evaluation, whatever they are written as: a parameter that is 0, an expression. A negative time counts as zero, as it did before ("td, rise_time, fall_time, and time_tol are optional, but if specified shall be non-negative"),
+- `transition(x, td, tr)` where `tr` is zero: the fall time is the rise time there ("If only a positive rise_time value is specified, the simulator uses it for both rise and fall times").
+
+A filter with one time that is not zero is as it is written: `transition(x, 0, 0, 5n)` falls in 5 ns and rises in the time of the simulator.
+
+Which directive a filter follows: "For all transition filters which follow this directive and do not have rise time and fall time arguments specified, transition_time is used as the default rise and fall time values. If another `default_transition directive is encountered in the subsequent source description, the transition filters following the newly encountered directive derive their default rise and fall times from the transition time value of the newly encountered directive." The directive "can be used only outside of module definitions", so that all the filters of a module follow the one in front of the module. "The scope of this directive is similar to the scope of the `define compiler directive": the directive of an included file holds behind the `` `include ``, and a directive behind a condition that does not hold (`` `ifdef ``) is not there.
+
+Without a directive nothing changes: "If a `default_transition directive is not used in the description, transition_time is controlled by the simulator." The compiler hands a time of zero to the simulator, as before (ngspice and VACASK ramp in 1 ps then). The same holds
+
+- behind `` `default_transition 0 ``: a time of zero is the one that the directive replaces,
+- behind `` `resetall ``, which sets the compiler directives back to their defaults (IEEE Std 1364; its text was not at hand, this is not a quotation),
+- without `-s`, where `transition()` is its input and has no times.
+
+The time: "transition_time ::= constant_expression", "transition_time is a real value." It is what follows the directive on its line: a number (`1n`, `2.5e-9`, `3`), or an expression of numbers with `+`, `-`, `*`, `/` and parentheses, in which macros are expanded (`` `default_transition 2 * `HALF ``). The value is that of the same literal in an analog block, to the last bit. The directive stands outside of every module, so no parameter can be part of the time.
+
+What is refused:
+
+- a time that is no such expression, that is negative or not finite, and no time at all: "invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n",
+- the directive inside of a module: "the compiler directive `default_transition can be used only outside of module definitions",
+- the directive in the text of a macro (`` `define DT `default_transition 1n ``): "the compiler directive `default_transition cannot be part of the text of a macro". The other directives without a meaning for an analog block leave nothing there; this one would hold from the place where the macro is called, which no reader of the file can see.
+
+A file with instantiations is compiled as one module for each module of the file, with the modules that it has instances of inside (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one)). Each such module follows the directive in front of it, and the filters of its instances with it. Where an instantiated module follows another time than the module that has the instance, and has a filter that can get that time, the file is refused:
+
+```
+error: module 'leaf' has a transition filter without a rise time and follows `default_transition 1e-9; module 'top', which has an instance of it, follows `default_transition 5e-9: put both modules behind the same `default_transition, or write the rise time of the transition filters of 'leaf' as a positive number
+```
+
+A filter whose rise or fall time is written as a positive number (`transition(x, 0, 1n)`) never gets the time of a directive, and a module with such filters only can be instantiated under any directive. This is a limit of the compiler and not of the standard, which gives each filter the directive in front of it.
+
+The Z-transform filters name the directive too (`zi_nd` and the others, 4.5.12: "the transition time is taken to be one (1) unit of time (as defined by the `default_transition compiler directive)"); the compiler does not have them.
+
+Tests: `default_transition` in `openvaf/preprocessor/src/tests.rs` (the time by its place, 15 forms of it, macros, an included file, `` `resetall ``, 11 times that are refused, the directive inside a module and behind a condition), `default_transition_of_a_flattened_file` and `default_transition_times_of_a_hierarchy_differ` in `openvaf/hir/src/elaborate.rs`, `default_transition` in `openvaf/openvaf/tests/integration.rs` (the times that the model hands to the simulator, against the same module with the times written); the ui tests `directives.va` (no message) and `directives_errors.va` (the six that are refused). In ngspice and VACASK: `local-probes/ngspice-ver_55/default-transition/run.py`, with times from 1 ps to 20 ms; the measured rise and fall times are within 7e-14 of the time of the standard, and the wave of each file is byte for byte that of the file with the times written.
 
 Random generators
 =================

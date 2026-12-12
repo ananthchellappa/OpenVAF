@@ -777,6 +777,7 @@ impl<'a> MirBuilder<'a> {
         let mut ctx = LoweringCtx::new(self.db, builder, !self.lower_equations, &mut interner)
             .with_tagged_vars(self.tagged_reads);
         ctx.compact = self.compact;
+        ctx.default_transition = self.module.default_transition(self.db);
         let mut body_ctx =
             BodyLoweringCtx { ctx: &mut ctx, body: analog_initial_body.borrow(), path: &path };
 

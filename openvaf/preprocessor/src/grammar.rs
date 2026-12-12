@@ -227,7 +227,10 @@ fn parse_macro_token<'a>(
                 p.bump();
                 p.bump_rest_of_line();
                 if directive == LineDirective::DefaultTransition {
-                    err.push(PreprocessorDiagnostic::UnsupportedCompDir {
+                    // it changes the modules that follow it: it is not dropped without a
+                    // word. As a directive it would be read where the macro is called,
+                    // which the text of a macro is not read for.
+                    err.push(PreprocessorDiagnostic::DirectiveInMacro {
                         name: name.to_owned(),
                         span,
                     });

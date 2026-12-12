@@ -168,6 +168,21 @@ impl Module {
         self.id.lookup(db)
     }
 
+    /// The transition time of the `` `default_transition `` directive that precedes this
+    /// module: "For all transition filters which follow this directive and do not have rise
+    /// time and fall time arguments specified, transition_time is used as the default rise
+    /// and fall time values." (Verilog-AMS 2023, 10.3). The directive stands outside of
+    /// every module, so that the filters of a module have the one that precedes the module.
+    ///
+    /// `None` where the simulator decides: "If a `default_transition directive is not used
+    /// in the description, transition_time is controlled by the simulator." A time of zero
+    /// says the same, since a rise time of zero is the one that the directive replaces.
+    pub fn default_transition(self, db: &CompilationDB) -> Option<f64> {
+        let loc = self.lookup(db);
+        let start = loc.ast_ptr(db).range().start();
+        db.preprocess(loc.scope.root_file).default_transition(start).filter(|time| *time > 0.0)
+    }
+
     /// list of all child scopes.
     pub fn child_scopes(self, db: &CompilationDB) -> Vec<Scope> {
         Scope::Module(self).children(db)

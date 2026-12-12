@@ -36,6 +36,9 @@ pub struct LoweringCtx<'a, 'c> {
     pub num_last_crossings: u32,
     /// Number of `transition()` call sites with hidden state lowered so far
     pub num_transitions: u32,
+    /// The transition time of the `` `default_transition `` directive that precedes the
+    /// module (`Module::default_transition`)
+    pub default_transition: Option<f64>,
     /// Number of random number generators with hidden state (site ids) so far
     pub num_randoms: u32,
     /// Lowering an initializer: random number generators are pure
@@ -85,6 +88,7 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             num_idt_offsets: 0,
             num_last_crossings: 0,
             num_transitions: 0,
+            default_transition: None,
             num_randoms: 0,
             pure_random: false,
             random_seeds: Vec::new(),

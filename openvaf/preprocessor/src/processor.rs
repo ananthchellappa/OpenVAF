@@ -15,7 +15,7 @@ use vfs::{FileId, VfsPath};
 use crate::diagnostics::PreprocessorDiagnostic::{
     self, MacroArgumentCountMismatch, MacroNotFound, UnexpectedToken,
 };
-use crate::directives::{expected_arguments, KEYWORD_VERSIONS};
+use crate::directives::{expected_arguments, transition_time, KEYWORD_VERSIONS, TRANSITION_TIME};
 use crate::grammar::{parse_condition, parse_define, parse_include, parse_macro_call};
 use crate::parser::{CompilerDirective, LineDirective, Parser, PreprocessorToken};
 use crate::sourcemap::{CtxSpan, FileSpan, SourceContext, SourceMap};
@@ -31,6 +31,9 @@ pub(crate) struct Processor<'a> {
     active_macros: Vec<&'a str>,
     /// How many files deep the file that is being read is included
     include_depth: u32,
+    /// `` `default_transition ``: how many tokens stand in front of the directive in the
+    /// text that leaves the preprocessor, and its transition time
+    pub(crate) default_transitions: Vec<(usize, f64)>,
 }
 
 /// How deep files may include one another. IEEE Std 1364-2005 (19.5) lets an implementation
@@ -65,6 +68,7 @@ impl<'a> Processor<'a> {
             include_dirs: sources.include_dirs(root_file),
             active_macros: Vec::new(),
             include_depth: 0,
+            default_transitions: Vec::new(),
         };
         Ok(res)
     }
@@ -259,6 +263,60 @@ impl<'a> Processor<'a> {
         }
     }
 
+    /// `` `default_transition transition_time ``: "This directive specifies the default value
+    /// for rise and fall time for the transition filter" (Verilog-AMS 2023, 10.3). The one
+    /// of the directives of a line that changes an analog block: the time is kept with
+    /// the place of the directive, for the modules that follow it ("the default rise and
+    /// fall times for a transition filter are derived from the transition_time value of
+    /// the directive which immediately precedes the transition filter").
+    ///
+    /// Its argument is the rest of the line. The macros in it are expanded like any other
+    /// text, and nothing of it is left in the text.
+    fn default_transition(&mut self, p: &mut Parser<'a, '_>, err: &mut Diagnostics) {
+        let name = p.current_text();
+        let name_span = p.current_span();
+        p.bump();
+        let first = p.dst.len();
+        let start = p.current_range().start();
+        while p.at_directive_argument() {
+            self.process_token(p, err)
+        }
+        let end = p.previous_range().end();
+        let args = p.dst.split_off(first);
+        let span = if args.is_empty() {
+            name_span
+        } else {
+            CtxSpan { range: TextRange::new(start, end.max(start)), ctx: p.ctx() }
+        };
+
+        // "it can be used only outside of module definitions"
+        let count = |kind| p.dst.iter().filter(|token| token.kind == kind).count();
+        if count(SyntaxKind::MODULE_KW) > count(SyntaxKind::ENDMODULE_KW) {
+            let span = name_span;
+            err.push(PreprocessorDiagnostic::DirectiveInModule { name: name.to_owned(), span });
+            return;
+        }
+
+        let texts: Vec<(SyntaxKind, Arc<str>, TextRange)> = args
+            .iter()
+            .filter(|token| !token.kind.is_trivia())
+            .filter_map(|token| {
+                let FileSpan { file, range } = token.span.to_file_span(&self.source_map);
+                Some((token.kind, self.sources.file_text(file).ok()?, range))
+            })
+            .collect();
+        let tokens: Vec<(SyntaxKind, &str)> =
+            texts.iter().map(|(kind, text, range)| (*kind, &text[*range])).collect();
+        match transition_time(&tokens) {
+            Some(time) => self.default_transitions.push((first, time)),
+            None => err.push(PreprocessorDiagnostic::InvalidDirectiveArguments {
+                name: name.to_owned(),
+                expected: TRANSITION_TIME,
+                span,
+            }),
+        }
+    }
+
     pub(crate) fn process_file(&mut self, mut p: Parser<'a, '_>, err: &mut Diagnostics) {
         while !p.at(PreprocessorToken::Eof) {
             self.process_token(&mut p, err)
@@ -336,7 +394,20 @@ impl<'a> Processor<'a> {
                     p.bump();
                 }
                 // read and without an effect: see directives.rs
-                CompilerDirective::Ignored => p.bump(),
+                CompilerDirective::Ignored => {
+                    // `resetall sets the compiler directives back to their defaults (IEEE
+                    // Std 1364). That of `default_transition is no time: "If a
+                    // `default_transition directive is not used in the description,
+                    // transition_time is controlled by the simulator." (Verilog-AMS 2023,
+                    // 10.3)
+                    if p.current_text() == "`resetall" && !self.default_transitions.is_empty() {
+                        self.default_transitions.push((p.dst.len(), 0.0));
+                    }
+                    p.bump()
+                }
+                CompilerDirective::IgnoredLine(LineDirective::DefaultTransition) => {
+                    self.default_transition(p, err)
+                }
                 CompilerDirective::IgnoredLine(directive) => {
                     let name = p.current_text();
                     let name_span = p.current_span();
@@ -352,12 +423,6 @@ impl<'a> Processor<'a> {
                             name: name.to_owned(),
                             expected,
                             span,
-                        });
-                    } else if directive == LineDirective::DefaultTransition {
-                        // the one of these directives that changes an analog block
-                        err.push(PreprocessorDiagnostic::UnsupportedCompDir {
-                            name: name.to_owned(),
-                            span: name_span,
                         });
                     } else if directive == LineDirective::BeginKeywords
                         && !calls_macro

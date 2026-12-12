@@ -19,6 +19,8 @@ pub enum PreprocessorDiagnostic {
     UnknownKeywordsVersion { name: String, span: CtxSpan },
     // A directive that is not the call of a macro, in the text of a macro
     DirectiveInMacro { name: String, span: CtxSpan },
+    // `default_transition between module and endmodule
+    DirectiveInModule { name: String, span: CtxSpan },
     // `define of a name that is a compiler directive
     MacroNamedLikeDirective { name: String, span: CtxSpan },
     // More than `limit` files that include one another
@@ -42,6 +44,7 @@ impl_display! {
         InvalidDirectiveArguments { name, expected, .. } => "invalid arguments of {}: expected {}", name, expected;
         UnknownKeywordsVersion { name, .. } => "unknown version specifier {} of `begin_keywords", name;
         DirectiveInMacro { name, .. } => "the compiler directive {} cannot be part of the text of a macro", name;
+        DirectiveInModule { name, .. } => "the compiler directive {} can be used only outside of module definitions", name;
         MacroNamedLikeDirective { name, .. } => "`{} is a compiler directive: it cannot be the name of a macro", name;
         IncludeTooDeep { limit, .. } => "files are included more than {} deep", limit;
         FileNotFound { file, error, .. } => "failed to read '{}': {}", file, std::io::Error::from(*error);

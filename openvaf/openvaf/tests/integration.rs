@@ -734,6 +734,136 @@ endmodule
     Ok(())
 }
 
+// "If neither rise_time nor fall_time are specified or are equal to zero (0.0), the rise and
+// fall time default to the value defined by `default_transition." (Verilog-AMS 2023, 4.5.8)
+// "For all transition filters which follow this directive and do not have rise time and fall
+// time arguments specified, transition_time is used as the default rise and fall time values.
+// If another `default_transition directive is encountered in the subsequent source
+// description, the transition filters following the newly encountered directive derive their
+// default rise and fall times from the transition time value of the newly encountered
+// directive." "If a `default_transition directive is not used in the description,
+// transition_time is controlled by the simulator." (10.3)
+fn default_transition_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module dt_none(a);
+    inout a;
+    electrical a;
+    analog I(a) <+ transition(V(a));
+endmodule
+
+`default_transition 10n
+module dt_first(a, b, c, d, e, f);
+    inout a, b, c, d, e, f;
+    electrical a, b, c, d, e, f;
+    parameter real zero = 0.0;
+    parameter real tneg = -1e-6;
+    parameter real tr = 0.0;
+    analog begin
+        I(a) <+ transition(V(a));
+        I(b) <+ transition(V(b), 1u);
+        // a rise time that is given is that of both
+        I(c) <+ transition(V(c), 0, 4n);
+        // both are zero
+        I(d) <+ transition(V(d), 0, zero, zero);
+        // a negative rise time is zero, the fall time is not: as they are written
+        I(e) <+ transition(V(e), 0, tneg, 5n);
+        // what a parameter decides
+        I(f) <+ transition(V(f), 0, tr);
+    end
+endmodule
+
+// the same module without the directive: every time is written
+module dt_written(a, b, c, d, e, f);
+    inout a, b, c, d, e, f;
+    electrical a, b, c, d, e, f;
+    parameter real tneg = -1e-6;
+    parameter real tr = 0.0;
+    analog begin
+        I(a) <+ transition(V(a), 0, 10n, 10n);
+        I(b) <+ transition(V(b), 1u, 10n);
+        I(c) <+ transition(V(c), 0, 4n);
+        I(d) <+ transition(V(d), 0, 10n, 10n);
+        I(e) <+ transition(V(e), 0, tneg, 5n);
+        I(f) <+ transition(V(f), 0, tr > 0 ? tr : 10n);
+    end
+endmodule
+
+`define HALF 1.5e-9
+`default_transition 2 * `HALF
+module dt_second(a);
+    inout a;
+    electrical a;
+    analog I(a) <+ transition(V(a));
+endmodule
+
+`default_transition 0
+module dt_zero(a);
+    inout a;
+    electrical a;
+    analog I(a) <+ transition(V(a));
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let root_file = tmp_dir.join("openvaf_default_transition_test.va");
+    std::fs::write(&root_file, SRC)?;
+    let libs = compile_and_load_modules(&root_file, false);
+    assert_eq!(libs.len(), 5);
+    // (tbegin, tr, tf) of every transition() of a module, after one evaluation at 1 us
+    let times = |name: &str, tr: Option<f64>| -> Result<Vec<[f64; 3]>> {
+        let desc = libs
+            .iter()
+            .find(|desc| unsafe { osdi_str(desc.name) } == name)
+            .unwrap_or_else(|| panic!("module {name} was compiled"));
+        let model = desc.new_model();
+        if let Some(tr) = tr {
+            model.set_real_param(desc.param_id("tr"), tr);
+        }
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        sim.abstime = 1e-6;
+        sim.dt = 1e-6;
+        instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_TRAN);
+        Ok(desc
+            .transitions()
+            .iter()
+            .map(|t| [t.tbegin_offset, t.tr_offset, t.tf_offset].map(|off| instance.read_f64(off)))
+            .collect())
+    };
+
+    // no directive in front of the module: the simulator decides
+    assert_eq!(times("dt_none", None)?, [[1e-6, 0.0, 0.0]]);
+    // a literal 10n is 10 times 1e-9
+    let (dt, t4, t5) = (10.0 * 1e-9, 4.0 * 1e-9, 5.0 * 1e-9);
+    let first = [
+        [1e-6, dt, dt],
+        [1e-6 + 1e-6, dt, dt],
+        [1e-6, t4, t4],
+        [1e-6, dt, dt],
+        [1e-6, 0.0, t5],
+        [1e-6, dt, dt],
+    ];
+    assert_eq!(times("dt_first", None)?, first);
+    assert_eq!(times("dt_written", None)?, first);
+    // a parameter gives the rise time, or leaves it to the directive
+    for tr in [2e-9, 1e-15, 1e3, 0.0, -1.0] {
+        let own = if tr > 0.0 { tr } else { dt };
+        let with_tr = times("dt_first", Some(tr))?;
+        assert_eq!(with_tr[5], [1e-6, own, own], "tr={tr}");
+        assert_eq!(with_tr[..5], first[..5], "tr={tr}");
+        assert_eq!(times("dt_written", Some(tr))?, with_tr, "tr={tr}");
+    }
+    // the directive that immediately precedes the module, with the text of a macro
+    assert_eq!(times("dt_second", None)?, [[1e-6, 2.0 * 1.5e-9, 2.0 * 1.5e-9]]);
+    // a time of zero: as without the directive
+    assert_eq!(times("dt_zero", None)?, [[1e-6, 0.0, 0.0]]);
+    Ok(())
+}
+
 fn discontinuity_test() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -2864,6 +2994,7 @@ harness! {
         Test::new("slew", &slew_test),
         Test::new("last_crossing", &last_crossing_test),
         Test::new("transition", &transition_test),
+        Test::new("default_transition", &default_transition_test),
         Test::new("events_description", &events::description),
         Test::new("events_scheduling", &events::scheduling),
         Test::new("events_null_arguments", &events::null_arguments),

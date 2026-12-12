@@ -296,6 +296,23 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.do_bump(true, err)
     }
 
+    /// Whether the current token is an argument of the compiler directive that the token
+    /// consumed last belongs to: it is on its line, and is no directive but the call of a
+    /// macro (an `endif on the same line is not an argument).
+    pub(crate) fn at_directive_argument(&self) -> bool {
+        if self.at(PreprocessorToken::Eof)
+            || matches!(self.current(), PreprocessorToken::Define { .. })
+        {
+            return false;
+        }
+        let gap = TextRange::new(self.previous_range().end(), self.offset);
+        if self.src[gap].contains('\n') {
+            return false;
+        }
+        !self.at(PreprocessorToken::CompilerDirective)
+            || self.compiler_directive() == CompilerDirective::Macro
+    }
+
     /// Consumes the tokens that follow on the line of the token that was consumed last: the
     /// arguments of a compiler directive. It stops in front of a directive that is not the
     /// call of a macro (an `endif on the same line is not an argument).
@@ -391,7 +408,8 @@ pub enum CompilerDirective {
     EndIf,
     Undef,
     /// A directive without arguments that changes nothing of what this compiler reads:
-    /// `resetall, `celldefine, `endcelldefine, `nounconnected_drive, `end_keywords
+    /// `celldefine, `endcelldefine, `nounconnected_drive, `end_keywords; and `resetall,
+    /// which ends a `default_transition
     Ignored,
     /// A directive whose arguments are the rest of its line
     IgnoredLine(LineDirective),
@@ -409,7 +427,7 @@ pub enum LineDirective {
     Pragma,
     Line,
     BeginKeywords,
-    /// The one with an effect on an analog block (the times of a `transition()` without
-    /// them): it is reported as not supported
+    /// The one with an effect on an analog block: the times of a `transition()` without
+    /// them
     DefaultTransition,
 }

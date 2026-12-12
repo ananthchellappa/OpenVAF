@@ -1,5 +1,6 @@
 // The arguments of a compiler directive that is read and has no effect are checked, and a directive
-// in the text of a macro is an error.
+// in the text of a macro is an error. `default_transition has a time that is not negative, and stands
+// outside of module definitions (Verilog-AMS 2023, 10.3).
 `include "disciplines.vams"
 `timescale 2ns / 1ps // error: invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps
 `timescale // error: invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps
@@ -9,11 +10,19 @@
 `begin_keywords VAMS-2023 // error: invalid arguments of `begin_keywords: expected a version specifier, as in `begin_keywords "VAMS-2023"
 `define FIN `endif // error: the compiler directive `endif cannot be part of the text of a macro
 `define line(x) x // error: `line is a compiler directive: it cannot be the name of a macro
-// the two that are read and reported with a warning
+`default_transition -1n // error: invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n
+`default_transition // error: invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n
+`default_transition 1n 2n // error: invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n
+`default_transition tr // error: invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n
+`define DT `default_transition 1n // error: the compiler directive `default_transition cannot be part of the text of a macro
+// the one that is read and reported with a warning
 `begin_keywords "1800-2017"
-`default_transition 1n
+// no message: the time of the transition() below
+`default_transition 2 * 0.5n
 module directives_errors(a, b);
     inout a, b;
     electrical a, b;
-    analog I(a, b) <+ V(a, b);
+    parameter real tr = 1n;
+`default_transition 1n // error: the compiler directive `default_transition can be used only outside of module definitions
+    analog I(a, b) <+ transition(V(a, b));
 endmodule

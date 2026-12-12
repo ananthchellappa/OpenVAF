@@ -1,5 +1,6 @@
 // The compiler directives of Verilog-AMS 2023, 10.1 that change nothing of an analog block are read, and
-// `__VAMS_ENABLE__ is defined (10.5) and stays defined (10.4).
+// `__VAMS_ENABLE__ is defined (10.5) and stays defined (10.4). `default_transition is the one that changes
+// an analog block; a good one leaves no message.
 `timescale 1ns / 1ps
 `default_nettype none
 `begin_keywords "VAMS-2023"
@@ -14,12 +15,14 @@
 `endif
 `pragma protect
 `line 100 "elsewhere.va" 1
+`default_transition 1n // the rise and fall time of a transition() that has none (10.3)
 `resetall
 module directives(a, b);
     inout a, b;
     electrical a, b;
     analog I(a, b) <+ `GAIN * V(a, b);
 endmodule
+`default_transition 2 * `GAIN * 1e-9
 `endcelldefine
 `end_keywords
 `unconnected_drive pull1

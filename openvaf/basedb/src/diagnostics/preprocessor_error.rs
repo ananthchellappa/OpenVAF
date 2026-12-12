@@ -130,6 +130,21 @@ impl Diagnostic for PreprocessorDiagnostic {
                     message: "not allowed in the text of a macro".to_owned(),
                 }])
             }
+            PreprocessorDiagnostic::DirectiveInModule { span, .. } => {
+                let span = span.to_file_span(&sm);
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "inside of a module".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: put the directive in front of the module; it holds for the modules that follow it"
+                            .to_owned(),
+                    ])
+            }
             PreprocessorDiagnostic::FileNotFound { span, .. } => {
                 let labels = if let Some(span) = span {
                     let span = span.to_file_span(&sm);

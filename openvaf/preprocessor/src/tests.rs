@@ -56,7 +56,7 @@ impl SourceProvider for TestSourceProvider {
 }
 
 fn check_prepocessor(sources: TestSourceProvider, root_file: FileId, test_name: &'static str) {
-    let Preprocess { ts, diagnostics, sm } = preprocess(&sources, root_file);
+    let Preprocess { ts, diagnostics, sm, .. } = preprocess(&sources, root_file);
     assert_eq!(diagnostics.as_slice(), &[]);
     let actual_tokens: String = ts.iter().map(|token| format!("{:?}\n", token.kind,)).collect();
     let expected = PathBuf::from(".").join("test_data").join(format!("{}.tokens", test_name));
@@ -307,7 +307,10 @@ fn directive_arguments() {
         ),
         ("`begin_keywords", "a version specifier, as in `begin_keywords \"VAMS-2023\""),
         ("`begin_keywords VAMS-2023", "a version specifier, as in `begin_keywords \"VAMS-2023\""),
-        ("`default_transition", "a transition time"),
+        (
+            "`default_transition",
+            "a transition time that is not negative, as in `default_transition 1n",
+        ),
     ];
     for (line, expected) in invalid {
         let name = line.split(' ').next().unwrap();
@@ -348,10 +351,152 @@ fn directive_arguments() {
         diagnostics("`begin_keywords \"1800-2017\"\n"),
         ["unknown version specifier \"1800-2017\" of `begin_keywords"]
     );
-    assert_eq!(
-        diagnostics("`default_transition 1n\nmodule m; endmodule\n"),
-        ["unsupported compiler directive `default_transition"]
+    assert_eq!(diagnostics("`default_transition 1n\nmodule m; endmodule\n"), [] as [String; 0]);
+}
+
+/// The text that leaves the preprocessor for `src`, the messages, and the result
+fn expanded(src: &str) -> (String, Vec<String>, Preprocess) {
+    let sources = TestSourceProvider::new(vec![]);
+    // a file to include: a directive in it holds for what follows the `include
+    let header = "`default_transition 4n\n`define HEADER_TIME 6n\n";
+    sources.vfs.borrow_mut().add_virt_file("/times.vams", header.to_owned().into());
+    let file =
+        sources.vfs.borrow_mut().add_virt_file("/default_transition.va", src.to_owned().into());
+    let res = preprocess(&sources, file);
+    let vfs = sources.vfs.borrow();
+    let text: String = res
+        .ts
+        .iter()
+        .map(|token| {
+            let filespan = token.span.to_file_span(&res.sm);
+            vfs.file_contents(filespan.file).unwrap()[filespan.range].to_owned()
+        })
+        .collect();
+    let messages = res.diagnostics.iter().map(|diagnostic| diagnostic.to_string()).collect();
+    (text, messages, res)
+}
+
+/// `` `default_transition `` (Verilog-AMS 2023, 10.3): "the default rise and fall times for a
+/// transition filter are derived from the transition_time value of the directive which
+/// immediately precedes the transition filter". The directive leaves nothing in the text;
+/// its time is kept with its place, and a place in the text has the time of the directive
+/// in front of it.
+#[test]
+fn default_transition() {
+    let (text, messages, res) = expanded(
+        "module none; endmodule\n\
+         `default_transition 10n\n\
+         module first; endmodule // a comment\n\
+         module second; endmodule\n\
+         `define HALF 1.5e-9\n\
+         `default_transition 2 * `HALF   // of the macro\n\
+         module third; endmodule\n\
+         `default_transition 0\n\
+         module fourth; endmodule\n",
     );
+    assert_eq!(messages, [] as [String; 0]);
+    assert!(
+        !text.contains("default_transition") && !text.contains("10n") && !text.contains("1.5e-9")
+    );
+    let time = |module: &str| {
+        let offset = text.find(&format!("module {module};")).unwrap() as u32;
+        res.default_transition(offset.into())
+    };
+    assert_eq!(time("none"), None);
+    // as the literal of an analog block: 10 times 1e-9
+    assert_eq!(time("first"), Some(10.0 * 1e-9));
+    assert_eq!(time("second"), Some(10.0 * 1e-9));
+    assert_eq!(time("third"), Some(2.0 * 1.5e-9));
+    assert_eq!(time("fourth"), Some(0.0));
+    assert_eq!(res.default_transition(0.into()), None);
+    assert_eq!(res.default_transition((text.len() as u32).into()), Some(0.0));
+
+    // "The scope of this directive is similar to the scope of the `define compiler
+    // directive": a directive of an included file holds behind the `include, as the macro
+    // of that file does. `resetall sets the compiler directives back to their defaults
+    // (IEEE Std 1364): no time.
+    let (text, messages, res) = expanded(
+        "module none; endmodule\n\
+         `resetall\n\
+         module still_none; endmodule\n\
+         `include \"times.vams\"\n\
+         module included; endmodule\n\
+         `resetall\n\
+         module reset; endmodule\n\
+         `default_transition `HEADER_TIME\n\
+         module again; endmodule\n",
+    );
+    assert_eq!(messages, [] as [String; 0]);
+    let time = |module: &str| {
+        let offset = text.find(&format!("module {module};")).unwrap() as u32;
+        res.default_transition(offset.into())
+    };
+    assert_eq!(time("none"), None);
+    assert_eq!(time("still_none"), None);
+    assert_eq!(time("included"), Some(4.0 * 1e-9));
+    assert_eq!(time("reset"), Some(0.0));
+    assert_eq!(time("again"), Some(6.0 * 1e-9));
+
+    // the forms of the time: "transition_time ::= constant_expression", a real value
+    for (arg, expected) in [
+        ("1n", 1e-9),
+        ("1", 1.0),
+        ("2.5e-9", 2.5e-9),
+        ("0.5u", 0.5 * 1e-6),
+        ("3p", 3.0 * 1e-12),
+        ("1_000f", 1000.0 * 1e-15),
+        ("1.0", 1.0),
+        ("+2n", 2.0 * 1e-9),
+        ("3 * 2n", 3.0 * (2.0 * 1e-9)),
+        ("(1n + 3n) / 4", (1e-9 + 3.0 * 1e-9) / 4.0),
+        ("10n - 4n", 10.0 * 1e-9 - 4.0 * 1e-9),
+        ("-(-1n)", 1e-9),
+        ("0.0", 0.0),
+        ("1n // the rise and fall time", 1e-9),
+        ("/* of all */ 1n", 1e-9),
+    ] {
+        let (text, messages, res) = expanded(&format!("`default_transition {arg}\nmodule m;\n"));
+        assert_eq!(messages, [] as [String; 0], "{arg}");
+        assert_eq!(text.trim_start(), "module m;\n", "{arg}");
+        assert_eq!(res.default_transition((text.len() as u32).into()), Some(expected), "{arg}");
+    }
+
+    // a macro of the command line and a macro with an argument
+    let (_, messages, res) = expanded(
+        "`define TIMES(x, n) (x * n)\n`define T 2n\n`default_transition `TIMES(`T, 4)\nmodule m;\n",
+    );
+    assert_eq!(messages, [] as [String; 0]);
+    assert_eq!(res.default_transition(1000.into()), Some(2.0 * 1e-9 * 4.0));
+
+    // what is no time: negative, no number, not a constant expression of numbers
+    let invalid = "invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n";
+    for arg in
+        ["-1n", "1n -", "tr", "1n 2n", "\"1n\"", "1n;", "(1n", "1 / 0", "0 / 0", "$abstime", "1n +"]
+    {
+        let (text, messages, res) = expanded(&format!("first\n`default_transition {arg}\nlast\n"));
+        assert_eq!(messages, [invalid], "{arg}");
+        // the line is read to its end and leaves nothing
+        assert_eq!(text, "first\nlast\n", "{arg}");
+        assert_eq!(res.default_transition(1000.into()), None, "{arg}");
+    }
+
+    // "it can be used only outside of module definitions"
+    let (_, messages, res) =
+        expanded("`default_transition 1n\nmodule m;\n`default_transition 2n\nendmodule\nmodule n;\nendmodule\n`default_transition 3n\n");
+    assert_eq!(
+        messages,
+        ["the compiler directive `default_transition can be used only outside of module definitions"]
+    );
+    // the directive inside of the module holds for nothing
+    assert_eq!(res.default_transitions.len(), 2);
+    assert_eq!(res.default_transition(1000.into()), Some(3.0 * 1e-9));
+
+    // behind a condition, and in an included file
+    let (_, messages, res) = expanded(
+        "`ifdef NOT_DEFINED `default_transition 1n `else `default_transition 2n `endif\nmodule m;\n",
+    );
+    assert_eq!(messages, [] as [String; 0]);
+    assert_eq!(res.default_transition(1000.into()), Some(2.0 * 1e-9));
 }
 
 /// The text of a macro is not read for directives. `ifdef, `else, `elsif, `endif, `include
@@ -390,9 +535,10 @@ fn directive_in_macro() {
         ),
         [] as [String; 0]
     );
+    // `default_transition changes the modules that follow it: it is not dropped
     assert_eq!(
         diagnostics("`define DT `default_transition 1n\nlast\n"),
-        ["unsupported compiler directive `default_transition"]
+        ["the compiler directive `default_transition cannot be part of the text of a macro"]
     );
 }
 

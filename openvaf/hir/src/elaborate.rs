@@ -53,7 +53,7 @@ use hir_def::item_tree::{bus_bit_name, BusDecl, ItemTree, Module as TreeModule, 
 use hir_def::ItemTreeId;
 use syntax::name::{AsName, Name};
 use syntax::{ast, AstNode, ConstExprValue, Parse, SourceFile, TextRange, TextSize};
-use tokens::lexer::TokenKind;
+use tokens::lexer::{LiteralKind, TokenKind};
 
 use crate::db::CompilationDB;
 
@@ -110,20 +110,45 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
     let by_name: HashMap<Name, ItemTreeId<TreeModule>> =
         tree.data.modules.iter_enumerated().map(|(id, m)| (m.name.clone(), id)).collect();
 
+    // The flattened text is made of the syntax tree, and no compiler directive is part of
+    // that: the `default_transition that a module follows is written in front of it again.
+    let preprocess = db.preprocess(root_file);
+    let transition_times = tree
+        .data
+        .modules
+        .iter_enumerated()
+        .map(|(id, module)| {
+            let start = ast_id_map.get(module.ast_id).range().start();
+            (id, preprocess.default_transition(start).filter(|time| *time > 0.0))
+        })
+        .collect();
+
     let mut ctx = ElabCtx {
         tree: &tree,
         ast_id_map: &ast_id_map,
         parse: &parse,
         by_name,
         errors: Vec::new(),
+        transition_times,
+        top: None,
     };
 
     let mut out = String::new();
+    // the time of the last `default_transition that was written to `out`
+    let mut written = None;
     for item in parse.tree().items() {
         match item {
             ast::Item::ModuleDecl(module_ast) => {
                 let Some(name) = module_ast.name().map(|n| n.as_name()) else { continue };
                 let Some(&module_id) = ctx.by_name.get(&name) else { continue };
+                let time = ctx.transition_times[&module_id];
+                if time != written {
+                    // `{:?}` of a real number is read back as the same number; a time of
+                    // zero is as no directive
+                    out.push_str(&format!("`default_transition {:?}\n", time.unwrap_or(0.0)));
+                    written = time;
+                }
+                ctx.top = Some(module_id);
                 out.push_str(&ctx.flatten_top_level_module(module_id, &module_ast));
             }
             other => out.push_str(&other.syntax().text().to_string()),
@@ -163,6 +188,11 @@ struct ElabCtx<'a> {
     parse: &'a Parse<SourceFile>,
     by_name: HashMap<Name, ItemTreeId<TreeModule>>,
     errors: Vec<String>,
+    /// The time of the `default_transition that each module of the file follows, `None`
+    /// where the simulator decides (no directive, or a time of zero)
+    transition_times: HashMap<ItemTreeId<TreeModule>, Option<f64>>,
+    /// The module of the file that is being flattened
+    top: Option<ItemTreeId<TreeModule>>,
 }
 
 /// A binding for one syntactic port: either a single resolved net
@@ -271,6 +301,62 @@ fn fold_width_range(range: &ast::Range) -> Option<(i32, i32)> {
         (ConstExprValue::Int(msb), ConstExprValue::Int(lsb)) => Some((msb, lsb)),
         _ => None,
     }
+}
+
+/// Whether `text` has a transition filter that can get its rise and fall time from a
+/// `default_transition: "If neither rise_time nor fall_time are specified or are equal to
+/// zero (0.0), the rise and fall time default to the value defined by `default_transition."
+/// (Verilog-AMS 2023, 4.5.8). A filter with a rise or a fall time that is written as a
+/// positive number never does; what any other expression is, is known where the model runs.
+fn has_filter_of_the_default_transition(text: &str) -> bool {
+    let tokens: Vec<_> =
+        token_spans(text).into_iter().filter(|&(_, _, kind)| !is_trivia(kind)).collect();
+    let is_positive_number = |arg: &[(usize, usize, TokenKind)]| match *arg {
+        [(start, end, TokenKind::Literal { kind: LiteralKind::Int | LiteralKind::Float { .. } })] =>
+        {
+            // the digits in front of an exponent or a scale factor
+            let digits = text[start..end].split(|c: char| c.is_ascii_alphabetic()).next();
+            digits.is_some_and(|digits| digits.contains(|c: char| ('1'..='9').contains(&c)))
+        }
+        _ => false,
+    };
+    for (pos, &(start, end, kind)) in tokens.iter().enumerate() {
+        let is_call = kind == TokenKind::SimpleIdent
+            && &text[start..end] == "transition"
+            && tokens.get(pos + 1).is_some_and(|open| open.2 == TokenKind::OpenParen);
+        if !is_call {
+            continue;
+        }
+        // the arguments of the call: what stands between its commas
+        let mut args = vec![pos + 2];
+        let mut depth = 0u32;
+        let mut close = tokens.len();
+        for (i, token) in tokens.iter().enumerate().skip(pos + 2) {
+            match token.2 {
+                TokenKind::OpenParen | TokenKind::OpenBracket | TokenKind::OpenBrace => depth += 1,
+                TokenKind::ArrStart | TokenKind::AttrOpenParen => depth += 1,
+                TokenKind::CloseParen if depth == 0 => {
+                    close = i;
+                    break;
+                }
+                TokenKind::CloseParen | TokenKind::CloseBracket | TokenKind::CloseBrace => {
+                    depth = depth.saturating_sub(1)
+                }
+                TokenKind::AttrCloseParen => depth = depth.saturating_sub(1),
+                TokenKind::Comma if depth == 0 => args.push(i + 1),
+                _ => (),
+            }
+        }
+        let arg = |n: usize| {
+            let begin = *args.get(n)?;
+            let end = args.get(n + 1).map_or(close, |next| next - 1);
+            tokens.get(begin..end)
+        };
+        if !(arg(2).is_some_and(is_positive_number) || arg(3).is_some_and(is_positive_number)) {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_trivia(kind: TokenKind) -> bool {
@@ -822,6 +908,7 @@ impl ElabCtx<'_> {
         let target = self.tree[target_id].clone();
         let target_ast = self.module_ast(target.ast_id);
         let parent = self.tree[parent_id].clone();
+        self.check_transition_time(target_id, &target_ast);
 
         let param_raw = self.resolve_param_bindings(&target, inst.param_overrides());
         let param_binding: HashMap<Name, String> =
@@ -883,6 +970,42 @@ impl ElabCtx<'_> {
             }
         }
         out
+    }
+
+    /// "the default rise and fall times for a transition filter are derived from the
+    /// transition_time value of the directive which immediately precedes the transition
+    /// filter" (Verilog-AMS 2023, 10.3). The filters of an instantiated module become
+    /// filters of the module that has the instance, which follows one directive: a module
+    /// that follows another time is refused if it has a filter that can get that time.
+    fn check_transition_time(
+        &mut self,
+        target_id: ItemTreeId<TreeModule>,
+        target_ast: &ast::ModuleDecl,
+    ) {
+        let Some(top_id) = self.top else { return };
+        let (time, top_time) = (self.transition_times[&target_id], self.transition_times[&top_id]);
+        let text = target_ast.syntax().text().to_string();
+        if time == top_time || !has_filter_of_the_default_transition(&text) {
+            return;
+        }
+        let said = |time: Option<f64>| match time {
+            Some(time) => format!("`default_transition {time:?}"),
+            None => "no `default_transition".to_owned(),
+        };
+        let error = format!(
+            "module '{}' has a transition filter without a rise time and follows {}; module \
+             '{}', which has an instance of it, follows {}: put both modules behind the same \
+             `default_transition, or write the rise time of the transition filters of '{}' as \
+             a positive number",
+            self.tree[target_id].name,
+            said(time),
+            self.tree[top_id].name,
+            said(top_time),
+            self.tree[target_id].name,
+        );
+        if !self.errors.contains(&error) {
+            self.errors.push(error);
+        }
     }
 
     /// Renders one instance's flattened body: a `Scope` covering every
@@ -1576,5 +1699,194 @@ endmodule
             let db = CompilationDB::new_virtual(&hierarchy(inst, "")).unwrap();
             assert_eq!(diagnosed(&db), (String::new(), true), "{inst}");
         }
+    }
+
+    /// Modules with their text in front of them: `leaf` has `filter` in its analog block,
+    /// `top` and `over` have an instance of `leaf`, `over` one of `top` too
+    fn transition_hierarchy(front: [&str; 4], filter: &str) -> String {
+        let [alone, leaf, top, over] = front;
+        format!(
+            r#"`include "disciplines.vams"
+{alone}
+module alone(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ transition(V(p, n));
+endmodule
+// a comment in front of the directive
+{leaf}
+// and one behind it
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real tr = 0;
+    analog function real transition_gain;
+        input x;
+        real x;
+        transition_gain = 2 * x;
+    endfunction
+    analog I(p, n) <+ {filter};
+endmodule
+{top}
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, b);
+    analog I(a, b) <+ transition(V(a, b), 1n);
+endmodule
+{over}
+module over(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    top x1(a, c);
+    leaf x2(c, b);
+endmodule
+"#
+        )
+    }
+
+    /// The default transition time of every module of `db`, by its name
+    fn transition_times(db: &CompilationDB) -> Vec<(String, Option<f64>)> {
+        let mut times: Vec<_> = db
+            .compilation_unit()
+            .modules(db)
+            .into_iter()
+            .map(|module| (module.name(db), module.default_transition(db)))
+            .collect();
+        times.sort_by(|a, b| a.0.cmp(&b.0));
+        times
+    }
+
+    // "the default rise and fall times for a transition filter are derived from the
+    // transition_time value of the directive which immediately precedes the transition
+    // filter." (Verilog-AMS 2023, 10.3) The flattened text is made of the syntax tree, which
+    // has no compiler directive: every transition filter of a file with an instantiation
+    // lost the time of its directive.
+    #[test]
+    fn default_transition_of_a_flattened_file() {
+        let expect = |front: [&str; 4], times: [Option<f64>; 4]| {
+            let source = transition_hierarchy(front, "transition(V(p, n))");
+            let db = CompilationDB::new_virtual(&source).unwrap();
+            assert_eq!(diagnosed(&db), (String::new(), true), "{front:?}");
+            let names = ["alone", "leaf", "over", "top"];
+            let expected: Vec<_> = names.iter().map(|name| name.to_string()).zip(times).collect();
+            assert_eq!(transition_times(&db), expected, "{front:?}");
+        };
+        // no directive: the simulator decides, as it does for a time of zero
+        expect(["", "", "", ""], [None; 4]);
+        expect(["`default_transition 0", "", "", ""], [None; 4]);
+        // one directive for the hierarchy; the module in front of it has none
+        expect(
+            ["", "`default_transition 10n", "", ""],
+            [None, Some(10.0 * 1e-9), Some(10.0 * 1e-9), Some(10.0 * 1e-9)],
+        );
+        // the time is read back as it was: by the bits of the number
+        for (text, time) in [
+            ("1p", 1.0 * 1e-12),
+            ("0.1n", 0.1 * 1e-9),
+            ("3.3u", 3.3 * 1e-6),
+            ("1.0e-9/3", 1.0e-9 / 3.0),
+            ("123456789.125", 123456789.125),
+            ("1e300", 1e300),
+            ("4.9e-324", 4.9e-324),
+        ] {
+            let directive = format!("`default_transition {text}");
+            expect(
+                ["`default_transition 7", &directive, "", ""],
+                [Some(7.0), Some(time), Some(time), Some(time)],
+            );
+        }
+        // the same time, written twice and in two ways
+        expect(
+            ["`default_transition 1u", "`default_transition 2n", "`default_transition 2e-9", ""],
+            [Some(1.0 * 1e-6), Some(2.0 * 1e-9), Some(2e-9), Some(2e-9)],
+        );
+        assert_eq!(2.0 * 1e-9, 2e-9);
+    }
+
+    // A module of a hierarchy that follows another directive than the module that has its
+    // instance: its transition filters would get the time of that module.
+    #[test]
+    fn default_transition_times_of_a_hierarchy_differ() {
+        let filter = "transition(V(p, n))";
+        let leaf_top = "module 'leaf' has a transition filter without a rise time and follows `default_transition \
+                        1e-9; module 'top', which has an instance of it, follows \
+                        `default_transition 5e-9";
+        let wrong = [
+            (["", "`default_transition 1n", "`default_transition 5n", ""], leaf_top),
+            (
+                ["", "", "`default_transition 5n", ""],
+                "module 'leaf' has a transition filter without a rise time and follows no `default_transition; \
+                 module 'top', which has an instance of it, follows `default_transition 5e-9",
+            ),
+            (
+                ["", "`default_transition 1n", "`default_transition 0", ""],
+                "module 'leaf' has a transition filter without a rise time and follows `default_transition 1e-9; \
+                 module 'top', which has an instance of it, follows no `default_transition",
+            ),
+            (
+                ["", "`default_transition 1n", "", "`default_transition 1p"],
+                "module 'top' has a transition filter without a rise time and follows `default_transition 1e-9; \
+                 module 'over', which has an instance of it, follows `default_transition 1e-12",
+            ),
+        ];
+        for (front, message) in wrong {
+            let error = match CompilationDB::new_virtual(&transition_hierarchy(front, filter)) {
+                Ok(_) => panic!("{front:?} was accepted"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(message), "{front:?}: {error}");
+            assert!(error.contains("put both modules behind the same `default_transition"));
+        }
+        // 'over' has instances of both: each is named once
+        let source = transition_hierarchy(wrong[3].0, filter);
+        let error = CompilationDB::new_virtual(&source).err().unwrap().to_string();
+        assert_eq!(error.matches("which has an instance of it").count(), 2, "{error}");
+        assert!(error.contains("module 'leaf' has a transition filter"), "{error}");
+        assert!(error.contains("as a positive number"), "{error}");
+
+        // a filter whose rise and fall time can both be zero, or are not there
+        let front =
+            ["", "`default_transition 1n", "`default_transition 5n", "`default_transition 5n"];
+        for filter in [
+            "transition(V(p, n), 1n)",
+            "transition(V(p, n), 1n, 0)",
+            "transition(V(p, n), 1n, 0.0, 0e3)",
+            "transition(V(p, n), 1n, 0.000n)",
+            "transition(V(p, n), max(1n, 2n), tr)",
+            "transition(V(p, n), 0, -1n)",
+            "transition(V(p, n), 0, 2 * 1n)",
+            "transition(V(p, n), 0, (1n))",
+            "transition(V(p, n), 0, 1n, tr) + transition(V(p, n))",
+            "transition(transition(V(p, n), 0, 1n))",
+        ] {
+            match CompilationDB::new_virtual(&transition_hierarchy(front, filter)) {
+                Ok(_) => panic!("{filter} was accepted"),
+                Err(error) => assert!(error.to_string().contains(leaf_top), "{filter}: {error}"),
+            }
+        }
+
+        // a module without such a filter follows any directive: no filter, a name that is no
+        // call, and a rise or a fall time that is written as a positive number
+        for filter in [
+            "V(p, n)",
+            "V(p, n) * 2 /* transition( */",
+            "transition_gain(V(p, n))",
+            "transition(V(p, n), 0, 1n)",
+            "transition(V(p, n), max(1n, 2n), 2.5e-9, tr)",
+            "transition(V(p, n), 0, tr, 3)",
+            "transition(V(p, n), 0, 0, 0.001p)",
+            "transition(V(p, n) > 0.5 ? max(1, 2) : $abstime, tr, 1E-9 /* rise */, tr, 1p)",
+            "transition(transition(V(p, n), 0, 1n), 0, 2n)",
+        ] {
+            match CompilationDB::new_virtual(&transition_hierarchy(front, filter)) {
+                Ok(db) => assert_eq!(diagnosed(&db), (String::new(), true), "{filter}"),
+                Err(error) => panic!("{filter}: {error}"),
+            }
+        }
+        // a time of zero and no directive are the same: the simulator decides
+        let front = ["`default_transition 0", "", "`default_transition 0.0", ""];
+        let db = CompilationDB::new_virtual(&transition_hierarchy(front, filter)).unwrap();
+        assert_eq!(diagnosed(&db), (String::new(), true));
     }
 }

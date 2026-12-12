@@ -1145,7 +1145,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// waveform. If `dt > 0` the output is read from the slot written by the
     /// simulator (its derivative with respect to `x` is zero). Otherwise the output
     /// is `x`. `td`, `tr`, and `time_tol` default to 0, `tf` defaults to `tr`.
-    /// Negative values are clamped to 0.
+    /// Negative values are clamped to 0. Where `tr` and `tf` are both zero then, they are
+    /// the time of the `` `default_transition `` that precedes the module, if there is one.
     fn lower_transition(&mut self, args: &[ExprId]) -> Value {
         let x = self.lower_expr(args[0]);
         let mut arg = |i: usize| args.get(i).map(|&arg| self.lower_expr(arg));
@@ -1154,10 +1155,22 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let tf = arg(3).unwrap_or(tr);
         let time_tol = arg(4).unwrap_or(F_ZERO);
         // negative delays, transition times and tolerances are treated as 0
-        let [td, tr, tf, time_tol] = [td, tr, tf, time_tol].map(|val| {
+        let [td, mut tr, mut tf, time_tol] = [td, tr, tf, time_tol].map(|val| {
             let positive = self.ctx.ins().fgt(val, F_ZERO);
             self.lower_select_with(positive, |_| val, |_| F_ZERO)
         });
+        // "If neither rise_time nor fall_time are specified or are equal to zero (0.0), the
+        // rise and fall time default to the value defined by `default_transition."
+        // (Verilog-AMS 2023, 4.5.8). Without the directive, or with a time of zero, they
+        // stay zero: "transition_time is controlled by the simulator" (10.3).
+        if let Some(time) = self.ctx.default_transition {
+            let time = self.ctx.fconst(time);
+            // neither is negative here: both are zero where their sum is
+            let sum = self.ctx.ins().fadd(tr, tf);
+            let neither = self.ctx.ins().feq(sum, F_ZERO);
+            tr = self.lower_select_with(neither, |_| time, |_| tr);
+            tf = self.lower_select_with(neither, |_| time, |_| tf);
+        }
 
         let idx = self.ctx.num_transitions;
         self.ctx.num_transitions += 1;

@@ -1,4 +1,5 @@
-//! The compiler directives that are read and change nothing of an analog block.
+//! The compiler directives that are read and change nothing of an analog block, and the
+//! time of `` `default_transition ``.
 //!
 //! "The following compiler directives are supported" (Verilog-AMS 2023, 10.1) lists, beside
 //! those of macros, conditions and files: `` `timescale ``, `` `celldefine `` and
@@ -11,6 +12,13 @@
 //! the drive of unconnected ports have no meaning for a module that has an analog block
 //! only. Their arguments are the rest of the line and are checked, so that a line that is
 //! not such a directive is not dropped without a word.
+//!
+//! `` `default_transition `` is the one of them that changes an analog block: "This
+//! directive specifies the default value for rise and fall time for the transition filter"
+//! (10.3). Its time is worked out here ([`transition_time`]) and kept with its place in the
+//! file (`Preprocess::default_transition`).
+
+use tokens::parser::SyntaxKind;
 
 use crate::parser::LineDirective;
 
@@ -98,6 +106,114 @@ pub(crate) fn expected_arguments(directive: LineDirective, args: &[&str]) -> Opt
             "a line number, a file name and a level, as in `line 3 \"file.va\" 1"
         }
         LineDirective::BeginKeywords => "a version specifier, as in `begin_keywords \"VAMS-2023\"",
-        LineDirective::DefaultTransition => "a transition time",
+        LineDirective::DefaultTransition => TRANSITION_TIME,
     })
+}
+
+/// What `` `default_transition `` expects
+pub(crate) const TRANSITION_TIME: &str =
+    "a transition time that is not negative, as in `default_transition 1n";
+
+/// The value of a number as the compiler has it for a literal of an analog block
+/// (`ast::SiRealNumber::value` and the like): `10n` is 10 times 1e-9 there.
+fn number(kind: SyntaxKind, text: &str) -> Option<f64> {
+    let text: String = text.chars().filter(|c| *c != '_').collect();
+    match kind {
+        SyntaxKind::INT_NUMBER | SyntaxKind::STD_REAL_NUMBER => text.parse().ok(),
+        SyntaxKind::SI_REAL_NUMBER => {
+            let (number, scale) = text.split_at(text.len().checked_sub(1)?);
+            let exp = match scale {
+                "T" => 12,
+                "G" => 9,
+                "M" => 6,
+                "K" | "k" => 3,
+                "m" => -3,
+                "u" => -6,
+                "n" => -9,
+                "p" => -12,
+                "f" => -15,
+                "a" => -18,
+                _ => return None,
+            };
+            Some(number.parse::<f64>().ok()? * 10_f64.powi(exp))
+        }
+        _ => None,
+    }
+}
+
+/// The tokens of a constant expression of numbers, read from the left
+struct TransitionTime<'a, 'b> {
+    tokens: &'b [(SyntaxKind, &'a str)],
+    pos: usize,
+}
+
+impl TransitionTime<'_, '_> {
+    fn at(&self, kind: SyntaxKind) -> bool {
+        self.tokens.get(self.pos).map_or(false, |token| token.0 == kind)
+    }
+
+    fn eat(&mut self, kind: SyntaxKind) -> bool {
+        let at = self.at(kind);
+        self.pos += at as usize;
+        at
+    }
+
+    // sum ::= product { ( + | - ) product }
+    fn sum(&mut self) -> Option<f64> {
+        let mut val = self.product()?;
+        loop {
+            if self.eat(SyntaxKind::PLUS) {
+                val += self.product()?
+            } else if self.eat(SyntaxKind::MINUS) {
+                val -= self.product()?
+            } else {
+                return Some(val);
+            }
+        }
+    }
+
+    // product ::= factor { ( * | / ) factor }
+    fn product(&mut self) -> Option<f64> {
+        let mut val = self.factor()?;
+        loop {
+            if self.eat(SyntaxKind::STAR) {
+                val *= self.factor()?
+            } else if self.eat(SyntaxKind::SLASH) {
+                val /= self.factor()?
+            } else {
+                return Some(val);
+            }
+        }
+    }
+
+    // factor ::= ( + | - ) factor | ( sum ) | number
+    fn factor(&mut self) -> Option<f64> {
+        if self.eat(SyntaxKind::PLUS) {
+            self.factor()
+        } else if self.eat(SyntaxKind::MINUS) {
+            Some(-self.factor()?)
+        } else if self.eat(SyntaxKind::L_PAREN) {
+            let val = self.sum()?;
+            self.eat(SyntaxKind::R_PAREN).then_some(val)
+        } else {
+            let (kind, text) = *self.tokens.get(self.pos)?;
+            self.pos += 1;
+            number(kind, text)
+        }
+    }
+}
+
+/// The transition time of `` `default_transition ``: "transition_time ::= constant_expression",
+/// "transition_time is a real value" (Verilog-AMS 2023, 10.3). The directive stands outside
+/// of every module, where no parameter has a name, so that the expression is one of
+/// numbers: literals with `+ - * /` and parentheses, the macros among them expanded. A time
+/// is not negative ("if specified shall be non-negative", 4.5.8, of the rise and fall time
+/// that it stands for).
+///
+/// `tokens` are those of the rest of the line without blanks and comments. `None` if they
+/// are not such an expression, or its value is negative or no number.
+pub(crate) fn transition_time(tokens: &[(SyntaxKind, &str)]) -> Option<f64> {
+    let mut expr = TransitionTime { tokens, pos: 0 };
+    let val = expr.sum()?;
+    (expr.pos == tokens.len() && val >= 0.0 && val.is_finite()).then_some(val)
 }
