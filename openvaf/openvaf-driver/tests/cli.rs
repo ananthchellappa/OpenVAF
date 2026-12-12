@@ -144,6 +144,59 @@ endmodule
     Ok(())
 }
 
+/// A library that cannot be written (its folder is read-only) is an error with a message
+/// that names the file and says why, and not a panic of the compiler. The status is that of
+/// an error that is not of the source, and no file is left in the folder.
+#[cfg(unix)]
+fn output_not_writable() -> Result {
+    use std::fs::{set_permissions, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    const OK: &str = r#"`include "disciplines.vams"
+module res(a, b);
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+"#;
+    let openvaf = cargo_bin("openvaf-r");
+    let dir = target_dir().join("cli_output_not_writable");
+    let folder = dir.join("read_only");
+    let _ = set_permissions(&folder, Permissions::from_mode(0o755));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&folder)?;
+    let source = dir.join("res.va");
+    std::fs::write(&source, OK)?;
+    set_permissions(&folder, Permissions::from_mode(0o555))?;
+    // who may write anywhere (root) is not stopped by the mode of a folder
+    if std::fs::write(folder.join("probe"), "").is_ok() {
+        std::fs::remove_dir_all(&dir)?;
+        return Ok(());
+    }
+
+    let lib = folder.join("res.osdi");
+    let out = std::process::Command::new(&openvaf)
+        .args(["-O", "0", "-o"])
+        .arg(&lib)
+        .arg(&source)
+        .output()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let left = std::fs::read_dir(&folder)?.count();
+    set_permissions(&folder, Permissions::from_mode(0o755))?;
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("cannot be written"), "{stderr}");
+    assert!(stderr.contains(&*folder.join("res.o").to_string_lossy()), "{stderr}");
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert_eq!(left, 0, "files were left in the folder");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn output_not_writable() -> Result {
+    Ok(())
+}
+
 /// A net that the port connections of a module use without a declaration is a net of the
 /// module (Verilog-AMS 2023, 3.6.5), and the lint `undeclared_net` names it: a warning by
 /// default, with the library; nothing where the lint is allowed, and the same library; an
@@ -394,6 +447,7 @@ harness! {
     Test::new("cli::exit_status", &exit_status),
     Test::new("cli::event_value_lints", &event_value_lints),
     Test::new("cli::undeclared_net_lint", &undeclared_net_lint),
+    Test::new("cli::output_not_writable", &output_not_writable),
     Test::new("cli::link_diode_wasm", &link_diode_wasm),
     Test::from_list(
         "cli::smoke_test",

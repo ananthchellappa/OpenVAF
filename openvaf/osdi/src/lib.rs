@@ -28,7 +28,7 @@ use hir_lower::{CallBackKind, HirInterner, ParamKind};
 use lasso::Rodeo;
 use llvm_sys::target::{LLVMABISizeOfType, LLVMDisposeTargetData};
 use llvm_sys::target_machine::LLVMCodeGenOptLevel;
-use mir_llvm::{CodegenCx, LLVMBackend};
+use mir_llvm::{CodegenCx, LLVMBackend, ModuleLlvm};
 use ndatable::nda_arrays;
 use salsa::ParallelDatabase;
 use sim_back::{CompiledModule, ModuleInfo, NeverEnds};
@@ -87,6 +87,10 @@ pub enum CompileError {
     /// The analog block of the module has no end: a loop in it is never left, and every
     /// evaluation comes to that loop (see [`NeverEnds`])
     NeverEnds { module: String },
+    /// An object file of the library cannot be written: the folder of the library is
+    /// read-only, the disk is full, a folder has the name of the file. `reason` is what the
+    /// system says. No object file is left behind.
+    NotWritten { file: String, reason: String },
 }
 
 impl std::fmt::Display for CompileError {
@@ -94,6 +98,9 @@ impl std::fmt::Display for CompileError {
         match self {
             CompileError::NeverEnds { module } => {
                 write!(f, "the analog block of module '{module}' never ends")
+            }
+            CompileError::NotWritten { file, reason } => {
+                write!(f, "the object file {file} cannot be written: {reason}")
             }
         }
     }
@@ -107,7 +114,20 @@ impl CompileError {
                 "a loop that every evaluation comes to is never left: its condition is always true, and no break statement that is reached leaves it"
                     .to_owned(),
             ],
+            CompileError::NotWritten { .. } => Vec::new(),
         }
+    }
+}
+
+/// Writes the object file of a module. A file that cannot be written is kept, with what
+/// the system says, for the error of the compilation
+fn emit_object(
+    llmod: &ModuleLlvm,
+    path: &Utf8Path,
+    not_written: &Mutex<Vec<(Utf8PathBuf, String)>>,
+) {
+    if let Err(err) = llmod.emit_object(path.as_ref()) {
+        not_written.lock().unwrap().push((path.to_owned(), err.to_string()));
     }
 }
 
@@ -191,11 +211,15 @@ pub fn compile<'a>(
     // Build natures, disciplines, and attributes vectors, intern strings in Rodeo
     let (natures_vec, disciplines_vec, attributes_vec) = nda_arrays(&*db, &mut literals);
 
+    // the object files that cannot be written
+    let not_written = Mutex::new(Vec::new());
+
     rayon_core::scope(|scope| {
         let db = db;
         let literals_ = &literals;
         let target_data_ = target_data;
         let paths = &paths;
+        let not_written = &not_written;
 
         for (i, module) in osdi_modules.iter().enumerate() {
             let _db = db.snapshot();
@@ -222,7 +246,7 @@ pub fn compile<'a>(
                         symbols::localize_symbols(&llmod);
                     }
                     llmod.optimize();
-                    assert_eq!(llmod.emit_object(path.as_ref()), Ok(()))
+                    emit_object(&llmod, path, not_written);
                 }
 
                 if dump_ir {
@@ -255,7 +279,7 @@ pub fn compile<'a>(
                         symbols::localize_symbols(&llmod);
                     }
                     llmod.optimize();
-                    assert_eq!(llmod.emit_object(path.as_ref()), Ok(()))
+                    emit_object(&llmod, path, not_written);
                 }
 
                 if dump_ir {
@@ -290,7 +314,7 @@ pub fn compile<'a>(
                         symbols::localize_symbols(&llmod);
                     }
                     llmod.optimize();
-                    assert_eq!(llmod.emit_object(path.as_ref()), Ok(()))
+                    emit_object(&llmod, path, not_written);
                 }
 
                 if dump_ir {
@@ -323,7 +347,7 @@ pub fn compile<'a>(
                         symbols::localize_symbols(&llmod);
                     }
                     llmod.optimize();
-                    assert_eq!(llmod.emit_object(path.as_ref()), Ok(()))
+                    emit_object(&llmod, path, not_written);
                 }
 
                 if dump_ir {
@@ -464,7 +488,7 @@ pub fn compile<'a>(
             }
             llmod.optimize();
             // println!("{}", llmod.to_str());
-            assert_eq!(llmod.emit_object(main_file.as_ref()), Ok(()))
+            emit_object(&llmod, &main_file, not_written);
         }
     });
 
@@ -490,6 +514,17 @@ pub fn compile<'a>(
 
     paths.push(main_file);
     unsafe { LLVMDisposeTargetData(NonNull::from(target_data).as_ptr()) };
+
+    // no library is made of a part of its object files: those that were written are removed
+    let mut not_written = not_written.into_inner().unwrap();
+    not_written.sort();
+    if let Some((file, reason)) = not_written.into_iter().next() {
+        for path in &paths {
+            let _ = std::fs::remove_file(path);
+        }
+        return Err(CompileError::NotWritten { file: file.into_string(), reason });
+    }
+
     Ok((paths, compiled_modules, literals))
 }
 

@@ -230,6 +230,8 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
     );
     let (paths, compiled_modules, literals) = match compiled {
         Ok(compiled) => compiled,
+        // the library cannot be written: that is no error of the source
+        Err(err @ osdi::CompileError::NotWritten { .. }) => anyhow::bail!("{err}"),
         // an error that is only seen in the compiled module: it has no place in the source
         Err(err) => {
             let mut sink = ConsoleSink::new(&db);

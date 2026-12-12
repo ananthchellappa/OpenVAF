@@ -33,6 +33,7 @@ mod local_params;
 mod loops;
 mod mock_sim;
 mod natures;
+mod not_written;
 mod output_vars;
 mod param_dependence;
 mod random;
@@ -3030,6 +3031,8 @@ harness! {
         Test::new("output_vars_blocks", &output_vars::blocks),
         Test::new("ground_nets", &ground::nets),
         Test::new("ground_unconnected", &ground::unconnected),
+        Test::new("not_written_folder_read_only", &not_written::folder_read_only),
+        Test::new("not_written_one_object_file", &not_written::one_object_file),
         Test::new("instances_ports", &instances::ports),
         Test::new("instances_port_errors", &instances::port_errors),
         Test::new("instances_concatenations", &instances::concatenations),
