@@ -628,6 +628,16 @@ Macros in a file with an instantiation. The flattened text is the text of the mo
 
 the text was `parameter real g=1.0from[0.0:10.0];`, in which `1.0f` reads as a number with a scale factor. A file that compiled alone failed with `unexpected token identifier; expected 'exclude' or 'from'` at a place in `FILE__elaborated.va` as soon as it had an instantiation; `` `T `N; `` with `` `define T real `` and `` `define N x `` was `realx;`. Now the blanks and comments behind the call of a macro and behind an argument stay in the text, so that the text reads as its tokens. A file without an instantiation is compiled from the tokens and is what it was.
 
+Tokens that no blank separates. Where the tokens that a macro leaves stand against others with nothing between them, the text read as other tokens: `` `TYPE`VAR; `` with `` `define TYPE real `` and `` `define VAR y `` was `realy;`, and with
+
+```verilog
+`define G 2.0m // the conductance
+...
+    y = `G*V(p, n);
+```
+
+the comment of the macro took in the rest of the line, `*V(p, n);`. The second case is how constants are written in most models. Now the preprocessor makes a blank between two such tokens where they would read as something else, and a newline behind a comment to the end of the line that ends the text of a macro; see [Compiler directives](#compiler-directives).
+
 Tests: `instances_ports` (19 lists that keep the rules, with `-s` and without: the nodes of the descriptor and the currents at every node), `instances_port_errors` (15 that do not compile), the UI test `instance_port_errors.va`, and in `hir` `port_connection_errors_are_reported`, `syntax_errors_of_an_instantiation_are_reported`, `errors_are_reported_against_the_source`, `warnings_are_reported_against_the_source`, `the_options_decide_again` and `macros_of_a_flattened_file_keep_their_blanks`. Checked in ngspice with `-s` and without: 100 checks in `local-probes/ngspice-ver_55/instance-ports` (16 circuits by their currents, 15 lists that are refused with one error at their line, three errors elsewhere in the file).
 
 Local parameters
@@ -926,6 +936,15 @@ Compiler directives
 
 A macro without formal arguments keeps the list that follows its call. With `` `define FUNC max ``, `` `FUNC(a, b) `` is `max(a, b)`. Before, the commas of the list were lost (`max(a b)`: "unexpected token real number; expected ','"), and an empty list as a whole (`` `FUNC() `` was `max`). A list with one element was right, which is why a macro that names a function of one argument worked.
 
+The text that leaves the preprocessor reads as the tokens that leave it. A file with an instantiation is read a second time from that text, and `--expand` prints it. Two tokens that stand side by side in the file do. The others are the ends of what a macro left: the text of a macro and what follows its call (`` x`N ``), the texts of two macros (`` `T`N ``), an argument and the text around it, what is left of a call without a text (`` 1`NONE(q)2 ``). Where two such tokens would read as something else, the preprocessor makes a blank between them:
+
+- `1` and `2` (`12`), a name and a number (`x2`), two names, `1` and `.5`,
+- `<` and `=` (`<=`), `&` and `&`, `|` and `|`, `=` and `=`, `!` and `=`, `-` and `>`, `*` and `*`, `(` and `*`, `*` and `)`,
+- `/` and `/` or `*`, which begin a comment,
+- an escaped identifier and anything, since it ends at a blank only (`` `define ESC \esc+ ``).
+
+Behind a comment to the end of the line that ends the text of a macro (`` `define VT 0.025 // volts ``) it makes a newline, unless one follows: `` `VT*2 `` is `0.025 // volts`, a newline, `*2`. No blank is made where none is needed: `` `T+`N `` is `1+2`. The tokens themselves are what they were; only a file with an instantiation and the output of `--expand` change. Before, 46 of the 63 cases of the test read as other tokens.
+
 A file whose last line is a comment to the end of the line and has no newline (`endmodule // the end`) is compiled. Before, the compiler did not come back from it: the lexer read the comment on behind the end of the text, where no character is left to go on with. The same held for an included file that ends that way, for `` `endif // NAME `` and for `` `define LAST 1 // the last `` as the last line of a file. Of 25 ends of a file without a newline, 12 did not end in either mode (measured with a limit of 12 s each); all 25 now end, 21 with a library and 4 with the message of what is not closed.
 
 Three sources that the compiler did not come back from are errors now:
@@ -934,7 +953,7 @@ Three sources that the compiler did not come back from are errors now:
 - A macro whose text calls the macro again, itself or by way of other macros (`` `define A `A ``), where it is used: "macro '`A' was called recursively". Before, the compiler stopped with a full stack. A macro in an argument of its own call (`` `MAX(`MAX(a, b), c) ``) is no recursion.
 - Files that include one another more than 100 deep, which a file that includes itself does: "files are included more than 100 deep". Before, a full stack as well.
 
-Tests: in `openvaf/preprocessor/src/tests.rs` `ignored_directives`, `directive_arguments` (20 lines that are refused, 16 that are accepted, the two warnings), `directive_in_macro`, `macro_recursion`, `include_depth`, `macro_named_like_directive`, `undef_of_predefined_macro`, `macro_without_arguments_keeps_the_list`, `blanks_behind_macros_are_kept`; `line_comment_at_the_end` in `openvaf/lexer/src/tests.rs`; the ui tests `directives.va` (no message), `directives_errors.va`, `preprocessor_errors.va` and `include_self.va`. In ngspice: `local-probes/ngspice-ver_55/directives/run.py`, every case with `-s` and without, and the module with all the directives around it in an operating point; `local-probes/ngspice-ver_55/expanded-text/run.py`: the 25 ends of a file, each with `-s` and without.
+Tests: in `openvaf/preprocessor/src/tests.rs` `ignored_directives`, `directive_arguments` (20 lines that are refused, 16 that are accepted, the two warnings), `directive_in_macro`, `macro_recursion`, `include_depth`, `macro_named_like_directive`, `undef_of_predefined_macro`, `macro_without_arguments_keeps_the_list`, `blanks_behind_macros_are_kept`, `tokens_that_touch_are_kept_apart` (63 pairs and runs of tokens that are read again, the texts with and without a made blank, five texts that end in a comment, the place of a `` `default_transition `` behind made blanks); `line_comment_at_the_end` in `openvaf/lexer/src/tests.rs`; `tokens_of_a_flattened_file_do_not_touch` in `openvaf/hir/src/elaborate.rs`; the ui tests `directives.va` (no message), `directives_errors.va`, `preprocessor_errors.va` and `include_self.va`. In ngspice: `local-probes/ngspice-ver_55/directives/run.py`, every case with `-s` and without, and the module with all the directives around it in an operating point; `local-probes/ngspice-ver_55/expanded-text/run.py`, 142 checks: the 25 ends of a file and a module whose macros leave tokens side by side, alone and with two instances, by its currents.
 
 The default transition time
 ===========================

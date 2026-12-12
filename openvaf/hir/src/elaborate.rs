@@ -1740,6 +1740,45 @@ endmodule
         assert!(text.contains("real x1__scale;"), "{text}");
     }
 
+    // The flattened text is read from the text that left the preprocessor: tokens that touch
+    // there are kept apart. Before, `` `TYPE`VAR `` was `realy`, the comment that ends the
+    // text of `G` took in the rest of its line, and a comment that ends the file without a
+    // newline was read without an end.
+    #[test]
+    fn tokens_of_a_flattened_file_do_not_touch() {
+        let source = "`include \"disciplines.vams\"
+`define G 2.0m // the conductance
+`define TYPE real
+`define VAR y
+`define NONE(x)
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    `TYPE`VAR;
+    real`NONE(q)z;
+    analog begin
+        y = `G*V(p, n);
+        z = 2`NONE(q)*y;
+        I(p, n) <+ z;
+    end
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, b);
+endmodule // the end";
+        let text = flattened(source);
+        let top = &text[text.find("module top").unwrap()..];
+        let words: Vec<&str> = top.split_whitespace().collect();
+        let line = words.join(" ");
+        assert!(line.contains("real x1__y;"), "{top}");
+        assert!(line.contains("real x1__z;"), "{top}");
+        assert!(line.contains("x1__y = 2.0m // the conductance *V(a, b);"), "{top}");
+        assert!(line.contains("x1__z = 2*x1__y;"), "{top}");
+        // the comment ends at its line
+        assert!(top.contains("// the conductance\n"), "{top}");
+    }
+
     // "`__FILE__ expands to the name of the current input file", "`__LINE__ expands to the
     // current input line number" (Verilog-AMS 2023, 10.7): in a file with an instantiation
     // they are the name and the lines of the file as it was written, and not those of the

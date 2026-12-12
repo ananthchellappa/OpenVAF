@@ -155,7 +155,101 @@ impl<'a> Processor<'a> {
             Parser::new(self.arena.get(0), SourceContext::ROOT, working_dir, &mut dst, &mut err);
         self.process_file(parser, &mut err);
 
-        (dst, err)
+        (self.keep_tokens_apart(dst), err)
+    }
+
+    /// The text that the tokens make reads as the tokens: a file with an instantiation is
+    /// read a second time from that text, and `--expand` prints it for another tool.
+    ///
+    /// Two tokens that stand side by side in one text do. The others are the ends of what
+    /// a macro left: the text of a macro and what follows its call (`` x`N ``), the texts of
+    /// two macros (`` `T`N ``), an argument and the text around it. Where two such tokens
+    /// would read as something else (`1` and `2` as `12`, `<` and `=` as `<=`, `/` and `/`
+    /// as a comment), a blank that the preprocessor makes stands between them, and a
+    /// newline behind a comment to the end of the line that ends the text of a macro
+    /// (`` `define VT 0.025 // volts ``), which would take in what follows the call.
+    fn keep_tokens_apart(&mut self, tokens: Vec<Token>) -> Vec<Token> {
+        let mut dst: Vec<Token> = Vec::with_capacity(tokens.len());
+        let mut files = Vec::new();
+        let mut directive = 0;
+        for (pos, token) in tokens.into_iter().enumerate() {
+            // the directives count the tokens in front of them
+            while let Some((at, _)) = self.default_transitions.get_mut(directive) {
+                if *at != pos {
+                    break;
+                }
+                *at = dst.len();
+                directive += 1;
+            }
+            if let Some(blank) = self.blank_between(&dst, token, &mut files) {
+                let made_for = token.span;
+                let at = self.source_map.made_call_site(made_for.ctx).unwrap_or(made_for);
+                let span = self.source_map.add_made_ctx(Arc::from(blank), at);
+                dst.push(Token { kind: SyntaxKind::WHITESPACE, span });
+            }
+            dst.push(token);
+        }
+        for (at, _) in &mut self.default_transitions[directive..] {
+            *at = dst.len();
+        }
+        dst
+    }
+
+    /// The blank that has to stand between the last of `tokens` and `next`, which follows
+    /// it (see [`Processor::keep_tokens_apart`])
+    fn blank_between(
+        &self,
+        tokens: &[Token],
+        next: Token,
+        files: &mut Vec<(FileId, Arc<str>)>,
+    ) -> Option<&'static str> {
+        let prev = *tokens.last()?;
+        // side by side in one text: they were read from it as they are
+        if prev.span.ctx == next.span.ctx && prev.span.range.end() == next.span.range.start() {
+            return None;
+        }
+        if prev.kind == SyntaxKind::COMMENT {
+            // a comment to the end of the line ends at a newline, or at the backslash in
+            // front of one
+            let to_the_end_of_the_line = self.token_text(prev, files)?.starts_with("//");
+            let next = self.token_text(next, files)?;
+            let ends = next.starts_with('\n') || next.starts_with("\\\n");
+            return (to_the_end_of_the_line && !ends).then_some("\n");
+        }
+        if prev.kind.is_trivia() || next.kind == SyntaxKind::WHITESPACE {
+            return None;
+        }
+
+        // the tokens in front that nothing separates, and `next`
+        let start = tokens.iter().rposition(|token| token.kind.is_trivia()).map_or(0, |i| i + 1);
+        let mut text = String::new();
+        let mut written = Vec::with_capacity(tokens.len() - start + 1);
+        for &token in tokens[start..].iter().chain(once(&next)) {
+            let token = self.token_text(token, files)?;
+            written.push(TextSize::of(&*token));
+            text.push_str(&token);
+        }
+        let read = lexer::tokenize(&text);
+        let same = read.len() == written.len()
+            && read.iter().zip(&written).all(|(read, written)| read.len == *written);
+        (!same).then_some(" ")
+    }
+
+    /// The text of a token that leaves the preprocessor
+    fn token_text(&self, token: Token, files: &mut Vec<(FileId, Arc<str>)>) -> Option<String> {
+        if let Some(made) = self.source_map.made_text(token.span.ctx) {
+            return Some(made[token.span.range].to_owned());
+        }
+        let FileSpan { file, range } = token.span.to_file_span(&self.source_map);
+        let text = match files.iter().find(|(known, _)| *known == file) {
+            Some((_, text)) => text.clone(),
+            None => {
+                let text = self.sources.file_text(file).ok()?;
+                files.push((file, text.clone()));
+                text
+            }
+        };
+        Some(text[range].to_owned())
     }
 
     /// `-D NAME=VALUE`: the macros of the command line that have a text are the `` `define ``

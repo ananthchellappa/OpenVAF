@@ -280,7 +280,8 @@ impl SourceMap {
         Some(&self.made[pos].1)
     }
 
-    fn made_call_site(&self, ctx: SourceContext) -> Option<CtxSpan> {
+    /// Where a context that the preprocessor made was made, `None` for another context
+    pub(crate) fn made_call_site(&self, ctx: SourceContext) -> Option<CtxSpan> {
         let data = &self.ctx_tree[ctx];
         data.call_site.filter(|_| data.made)
     }

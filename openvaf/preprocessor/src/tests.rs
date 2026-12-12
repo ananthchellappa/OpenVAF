@@ -503,22 +503,191 @@ fn blanks_behind_macros_are_kept() {
     );
 
     // the text reads as its tokens
+    assert_eq!(read_again(&text), written(&tokens));
+}
+
+/// The tokens that `text` is read as, without blanks and comments
+fn read_again(text: &str) -> Vec<(SyntaxKind, &str)> {
     let mut pos = 0;
-    let read_again: Vec<&str> = lexer::tokenize(&text)
+    lexer::tokenize(text)
         .into_iter()
         .filter_map(|token| {
             let range = pos..pos + usize::from(token.len);
             pos = range.end;
             let (kind, _) = token.kind.to_syntax(&text[range.clone()]);
-            kind.filter(|kind| !kind.is_trivia()).map(|_| &text[range])
+            kind.filter(|kind| !kind.is_trivia()).map(|kind| (kind, &text[range]))
         })
-        .collect();
-    let written: Vec<&str> = tokens
+        .collect()
+}
+
+/// The tokens that left the preprocessor, without blanks and comments
+fn written(tokens: &[(SyntaxKind, String)]) -> Vec<(SyntaxKind, &str)> {
+    tokens
         .iter()
         .filter(|(kind, _)| !kind.is_trivia())
-        .map(|(_, text)| text.as_str())
-        .collect();
-    assert_eq!(read_again, written);
+        .map(|(kind, text)| (*kind, text.as_str()))
+        .collect()
+}
+
+/// The text that leaves the preprocessor reads as the tokens that leave it. A file with an
+/// instantiation is read a second time from that text, and a tool that prints the text
+/// (`--expand`) hands it to another compiler.
+///
+/// Two tokens that no blank separates in the result, and that do not stand side by side in
+/// one text, are kept apart by a blank that the preprocessor makes where the two would
+/// read as something else: the texts of two macros (`` `T`N ``), a token in front of a
+/// macro (`` x`N ``), what is left of a call that has no text (`` 1`NONE(q)2 ``), a comment
+/// to the end of the line that ends the text of a macro.
+///
+/// Before, such a text read as other tokens: `12` for `1` and `2`, `<=` for `<` and `=`,
+/// a comment for `/` and `/`.
+#[test]
+fn tokens_that_touch_are_kept_apart() {
+    let defines = "`define T 1\n\
+                   `define N 2\n\
+                   `define DOT .\n\
+                   `define STAR *\n\
+                   `define SLASH /\n\
+                   `define OPEN (\n\
+                   `define NAME abc\n\
+                   `define ESC \\esc+\n\
+                   `define NONE(x)\n\
+                   `define ID(x) x\n\
+                   `define TWICE(x) x`ID(x)\n\
+                   `define NEG(x) -x\n\
+                   `define COMMENT 1 // to the end of the line\n\
+                   `define BLOCK 1 /* a comment */\n\
+                   `define LINES(x) x // the first \\\n + 2 * x // the second \\\n + 3 // the third\n";
+    let cases = [
+        // the texts of two macros
+        "`T`N",
+        "`NAME`NAME",
+        "`NAME`T",
+        "`T`DOT`N",
+        "`T`DOT",
+        "`DOT`N",
+        "`SLASH`SLASH x",
+        "`SLASH`STAR x",
+        "`STAR`SLASH",
+        "`STAR`STAR",
+        "`OPEN`STAR x",
+        "`STAR)",
+        // a token of the file and the text of a macro
+        "x`N",
+        "1`NAME",
+        "1.`N",
+        "`T.5",
+        "`T e3",
+        "`T(`N)",
+        "$abs`NAME",
+        // a call that has no text
+        "1`NONE(q)2",
+        "a`NONE(q)b",
+        "<`NONE(q)=",
+        "1`NONE(q) 2",
+        // arguments
+        "`ID(a)`ID(b)",
+        "`ID(<)`ID(=)",
+        "`ID(<)`ID(<)`ID(<)",
+        "`ID(/)`ID(/) x",
+        "`ID(&)`ID(&)",
+        "`ID(|)`ID(|)",
+        "`ID(=)`ID(=)",
+        "`ID(!)`ID(=)",
+        "`ID(-)`ID(>)",
+        "`TWICE(a)",
+        "`TWICE(1)",
+        "`NEG(-1)",
+        "`NEG(>)",
+        // an escaped identifier ends at a blank
+        "`ESC+1",
+        "`ESC`T",
+        "`ESC;",
+        // a comment
+        "`COMMENT+2;",
+        "`COMMENT`N",
+        "`COMMENT\n+2;",
+        "`BLOCK+2;",
+        "`BLOCK`N",
+        "`COMMENT // and one of the file\n+2;",
+        "`COMMENT /* and one of the file */ +2;",
+        "`SLASH// a comment of the file",
+        "`SLASH/* a comment of the file */ x",
+        "`ESC/* a comment of the file */ x",
+        "`T/* a comment of the file */`N",
+        // a macro of several lines with a comment on each
+        "`LINES(a)*b;",
+        "`LINES(`T)`N;",
+        "`LINES(`COMMENT)`COMMENT;",
+        // texts that the preprocessor makes
+        "`__LINE__`__LINE__",
+        "`__LINE__`T",
+        "x`__LINE__",
+        "`__FILE__`__FILE__",
+        "`__FILE__`NAME",
+        "`__LINE__.5",
+        // what stands side by side in one text is left as it is
+        "a+b*(c-1.5e3)<=d",
+        "`T+`N",
+        "(`T)(`N)",
+        "`ID(a+b)*`ID(c)",
+    ];
+    let mut failed = Vec::new();
+    for case in cases {
+        let (tokens, messages, _) = expanded_tokens(&format!("{defines}{case}\n"));
+        assert_eq!(messages, [] as [String; 0], "{case}");
+        let text: String = tokens.iter().map(|(_, text)| text.as_str()).collect();
+        if read_again(&text) != written(&tokens) {
+            failed.push(format!("{case} is {:?}", text.trim()));
+        }
+    }
+    assert_eq!(failed, [] as [String; 0], "{} of {} cases", failed.len(), cases.len());
+
+    // no blank is made where none is needed
+    for (case, expected) in [
+        ("a+b*(c-1.5e3)<=d", "a+b*(c-1.5e3)<=d"),
+        ("`T+`N", "1+2"),
+        ("(`T)(`N)", "(1)(2)"),
+        ("`ID(a+b)*`ID(c);", "a+b*c;"),
+        ("`T`N", "1 2"),
+        ("x`N", "x 2"),
+        ("`ID(<)`ID(=)", "< ="),
+        ("`COMMENT+2;", "1 // to the end of the line\n+2;"),
+        ("`COMMENT +2;", "1 // to the end of the line\n +2;"),
+        ("`COMMENT\n+2;", "1 // to the end of the line\n+2;"),
+        ("`BLOCK+2;", "1 /* a comment */+2;"),
+    ] {
+        let (text, _, _) = expanded(&format!("{defines}{case}\n"));
+        assert_eq!(text.trim(), expected, "{case}");
+    }
+
+    // a text that ends in a comment to the end of the line, without a newline: the lexer
+    // did not come back from it
+    for src in ["x // the end", "//", "`define LAST 1 // the end", "`T // the end", "`COMMENT"] {
+        let (tokens, messages, _) = expanded_tokens(&format!("{defines}{src}"));
+        assert_eq!(messages, [] as [String; 0], "{src}");
+        let text: String = tokens.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(read_again(&text), written(&tokens), "{src}");
+    }
+
+    // a directive counts the blanks that were made in front of it: the place of
+    // `default_transition is a place in the text
+    let (text, messages, res) = expanded(&format!(
+        "{defines}module none; real x = `T`N + `COMMENT*2 + `T`N; endmodule\n\
+         `default_transition 5n\n\
+         module first; real x = `T`N + `COMMENT*2; endmodule `default_transition 7n\n\
+         module second; endmodule\n"
+    ));
+    assert_eq!(messages, [] as [String; 0]);
+    let first = text.find("module first;").unwrap() as u32;
+    let second = text.find("module second;").unwrap() as u32;
+    // a directive leaves nothing of its line: its place is that of the module behind it
+    assert_eq!(&text[first as usize - 10..first as usize], "endmodule\n");
+    assert_eq!(res.default_transition((first - 1).into()), None);
+    assert_eq!(res.default_transition(first.into()), Some(5.0 * 1e-9));
+    assert_eq!(&text[second as usize - 10..second as usize], "endmodule ");
+    assert_eq!(res.default_transition((second - 1).into()), Some(5.0 * 1e-9));
+    assert_eq!(res.default_transition(second.into()), Some(7.0 * 1e-9));
 }
 
 /// The statements of the text that leaves the preprocessor for `src`: the texts of the tokens
