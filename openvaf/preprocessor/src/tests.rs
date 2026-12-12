@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::{cell::RefCell, path::PathBuf};
 
 use expect_test::expect_file;
+use tokens::parser::SyntaxKind;
 use vfs::{FileId, Vfs, VfsPath};
 
 use crate::{preprocess, Preprocess, SourceProvider};
@@ -354,8 +355,9 @@ fn directive_arguments() {
     assert_eq!(diagnostics("`default_transition 1n\nmodule m; endmodule\n"), [] as [String; 0]);
 }
 
-/// The text that leaves the preprocessor for `src`, the messages, and the result
-fn expanded(src: &str) -> (String, Vec<String>, Preprocess) {
+/// The tokens that leave the preprocessor for `src`, each with its text, the messages, and
+/// the result
+fn expanded_tokens(src: &str) -> (Vec<(SyntaxKind, String)>, Vec<String>, Preprocess) {
     let sources = TestSourceProvider::new(vec![]);
     // a file to include: a directive in it holds for what follows the `include
     let header = "`default_transition 4n\n`define HEADER_TIME 6n\n";
@@ -364,16 +366,80 @@ fn expanded(src: &str) -> (String, Vec<String>, Preprocess) {
         sources.vfs.borrow_mut().add_virt_file("/default_transition.va", src.to_owned().into());
     let res = preprocess(&sources, file);
     let vfs = sources.vfs.borrow();
-    let text: String = res
+    let tokens = res
         .ts
         .iter()
         .map(|token| {
             let filespan = token.span.to_file_span(&res.sm);
-            vfs.file_contents(filespan.file).unwrap()[filespan.range].to_owned()
+            (token.kind, vfs.file_contents(filespan.file).unwrap()[filespan.range].to_owned())
         })
         .collect();
     let messages = res.diagnostics.iter().map(|diagnostic| diagnostic.to_string()).collect();
-    (text, messages, res)
+    (tokens, messages, res)
+}
+
+/// The text that leaves the preprocessor for `src`, the messages, and the result
+fn expanded(src: &str) -> (String, Vec<String>, Preprocess) {
+    let (tokens, messages, res) = expanded_tokens(src);
+    (tokens.into_iter().map(|(_, text)| text).collect(), messages, res)
+}
+
+/// A macro without formal arguments whose call is followed by a parenthesis: the list is no
+/// argument of the macro and stays as it is written, behind the text of the macro. Such a
+/// macro names a function (`` `define FUNC max ``) or a part of an expression.
+///
+/// Before, the commas of the list were lost (`` `FUNC(a, b) `` was `max(a b)`), an empty list
+/// was lost as a whole, and each parenthesis had the text of the whole call.
+#[test]
+fn macro_without_arguments_keeps_the_list() {
+    let (tokens, messages, _) = expanded_tokens(
+        "`define FUNC max\n\
+         `define TWO 2.0\n\
+         `define CALL(x) `FUNC(x, 1)\n\
+         `define WRAP `FUNC(p, `FUNC(q, r))\n\
+         `FUNC(a, b);\n\
+         `FUNC(a);\n\
+         `FUNC();\n\
+         `FUNC(f(a, b), (c), `TWO);\n\
+         `FUNC( a , /* b */ b ,c );\n\
+         `TWO (a, b);\n\
+         `FUNC(a, `FUNC(b, c));\n\
+         `CALL(a + 1);\n\
+         `WRAP;\n\
+         `FUNC(a,);\n\
+         `FUNC(,b);\n",
+    );
+    assert_eq!(messages, [] as [String; 0]);
+    // the tokens of each statement, with one blank between two
+    let texts: Vec<&str> = tokens
+        .iter()
+        .filter(|(kind, _)| !kind.is_trivia())
+        .map(|(_, text)| text.as_str())
+        .collect();
+    let statements: Vec<String> = texts
+        .split(|text| *text == ";")
+        .filter(|statement| !statement.is_empty())
+        .map(|statement| statement.join(" "))
+        .collect();
+    assert_eq!(
+        statements,
+        [
+            "max ( a , b )",
+            "max ( a )",
+            "max ( )",
+            "max ( f ( a , b ) , ( c ) , 2.0 )",
+            "max ( a , b , c )",
+            "2.0 ( a , b )",
+            "max ( a , max ( b , c ) )",
+            "max ( a + 1 , 1 )",
+            "max ( p , max ( q , r ) )",
+            "max ( a , )",
+            "max ( , b )",
+        ]
+    );
+    // each token has its own text: the text of the file is that of its tokens
+    let text: String = tokens.iter().map(|(_, text)| text.as_str()).collect();
+    assert!(text.contains("max(a,b);") && text.contains("max();"), "{text}");
 }
 
 /// `` `default_transition `` (Verilog-AMS 2023, 10.3): "the default rise and fall times for a

@@ -6,7 +6,7 @@ use ahash::AHashMap;
 use stdx::{impl_debug_display, impl_idx_from};
 use text_size::{TextRange, TextSize};
 use tokens::parser::SyntaxKind;
-use tokens::SyntaxKind::{L_PAREN, R_PAREN};
+use tokens::SyntaxKind::L_PAREN;
 // use tracing::{debug, debug_span, trace};
 use typed_index_collections::{TiSlice, TiVec};
 use vfs::va_std::COMMAND_LINE_MACROS;
@@ -240,16 +240,10 @@ impl<'a> Processor<'a> {
                     self.process_macro_token(kind, span, &new_args, dst, errors)
                 }
                 self.active_macros.pop();
-                if new_args.len() > def.arg_cnt {
-                    // macro definition has no arguments, but some were parsed as part of the call
-                    // so put the arguments back
-                    dst.push(Token { kind: L_PAREN, span });
-                    for arg in new_args {
-                        for tok in arg {
-                            dst.push(tok)
-                        }
-                    }
-                    dst.push(Token { kind: R_PAREN, span });
+                if def.arg_cnt == 0 {
+                    // The macro has no formal arguments: the list that follows its call is
+                    // none of it, and stays behind its text as it is written
+                    self.keep_list(call, span, new_args, dst);
                 }
             } else {
                 errors.push(MacroArgumentCountMismatch {
@@ -261,6 +255,29 @@ impl<'a> Processor<'a> {
         } else {
             errors.push(MacroNotFound { name: call.name.to_owned(), span })
         }
+    }
+
+    /// The list that follows the call of a macro without formal arguments (`` `define FUNC max ``,
+    /// `` `FUNC(a, b) ``): its parentheses and commas with the place that they have in the file,
+    /// and between them what was read as the arguments of the call.
+    fn keep_list(
+        &mut self,
+        call: &MacroCall<'a>,
+        span: CtxSpan,
+        args: TiVec<MacroArg, Vec<Token>>,
+        dst: &mut Vec<Token>,
+    ) {
+        let ctx_start = self.source_map.ctx_data(span.ctx).decl.range.start();
+        let mut args = args.into_iter();
+        for &(kind, range) in &call.list {
+            // an argument ends at a comma or at the parenthesis that closes the list
+            if kind != L_PAREN {
+                dst.extend(args.next().into_iter().flatten());
+            }
+            dst.push(Token { kind, span: CtxSpan { range: range - ctx_start, ctx: span.ctx } });
+        }
+        // a list without its end: what was read of it
+        dst.extend(args.flatten());
     }
 
     /// `` `default_transition transition_time ``: "This directive specifies the default value
@@ -496,4 +513,7 @@ impl Macro<'_> {
 pub(crate) struct MacroCall<'s> {
     pub name: &'s str,
     pub arg_bindings: MacroArgs<'s>,
+    /// The parentheses and the commas of the list that follows the name, in the order of the
+    /// text and with their place in the file. Empty if no list follows.
+    pub list: Vec<(SyntaxKind, TextRange)>,
 }

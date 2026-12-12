@@ -9,6 +9,7 @@
  */
 
 use text_size::TextRange;
+use tokens::parser::SyntaxKind;
 // use tracing::{debug, trace, trace_span};
 use typed_index_collections::TiVec;
 
@@ -266,10 +267,18 @@ pub(crate) fn parse_macro_call<'a>(
     let name = &p.current_text()[1..];
     let followed = p.followed_by_bracket_without_space();
     p.bump();
+    // the parentheses and the commas of the list, for a macro that takes none of it
+    let mut list = Vec::new();
     let arg_bindings = if followed {
+        list.push((SyntaxKind::L_PAREN, p.current_range()));
         p.bump();
         let mut arg_bindings = TiVec::<MacroArg, _>::with_capacity(4);
-        'outer: while !p.eat(PreprocessorToken::CloseParen) {
+        'outer: loop {
+            if p.at(PreprocessorToken::CloseParen) {
+                list.push((SyntaxKind::R_PAREN, p.current_range()));
+                p.bump();
+                break;
+            }
             let mut dst = Vec::with_capacity(18);
             let start = p.current_range().start();
 
@@ -295,7 +304,10 @@ pub(crate) fn parse_macro_call<'a>(
                 parse_macro_token(p, err, args, &mut dst, sm, end)
             }
 
-            p.eat(PreprocessorToken::Comma);
+            if p.at(PreprocessorToken::Comma) {
+                list.push((SyntaxKind::COMMA, p.current_range()));
+                p.bump();
+            }
 
             let end = p.previous_range().end();
             arg_bindings.push((dst, TextRange::new(start, end)));
@@ -306,5 +318,5 @@ pub(crate) fn parse_macro_call<'a>(
     };
 
     let span = start.cover(p.previous_range());
-    (MacroCall { name, arg_bindings }, span)
+    (MacroCall { name, arg_bindings, list }, span)
 }
