@@ -1,5 +1,3 @@
-use std::mem::size_of_val;
-
 use mir::{arith, Const, Function, Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
 
 pub fn eval_binary(func: &mut Function, op: Opcode, lhs: Const, rhs: Const) -> Value {
@@ -98,10 +96,7 @@ pub fn eval_unary(func: &mut Function, op: Opcode, val: Const) -> Option<Value> 
             Opcode::Ineg => func.dfg.iconst(val.wrapping_neg()),
             Opcode::IFcast => func.dfg.f64const(val as f64),
             Opcode::IBcast => (val != 0).into(),
-            Opcode::Clog2 => {
-                let val = 8 * size_of_val(&val) as i32 - val.leading_zeros() as i32;
-                func.dfg.iconst(val)
-            }
+            Opcode::Clog2 => func.dfg.iconst(arith::clog2(val)),
             _ => unreachable!("invalid int operation {}", op),
         },
         mir::Const::Str(_) => unreachable!(),

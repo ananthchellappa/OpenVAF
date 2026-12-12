@@ -53,6 +53,18 @@ pub fn ishr(lhs: i32, rhs: i32) -> i32 {
     }
 }
 
+/// `$clog2(val)`: "the ceiling of the log base 2 of the argument (the log rounded up to an
+/// integer value)" (Verilog-AMS 2023, 9.14). IEEE Std 1364-2005, to which that section
+/// refers, takes the argument as an unsigned value and gives 0 for an argument of 0. It is
+/// the number of bits of `val - 1`: 0 for 1, 3 for 8, 4 for 9, 32 for -1.
+pub fn clog2(val: i32) -> i32 {
+    if val == 0 {
+        0
+    } else {
+        (u32::BITS - (val as u32 - 1).leading_zeros()) as i32
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +89,14 @@ mod tests {
         assert_eq!(ishr(-8, 32), 0);
         assert_eq!(ishr(-8, -1), 0);
         assert_eq!(ishr(-8, 0), -8);
+    }
+
+    #[test]
+    fn ceiling_of_log2() {
+        let vals = [0, 1, 2, 3, 4, 5, 8, 9, 1024, 1025, i32::MAX, -1, i32::MIN, i32::MIN + 1];
+        let logs = [0, 0, 1, 2, 2, 3, 3, 4, 10, 11, 31, 32, 31, 32];
+        for (val, log) in vals.into_iter().zip(logs) {
+            assert_eq!(clog2(val), log, "$clog2({val})");
+        }
     }
 }

@@ -573,6 +573,27 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 let arg0 = self.lower_expr(args[0]);
                 self.ctx.ins().clog2(arg0)
             }
+            // $rtoi cuts the fraction of the real off (IEEE Std 1364-2005, 17.8, to which
+            // Verilog-AMS 2023, 9.11 refers): the floor, and one more for a negative value
+            // that has a fraction. The conversion of a real to an integer rounds instead.
+            BuiltIn::rtoi => {
+                let arg0 = self.lower_expr(args[0]);
+                let floor = self.ctx.ins().floor(arg0);
+                let negative = self.ctx.ins().flt(arg0, F_ZERO);
+                let negative = self.ctx.ins().bicast(negative);
+                let fraction = self.ctx.ins().fne(floor, arg0);
+                let fraction = self.ctx.ins().bicast(fraction);
+                let one_more = self.ctx.ins().iand(negative, fraction);
+                // added as a real: the floor of -2147483648.5 is not an integer value, the
+                // result -2147483648 is
+                let one_more = self.ctx.ins().ifcast(one_more);
+                let truncated = self.ctx.ins().fadd(floor, one_more);
+                self.ctx.ins().ficast(truncated)
+            }
+            BuiltIn::itor => {
+                let arg0 = self.lower_expr(args[0]);
+                self.ctx.ins().ifcast(arg0)
+            }
             BuiltIn::log10 | BuiltIn::log => {
                 let arg0 = self.lower_expr(args[0]);
                 self.ctx.ins().log(arg0)

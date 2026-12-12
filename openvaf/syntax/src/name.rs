@@ -503,6 +503,8 @@ pub mod sysfun {
 
         abs,
         clog2,
+        rtoi,
+        itor,
         ln,
         log10,
         exp,

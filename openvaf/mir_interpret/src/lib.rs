@@ -1,5 +1,4 @@
 use std::ffi::c_void;
-use std::mem::size_of_val;
 use std::slice;
 
 use mir::{Block, FuncRef, Function, Inst, Opcode, Param, Value, ValueDef};
@@ -130,11 +129,7 @@ impl<'a> Interpreter<'a> {
             mir::Opcode::Exp => f64::exp(args(0).f64()).into(),
             mir::Opcode::Ln => f64::ln(args(0).f64()).into(),
             mir::Opcode::Log => f64::log10(args(0).f64()).into(),
-            mir::Opcode::Clog2 => {
-                let val = args(0).i32();
-                let val = 8 * size_of_val(&val) as i32 - val.leading_zeros() as i32;
-                val.into()
-            }
+            mir::Opcode::Clog2 => mir::arith::clog2(args(0).i32()).into(),
             mir::Opcode::Floor => f64::floor(args(0).f64()).into(),
             mir::Opcode::Ceil => f64::ceil(args(0).f64()).into(),
             mir::Opcode::Sin => f64::sin(args(0).f64()).into(),

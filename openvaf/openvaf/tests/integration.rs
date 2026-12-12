@@ -1381,6 +1381,103 @@ endmodule
     Ok(())
 }
 
+/// `$clog2` takes one argument and "shall return the ceiling of the log base 2 of the
+/// argument (the log rounded up to an integer value)" (Verilog-AMS 2023, 9.14, which refers
+/// to IEEE Std 1364-2005 for the rest: the argument is taken as an unsigned value and
+/// `$clog2(0)` is 0). `$rtoi` cuts the fraction of a real off, `$itor` is the real of an
+/// integer (9.11). Each value as a constant, with parameters and with a value of the
+/// evaluation.
+///
+/// Before, `$clog2(8)` was "invalid argument count: expected 2 arguments but found 1", and
+/// `$clog2(8, 0)` was 4: one more than the logarithm for every power of two. `$rtoi` and
+/// `$itor` were not known.
+fn clog2_rtoi_itor_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module conv(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer p0 = 0;
+    parameter integer p1 = 1;
+    parameter integer p3 = 3;
+    parameter integer p4 = 4;
+    parameter integer p9 = 9;
+    parameter integer big = 2147483647;
+    parameter real r = 2.75;
+    integer z;
+    real y;
+    analog begin
+        // z is 0 and y is 0.25, which only the evaluation knows
+        z = V(a, b) > 10.0;
+        y = V(a, b) / 4.0;
+        $strobe("c clog2: %d %d %d %d %d %d %d %d %d %d %d %d", $clog2(0), $clog2(1), $clog2(2),
+                $clog2(3), $clog2(4), $clog2(5), $clog2(8), $clog2(9), $clog2(1024), $clog2(1025),
+                $clog2(2147483647), $clog2(-1));
+        $strobe("p clog2: %d %d %d %d %d %d %d %d %d %d %d %d", $clog2(p0), $clog2(p1), $clog2(p1 + 1),
+                $clog2(p3), $clog2(p4), $clog2(p4 + 1), $clog2(2 * p4), $clog2(p9), $clog2(256 * p4),
+                $clog2(256 * p4 + 1), $clog2(big), $clog2(-p1));
+        $strobe("v clog2: %d %d %d %d %d %d %d %d %d %d %d %d", $clog2(z), $clog2(z + 1), $clog2(z + 2),
+                $clog2(z + 3), $clog2(z + 4), $clog2(z + 5), $clog2(z + 8), $clog2(z + 9), $clog2(z + 1024),
+                $clog2(z + 1025), $clog2(big - z), $clog2(z - 1));
+        $strobe("c rtoi: %d %d %d %d %d %d %d %d  itor: %g %g", $rtoi(2.75), $rtoi(-2.75), $rtoi(0.5),
+                $rtoi(-0.5), $rtoi(3.0), $rtoi(1e9 + 0.9), $rtoi(2147483647.5), $rtoi(-2147483648.5),
+                $itor(3) / 2, $itor(-7) / 2);
+        $strobe("p rtoi: %d %d %d %d %d %d %d %d  itor: %g %g", $rtoi(r), $rtoi(-r), $rtoi(r - 2.25),
+                $rtoi(2.25 - r), $rtoi(r + 0.25), $rtoi(1e9 + r - 1.85), $rtoi(2147483644.75 + r),
+                $rtoi(-2147483645.75 - r), $itor(p3) / 2, $itor(2 - p9) / 2);
+        $strobe("v rtoi: %d %d %d %d %d %d %d %d  itor: %g %g", $rtoi(y + 2.5), $rtoi(-2.5 - y),
+                $rtoi(y + 0.25), $rtoi(-0.25 - y), $rtoi(y + 2.75), $rtoi(1e9 + 0.65 + y),
+                $rtoi(2147483647.25 + y), $rtoi(-2147483648.25 - y), $itor(z + 3) / 2, $itor(z - 7) / 2);
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+"#;
+    let root_file: Utf8PathBuf =
+        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_clog2_rtoi_itor_test.va");
+    std::fs::write(&root_file, SRC)?;
+    let clog2 = "0 0 1 2 2 3 3 4 10 11 31 32";
+    // the last two are the largest and the smallest value that fit: the real is half a unit
+    // beyond them
+    let conv = "2 -2 0 0 3 1000000000 2147483647 -2147483648  itor: 1.5 -3.5";
+    let expected = [
+        format!("c clog2: {clog2}\n"),
+        format!("p clog2: {clog2}\n"),
+        format!("v clog2: {clog2}\n"),
+        format!("c rtoi: {conv}\n"),
+        format!("p rtoi: {conv}\n"),
+        format!("v rtoi: {conv}\n"),
+    ];
+    // with and without -s
+    for compact in [true, false] {
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 1);
+        let desc = &libs[0];
+        record_log();
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        sim.set_voltage("a", 1.0);
+        sim.set_voltage("b", 0.0);
+        let ret = instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+        assert!(ret.is_empty(), "compact = {compact}: eval returned {ret:?}");
+        let log = take_log();
+        for msg in &expected {
+            assert!(
+                log.iter().any(|logged| &logged.msg == msg),
+                "compact = {compact}: no message {msg:?} among {log:#?}"
+            );
+        }
+        for logged in &log {
+            assert!(expected.contains(&logged.msg), "compact = {compact}: unexpected {logged:?}");
+        }
+    }
+    Ok(())
+}
+
 // ceil() and hypot() of a value that is known only when the module is evaluated. With
 // constant arguments the compiler works the value out itself and makes no call.
 fn ceil_hypot_test() -> Result<()> {
@@ -2754,6 +2851,7 @@ harness! {
         Test::new("shift_right_constant", &shift_right_constant_test),
         Test::new("integer_edges", &integer_edges_test),
         Test::new("analysis_list", &analysis_list_test),
+        Test::new("clog2_rtoi_itor", &clog2_rtoi_itor_test),
         Test::new("ceil_hypot", &ceil_hypot_test),
         Test::new("atan2_derivative", &atan2_derivative_test),
         Test::new("real_modulus_derivative", &real_modulus_derivative_test),

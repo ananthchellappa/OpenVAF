@@ -1,0 +1,31 @@
+`include "disciplines.vams"
+// $clog2 takes one integer, $rtoi one real, $itor one integer (Verilog-AMS 2023, 9.14 and 9.11)
+module conv(a, b);
+    inout a, b;
+    electrical a, b;
+    integer k;
+    real x;
+    string s;
+    analog begin
+        x = V(a, b);
+        s = "t";
+        // accepted
+        k = $clog2(8) + $clog2(k) + $rtoi(x) + $rtoi(2.5);
+        x = $itor(k) + $itor(3);
+        // an integer where a real is asked for is converted; a real for an integer is refused, as for
+        // every function
+        k = $rtoi(k) + $clog2(2.0); // error: type mismatch: expected integer value but found real literal
+        x = $itor(x); // error: type mismatch: expected integer value but found real variable reference
+        // refused
+        k = $clog2(); // error: invalid argument count: expected 1 arguments but found 0
+        k = $clog2(8, 0); // error: invalid argument count: expected 1 arguments but found 2
+        k = $clog2(s); // error: type mismatch: expected integer value but found string variable reference
+        k = $rtoi(); // error: invalid argument count: expected 1 arguments but found 0
+        k = $rtoi(1.0, 2.0); // error: invalid argument count: expected 1 arguments but found 2
+        k = $rtoi(s); // error: type mismatch: expected real value but found string variable reference
+        x = $itor(); // error: invalid argument count: expected 1 arguments but found 0
+        x = $itor(1, 2); // error: invalid argument count: expected 1 arguments but found 2
+        x = $itor(s); // error: type mismatch: expected integer value but found string variable reference
+        I(a, b) <+ x * k;
+    end
+endmodule

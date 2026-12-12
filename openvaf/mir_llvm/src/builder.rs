@@ -952,11 +952,40 @@ impl<'ll> Builder<'_, '_, 'll> {
             Opcode::Exp => NonNull::from(self.intrinsic(args, "llvm.exp.f64")).as_ptr(),
             Opcode::Ln => NonNull::from(self.intrinsic(args, "llvm.log.f64")).as_ptr(),
             Opcode::Log => NonNull::from(self.intrinsic(args, "llvm.log10.f64")).as_ptr(),
+            // $clog2: the number of bits of the argument less one, and 0 for an argument of
+            // 0 (mir::arith::clog2). ctlz is asked for its value of 0, which is 32: that
+            // makes $clog2(1) 0.
             Opcode::Clog2 => {
-                let leading_zeros =
-                    NonNull::from(self.intrinsic(&[args[0], true.into()], "llvm.ctlz")).as_ptr();
+                let arg = NonNull::from(self.values[args[0]].get(self)).as_ptr();
+                let zero = NonNull::from(self.cx.const_int(0)).as_ptr();
+                let one = NonNull::from(self.cx.const_int(1)).as_ptr();
                 let total_bits = NonNull::from(self.cx.const_int(32)).as_ptr();
-                llvm_sys::core::LLVMBuildSub(self.llbuilder, total_bits, leading_zeros, UNNAMED)
+                let less_one = llvm_sys::core::LLVMBuildSub(self.llbuilder, arg, one, UNNAMED);
+                let (ty, fun) =
+                    self.cx.intrinsic("llvm.ctlz.i32").expect("intrinsic llvm.ctlz.i32");
+                let mut ctlz_args = [less_one, NonNull::from(self.cx.const_bool(false)).as_ptr()];
+                let leading_zeros = llvm_sys::core::LLVMBuildCall2(
+                    self.llbuilder,
+                    NonNull::from(ty).as_ptr(),
+                    NonNull::from(fun).as_ptr(),
+                    ctlz_args.as_mut_ptr(),
+                    2,
+                    UNNAMED,
+                );
+                let bits = llvm_sys::core::LLVMBuildSub(
+                    self.llbuilder,
+                    total_bits,
+                    leading_zeros,
+                    UNNAMED,
+                );
+                let is_zero = llvm_sys::core::LLVMBuildICmp(
+                    self.llbuilder,
+                    llvm_sys::LLVMIntPredicate::LLVMIntEQ,
+                    arg,
+                    zero,
+                    UNNAMED,
+                );
+                llvm_sys::core::LLVMBuildSelect(self.llbuilder, is_zero, zero, bits, UNNAMED)
             }
             Opcode::Floor => NonNull::from(self.intrinsic(args, "llvm.floor.f64")).as_ptr(),
             Opcode::Ceil => NonNull::from(self.intrinsic(args, "llvm.ceil.f64")).as_ptr(),

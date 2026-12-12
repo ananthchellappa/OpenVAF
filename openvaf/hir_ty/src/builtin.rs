@@ -183,7 +183,13 @@ bultins! {
     const fn REAL_INFO() -> Real;
     const fn REAL_MATH_1(Val(Real)) -> Real;
     const fn REAL_MATH_2(Val(Real),Val(Real)) -> Real;
-    const fn INT_MATH_2(Val(Integer),Val(Integer)) -> Integer;
+    // $clog2 (Verilog-AMS 2023, 9.14) has one argument
+    const fn INT_MATH_1(Val(Integer)) -> Integer;
+
+    // The conversion functions of 9.11: $rtoi cuts the fraction off, $itor is the real
+    // value of an integer.
+    const fn RTOI(Val(Real)) -> Integer;
+    const fn ITOR(Val(Integer)) -> Real;
 
 
     VT = const {
@@ -461,7 +467,7 @@ copied_builtins! {
     FLOOR = REAL_MATH_1
     LN = REAL_MATH_1
     LOG = REAL_MATH_1
-    CLOG2 = INT_MATH_2
+    CLOG2 = INT_MATH_1
     LOG10 = REAL_MATH_1
     CEIL = REAL_MATH_1
     LIMEXP = REAL_MATH_1

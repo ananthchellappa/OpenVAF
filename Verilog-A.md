@@ -34,6 +34,7 @@ Verilog-A constructs that do not introduce hidden state
 - the repeat statement: `repeat (6) x = x - (x*x - V(a))/(2*x);` (see [The repeat statement](#the-repeat-statement)). The statement keeps nothing between two evaluations. A variable that is assigned only in its statement is hidden state with `-s`, as with a `while` or a `for` loop: assign it in front of the loop
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - `analysis()` with one name or with a list: `analysis("ac", "noise")` is 1 if one of the names is the analysis that runs (Verilog-AMS 2023, 4.6.1). Which names are true in which evaluation is the simulator's side
+- `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
 - module instantiation (via flattening)
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
@@ -670,6 +671,22 @@ Where the compiler needs the value of an expression to build the module (a range
 Not changed: a real that does not fit in an integer (`k = 1e20;`). The standard leaves the conversion open as well. As a constant it becomes the largest or the smallest integer, and 0 if it is not a number; in an evaluation it is what `lround` of the C library returns (0 for `1e20` on Linux x86-64).
 
 Tests: `integer_edges` (every case as a constant, with parameters and with a value of the evaluation, with `-s` and without; the three give the same text), the unit test of `mir::arith`. In ngspice: `local-probes/ngspice-ver_55/int-edges/run.py`, 74 checks in an operating point and a transient.
+
+`$clog2`, `$rtoi` and `$itor`
+=============================
+"The system function $clog2 shall return the ceiling of the log base 2 of the argument (the log rounded up to an integer value). $clog2 is defined more completely in IEEE Std 1364-2005 Verilog HDL." (Verilog-AMS 2023, 9.14). "Verilog AMS HDL extends the conversion functions defined in IEEE Std 1364 Verilog so that $bitstoreal and $realtobits,$rtoi and $itor can be used in the analog context." (9.11). What IEEE Std 1364-2005 adds is given here in my words, its text was not at hand: the argument of `$clog2` is taken as an unsigned value and `$clog2(0)` is 0 (17.11); `$rtoi` cuts the fraction of a real off, `$itor` is the real of an integer (17.8).
+
+- `$clog2(n)` takes one integer and returns an integer: 0 for 0 and for 1, 1 for 2, 2 for 3 and 4, 3 for 5 to 8, 10 for 1024, 11 for 1025, 31 for 2147483647. A negative argument is read as its 32 bits: `$clog2(-1)` is 32. Before, the function asked for two arguments (`$clog2(8)` was "invalid argument count: expected 2 arguments but found 1"), `$clog2(8, 0)` was 4, one more than the logarithm for every power of two, and with an argument that the module computes the compiler stopped (the code it generated did not pass the check of LLVM).
+- `$rtoi(x)` takes one real and returns the integer without the fraction: `$rtoi(2.75)` is 2 and `$rtoi(-2.75)` is -2. The assignment of a real to an integer rounds: `k = 2.75;` is 3. Every real whose integer part fits in 32 bits gives that part, also `2147483647.5` and `-2147483648.5`. A real beyond that is what the conversion of a real to an integer makes of it (see [Integer arithmetic at the edges](#integer-arithmetic-at-the-edges)).
+- `$itor(n)` takes one integer and returns the real of the same value. It is what an integer becomes where a real is expected; written out, `$itor(n) / 2` is the real division.
+- The three are functions of their argument only: no state, no derivative (the result does not change with a small change of a voltage), and they are allowed in the expression of an event (`@(cross(V(a) - $itor(n)))`).
+- A real argument of `$clog2` or `$itor` and more or fewer arguments than one are errors, as for every function of one integer.
+
+A value is the same whether the compiler works it out (constants), the set-up of an instance (parameters) or an evaluation.
+
+Not supported: `$realtobits` and `$bitstoreal`, whose value has 64 bits where the integer of an analog block has 32. `$realtime` is not supported either; the standard no longer has it in an analog block: "This version of the LRM deprecates using $realtime in the analog context." (9.10). `$abstime` is the time.
+
+Tests: `clog2_rtoi_itor` (12 values of `$clog2`, 8 of `$rtoi` and 2 of `$itor`, each as a constant, with parameters and with a value of the evaluation, with `-s` and without), the unit test of `mir::arith::clog2`, the ui test `clog2_rtoi_itor.va` (11 errors, each on its line). In ngspice: `local-probes/ngspice-ver_55/conversion/run.py`, 228 checks: 81 operating points up to both ends of the integer range and two ramps, one of 10 V and one of 4.2e9 V, every printed line checked against the values worked out in Python.
 
 Statements that are never reached
 =================================

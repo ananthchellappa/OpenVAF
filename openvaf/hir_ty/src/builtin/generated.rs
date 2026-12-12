@@ -4,7 +4,7 @@ use hir_def::BuiltIn;
 
 use crate::builtin::*;
 
-const BUILTIN_INFO: [BuiltinInfo; 111usize] = [
+const BUILTIN_INFO: [BuiltinInfo; 113usize] = [
     ABS,
     ACOS,
     ACOSH,
@@ -79,6 +79,8 @@ const BUILTIN_INFO: [BuiltinInfo; 111usize] = [
     RDIST_NORMAL,
     RDIST_T,
     CLOG2,
+    RTOI,
+    ITOR,
     LOG10,
     TEMPERATURE,
     VT,

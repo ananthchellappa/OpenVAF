@@ -91,7 +91,7 @@ const BUILTINS: [&str; 27] = [
 
 const PARAM_SYSFUNS: [&str; 6] = ["mfactor", "xposition", "yposition", "angle", "hflip", "vflip"];
 
-const SYSFUNS: [&str; 81] = [
+const SYSFUNS: [&str; 83] = [
     "$display",
     "$strobe",
     "$write",
@@ -139,6 +139,8 @@ const SYSFUNS: [&str; 81] = [
     "$rdist_normal",
     "$rdist_t",
     "$clog2",
+    "$rtoi",
+    "$itor",
     "$ln",
     "$log10",
     "$exp",

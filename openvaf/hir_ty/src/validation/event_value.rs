@@ -576,6 +576,8 @@ fn is_plain_function(builtin: BuiltIn) -> bool {
             | BuiltIn::tan
             | BuiltIn::tanh
             | BuiltIn::clog2
+            | BuiltIn::rtoi
+            | BuiltIn::itor
             | BuiltIn::log10
     )
 }

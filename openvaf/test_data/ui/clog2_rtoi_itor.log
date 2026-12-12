@@ -1,0 +1,66 @@
+error: type mismatch: expected integer value but found real literal
+   --> /clog2_rtoi_itor.va:17:31
+   |
+17 |         k = $rtoi(k) + $clog2(2.0); // error: type mismatch: expected integer value but found real literal
+   |                               ^^^ expected integer value
+
+error: type mismatch: expected integer value but found real variable reference
+   --> /clog2_rtoi_itor.va:18:19
+   |
+18 |         x = $itor(x); // error: type mismatch: expected integer value but found real variable reference
+   |                   ^ expected integer value
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /clog2_rtoi_itor.va:20:13
+   |
+20 |         k = $clog2(); // error: invalid argument count: expected 1 arguments but found 0
+   |             ^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /clog2_rtoi_itor.va:21:13
+   |
+21 |         k = $clog2(8, 0); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^^^^^^ expected 1 arguments
+
+error: type mismatch: expected integer value but found string variable reference
+   --> /clog2_rtoi_itor.va:22:20
+   |
+22 |         k = $clog2(s); // error: type mismatch: expected integer value but found string variable reference
+   |                    ^ expected integer value
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /clog2_rtoi_itor.va:23:13
+   |
+23 |         k = $rtoi(); // error: invalid argument count: expected 1 arguments but found 0
+   |             ^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /clog2_rtoi_itor.va:24:13
+   |
+24 |         k = $rtoi(1.0, 2.0); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: type mismatch: expected real value but found string variable reference
+   --> /clog2_rtoi_itor.va:25:19
+   |
+25 |         k = $rtoi(s); // error: type mismatch: expected real value but found string variable reference
+   |                   ^ expected real value
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /clog2_rtoi_itor.va:26:13
+   |
+26 |         x = $itor(); // error: invalid argument count: expected 1 arguments but found 0
+   |             ^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /clog2_rtoi_itor.va:27:13
+   |
+27 |         x = $itor(1, 2); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^^^^^ expected 1 arguments
+
+error: type mismatch: expected integer value but found string variable reference
+   --> /clog2_rtoi_itor.va:28:19
+   |
+28 |         x = $itor(s); // error: type mismatch: expected integer value but found string variable reference
+   |                   ^ expected integer value
+
