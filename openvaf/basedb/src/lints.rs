@@ -193,5 +193,8 @@ pub mod builtin {
         // a while or for loop whose condition is a number that is not zero, and that no
         // break statement of its own and no return statement leaves
         pub const infinite_loop = LintData{default_lvl: Deny, documentation_id: 21};
+        // a net that the port connections of a module use and the module does not declare
+        // (Verilog-AMS 2023, 3.6.5): a name that is misspelled is such a net
+        pub const undeclared_net = LintData{default_lvl: Warn, documentation_id: 22};
     }
 }

@@ -3032,6 +3032,7 @@ harness! {
         Test::new("instances_concatenations", &instances::concatenations),
         Test::new("instances_not_a_net", &instances::not_a_net),
         Test::new("instances_sizes", &instances::sizes),
+        Test::new("instances_implicit_nets", &instances::implicit_nets),
         Test::new("param_dependence_follows", &param_dependence::follows),
         Test::new("param_dependence_range", &param_dependence::range),
         Test::new("local_params_hidden", &local_params::hidden),

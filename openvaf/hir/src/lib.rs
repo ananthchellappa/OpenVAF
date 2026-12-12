@@ -101,6 +101,7 @@ impl CompilationUnit {
     pub fn diagnostics(self, db: &CompilationDB, sink: &mut impl DiagnosticSink) {
         let source_file = db.source_file();
         diagnostics::collect(db, source_file, sink);
+        crate::elaborate::undeclared_nets(db, source_file, sink);
         if source_file != self.root_file {
             diagnostics::collect(db, self.root_file, &mut ErrorsOnly(sink))
         }

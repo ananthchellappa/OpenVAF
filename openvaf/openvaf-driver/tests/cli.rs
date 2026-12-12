@@ -82,9 +82,9 @@ module top(a);
     child x1(a);
 endmodule
 "#;
-    // reported while the instance is flattened: a port on a name that the module does not
-    // declare. The same mistake in the body of a module is reported with the diagnostics.
-    const NOT_DECLARED: &str = r#"`include "disciplines.vams"
+    // reported while the instance is flattened: a port on a parameter. A name that is not
+    // declared in the body of a module is reported with the diagnostics.
+    const NOT_A_NET: &str = r#"`include "disciplines.vams"
 module child(p, n);
     inout p, n;
     electrical p, n;
@@ -93,6 +93,7 @@ endmodule
 module top(a, b);
     inout a, b;
     electrical a, b;
+    parameter real K = 1;
     child x1(a, K);
 endmodule
 "#;
@@ -110,7 +111,7 @@ endmodule
         ("ok", OK, 0, true),
         ("type_error", TYPE_ERROR, 65, false),
         ("width_mismatch", WIDTH_MISMATCH, 65, false),
-        ("not_declared", NOT_DECLARED, 65, false),
+        ("not_a_net", NOT_A_NET, 65, false),
         ("not_declared_in_the_body", NOT_DECLARED_IN_THE_BODY, 65, false),
     ] {
         let source = dir.join(format!("{name}.va"));
@@ -139,6 +140,87 @@ endmodule
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!matches!(out.status.code(), Some(0 | 65)), "not_there: {stderr}");
     assert!(!lib.exists() && stderr.contains("error"), "not_there: {stderr}");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A net that the port connections of a module use without a declaration is a net of the
+/// module (Verilog-AMS 2023, 3.6.5), and the lint `undeclared_net` names it: a warning by
+/// default, with the library; nothing where the lint is allowed, and the same library; an
+/// error where it is denied (status 65, no library).
+fn undeclared_net_lint() -> Result {
+    const SOURCE: &str = r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ V(p, n);
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, mid), x2(mid, b);
+endmodule
+"#;
+    let openvaf = cargo_bin("openvaf-r");
+    let dir = target_dir().join("cli_undeclared_net");
+    std::fs::create_dir_all(&dir)?;
+    let source = dir.join("series.va");
+    let lib = dir.join("series.osdi");
+    std::fs::write(&source, SOURCE)?;
+    // the library without -s, as it is with the first set of flags
+    let mut first: Option<Vec<u8>> = None;
+    let runs: [(&[&str], bool, bool); 6] = [
+        (&[], true, false),
+        (&["-s"], true, false),
+        (&["--allow", "undeclared_net"], false, false),
+        (&["--allow", "warnings"], false, false),
+        (&["--deny", "undeclared_net"], false, true),
+        (&["--deny", "warnings"], false, true),
+    ];
+    for (flags, warning, error) in runs {
+        let _ = std::fs::remove_file(&lib);
+        let out = std::process::Command::new(&openvaf)
+            .args(["-O", "0"])
+            .args(flags)
+            .arg("-o")
+            .arg(&lib)
+            .arg(&source)
+            .output()?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        // without the escape sequences that colour the messages
+        let mut text = String::new();
+        let mut coloured = false;
+        for c in format!("{stdout}{stderr}").chars() {
+            match c {
+                '\x1b' => coloured = true,
+                'm' if coloured => coloured = false,
+                _ if coloured => (),
+                _ => text.push(c),
+            }
+        }
+        let what = format!("{flags:?}: {text}");
+        let said = "[L022]: net 'mid' is not declared in module 'top'";
+        assert_eq!(text.contains(&format!("warning{said}")), warning, "{what}");
+        assert_eq!(text.contains(&format!("error{said}")), error, "{what}");
+        if warning || error {
+            // once, at the first connection that names the net
+            assert_eq!(text.matches(said).count(), 1, "{what}");
+            assert!(text.contains("series.va:10:16"), "{what}");
+        }
+        if warning {
+            assert!(text.contains("generated 1 warning"), "{what}");
+        }
+        assert_eq!(out.status.code(), Some(if error { 65 } else { 0 }), "{what}");
+        assert_eq!(lib.exists(), !error, "{what}");
+        if !error && !flags.contains(&"-s") {
+            let bytes = std::fs::read(&lib)?;
+            match &first {
+                Some(first) => assert!(*first == bytes, "another library: {what}"),
+                None => first = Some(bytes),
+            }
+        }
+    }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
@@ -311,6 +393,7 @@ harness! {
     Test::new("cli::link_diode", &link_diode),
     Test::new("cli::exit_status", &exit_status),
     Test::new("cli::event_value_lints", &event_value_lints),
+    Test::new("cli::undeclared_net_lint", &undeclared_net_lint),
     Test::new("cli::link_diode_wasm", &link_diode_wasm),
     Test::from_list(
         "cli::smoke_test",

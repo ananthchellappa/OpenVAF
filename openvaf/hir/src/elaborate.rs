@@ -22,8 +22,18 @@
 //! wrong with a port connection is said here, at the connection.
 //!
 //! Known limitation: an error that only the flattened text has still points
-//! at the synthesized flattened file. A port on a net of a discipline that
-//! does not go with the discipline of the port is one.
+//! at the synthesized flattened file. One is known: a net of a discipline
+//! without a flow at a port to which the instantiated module contributes a
+//! flow (the two disciplines are compatible, and the contribution is written
+//! on the net of the module above).
+//!
+//! A name of a port connection that the module does not declare is a net of
+//! the module ("Nets can be used in structural descriptions without being
+//! declared", Verilog-AMS 2023, 3.6.5), of the discipline of the ports that it
+//! is connected to (7.4.1): its declaration is written into the flattened
+//! text. The lint `undeclared_net` names such nets in the file as it was
+//! written. A net and a port of disciplines that are not compatible are
+//! refused at the connection (7.4.3).
 //!
 //! Bus port actuals may be whole buses, constant part-selects or concatenations
 //! ("a vector net formed as a result of the concatenation operator", Verilog-AMS
@@ -51,16 +61,21 @@
 //! names the net the bit is bound to. Any other index stays an index, of
 //! the bus that the port is connected to (see [`ByIndex`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use basedb::diagnostics::sink::Buffer;
-use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Label, LabelStyle, Report, Severity};
+use basedb::diagnostics::{
+    ConsoleSink, Diagnostic, DiagnosticSink, Label, LabelStyle, Report, Severity,
+};
+use basedb::lints::{self, Lint, LintSrc};
 use basedb::{AstId, AstIdMap, BaseDB, FileId, VfsStorage};
 use hir_def::db::HirDefDB;
 use hir_def::item_tree::{bus_bit_name, BusDecl, ItemTree, Module as TreeModule, ModuleItem, Node};
-use hir_def::ItemTreeId;
+use hir_def::{DisciplineId, ItemTreeId};
+use hir_ty::DisciplineTy;
 use syntax::name::{AsName, Name};
+use syntax::sourcemap::SourceMap;
 use syntax::{ast, AstNode, ConstExprValue, Parse, SourceFile, SyntaxKind, TextRange, TextSize};
 use tokens::lexer::{LiteralKind, TokenKind};
 
@@ -147,6 +162,17 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         })
         .collect();
 
+    // "Nets can be used in structural descriptions without being declared." (3.6.5)
+    let mut implicit = HashMap::new();
+    for (id, module) in tree.data.modules.iter_enumerated() {
+        let module_ast = ast_id_map.get(module.ast_id).to_node(parse.tree().syntax());
+        let nets = implicit_nets(&tree, module, &module_ast);
+        if !nets.is_empty() {
+            implicit.insert(id, nets.into_keys().map(|name| (name, None)).collect());
+        }
+    }
+    let incompatible = incompatible_disciplines(db, root_file, &tree);
+
     let mut ctx = ElabCtx {
         tree: &tree,
         ast_id_map: &ast_id_map,
@@ -156,6 +182,8 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         transition_times,
         top: None,
         open_nets: HashSet::new(),
+        implicit,
+        incompatible,
     };
 
     let mut out = String::new();
@@ -257,6 +285,12 @@ struct ElabCtx<'a> {
     top: Option<ItemTreeId<TreeModule>>,
     /// The nets that this pass made for the ports that are left open
     open_nets: HashSet<String>,
+    /// The nets that the port connections of a module use and the module does not declare
+    /// (see [`implicit_nets`]), each with the discipline of the ports that it is connected
+    /// to, once a connection has said it
+    implicit: HashMap<ItemTreeId<TreeModule>, BTreeMap<String, Option<Name>>>,
+    /// The pairs of disciplines of the file that are not compatible
+    incompatible: HashSet<(Name, Name)>,
 }
 
 /// A binding for one syntactic port: either a single resolved net
@@ -705,23 +739,23 @@ fn part_select_bits(
     Ok((base, range.0, range.1))
 }
 
-/// What `name` is in `module` if it is no net of it, as a message: a port is connected to
-/// "a simple net identifier" (Verilog-AMS 2023, 6.5.5). `None` for a net and for a bus.
-///
-/// A name that is not declared is none either. The standard has undeclared interconnects
-/// between instances (6.5.7.2); this compiler makes no net for such a name.
-fn not_a_net(tree: &ItemTree, module: &TreeModule, name: &str) -> Option<String> {
+/// What `name` is in `module`: `Some(None)` for a net and for a bus, `Some(Some(what))` for
+/// what a port cannot be connected to, `None` for a name that the module does not declare.
+fn declared(tree: &ItemTree, module: &TreeModule, name: &str) -> Option<Option<&'static str>> {
     let name = Name::resolve(name);
     let is = |other: &Name| *other == name;
     if module.nodes.iter().any(|node| is(&node.name))
         || module.buses.iter().any(|bus| is(&bus.base_name))
     {
-        return None;
+        return Some(None);
     }
-    let kind = if module.var_arrays.iter().any(|array| is(&array.base_name)) {
-        Some("an array variable")
-    } else {
-        module.items.iter().find_map(|item| match *item {
+    if module.var_arrays.iter().any(|array| is(&array.base_name)) {
+        return Some(Some("an array variable"));
+    }
+    module
+        .items
+        .iter()
+        .find_map(|item| match *item {
             ModuleItem::Parameter(id) if is(&tree[id].name) => Some("a parameter"),
             ModuleItem::AliasParameter(id) if is(&tree[id].name) => Some("an alias parameter"),
             ModuleItem::Variable(id) if is(&tree[id].name) => Some("a variable"),
@@ -729,17 +763,190 @@ fn not_a_net(tree: &ItemTree, module: &TreeModule, name: &str) -> Option<String>
             ModuleItem::Function(id) if is(&tree[id].name) => Some("a function"),
             ModuleItem::NamedEvent(id) if is(&tree[id].name) => Some("a named event"),
             ModuleItem::Genvar(id) if is(&tree[id].name) => Some("a genvar"),
+            // one of an array of instances has the name of the array with its index
+            ModuleItem::Instantiation(id)
+                if is(&tree[id].name)
+                    || tree[id]
+                        .name
+                        .strip_prefix(&*name)
+                        .is_some_and(|index| index.starts_with('[')) =>
+            {
+                Some("an instance")
+            }
+            ModuleItem::Scope(block) if tree.block_scope(block).name.as_ref().is_some_and(is) => {
+                Some("a block")
+            }
             _ => None,
         })
-    };
-    Some(match kind {
-        Some(kind) => format!("'{name}' is {kind} of module '{}', not a net", module.name),
-        None => format!(
-            "'{name}' is not declared in module '{}': a port is connected to a net of the \
-             module, and no net is made for a name that is not declared",
+        .map(Some)
+}
+
+/// What `name` is in `module` if it is no net of it, as a message: a port is connected to
+/// "a simple net identifier" (Verilog-AMS 2023, 6.5.5). `None` for a net, for a bus and
+/// for one of the nets that the module uses without a declaration (`implicit`).
+fn not_a_net(
+    tree: &ItemTree,
+    module: &TreeModule,
+    implicit: &BTreeSet<String>,
+    name: &str,
+) -> Option<String> {
+    match declared(tree, module, name) {
+        Some(None) => None,
+        Some(Some(kind)) => {
+            Some(format!("'{name}' is {kind} of module '{}', not a net", module.name))
+        }
+        None if implicit.contains(name) => None,
+        // a name with a path in front of it
+        None => Some(format!(
+            "'{name}' is not a net of module '{}': a port is connected to a net of the \
+             module that has the instance",
             module.name
-        ),
-    })
+        )),
+    }
+}
+
+/// The names that the port connections of `module` use as a net and that the module does
+/// not declare: "Nets can be used in structural descriptions without being declared. In
+/// this case, the net's discipline and domain binding will be determined by discipline
+/// resolution" (Verilog-AMS 2023, 3.6.5); "a signal appearing in the connection list of a
+/// module instantiation need not appear in any port declaration or discipline
+/// declaration" (6.5.7.2). Such a net is one net: a name with an index is none. Each
+/// with the place of the first connection that names it.
+fn implicit_nets(
+    tree: &ItemTree,
+    module: &TreeModule,
+    module_ast: &ast::ModuleDecl,
+) -> BTreeMap<String, TextRange> {
+    fn names(expr: &ast::Expr, found: &mut BTreeMap<String, TextRange>) {
+        match expr {
+            ast::Expr::PathExpr(_) => {
+                let name = expr.syntax().text().to_string().trim().to_owned();
+                found.entry(name).or_insert_with(|| expr.syntax().text_range());
+            }
+            ast::Expr::ArrayExpr(list) => match list.replication() {
+                Some(replication) => {
+                    for operand in replication.values().iter().flat_map(|values| values.exprs()) {
+                        names(&operand, found);
+                    }
+                }
+                None => {
+                    for operand in list.exprs() {
+                        names(&operand, found);
+                    }
+                }
+            },
+            _ => (),
+        }
+    }
+
+    let mut found = BTreeMap::new();
+    for item in module_ast.module_items() {
+        let ast::ModuleItem::Instantiation(inst) = item else { continue };
+        for unit in inst.instance_units() {
+            for conn in unit.port_conns().iter().flat_map(|conns| conns.port_conns()) {
+                if let Some(net) = conn.net() {
+                    names(&net, &mut found);
+                }
+            }
+        }
+    }
+    found.retain(|name, _| {
+        let simple = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+            && !name.starts_with(|c: char| c.is_ascii_digit() || c == '$');
+        simple && declared(tree, module, name).is_none()
+    });
+    found
+}
+
+/// A net that the port connections of a module use and that the module does not declare
+/// is a net by the standard, and so is a name that is misspelled: the lint
+/// `undeclared_net` says which nets these are.
+struct UndeclaredNet<'a> {
+    module: &'a TreeModule,
+    net: &'a str,
+    range: TextRange,
+    parse: &'a Parse<SourceFile>,
+    sm: &'a SourceMap,
+}
+
+impl Diagnostic for UndeclaredNet<'_> {
+    fn lint(&self, _root_file: FileId, _db: &dyn BaseDB) -> Option<(Lint, LintSrc)> {
+        Some((lints::builtin::undeclared_net, LintSrc::item(self.module.ast_id.into())))
+    }
+
+    fn build_report(&self, _root_file: FileId, _db: &dyn BaseDB) -> Report {
+        let span = self.parse.to_file_span(self.range, self.sm);
+        Report::warning()
+            .with_message(format!(
+                "net '{}' is not declared in module '{}'",
+                self.net, self.module.name
+            ))
+            .with_labels(vec![Label {
+                style: LabelStyle::Primary,
+                file_id: span.file,
+                range: span.range.into(),
+                message: "a net of its own, of the discipline of the ports that it is connected to"
+                    .to_owned(),
+            }])
+            .with_notes(vec![format!(
+                "help: a name of a port connection that the module does not declare is a net \
+                 of the module (Verilog-AMS 2023, 3.6.5), and so is a name that is misspelled; \
+                 declare '{}' to say that it is meant",
+                self.net
+            )])
+    }
+}
+
+/// The nets that the modules of `file` use without a declaration, as diagnostics of the
+/// file as it was written
+pub(crate) fn undeclared_nets(db: &CompilationDB, file: FileId, sink: &mut impl DiagnosticSink) {
+    let tree = db.item_tree(file);
+    let has_any_instantiation = tree
+        .data
+        .modules
+        .iter()
+        .any(|m| m.items.iter().any(|it| matches!(it, ModuleItem::Instantiation(_))));
+    if !has_any_instantiation {
+        return;
+    }
+    let ast_id_map = db.ast_id_map(file);
+    let parse = db.parse(file);
+    let sm = db.sourcemap(file);
+    for module in tree.data.modules.iter() {
+        let module_ast = ast_id_map.get(module.ast_id).to_node(parse.tree().syntax());
+        for (net, range) in implicit_nets(&tree, module, &module_ast) {
+            let diagnostic = UndeclaredNet { module, net: &net, range, parse: &parse, sm: &sm };
+            sink.add_diagnostic(&diagnostic, file, db);
+        }
+    }
+}
+
+/// The pairs of disciplines of the file that are not compatible, by the rules of
+/// Verilog-AMS 2023, 3.11.1, as the branches of a module are checked.
+fn incompatible_disciplines(
+    db: &CompilationDB,
+    root_file: FileId,
+    tree: &ItemTree,
+) -> HashSet<(Name, Name)> {
+    let def_map = db.def_map(root_file);
+    let disciplines: Vec<(Name, DisciplineId)> = tree
+        .data
+        .disciplines
+        .iter()
+        .filter_map(|discipline| {
+            let id = def_map.resolve_local_item_in_scope(def_map.root(), &discipline.name).ok()?;
+            Some((discipline.name.clone(), id))
+        })
+        .collect();
+    let mut pairs = HashSet::new();
+    for (name1, id1) in &disciplines {
+        for (name2, id2) in &disciplines {
+            if !DisciplineTy::compatible(db, *id1, *id2) {
+                pairs.insert((name1.clone(), name2.clone()));
+            }
+        }
+    }
+    pairs
 }
 
 /// The net that a bit-select of a port connection names: "a scalar member of a vector net
@@ -803,6 +1010,7 @@ const MAX_CONCATENATED_NETS: usize = 1 << 16;
 fn concatenated_nets(
     tree: &ItemTree,
     caller: &TreeModule,
+    implicit: &BTreeSet<String>,
     whole: &str,
     expr: &ast::Expr,
     nets: &mut Vec<String>,
@@ -823,7 +1031,7 @@ fn concatenated_nets(
             }
             let Some(replication) = list.replication() else {
                 for operand in list.exprs() {
-                    concatenated_nets(tree, caller, whole, &operand, nets, replicated)?;
+                    concatenated_nets(tree, caller, implicit, whole, &operand, nets, replicated)?;
                 }
                 return Ok(());
             };
@@ -851,7 +1059,7 @@ fn concatenated_nets(
                 })?;
             let mut copy = Vec::new();
             for operand in replication.values().iter().flat_map(|values| values.exprs()) {
-                concatenated_nets(tree, caller, whole, &operand, &mut copy, replicated)?;
+                concatenated_nets(tree, caller, implicit, whole, &operand, &mut copy, replicated)?;
             }
             if count.saturating_mul(copy.len()) > MAX_CONCATENATED_NETS {
                 anyhow::bail!("'{text}' has more than {MAX_CONCATENATED_NETS} nets");
@@ -869,7 +1077,7 @@ fn concatenated_nets(
             Some(bus) => {
                 nets.extend(ordered_bits(bus.msb, bus.lsb).map(|bit| format!("{text}[{bit}]")))
             }
-            None => match not_a_net(tree, caller, text) {
+            None => match not_a_net(tree, caller, implicit, text) {
                 Some(error) => anyhow::bail!(error),
                 None => nets.push(text.to_owned()),
             },
@@ -890,6 +1098,7 @@ fn bind_concatenation(
     tree: &ItemTree,
     target: &TreeModule,
     caller: &TreeModule,
+    implicit: &BTreeSet<String>,
     port_name: &Name,
     net: &ast::Expr,
     array: bool,
@@ -899,7 +1108,7 @@ fn bind_concatenation(
     let target_bus = target.buses.iter().find(|b| &b.base_name == port_name);
     let mut nets = Vec::new();
     let mut replicated = false;
-    concatenated_nets(tree, caller, text, net, &mut nets, &mut replicated)?;
+    concatenated_nets(tree, caller, implicit, text, net, &mut nets, &mut replicated)?;
     // "Such a replication shall appear only within a concatenation in which at least one
     // of the operands of the concatenation has a positive size."
     if nets.is_empty() {
@@ -955,11 +1164,13 @@ fn bind_concatenation(
 /// sizes of the ports and net need to match." (Verilog-AMS 2023, 6.5.7.1). A bus of one
 /// bit is of the size of a net. At the scalar port of an array of instances a bus has one
 /// bit for each instance (see [`ElabCtx::expand_instantiation`]).
+#[allow(clippy::too_many_arguments)]
 fn bind_port(
     result: &mut HashMap<Name, PortBinding>,
     tree: &ItemTree,
     target: &TreeModule,
     caller: &TreeModule,
+    implicit: &BTreeSet<String>,
     port_name: &Name,
     net: &ast::Expr,
     array: Option<usize>,
@@ -968,8 +1179,9 @@ fn bind_port(
     let target_bus = target.buses.iter().find(|b| &b.base_name == port_name);
     let selected = match net {
         ast::Expr::ArrayExpr(_) => {
+            let array = array.is_some();
             let binding =
-                bind_concatenation(tree, target, caller, port_name, net, array.is_some())?;
+                bind_concatenation(tree, target, caller, implicit, port_name, net, array)?;
             result.insert(port_name.clone(), binding);
             return Ok(());
         }
@@ -977,7 +1189,7 @@ fn bind_port(
         ast::Expr::PathExpr(_) => {
             match caller.buses.iter().find(|b| b.base_name == Name::resolve(text.trim())) {
                 Some(bus) => Some((text.clone(), bus.msb, bus.lsb)),
-                None => match not_a_net(tree, caller, text.trim()) {
+                None => match not_a_net(tree, caller, implicit, text.trim()) {
                     Some(error) => anyhow::bail!(error),
                     None => None,
                 },
@@ -1092,6 +1304,7 @@ impl ElabCtx<'_> {
     /// before handing it further down -- see `resolve_port_bindings`).
     fn raw_port_bindings(
         &mut self,
+        caller_id: ItemTreeId<TreeModule>,
         caller: &TreeModule,
         target: &TreeModule,
         target_ast: &ast::ModuleDecl,
@@ -1108,9 +1321,35 @@ impl ElabCtx<'_> {
             fold_width_range(&range)
                 .map_or(1, |(msb, lsb)| i64::from(msb).abs_diff(i64::from(lsb)) as usize + 1)
         });
-        let mut bind = |name: &Name, net: &ast::Expr| {
-            if let Err(error) = bind_port(&mut result, self.tree, target, caller, name, net, array)
-            {
+        let implicit: BTreeSet<String> = self
+            .implicit
+            .get(&caller_id)
+            .map(|nets| nets.keys().cloned().collect())
+            .unwrap_or_default();
+        let mut pairs: Vec<(Name, ast::Expr)> = Vec::new();
+        if conns.iter().all(|c| c.name().is_none()) {
+            for (name, conn) in port_names.iter().zip(conns.iter()) {
+                if let Some(net) = conn.net() {
+                    pairs.push((name.clone(), net));
+                }
+            }
+        } else {
+            for conn in &conns {
+                if let (Some(name), Some(net)) = (conn.name(), conn.net()) {
+                    pairs.push((name.as_name(), net));
+                }
+            }
+        }
+        for (name, net) in pairs {
+            let tree = self.tree;
+            let bound = bind_port(&mut result, tree, target, caller, &implicit, &name, &net, array)
+                .and_then(|()| match result.get(&name) {
+                    Some(binding) => {
+                        self.check_disciplines(caller_id, caller, target, &name, binding)
+                    }
+                    None => Ok(()),
+                });
+            if let Err(error) = bound {
                 // once: a module is flattened for each of its instances, and by itself
                 let error = (Some(net.syntax().text_range()), error.to_string());
                 if !self.errors.contains(&error) {
@@ -1119,29 +1358,92 @@ impl ElabCtx<'_> {
                 // The port is not one that is left open: nothing more is said about it.
                 // The text that is made with this net is not compiled.
                 let refused = "refused".to_owned();
-                let binding = match target.buses.iter().find(|bus| &bus.base_name == name) {
+                let binding = match target.buses.iter().find(|bus| bus.base_name == name) {
                     Some(bus) => PortBinding::Bus(
                         ordered_bits(bus.msb, bus.lsb).map(|bit| (bit, refused.clone())).collect(),
                     ),
                     None => PortBinding::Scalar(refused),
                 };
-                result.insert(name.clone(), binding);
-            }
-        };
-        if conns.iter().all(|c| c.name().is_none()) {
-            for (name, conn) in port_names.iter().zip(conns.iter()) {
-                if let Some(net) = conn.net() {
-                    bind(name, &net);
-                }
-            }
-        } else {
-            for conn in &conns {
-                if let (Some(name), Some(net)) = (conn.name(), conn.net()) {
-                    bind(&name.as_name(), &net);
-                }
+                result.insert(name, binding);
             }
         }
         result
+    }
+
+    /// The disciplines of a port and of the nets that it is connected to. "It shall be an
+    /// error to connect incompatible continuous disciplines together." (Verilog-AMS 2023,
+    /// 7.4.3; the rules are those of 3.11.1.)
+    ///
+    /// A net that the module does not declare gets the discipline of the ports that it is
+    /// connected to: "If all the nets are of the same discipline, no rule is needed; that
+    /// discipline becomes the resolved discipline of the net." (7.4.1). For ports of
+    /// several disciplines the standard has the connect statement with resolveto, which
+    /// this compiler does not read.
+    fn check_disciplines(
+        &mut self,
+        caller_id: ItemTreeId<TreeModule>,
+        caller: &TreeModule,
+        target: &TreeModule,
+        port_name: &Name,
+        binding: &PortBinding,
+    ) -> anyhow::Result<()> {
+        let tree = self.tree;
+        let discipline_of = |module: &TreeModule, node: &str| {
+            let name = Name::resolve(node);
+            module.nodes.iter().find(|it| it.name == name).and_then(|it| it.discipline(tree))
+        };
+        let pairs: Vec<(String, &String)> = match binding {
+            PortBinding::Scalar(net) => vec![(port_name.to_string(), net)],
+            PortBinding::Bus(bits) => bits
+                .iter()
+                .map(|(bit, net)| (bus_bit_name(port_name, *bit).to_string(), net))
+                .collect(),
+        };
+        for (port, net) in pairs {
+            let Some(of_port) = discipline_of(target, &port) else { continue };
+            let implicit =
+                self.implicit.get_mut(&caller_id).and_then(|nets| nets.get_mut(net.as_str()));
+            if let Some(found) = implicit {
+                match found {
+                    Some(discipline) if *discipline != of_port => anyhow::bail!(
+                        "'{net}' is not declared in module '{}', and the ports that it is \
+                         connected to have the disciplines '{discipline}' and '{of_port}': \
+                         which of them the net gets is said by a connect statement with \
+                         resolveto, and this compiler reads none. Declare the net",
+                        caller.name
+                    ),
+                    Some(_) => (),
+                    None => *found = Some(of_port),
+                }
+                continue;
+            }
+            // a bus at the scalar port of an array of instances: its bits have one discipline
+            let of_net = discipline_of(caller, net).or_else(|| {
+                let bus = caller.buses.iter().find(|bus| bus.base_name == Name::resolve(net))?;
+                discipline_of(caller, &bus.bit_name(bus.msb).to_string())
+            });
+            let Some(of_net) = of_net else { continue };
+            if self.incompatible.contains(&(of_net.clone(), of_port.clone())) {
+                anyhow::bail!(
+                    "'{net}' has the discipline '{of_net}' and port '{port}' of module '{}' the \
+                     discipline '{of_port}': the two are not compatible",
+                    target.name
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The declarations of the nets that `module` uses without one, with the names that
+    /// they have in an instance whose names begin with `prefix`
+    fn implicit_declarations(&self, module: ItemTreeId<TreeModule>, prefix: &str) -> String {
+        let mut out = String::new();
+        for (name, discipline) in self.implicit.get(&module).into_iter().flatten() {
+            if let Some(discipline) = discipline {
+                out.push_str(&format!("{discipline} {prefix}{name};\n"));
+            }
+        }
+        out
     }
 
     /// Same as `raw_port_bindings` but for `#(...)` parameter overrides.
@@ -1307,7 +1609,7 @@ impl ElabCtx<'_> {
             let Some(unit_name) = unit.name() else { continue };
             let base_name = unit_name.as_name();
 
-            let port_raw = self.raw_port_bindings(&parent, &target, &target_ast, &unit);
+            let port_raw = self.raw_port_bindings(parent_id, &parent, &target, &target_ast, &unit);
 
             let indices: Vec<Option<i32>> = match unit.width().and_then(|r| fold_width_range(&r)) {
                 Some((msb, lsb)) => {
@@ -1568,12 +1870,18 @@ impl ElabCtx<'_> {
             }
         }
 
+        // the nets that the module uses without a declaration are nets of the instance
+        for name in self.implicit.get(&target_id).into_iter().flat_map(|nets| nets.keys()) {
+            scope.subst.insert(name.clone(), format!("{prefix}{name}"));
+        }
+
         let body = self.render_items(target_id, &scope, param_binding, &port_names, prefix);
         let mut out = extra_decls.join("\n");
         if !out.is_empty() {
             out.push('\n');
         }
         out.push_str(&body);
+        out.push_str(&self.implicit_declarations(target_id, prefix));
         out
     }
 
@@ -1600,13 +1908,14 @@ impl ElabCtx<'_> {
         let rel_start = rel_range(base, items.first().unwrap().syntax().text_range()).start;
         let rel_end = rel_range(base, items.last().unwrap().syntax().text_range()).end;
 
-        let body = self.render_items(
+        let mut body = self.render_items(
             module_id,
             &Scope::default(),
             &HashMap::new(),
             &Default::default(),
             "",
         );
+        body.push_str(&self.implicit_declarations(module_id, ""));
         format!("{}{}{}", &full[..rel_start], body, &full[rel_end..])
     }
 }
@@ -2042,7 +2351,7 @@ endmodule
                 "    electrical c, d, g;\n    parameter integer K = 1;\n    real x;\n    real \
                  y[0:3];\n    genvar i;\n    event ev;\n    branch (c, d) br;\n    analog \
                  function real f;\n        input u;\n        real u;\n        f = \
-                 u;\n    endfunction\n",
+                 u;\n    endfunction\n    analog begin : blk\n        x = 1;\n    end\n",
             )
         };
         for (conn, message) in [
@@ -2053,8 +2362,8 @@ endmodule
             ("a, f", "'f' is a function of module 'top', not a net"),
             ("a, i", "'i' is a genvar of module 'top', not a net"),
             ("a, ev", "'ev' is a named event of module 'top', not a net"),
-            ("a, nosuch", "'nosuch' is not declared in module 'top'"),
-            (".p(a), .s(nosuch)", "'nosuch' is not declared in module 'top'"),
+            ("a, child", "'child' is an instance of module 'top', not a net"),
+            ("a, blk", "'blk' is a block of module 'top', not a net"),
             ("a, 1", "'1' is not a net"),
             ("a, c + d", "'c + d' is not a net"),
             ("a, V(c)", "'V(c)' is not a net"),
@@ -2069,7 +2378,9 @@ endmodule
             ("a, c[0]", "'c[0]' does not name a bit of a bus"),
             ("a, K[0]", "'K[0]' does not name a bit of a bus"),
             ("{c, d, K, g}, g", "'K' is a parameter of module 'top', not a net"),
-            ("{c, d, nosuch, g}, g", "'nosuch' is not declared in module 'top'"),
+            ("a, top.c", "'top.c' is not a net of module 'top'"),
+            ("a, nosuch[0]", "'nosuch[0]' does not name a bit of a bus"),
+            ("a, nosuch[0:0]", "bus slice 'nosuch[0:0]' does not name a bus"),
             ("{a[0], a[K], c, d}, g", "the index of 'a[K]' is not made of integer literals"),
             ("{4{x}}, g", "'x' is a variable of module 'top', not a net"),
         ] {
@@ -2082,6 +2393,15 @@ endmodule
             assert_eq!(error.matches("-->").count(), 1, "{conn}: {error}");
             assert!(error.contains("quad child("), "{conn}: {error}");
         }
+
+        // the name of an array of instances
+        let array = blocks("leaf x[0:1](a, b);\n    leaf y(a, x);", "");
+        let error = match CompilationDB::new_virtual(&array) {
+            Ok(_) => panic!("accepted the name of an array of instances"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("'x' is an instance of module 'top', not a net"), "{error}");
+        assert_eq!(error.matches("-->").count(), 1, "{error}");
 
         // once, however many instances the module with the connection has: it is flattened
         // for each of them, and by itself
@@ -2097,6 +2417,7 @@ endmodule
 module mid(p, n);
     inout p, n;
     electrical p, n, x;
+    parameter real xx = 1;
     leaf u1(p, x), u2(xx, n);
 endmodule
 module top(c, d, g);
@@ -2112,7 +2433,7 @@ endmodule
                 Err(error) => error.to_string(),
             };
             assert_eq!(
-                error.matches("'xx' is not declared in module 'mid'").count(),
+                error.matches("'xx' is a parameter of module 'mid', not a net").count(),
                 1,
                 "{instances}: {error}"
             );
@@ -2280,6 +2601,235 @@ endmodule
                 "{conn}: {error}"
             );
         }
+    }
+
+    /// `top(a, b, c)` with `top`, and `mid(p, n)` with `mid`: instantiations of `leaf(p, n)`
+    /// (electrical), of `heat(t, n)` (thermal) and of `sense(v, n)`, whose port `v` has the
+    /// discipline `voltage`
+    fn blocks(top: &str, mid: &str) -> String {
+        format!(
+            r#"
+`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ V(p, n);
+endmodule
+module heat(t, n);
+    inout t, n;
+    thermal t, n;
+    analog Pwr(t, n) <+ Temp(t, n);
+endmodule
+module sense(v, n);
+    inout v, n;
+    voltage v;
+    electrical n;
+    analog I(n) <+ V(v);
+endmodule
+module mid(p, n);
+    inout p, n;
+    electrical p, n;
+    {mid}
+endmodule
+module top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    thermal t;
+    {top}
+endmodule
+"#
+        )
+    }
+
+    /// The flattened text of a file whose modules use the nets `undeclared` without a
+    /// declaration: the file has one warning for each of them, at a place of the file as
+    /// it was written, and no other message
+    fn flattened_with_nets(source: &str, undeclared: &[&str]) -> String {
+        let db = CompilationDB::new_virtual(source).unwrap();
+        let diagnostics = db.compilation_unit().test_diagnostics(&db);
+        for net in undeclared {
+            let warning = format!("warning[L022]: net '{net}' is not declared in module");
+            assert_eq!(diagnostics.matches(&warning).count(), 1, "{net}: {diagnostics}");
+        }
+        assert_eq!(diagnostics.matches("warning[").count(), undeclared.len(), "{diagnostics}");
+        assert!(
+            !diagnostics.contains("error") && !diagnostics.contains("__elaborated"),
+            "{diagnostics}"
+        );
+        db.parse(db.compilation_unit().root_file()).tree().syntax().text().to_string()
+    }
+
+    /// The text of the module `name` of a flattened file
+    fn module_of<'a>(out: &'a str, name: &str) -> &'a str {
+        let start = out.find(&format!("module {name}(")).unwrap();
+        &out[start..start + out[start..].find("endmodule").unwrap()]
+    }
+
+    // "Nets can be used in structural descriptions without being declared. In this case,
+    // the net's discipline and domain binding will be determined by discipline resolution"
+    // (Verilog-AMS 2023, 3.6.5), and "If all the nets are of the same discipline, no rule
+    // is needed; that discipline becomes the resolved discipline of the net." (7.4.1).
+    // Before, such a name was refused, and before that it was written into the text of the
+    // instance, where it was not found.
+    #[test]
+    fn a_net_that_is_not_declared_is_a_net() {
+        // the instantiations of `top`, the net declarations that are made (each once), and
+        // branches of the module
+        for (top, nets, branches) in [
+            (
+                "leaf x1(a, n1), x2(n1, n2);\n    leaf x3(n2, b);",
+                &["electrical n1;", "electrical n2;"][..],
+                &["I(a, n1) <+ V(a, n1);", "I(n1, n2) <+ V(n1, n2);", "I(n2, b) <+"][..],
+            ),
+            ("leaf x1(.n(n1), .p(a)), x2(.p(n1), .n(b));", &["electrical n1;"], &["I(a, n1) <+"]),
+            // an array of instances has the net at the port of every instance
+            (
+                "leaf x[0:1](a, n1);\n    leaf y(n1, b);",
+                &["electrical n1;"],
+                &["I(a, n1) <+ V(a, n1);", "I(n1, b) <+"],
+            ),
+            // the discipline is that of the ports
+            (
+                "heat h1(tj, tc), h2(tc, t);",
+                &["thermal tj;", "thermal tc;"],
+                &["Pwr(tj, tc) <+ Temp(tj, tc);", "Pwr(tc, t) <+"],
+            ),
+            ("sense s1(vx, a), s2(vx, b);", &["voltage vx;"], &["I(a) <+ V(vx);"]),
+            // a net with the name of something in another module
+            ("leaf x1(a, p), x2(p, b);", &["electrical p;"], &["I(a, p) <+", "I(p, b) <+"]),
+        ] {
+            // the names of the nets that are made: the lint names each of them once
+            let names: Vec<&str> = nets
+                .iter()
+                .map(|net| net.rsplit(' ').next().unwrap().trim_end_matches(';'))
+                .collect();
+            let out = flattened_with_nets(&blocks(top, ""), &names);
+            let text = module_of(&out, "top");
+            for net in nets {
+                assert_eq!(text.matches(net).count(), 1, "{top}: {net}: {text}");
+            }
+            for branch in branches {
+                assert!(text.contains(branch), "{top}: {branch}: {text}");
+            }
+        }
+
+        // In a module that is instantiated: a net of each instance, and of the module
+        let out = flattened_with_nets(
+            &blocks("mid m1(a, b), m2(b, c);\n    mid m3(c, far);", "leaf u1(p, x), u2(x, n);"),
+            &["x", "far"],
+        );
+        let top = module_of(&out, "top");
+        for net in
+            ["electrical m1__x;", "electrical m2__x;", "electrical m3__x;", "electrical far;"]
+        {
+            assert_eq!(top.matches(net).count(), 1, "{net}: {top}");
+        }
+        for branch in ["I(a, m1__x) <+", "I(m1__x, b) <+", "I(b, m2__x) <+", "I(m3__x, far) <+"] {
+            assert!(top.contains(branch), "{branch}: {top}");
+        }
+        let mid = module_of(&out, "mid");
+        assert_eq!(mid.matches("electrical x;").count(), 1, "{mid}");
+        assert!(mid.contains("I(p, x) <+") && mid.contains("I(x, n) <+"), "{mid}");
+
+        // in a concatenation: one net for each name
+        let out = flattened_with_nets(&quad("{c, n1, n2, d}, g", "0:3", "inout"), &["n1", "n2"]);
+        assert_eq!(quad_nets(&out), "c n1 n2 d g");
+        let top = module_of(&out, "top");
+        assert_eq!(top.matches("electrical n1;").count(), 1, "{top}");
+        assert_eq!(top.matches("electrical n2;").count(), 1, "{top}");
+
+        for (top, message, place) in [
+            // "if multiple compatible disciplines are connected to the same net via multiple
+            // ports only one discipline can be assigned to that net. This is controlled by
+            // the resolveto form of the connect statement" (7.4.1)
+            (
+                "leaf x1(a, n1);\n    heat h1(n1, t);",
+                "'n1' is not declared in module 'top', and the ports that it is connected to \
+                 have the disciplines 'electrical' and 'thermal'",
+                "heat h1(n1, t);",
+            ),
+            (
+                "sense s1(n1, a);\n    leaf x1(n1, b);",
+                "have the disciplines 'voltage' and 'electrical': which of them the net gets \
+                 is said by a connect statement with resolveto, and this compiler reads none. \
+                 Declare the net",
+                "leaf x1(n1, b);",
+            ),
+        ] {
+            let error = match CompilationDB::new_virtual(&blocks(top, "")) {
+                Ok(_) => panic!("accepted {top}"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(message), "{top}: {error}");
+            assert_eq!(error.matches("-->").count(), 1, "{top}: {error}");
+            assert!(!error.contains("\nerror: "), "{top}: {error}");
+            assert!(error.contains(&format!("|     {place}")), "{top}: {error}");
+        }
+
+        // such a net is one net: no bus is made of it
+        let error = match CompilationDB::new_virtual(&quad("n1, g", "0:3", "inout")) {
+            Ok(_) => panic!("accepted a net at a bus port"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("width mismatch connecting 'n1' (1 net) to bus port 'p' (4 bits)"),
+            "{error}"
+        );
+
+        // It is a net of the port connections. A module that reads it in its analog block
+        // has not declared what it reads: the file is not flattened, and says so.
+        let db = CompilationDB::new_virtual(&blocks(
+            "leaf x1(a, n1);\n    analog I(n1, b) <+ V(n1, b);",
+            "",
+        ))
+        .unwrap();
+        let diagnostics = db.compilation_unit().test_diagnostics(&db);
+        assert!(diagnostics.contains("n1") && diagnostics.contains("not found"), "{diagnostics}");
+    }
+
+    // "It shall be an error to connect incompatible continuous disciplines together."
+    // (Verilog-AMS 2023, 7.4.3). Before, the error was that of a branch in the text of the
+    // instance, at a line of the flattened text.
+    #[test]
+    fn incompatible_disciplines_are_refused_at_the_connection() {
+        for (top, mid, message, place) in [
+            (
+                "leaf x1(a, t);",
+                "",
+                "'t' has the discipline 'thermal' and port 'n' of module 'leaf' the discipline \
+                 'electrical': the two are not compatible",
+                "leaf x1(a, t);",
+            ),
+            (
+                "heat h1(.n(b), .t(t));",
+                "",
+                "'b' has the discipline 'electrical' and port 'n' of module 'heat' the \
+                 discipline 'thermal'",
+                "heat h1(.n(b), .t(t));",
+            ),
+            // in a module that is instantiated three times: once
+            (
+                "mid m1(a, b), m2(b, c), m3(c, a);",
+                "heat h1(p, n);",
+                "'p' has the discipline 'electrical' and port 't' of module 'heat' the \
+                 discipline 'thermal'",
+                "heat h1(p, n);",
+            ),
+        ] {
+            let error = match CompilationDB::new_virtual(&blocks(top, mid)) {
+                Ok(_) => panic!("accepted {top} {mid}"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(message), "{top}: {error}");
+            assert_eq!(error.matches(message).count(), 1, "{top}: {error}");
+            assert!(error.contains(&format!("|     {place}")), "{top}: {error}");
+        }
+
+        // Disciplines that are compatible connect: "electrical and sig_flow_v are
+        // compatible disciplines because the nature for potential is same for both
+        // disciplines and the nature for flow does not exist in sig_flow_v." (3.11.1)
+        let out = flattened(&blocks("sense s1(a, b);", ""));
+        assert!(module_of(&out, "top").contains("I(b) <+ V(a);"), "{out}");
     }
 
     // What cannot be connected is said with its place in the file as it was written, as

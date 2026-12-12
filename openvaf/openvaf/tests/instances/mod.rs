@@ -29,6 +29,11 @@
 //! sub-range of a vector net or port declared within the module" or a concatenation (6.5.5).
 //! Anything else is refused once, at the connection ([`not_a_net`]).
 //!
+//! "Nets can be used in structural descriptions without being declared. In this case, the
+//! net's discipline and domain binding will be determined by discipline resolution" (3.6.5):
+//! a name of a port connection that the module does not declare is a net of the module, of
+//! the discipline of the ports that it is connected to ([`implicit_nets`]).
+//!
 //! "A scalar port can be connected to a scalar net and a vector port can be connected to a
 //! vector net or concatenated net expression of the matching width. In other words, the
 //! sizes of the ports and net need to match." (6.5.7.1): a net at a bus port and a bus at a
@@ -345,6 +350,43 @@ pub fn sizes() -> Result<()> {
     refuses("sizes", &wrong)
 }
 
+/// A name of a port connection that the module does not declare is a net of the module.
+/// Before, `leaf x1(a, n1), x2(n1, b);` was refused, and before that its errors were those
+/// of the text that the instances are flattened to.
+pub fn implicit_nets() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let cases: [(&str, &[Branch]); 6] = [
+        ("leaf x1(a, n1), x2(n1, b);", &[(1e-3, "a", "n1"), (1e-3, "n1", "b")]),
+        ("leaf x1(.n(n1), .p(a));", &[(1e-3, "a", "n1")]),
+        (
+            "leaf x1(a, n1);\n    leaf #(.g(3m)) x2(n1, n2), x3(n2, c);",
+            &[(1e-3, "a", "n1"), (3e-3, "n1", "n2"), (3e-3, "n2", "c")],
+        ),
+        // in a concatenation, and at the port of every instance of an array
+        (
+            "bus2 x1({n1, a}, b);\n    leaf x2(n1, c);",
+            &[(2e-3, "n1", "b"), (1e-3, "a", "b"), (1e-3, "n1", "c")],
+        ),
+        (
+            "leaf x[0:1](w, n1);\n    leaf y(n1, b);",
+            &[(1e-3, "w[0]", "n1"), (1e-3, "w[1]", "n1"), (1e-3, "n1", "b")],
+        ),
+        // with the name of a port of another module
+        ("leaf x1(a, p), x2(p, b);", &[(1e-3, "a", "p"), (1e-3, "p", "b")]),
+    ];
+    connects("implicit_nets", &cases)?;
+
+    // such a net is one net
+    let wrong = [
+        ("bus2 x1(n1, b);", "width mismatch connecting 'n1' (1 net) to bus port 'd' (2 bits)"),
+        ("leaf x1(a, n1[0]);", "'n1[0]' does not name a bit of a bus"),
+    ];
+    refuses("implicit_nets", &wrong)
+}
+
 /// A port on what is no net of the module: refused with one message for the connection, at
 /// its place in the file as it was written, however many instances the module has.
 pub fn not_a_net() -> Result<()> {
@@ -352,16 +394,19 @@ pub fn not_a_net() -> Result<()> {
         return Ok(());
     }
 
-    const NOT_DECLARED: &str = "a port is connected to a net of the module, and no net is made \
-                                for a name that is not declared";
     // the instantiation of `top`, the instantiation of `mid`, where the message points,
     // the message
     let wrong = [
         ("leaf x1(a, K);", "", "leaf x1(a, K);", "'K' is a parameter of module 'top', not a net"),
         ("leaf x1(a, x);", "", "leaf x1(a, x);", "'x' is a variable of module 'top', not a net"),
         ("leaf x1(a, br);", "", "leaf x1(a, br);", "'br' is a branch of module 'top', not a net"),
-        ("leaf x1(a, nosuch);", "", "leaf x1(a, nosuch);", "'nosuch' is not declared in module"),
-        ("leaf x1(.n(nosuch), .p(a));", "", "leaf x1(.n(nosuch), .p(a));", NOT_DECLARED),
+        (
+            "leaf x1(a, x1);",
+            "",
+            "leaf x1(a, x1);",
+            "'x1' is an instance of module 'top', not a net",
+        ),
+        ("leaf x1(a, nosuch[0]);", "", "leaf x1(a, nosuch[0]);", "does not name a bit of a bus"),
         ("leaf x1(a, 1);", "", "leaf x1(a, 1);", "'1' is not a net"),
         ("leaf x1(a, a + c);", "", "leaf x1(a, a + c);", "'a + c' is not a net"),
         ("leaf x1(a, V(c));", "", "leaf x1(a, V(c));", "'V(c)' is not a net"),
@@ -370,13 +415,13 @@ pub fn not_a_net() -> Result<()> {
         ("leaf x1(a, c[0]);", "", "leaf x1(a, c[0]);", "'c[0]' does not name a bit of a bus"),
         ("bus2 x1({a, K}, b);", "", "bus2 x1({a, K}, b);", "'K' is a parameter of module 'top'"),
         // in a module that has no instance, one instance and three
-        ("leaf x1(a, b);", "leaf u1(p, xx);", "leaf u1(p, xx);", "'xx' is not declared in module"),
-        ("mid x1(a, b);", "leaf u1(p, xx);", "leaf u1(p, xx);", "'xx' is not declared in module"),
+        ("leaf x1(a, b);", "leaf u1(p, M);", "leaf u1(p, M);", "'M' is a parameter of module"),
+        ("mid x1(a, b);", "leaf u1(p, M);", "leaf u1(p, M);", "'M' is a parameter of module"),
         (
             "mid x1(a, b), x2(a, c), x3(c, b);",
-            "leaf u1(p, xx);",
-            "leaf u1(p, xx);",
-            "'xx' is not declared in module 'mid'",
+            "leaf u1(p, M);",
+            "leaf u1(p, M);",
+            "'M' is a parameter of module 'mid', not a net",
         ),
     ];
     for compact in [true, false] {
@@ -393,7 +438,7 @@ pub fn not_a_net() -> Result<()> {
                     "module top(",
                     &format!(
                         "module mid(p, n);\n    inout p, n;\n    electrical p, n;\n    \
-                         {inner}\nendmodule\nmodule top("
+                         parameter integer M = 1;\n    {inner}\nendmodule\nmodule top("
                     ),
                 );
             std::fs::write(&root_file, &source)?;
