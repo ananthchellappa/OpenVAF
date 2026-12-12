@@ -90,9 +90,9 @@ module b_lit(in, out);
     end
 endmodule
 
-// (B) The sample and hold of a_next with an output variable as the one that should carry the value: an output
-// variable is never kept, so x is 0 at the start of every evaluation, with -s as well, and the sample exists only
-// in the evaluation of the event.
+// (B) The sample and hold of a_next with an output variable as the one that should carry the value. No statement
+// of an event assigns "hold", and such an output variable is never kept: x is 0 at the start of every evaluation,
+// with -s as well, and the sample exists only in the evaluation of the event.
 module b_next_op(in, out);
     inout in, out;
     electrical in, out;

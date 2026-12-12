@@ -13,9 +13,10 @@
 //! - Compiled with `-s` (full Verilog-A semantics) a variable that is read before it is
 //!   assigned in an evaluation is hidden state: it is kept from one evaluation to the next.
 //!   An output variable (one with a `desc` or `units` attribute; as the compiler stands
-//!   one that is declared in a named block as well, see `is_output_var`) is the exception:
-//!   it starts every evaluation from its initial value. The statement of a global event
-//!   (`initial_step`, `final_step`) runs only at its event.
+//!   one that is declared in a named block as well, see `is_output_var`) is kept only if
+//!   the statement of an event assigns it; any other output variable starts every
+//!   evaluation from its initial value. The statement of a global event (`initial_step`,
+//!   `final_step`) runs only at its event.
 //! - Compiled without `-s` (a compact model, the default) nothing is kept: a variable that
 //!   is read before it is assigned has its initial value in every evaluation, and the
 //!   statement of a global event runs in every evaluation. `transition()` and `slew()`
@@ -97,9 +98,9 @@
 //!    statements run or not): the only assignments in front of some read are in statements
 //!    of global events, which run in every evaluation without `-s` and so assign `v` again
 //!    in each. `-s` makes these statements run at their event only, and `v` hidden state.
-//! 3. with `-s`: `v` is an output variable. An output variable is never hidden state.
-//!    (Without `-s` this is case 1 or 2, and the message says that `-s` alone does not
-//!    help.)
+//!
+//! With `-s` the lint is silent: a variable that a monitored statement assigns and that is
+//! read before it is assigned is hidden state, an output variable as well.
 //!
 //! If every read that makes `v` carried over sees the event, a module may be written for
 //! a value that is there in the evaluation of the event only: `@(timer(...)) reset = 1;
@@ -110,8 +111,7 @@
 //! - one of these reads is a direct read of the right-hand side of a contribution, and the
 //!   branches of the read and of the monitored statement are nested: what the contribution
 //!   gets in the evaluation of the event is in no solution; or
-//! - nothing takes up the value of the event (and with `-s`, case 3, it goes on into no
-//!   variable that is kept); or
+//! - nothing takes up the value of the event; or
 //! - the statement of another monitored event sets `v` back: it assigns the literal 0 to
 //!   `v`, whose initial value is 0 (the module has no `analog initial` block), at a place
 //!   where no assignment of the same evaluation precedes it but for those of other
@@ -123,8 +123,8 @@
 //! The same loss through another variable, without `-s` only: no read of `v` is not
 //! preceded by an assignment, an assignment to another variable `w` reads `v` directly
 //! where an assignment to `v` in a monitored statement reaches (outside of the statements
-//! of events), `w` is carried over by a read that does not see an event (it is not an
-//! output variable and not itself assigned in a monitored statement), and the right-hand
+//! of events), `w` is carried over by a read that does not see an event (it is a variable
+//! that `-s` keeps and not itself assigned in a monitored statement), and the right-hand
 //! side of a contribution reads `v` directly where such an assignment reaches, or nothing
 //! takes up the value of the event (`qn = q; @(cross(...)) qn = !q; q = qn;`). One
 //! assignment is followed, not a chain of them, and not a condition.
@@ -149,7 +149,8 @@
 //! statement reads `v` directly at a place that this assignment can reach without `v`
 //! being assigned in between, the branches of the two are nested, and the value of `v`
 //! goes on into no variable that some read finds not preceded by an assignment (an output
-//! variable does not count). With `-s` such a variable is hidden state and can keep the
+//! variable that no statement of an event assigns does not count: `-s` does not keep it).
+//! With `-s` such a variable is hidden state and can keep the
 //! value: `x = hold; @(cross(...)) x = V(in); hold = x;` holds. Without `-s` that module
 //! gets `event_value_not_kept`, or nothing where more than one assignment lies between.
 //!
@@ -212,13 +213,11 @@ use crate::validation::body::{BodyValidationDiagnostic, RandomForm, NO_SIGNATURE
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum NotKeptCause {
     /// Compiled without `-s`: a read that no assignment precedes has the initial value
-    /// (case 1). `output_var`: `-s` alone does not help, the variable is an output variable.
-    Compact { output_var: bool },
+    /// (case 1)
+    Compact,
     /// Compiled without `-s`: the assignment `reset` in the statement of a global event, which
     /// runs in every evaluation, precedes the read (case 2)
-    CompactGlobal { reset: ExprId, output_var: bool },
-    /// Compiled with `-s`: an output variable is never hidden state (case 3)
-    OutputVar,
+    CompactGlobal { reset: ExprId },
 }
 
 /// An assignment to a variable in a monitored statement
@@ -469,14 +468,15 @@ fn is_global(events: &[Event]) -> bool {
     events.iter().any(|event| matches!(event, Event::Global { .. }))
 }
 
-/// A variable that the compiler never keeps as hidden state: one with a `desc` or `units`
-/// attribute that is declared in the module or in a block of it.
+/// An output variable: one with a `desc` or `units` attribute that is declared in the
+/// module or in a block of it. With `-s` the compiler keeps such a variable as hidden state
+/// only if the statement of an event assigns it (`detect_hidden_state` in `sim_back`).
 ///
 /// By the standard (Verilog-AMS 2023, 3.2.1) only a variable that is declared in the module
 /// is an output variable. The compiler takes one that is declared in a named block for one
 /// as well (`ModuleInfo::collect` in `sim_back` compares the path of the declaration, which
-/// `RecDeclarations` never extends), and `detect_hidden_state` keeps no output variable.
-/// The lint follows what is compiled (UI test `a_opvar_blk`).
+/// `RecDeclarations` never extends). The lint follows what is compiled (UI test
+/// `a_opvar_blk`).
 fn is_output_var(db: &dyn HirTyDB, var: VarId) -> bool {
     let loc = var.lookup(db.upcast());
     if matches!(loc.scope.src, DefMapSource::Function(_)) {
@@ -969,10 +969,12 @@ pub(super) fn collect(
     let Walk { vars, var_idx, .. } = walk;
     let info_of = |var: VarId| var_idx.get(&var).map(|&idx| &vars[idx].1);
     // with -s a variable that is read before it is assigned is hidden state, unless it is
-    // an output variable
-    let is_kept = |var: VarId| {
-        info_of(var).map_or(false, |info| info.read_unassigned) && !is_output_var(db, var)
-    };
+    // an output variable that no statement of an event assigns
+    let event_assigned: AHashSet<VarId> =
+        infer.event_assigned_vars(db.upcast(), body).into_iter().collect();
+    let kept_with_s = |var: VarId| !is_output_var(db, var) || event_assigned.contains(&var);
+    let is_kept =
+        |var: VarId| info_of(var).map_or(false, |info| info.read_unassigned) && kept_with_s(var);
     // what the values of these variables go on into: an assignment that precedes every read
     // of such a variable can bring back what an event has left in the one that is kept
     let fed_by_kept = flows.reach(vars.iter().map(|(var, _)| *var).filter(|var| is_kept(*var)));
@@ -989,12 +991,9 @@ pub(super) fn collect(
                         through: Option<(VarId, ExprId)>,
                         set_back: Option<ExprId>| {
             let EventAssign { dst, stmt, event, .. } = assign;
-            let kept_var = through.map_or(var, |(other, _)| other);
-            let output_var = is_output_var(db, kept_var);
             let cause = match kind {
-                ReadKind::Unassigned if compact => NotKeptCause::Compact { output_var },
-                ReadKind::Unassigned => NotKeptCause::OutputVar,
-                ReadKind::Global(reset) => NotKeptCause::CompactGlobal { reset, output_var },
+                ReadKind::Unassigned => NotKeptCause::Compact,
+                ReadKind::Global(reset) => NotKeptCause::CompactGlobal { reset },
             };
             (
                 dst,
@@ -1016,8 +1015,9 @@ pub(super) fn collect(
             // evaluation: else every evaluation assigns the variable again behind the
             // statements of the events, and none leaves the value of an event behind
             let Some(&assign) = state.last_event.get(&var) else { continue };
-            // with -s the variable is hidden state, unless it is an output variable
-            if !compact && !is_output_var(db, var) {
+            // with -s the variable is hidden state: a monitored statement assigns it, so
+            // it is kept also if it is an output variable
+            if !compact {
                 continue;
             }
             if let Some((read, kind)) = info.kept_read() {
@@ -1032,9 +1032,8 @@ pub(super) fn collect(
                 // module can be written for that, unless another event sets the variable
                 // back
                 let set_back = info.set_back_by_another_event();
-                let (vars, taken) = flows.of(var);
-                let kept = !compact && vars.iter().any(|&other| other != var && is_kept(other));
-                if set_back.is_none() && (taken || kept) {
+                let (_, taken) = flows.of(var);
+                if set_back.is_none() && taken {
                     continue;
                 }
                 not_kept(assign, read, kind, None, set_back)
@@ -1071,7 +1070,7 @@ pub(super) fn collect(
                 // followed
                 let through = info.goes_on.iter().find_map(|&(other, read, assign)| {
                     let other_info = info_of(other)?;
-                    if other_info.event_assign.is_some() || is_output_var(db, other) {
+                    if other_info.event_assign.is_some() || !kept_with_s(other) {
                         return None;
                     }
                     let (kept_read, kind) = other_info.kept_read()?;

@@ -64,6 +64,8 @@ Models are by default compiled without hidden state support. This is appropriate
 
 To compile a device with hidden state support the command line option `-s` (`--hidden-state`) must be given. To inspect the list of hidden states of a model after the compilation is finished, pass the `--dump-hs` command line option. For Verilog-A constructs that introduce hidden state to work properly you must compile with `-s` and use a simulator that properly supports it (VACASK at this point). `--dump-hs` turns `-s` on.
 
+An output variable (one with a `desc` or `units` attribute) is never hidden state, with one exception: one that the statement of an event assigns is kept like any other variable (see [Output variables that the statement of an event assigns](#output-variables-that-the-statement-of-an-event-assigns)).
+
 One construct keeps hidden state without `-s` as well: the reset of `idt(expr, ic, assert)`. A module that uses it needs a simulator that calls `accept()`, however it is compiled (see [Time integral with a reset](#time-integral-with-a-reset)).
 
 See the tests and demos in VACASK to find out more. 
@@ -198,7 +200,8 @@ The terms.
 `event_value_not_kept` (L019): a variable is assigned in a monitored statement, that assignment can be the last one to the variable in an evaluation, and a read of the variable is not preceded by an assignment and not in doubt. The warning is given
 - without `-s`: the read has the initial value of the variable in every evaluation that does not run the statement (the sample and hold above, a counter `@(cross(...)) n = n + 1;`, a flag that one event sets and the statement of another event reads, a state that `transition()` reads).
 - without `-s`, where the only assignment in front of the read stands in the statement of a global event: `@(initial_step) n = 0;` runs in every evaluation without `-s`, so the counter is cleared in each. This is how the standard writes a counter (5.10.2), and it counts only with `-s`.
-- with `-s`, for an output variable (one with a `desc` or `units` attribute): the compiler never keeps an output variable, it starts every evaluation from its initial value. As the compiler stands this also holds for such a variable that is declared in a named block, which the standard does not call an output variable (3.2.1).
+
+With `-s` the warning is not given: a variable that a monitored statement assigns and that is read before it is assigned is hidden state, an output variable (one with a `desc` or `units` attribute) as well, see [Output variables that the statement of an event assigns](#output-variables-that-the-statement-of-an-event-assigns).
 
 If every such read sees the event, the module may be written for a value that is there in the evaluation of the event only, and the warning is given only if a contribution reads the variable directly at one of these reads (what a contribution gets in that evaluation is in no solution), if nothing takes up the variable or one that its value goes on into, or if the statement of another monitored event sets the variable back (see below). So these two get no warning: they do without `-s` what they are written for.
 ```verilog
@@ -239,7 +242,7 @@ end
 ```
 With `-s` `q` is hidden state and the output toggles; without `-s` `q` is 0 in every evaluation. The warning names both variables (`'q' does not keep the value that the statement of an event assigns to 'qn'`). It follows one assignment that reads the variable directly, outside of the statements of events.
 
-What to do: compile with `-s` (`--hidden-state`). For an output variable keep the value in a variable without attributes and assign that to the output variable (`@(cross(...)) held = V(in); shown = held;`). If the value is meant for the evaluation of the event only (a flag for a `$strobe`), assign the variable in every evaluation, in front of the event statement or at the end of the block: no warning is given then, and the module is the same with `-s`.
+What to do: compile with `-s` (`--hidden-state`). If the value is meant for the evaluation of the event only (a flag for a `$strobe`), assign the variable in every evaluation, in front of the event statement or at the end of the block: no warning is given then, and the module is the same with `-s`.
 ```
 warning[L019]: 'held' does not keep the value that the statement of an event assigns to it
   --> sh.va:7:35
@@ -255,7 +258,7 @@ warning[L019]: 'held' does not keep the value that the statement of an event ass
 ```
 
 `event_value_not_solved` (L020), with `-s` and without: no read of a variable is not preceded by an assignment (so the variable itself is never kept), the variable is assigned in a monitored statement all of whose events are `cross()` or `timer()`, and the right-hand side of a contribution statement reads the variable directly at a place that this assignment reaches without the variable being assigned in between (the pulse above). Three more things are asked for:
-- The value of the variable goes on into no variable that some read finds not preceded by an assignment. With `-s` such a variable is hidden state and can keep the value: `x = hold; @(cross(V(in) - 0.5, +1)) x = V(in); hold = x; V(out) <+ x;` holds what it sampled with `-s` and gets no warning there (without `-s` it gets `event_value_not_kept` for `hold`). An output variable does not count: it is never kept.
+- The value of the variable goes on into no variable that some read finds not preceded by an assignment. With `-s` such a variable is hidden state and can keep the value: `x = hold; @(cross(V(in) - 0.5, +1)) x = V(in); hold = x; V(out) <+ x;` holds what it sampled with `-s` and gets no warning there (without `-s` it gets `event_value_not_kept` for `hold`). An output variable that no statement of an event assigns does not count: it is never kept.
 - Nor does the value of such a variable go on into this one, where that variable is one that a monitored statement assigns (or one that the value of such a variable goes on into): the assignment in front of the read can then bring back what the event has left there. `held = keep; @(cross(V(in) - 0.5, +1)) begin keep = V(in); held = keep; end V(out) <+ held;` computes `held` in the statement of the event as it does at the start of every evaluation, holds what it sampled with `-s` and gets no warning there (without `-s` it gets `event_value_not_kept` for `keep`). A variable that is kept and that no event writes does not count: `@(initial_step) base = 0.25;` with `x = base; @(cross(V(in) - 0.5, +1)) x = 1; I(out) <+ V(out) - x;` gets the warning, and its output is 0.25 V at every timepoint.
 - The branches of `if` and `case` statements that the event statement stands in and those that the contribution stands in are nested (one list of branches is the start of the other). An event statement under `if (dbg == 1)` and a contribution under `if (dbg == 0)` say nothing about each other.
 
@@ -289,13 +292,38 @@ What is not detected, and what a warning cannot know:
 - Where every read sees the event and none is a direct read of a contribution, one `$strobe` (or anything else that takes up a value) that reads the variable, or a variable that its value goes on into, turns `event_value_not_kept` off, unless another event sets the variable back: the compiler cannot tell a module that loses the value (`@(cross(...)) held = V(in); y = 2*held; if (y > 5) $strobe("high"); V(out) <+ y;`) from one that is written for the evaluation of the event. A flag that another event sets back with something else than the literal 0 (`@(timer(t2, per)) rst = off;` with a parameter `off`) is such a case.
 - `event_value_not_solved` is given for `cross()` and `timer()` only. "The cross() function will not generate events for non-transient analyses, such as ac, dc, or noise analyses of SPICE (see 4.6.1), but the above() function can" (5.10.3.2), and `absdelta()` generates events "During initialization or dc sweep analysis" (5.10.3.4): the simulator solves such a point again with the statement, so its value is in that solution (measured in ngspice: `x = 0; @(above(V(in) - 0.5)) x = 1; I(out) <+ V(out) - x;` gives 1 V at an operating point with the input above the threshold, and 0 V behind a crossing in a transient). A named event can occur at such a point as well, where `above()` or `@(initial_step)` raises it. The statements of these events are not reported, also where they run in a transient only and the value is lost.
 - An event control with `initial_step` or `final_step` in its list is not a monitored statement. Without `-s` its statement runs in every evaluation: `@(initial_step or cross(V(smpl) - 2.5, +1)) vout = V(in) > 2.5;`, the example of the standard (5.10.1), follows its input in every evaluation there and samples only with `-s`. No warning says so. With `-s`, a variable that such a statement sets and the block clears in every evaluation is not reported either.
-- An output variable that only a global statement assigns (`@(initial_step) x = 1;` with `-s`) loses the value as well and is not reported; nor is an output variable that the analog block never reads, although the simulator reads it after every evaluation.
+- Without `-s`, an output variable that the analog block never reads (`@(cross(...)) tlast = $abstime;` with `tlast` only shown) loses the value and is not reported, although the simulator reads it after every evaluation. With `-s` it is kept.
 - A variable that the block clears behind the event statement in every evaluation is taken for one that is meant for the evaluation of the event: no warning, also where an earlier read was meant to have the value in the next evaluation.
 - A file in which a module instantiates another one is flattened as a text before it is compiled. Every warning of such a file, also one for a module on its own, names a place in that text (`FILE__elaborated.va`, which is not written to disk, and a line of it), as every diagnostic of such a file does, and a module that is instantiated is reported once on its own and once more per instance.
 
 The cost: the analysis runs only for an analog block in which a monitored statement assigns a variable, looks at each statement twice, and its time grows with the size of the block (a loop is walked like the statement of an `if`, so the depth of loops does not matter). At every branch it copies what it knows of the variables that monitored statements assign and of those that their values go on into, so a block with thousands of such variables and thousands of branches takes about twice the time in the front end (measured on a generated module with 5000 variables, 714 of them assigned by an event, and 5000 `if` statements: 9.5 s in place of 4.6 s in a debug build).
 
 Checked in ngspice, with and without `-s`, on 80 modules: for each one the compiler warns where the source says so and nowhere else, and it warns if and only if the value is lost in a transient (the output stays at the value it has without the event, or a `$strobe` never prints the value). The exceptions are the modules that show the limits above (no warning, and the value is lost: 10 of them with `-s`, two of which are the `reset` flag above that `-s` keeps, and 9 without) and the 2 that ngspice does not run (`absdelta()`, and a `@(final_step)` statement). Two further sets, 52 modules of an independent review and 24 of a last check, were compiled and simulated the same way: none gets a warning while its value arrives, in either mode.
+
+Output variables that the statement of an event assigns
+=======================================================
+An output variable is a variable of the module with a `desc` or `units` attribute: "Module scope variables with a description or units attribute, or both, shall be known as output variables, and Verilog-AMS simulators shall provide access to their values" (Verilog-AMS 2023, 3.2.1). The compiler keeps no output variable from one evaluation to the next: with `-s` as well it starts every evaluation from its initial value. A compact model stays free of hidden state that way although it assigns some of its output variables only under a condition (BSIM-BULK and BSIM-CMG do).
+
+A behavioural model uses an output variable for what an event measures: the sample of a sample and hold, the number of crossings, the time of the last one. The statement of an event runs only when the event occurs, so what it assigns is meant to last until the next occurrence. With `-s` an output variable that the statement of an event assigns is therefore kept like any other variable:
+
+```
+(* desc = "number of crossings" *) integer n;
+(* desc = "sample", units = "V" *) real held;
+(* desc = "time of the last crossing", units = "s" *) real tlast;
+...
+@(cross(V(in) - 0.5, +1)) begin n = n + 1; held = V(in); tlast = $abstime; end
+V(out) <+ held;
+```
+
+`n` counts, `out` holds the sample, and the simulator shows the three values between the events. Before, `out` was 0 V at every time point and the simulator showed 0 for all three, with `-s` and without.
+
+- The statement of every event counts: `cross`, `above`, `timer`, `absdelta`, a named event, `initial_step`, `final_step`, and a list of them. So `@(initial_step) v0 = V(in);` keeps `v0` for the rest of the analysis.
+- An assignment anywhere in the statement counts (under an `if`, in a loop), and so does an `output` or `inout` argument of an analog function that the statement calls.
+- Such a variable is hidden state under the conditions of every other variable: its value at the end of an evaluation can differ from its initial value, and something sees the value from the evaluation before. The simulator's reading of an output variable is something that sees it. An output variable that the block assigns again in every evaluation behind the statement of the event is not kept (nothing would be seen of it).
+- Every other output variable is what it was: never hidden state, also if it is read before it is written (it then has its initial value) or written under a condition. None of the 40 model files of the compiler's integration tests (BSIM, PSP, HiSIM, HICUM, MEXTRAM, EKV and others) has other hidden state with `-s` than before. Treating every output variable like any other variable would give BSIM-BULK one hidden state and BSIM-CMG four, where they have none, and HICUM/L2 two more.
+- Without `-s` nothing is kept, as before, and `event_value_not_kept` says so for a variable that the module reads.
+
+Checked in ngspice: the values of the output variables of the module above as the simulator shows them (0.5 V, 4 crossings, 3.5 µs at the end of a run with crossings at 0.5, 1.5, 2.5 and 3.5 µs; 1 and 3 crossings at 1.2 and 3.2 µs), and the models of the two warnings.
 
 Time integral with a reset
 ==========================

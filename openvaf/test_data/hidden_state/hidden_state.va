@@ -24,7 +24,10 @@
 //   - Compile WITHOUT the option that turns all variables into output
 //     variables; only the n_opvar_* variables are output variables.
 //   - Output variables are never hidden state. Reading one before it is
-//     written gives its initializer.
+//     written gives its initializer. The exception is an output variable
+//     that the statement of an event assigns: it is kept like any other
+//     variable (test hidden_state_event_opvar of sim_back; this file has
+//     no such variable).
 //   - Cases are independent unless a comment says otherwise.
 //   - Event cases (@(initial_step), @(final_step)) state the expected result
 //     assuming the event bodies are gated on the simulator's initial/final-step

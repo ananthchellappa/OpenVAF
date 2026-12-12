@@ -82,6 +82,103 @@ endmodule
     assert_eq!(found, ["seed"]);
 }
 
+/// An output variable (one with a `desc` or `units` attribute) that the statement of an
+/// event assigns is hidden state like any other variable: the statement runs only when its
+/// event occurs, so what it assigns is meant to last until the next one. `s_*` are hidden
+/// state, `n_*` are not.
+///
+/// Every other output variable is as in `hidden_state.va` (N14 to N16): never hidden
+/// state, also when it is read before it is written or written under a condition.
+#[test]
+fn hidden_state_event_opvar() {
+    let src = r#"`include "disciplines.vams"
+module ev_opvar(a, b);
+    inout a, b;
+    electrical a, b;
+    (* desc = "sampled at a crossing, read by a contribution" *) real s_held;
+    (* desc = "time of a crossing, only shown" *) real s_shown;
+    (* units = "1" *) integer s_count;       // counted by a timer, only shown
+    (* desc = "captured at the initial step" *) real s_istep;
+    (* desc = "captured at the last point" *) real s_fstep;
+    (* desc = "output argument of a function called at an event" *) real s_fun;
+    (* desc = "assigned under a condition inside the statement of an event" *) real s_nested;
+    (* desc = "an event of a list" *) real s_list;
+    (* desc = "written in every evaluation" *) real n_always;
+    (* desc = "written under a condition" *) real n_cond;
+    (* desc = "read before written" *) real n_lag;
+    (* desc = "assigned at an event and again in every evaluation" *) real n_over;
+    real n_scratch;                          // no output variable, assigned at an event, never read
+    real n_dummy;
+
+    analog function real capture;
+        input v;
+        output o;
+        real v, o;
+        begin
+            o = v;
+            capture = v;
+        end
+    endfunction
+
+    analog begin
+        @(cross(V(a, b) - 0.5, +1))
+            s_held = V(a, b);
+        I(a, b) <+ 1e-15 * s_held;
+
+        @(cross(V(a, b) - 0.3, -1)) begin
+            s_shown = $abstime;
+            n_scratch = V(a, b);
+        end
+
+        @(timer(0, 1e-9))
+            s_count = s_count + 1;
+
+        @(initial_step)
+            s_istep = V(a, b);
+
+        @(final_step)
+            s_fstep = V(a, b);
+
+        @(above(V(a, b) - 0.7))
+            n_dummy = capture(V(a, b), s_fun);
+
+        @(cross(V(a, b) - 0.9, 0)) begin
+            if (V(a, b) > 0.0)
+                s_nested = V(a, b);
+        end
+
+        @(initial_step or cross(V(a, b) - 0.2, +1))
+            s_list = V(a, b);
+
+        n_always = V(a, b);
+
+        if (V(a, b) > 1.0)
+            n_cond = V(a, b);
+
+        I(a, b) <+ 1e-15 * n_lag;
+        n_lag = V(a, b);
+
+        @(cross(V(a, b) - 0.1, 0))
+            n_over = 1.0;
+        n_over = V(a, b);
+    end
+endmodule
+"#;
+    let mut db = CompilationDB::new_virtual(src).unwrap();
+    db.set_full_semantics_flag(true);
+    let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+    let mut literals = Rodeo::new();
+    let mut found: Vec<String> = Context::detect_hidden_state(&db, &mut literals, &modules[0])
+        .into_iter()
+        .map(|var| var.name(&db).to_string())
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        ["s_count", "s_fstep", "s_fun", "s_held", "s_istep", "s_list", "s_nested", "s_shown"]
+    );
+}
+
 /// The offset of each `idt(expr, ic, assert)` call site is hidden state, in the
 /// order of the call sites (one for each pass of a loop on a genvar), also in a
 /// compact model, which has no other hidden state. The list is the text of

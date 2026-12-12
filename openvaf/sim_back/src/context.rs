@@ -124,6 +124,11 @@ impl<'a> Context<'a> {
     ///
     /// Output variables (op vars) are never hidden state. They start from their
     /// initializer in every evaluation, so they stay in the set of constant variables.
+    ///
+    /// The exception is an output variable that the statement of an event assigns
+    /// (`@(cross(...)) held = V(in);`). Such a statement runs only when its event
+    /// occurs, so what it assigns is meant to last until the next occurrence: the
+    /// variable is treated like any other variable.
     pub fn detect_hidden_state(
         db: &CompilationDB,
         literals: &mut Rodeo,
@@ -158,6 +163,9 @@ impl<'a> Context<'a> {
         .with_blocks(LoweredBlocks::Analog)
         .with_compact(false)
         .build(literals);
+
+        let event_assigned: AHashSet<Variable> =
+            module.module.analog_block(db).event_assigned_vars(db).into_iter().collect();
 
         let mut constant: AHashSet<Variable> = probe_intern
             .params
@@ -195,10 +203,11 @@ impl<'a> Context<'a> {
             gvn.remove_unnecessary_insts(&mut func, &dom_tree);
 
             // Variables whose final value differs from their initial value are not constant.
-            // Output variables always start from their initializer and stay constant.
+            // Output variables always start from their initializer and stay constant,
+            // unless the statement of an event assigns them.
             let mut changed = false;
             for (var, init_val) in init {
-                if module.op_vars.contains_key(&var) {
+                if module.op_vars.contains_key(&var) && !event_assigned.contains(&var) {
                     continue;
                 }
                 let Some(out) = intern.outputs.get(&PlaceKind::Var(var)).and_then(|v| v.expand())

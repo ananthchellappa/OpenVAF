@@ -86,6 +86,58 @@ pub struct InferenceResult {
 }
 
 impl InferenceResult {
+    /// The variables that the statement of an event assigns (`@(...) statement`) in `body`:
+    /// by an assignment, or as an `output` or `inout` argument of an analog function that
+    /// is called there. The statement of every event counts (a monitored event, a named
+    /// event, `initial_step`, `final_step`), with all the statements it contains.
+    ///
+    /// The compiler keeps such a variable from one evaluation to the next with `-s` also
+    /// if it is an output variable (`detect_hidden_state` in `sim_back`), and the lint
+    /// `event_value_not_kept` follows that. Both ask here.
+    pub fn event_assigned_vars(&self, db: &dyn HirDefDB, body: &Body) -> Vec<VarId> {
+        let mut vars = Vec::new();
+        let mut assigned = |expr: ExprId| {
+            if let Ty::Var(_, var) = self.expr_types[expr] {
+                if !vars.contains(&var) {
+                    vars.push(var);
+                }
+            }
+        };
+
+        let mut stmts: Vec<StmtId> = body
+            .stmts
+            .iter()
+            .filter_map(|stmt| match stmt {
+                Stmt::EventControl { body, .. } => Some(*body),
+                _ => None,
+            })
+            .collect();
+        let mut exprs = Vec::new();
+        while let Some(stmt) = stmts.pop() {
+            let stmt = &body.stmts[stmt];
+            if let Stmt::Assignment { dst, .. } = *stmt {
+                assigned(dst);
+            }
+            stmt.walk_child_stmts(|child| stmts.push(child));
+            stmt.walk_child_exprs(|expr| exprs.push(expr));
+            while let Some(expr) = exprs.pop() {
+                let call = self.resolved_calls.get(&expr);
+                if let (Expr::Call { args, .. }, Some(&ResolvedFun::User { func, .. })) =
+                    (&body.exprs[expr], call)
+                {
+                    let fun = db.function_data(func);
+                    for (arg, &expr) in fun.args.iter().zip(args) {
+                        if arg.is_output {
+                            assigned(expr);
+                        }
+                    }
+                }
+                body.exprs[expr].walk_child_exprs(|child| exprs.push(child));
+            }
+        }
+        vars
+    }
+
     pub fn infere_body_query(db: &dyn HirTyDB, id: DefWithBodyId) -> Arc<InferenceResult> {
         let body = db.body(id);
         let result = InferenceResult {

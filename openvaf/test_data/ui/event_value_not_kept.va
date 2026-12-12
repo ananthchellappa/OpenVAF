@@ -366,8 +366,9 @@ module a_next_q(in, out);
     end
 endmodule
 
-// (A) What to write for an output variable: keep the value in a variable without attributes and assign that to the
-// output variable. With -s it holds; without -s "held" is lost like any other variable.
+// (A) A value kept in a variable without attributes and assigned to an output variable in every evaluation (what
+// had to be written for an output variable before 2026-12-11, when the compiler kept none). With -s it holds;
+// without -s "held" is lost like any other variable.
 module a_opfix(in, out);
     inout in, out;
     electrical in, out;
@@ -380,34 +381,35 @@ module a_opfix(in, out);
     end
 endmodule
 
-// (A) An output variable (one with a desc or units attribute) starts every evaluation from its initial value, with -s
-// as well: it is never hidden state. The value is lost in both modes.
+// (A) An output variable (one with a desc or units attribute) that the statement of an event assigns. With -s it is
+// kept like any other variable (since 2026-12-11; before, the compiler kept no output variable and the value was
+// lost in both modes). Without -s it is lost like any other.
 module a_opvar(in, out);
     inout in, out;
     electrical in, out;
     (* desc = "held value", units = "V" *) real held;
     analog begin
-        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact full
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
         V(out) <+ held;
     end
 endmodule
 
 // (A) A variable with a desc attribute that is declared in a named block. The compiler treats it like an output
-// variable of the module: it is never hidden state (openvaf-r --dump-hs lists none for this module), and the
-// value is lost in both modes.
+// variable of the module. The statement of an event assigns it, so with -s it is kept (since 2026-12-11; before,
+// openvaf-r --dump-hs listed none for this module and the value was lost in both modes).
 module a_opvar_blk(in, out);
     inout in, out;
     electrical in, out;
     analog begin : blk
         (* desc = "held value" *) real held;
-        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact full
+        @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
         V(out) <+ held;
     end
 endmodule
 
-// (A) An output variable that only transition() reads. With -s transition() takes up the 1 of the evaluation of
-// the event, and the output variable is 0 again in the next one: a pulse of 0.5, and no warning (the module may be
-// written for it). Without -s transition() is compiled as its first argument: the output never moves.
+// (A) An output variable that only transition() reads. With -s it keeps the 1 that the statement of the event
+// assigns (since 2026-12-11; before, it was 0 again in the next evaluation and the output was a pulse of 0.5): the
+// output goes to 1 and stays. Without -s transition() is compiled as its first argument: the output never moves.
 module a_opvar_tran(in, out);
     inout in, out;
     electrical in, out;

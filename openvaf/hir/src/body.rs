@@ -43,6 +43,13 @@ impl Body {
                 _ => None,
             })
     }
+
+    /// The variables that the statement of an event assigns (`@(...) statement`), see
+    /// [`InferenceResult::event_assigned_vars`](inference::InferenceResult::event_assigned_vars)
+    pub fn event_assigned_vars(&self, db: &CompilationDB) -> Vec<Variable> {
+        let vars = self.infere.event_assigned_vars(db, &self.body);
+        vars.into_iter().map(|id| Variable { id }).collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

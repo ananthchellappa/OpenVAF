@@ -841,33 +841,19 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                         format!("the statement of another event sets '{name}' back here: it is written for a value that is kept until then"),
                     ));
                 }
-                let output_var_note = format!(
-                    "'{name}' is an output variable (it has a desc or units attribute): it starts every evaluation from its initial value, with -s as well"
-                );
-                let output_var_help = format!(
-                    "keep the value in a variable without these attributes and assign that to '{name}'"
-                );
                 let notes = match cause {
-                    NotKeptCause::Compact { output_var } => {
+                    NotKeptCause::Compact => {
                         labels.extend(self.expr_label(
                             read,
                             LabelStyle::Secondary,
                             format!("read here: without an assignment in front of it in the same evaluation, '{name}' has its initial value"),
                         ));
-                        let mut notes = vec![
+                        vec![
                             "without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event".to_owned(),
-                        ];
-                        if output_var {
-                            notes.push(output_var_note);
-                            notes.push(format!(
-                                "help: compile with -s (--hidden-state), {output_var_help}"
-                            ));
-                        } else {
-                            notes.push(format!("help: compile with -s (--hidden-state): '{name}' then keeps its value from one evaluation to the next"));
-                        }
-                        notes
+                            format!("help: compile with -s (--hidden-state): '{name}' then keeps its value from one evaluation to the next"),
+                        ]
                     }
-                    NotKeptCause::CompactGlobal { reset, output_var } => {
+                    NotKeptCause::CompactGlobal { reset } => {
                         labels.extend(self.expr_label(
                             reset,
                             LabelStyle::Secondary,
@@ -878,26 +864,10 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                             LabelStyle::Secondary,
                             format!("read here: '{name}' has the value of that assignment, and nothing that an event assigned in an earlier evaluation"),
                         ));
-                        let mut notes = vec![
+                        vec![
                             "without -s nothing is kept from one evaluation to the next, and the statement of a global event (initial_step, final_step) runs in every evaluation".to_owned(),
-                        ];
-                        if output_var {
-                            notes.push(output_var_note);
-                            notes.push(format!(
-                                "help: compile with -s (--hidden-state), {output_var_help}"
-                            ));
-                        } else {
-                            notes.push(format!("help: compile with -s (--hidden-state): the statement of a global event then runs only at its event, and '{name}' keeps its value from one evaluation to the next"));
-                        }
-                        notes
-                    }
-                    NotKeptCause::OutputVar => {
-                        labels.extend(self.expr_label(
-                            read,
-                            LabelStyle::Secondary,
-                            format!("read here: without an assignment in front of it in the same evaluation, '{name}' has its initial value"),
-                        ));
-                        vec![output_var_note, format!("help: {output_var_help}")]
+                            format!("help: compile with -s (--hidden-state): the statement of a global event then runs only at its event, and '{name}' keeps its value from one evaluation to the next"),
+                        ]
                     }
                 };
 

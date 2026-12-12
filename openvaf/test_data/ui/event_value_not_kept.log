@@ -341,11 +341,11 @@ warning[L019]: 'q' does not keep the value that the statement of an event assign
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'held' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:377:35
+    --> /event_value_not_kept.va:378:35
     |
-377 |         @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
+378 |         @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
     |                                   ^^^^ assigned here, in the statement of an event
-378 |         shown = held;
+379 |         shown = held;
     |                 ---- read here: without an assignment in front of it in the same evaluation, 'held' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
@@ -353,51 +353,48 @@ warning[L019]: 'held' does not keep the value that the statement of an event ass
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'held' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:390:35
+    --> /event_value_not_kept.va:392:35
     |
-390 |         @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact full
+392 |         @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
     |                                   ^^^^ assigned here, in the statement of an event
-391 |         V(out) <+ held;
+393 |         V(out) <+ held;
     |                   ---- read here: without an assignment in front of it in the same evaluation, 'held' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
-    = 'held' is an output variable (it has a desc or units attribute): it starts every evaluation from its initial value, with -s as well
-    = help: compile with -s (--hidden-state), keep the value in a variable without these attributes and assign that to 'held'
+    = help: compile with -s (--hidden-state): 'held' then keeps its value from one evaluation to the next
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'held' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:403:35
+    --> /event_value_not_kept.va:405:35
     |
-403 |         @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact full
+405 |         @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
     |                                   ^^^^ assigned here, in the statement of an event
-404 |         V(out) <+ held;
+406 |         V(out) <+ held;
     |                   ---- read here: without an assignment in front of it in the same evaluation, 'held' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
-    = 'held' is an output variable (it has a desc or units attribute): it starts every evaluation from its initial value, with -s as well
-    = help: compile with -s (--hidden-state), keep the value in a variable without these attributes and assign that to 'held'
+    = help: compile with -s (--hidden-state): 'held' then keeps its value from one evaluation to the next
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'flag' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:416:35
+    --> /event_value_not_kept.va:418:35
     |
-416 |         @(cross(V(in) - 0.5, +1)) flag = 1;    // warns: event_value_not_kept compact
+418 |         @(cross(V(in) - 0.5, +1)) flag = 1;    // warns: event_value_not_kept compact
     |                                   ^^^^ assigned here, in the statement of an event
-417 |         V(out) <+ transition(flag, 0, 10n, 10n);
+419 |         V(out) <+ transition(flag, 0, 10n, 10n);
     |                              ---- read here: without an assignment in front of it in the same evaluation, 'flag' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
-    = 'flag' is an output variable (it has a desc or units attribute): it starts every evaluation from its initial value, with -s as well
-    = help: compile with -s (--hidden-state), keep the value in a variable without these attributes and assign that to 'flag'
+    = help: compile with -s (--hidden-state): 'flag' then keeps its value from one evaluation to the next
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'held' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:430:13
+    --> /event_value_not_kept.va:432:13
     |
-430 |             held = V(in);    // warns: event_value_not_kept compact
+432 |             held = V(in);    // warns: event_value_not_kept compact
     |             ^^^^ assigned here, in the statement of an event
     .
-433 |         y = 2 * held;
+435 |         y = 2 * held;
     |                 ---- read here: without an assignment in front of it in the same evaluation, 'held' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
@@ -405,11 +402,11 @@ warning[L019]: 'held' does not keep the value that the statement of an event ass
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'keep' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:450:41
+    --> /event_value_not_kept.va:452:41
     |
-449 |         held = keep;
+451 |         held = keep;
     |                ---- read here: without an assignment in front of it in the same evaluation, 'keep' has its initial value
-450 |         @(cross(V(in) - 0.5, +1)) begin keep = V(in); held = keep; end    // warns: event_value_not_kept compact
+452 |         @(cross(V(in) - 0.5, +1)) begin keep = V(in); held = keep; end    // warns: event_value_not_kept compact
     |                                         ^^^^ assigned here, in the statement of an event
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
@@ -417,12 +414,12 @@ warning[L019]: 'keep' does not keep the value that the statement of an event ass
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'st' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:469:41
+    --> /event_value_not_kept.va:471:41
     |
-465 |         if (st)
+467 |         if (st)
     |             -- read here: without an assignment in front of it in the same evaluation, 'st' has its initial value
     .
-469 |         @(cross(V(in) - 0.5, +1)) begin st = 1; vo = 1.0; end    // warns: event_value_not_kept compact
+471 |         @(cross(V(in) - 0.5, +1)) begin st = 1; vo = 1.0; end    // warns: event_value_not_kept compact
     |                                         ^^ assigned here, in the statement of an event
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
@@ -430,9 +427,9 @@ warning[L019]: 'st' does not keep the value that the statement of an event assig
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'n' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:481:24
+    --> /event_value_not_kept.va:483:24
     |
-481 |             repeat (2) n = n + 1;    // warns: event_value_not_kept compact
+483 |             repeat (2) n = n + 1;    // warns: event_value_not_kept compact
     |                        ^   - read here: without an assignment in front of it in the same evaluation, 'n' has its initial value
     |                        |    
     |                        assigned here, in the statement of an event
@@ -442,11 +439,11 @@ warning[L019]: 'n' does not keep the value that the statement of an event assign
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'held' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:494:35
+    --> /event_value_not_kept.va:496:35
     |
-494 |         @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
+496 |         @(cross(V(in) - 0.5, +1)) held = V(in);    // warns: event_value_not_kept compact
     |                                   ^^^^ assigned here, in the statement of an event
-495 |         V(out) <+ held;
+497 |         V(out) <+ held;
     |                   ---- read here: without an assignment in front of it in the same evaluation, 'held' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
@@ -454,12 +451,12 @@ warning[L019]: 'held' does not keep the value that the statement of an event ass
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'x' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:505:35
+    --> /event_value_not_kept.va:507:35
     |
-505 |         @(cross(V(in) - 0.5, -1)) x = 0;    // warns: event_value_not_kept compact
+507 |         @(cross(V(in) - 0.5, -1)) x = 0;    // warns: event_value_not_kept compact
     |                                   ^ assigned here, in the statement of an event
-506 |         @(cross(V(in) - 0.5, +1)) x = 1;
-507 |         I(out) <+ V(out) - x;
+508 |         @(cross(V(in) - 0.5, +1)) x = 1;
+509 |         I(out) <+ V(out) - x;
     |                            - read here: without an assignment in front of it in the same evaluation, 'x' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
@@ -467,9 +464,9 @@ warning[L019]: 'x' does not keep the value that the statement of an event assign
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'n' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:518:13
+    --> /event_value_not_kept.va:520:13
     |
-518 |             n = n + 1;    // warns: event_value_not_kept compact
+520 |             n = n + 1;    // warns: event_value_not_kept compact
     |             ^   - read here: without an assignment in front of it in the same evaluation, 'n' has its initial value
     |             |    
     |             assigned here, in the statement of an event
@@ -479,11 +476,11 @@ warning[L019]: 'n' does not keep the value that the statement of an event assign
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'th' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:534:34
+    --> /event_value_not_kept.va:536:34
     |
-533 |         @(initial_step) th = 0.3;
+535 |         @(initial_step) th = 0.3;
     |                         -- without -s the statement of a global event runs in every evaluation: 'th' is assigned again here
-534 |         @(cross(V(in) - th, +1)) th = th + 0.2;    // warns: event_value_not_kept compact
+536 |         @(cross(V(in) - th, +1)) th = th + 0.2;    // warns: event_value_not_kept compact
     |                         --       ^^ assigned here, in the statement of an event
     |                         |         
     |                         read here: 'th' has the value of that assignment, and nothing that an event assigned in an earlier evaluation
@@ -493,9 +490,9 @@ warning[L019]: 'th' does not keep the value that the statement of an event assig
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'n' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:545:28
+    --> /event_value_not_kept.va:547:28
     |
-545 |         @(timer(0.5u, 1u)) n = n + 1;    // warns: event_value_not_kept compact
+547 |         @(timer(0.5u, 1u)) n = n + 1;    // warns: event_value_not_kept compact
     |                            ^   - read here: without an assignment in front of it in the same evaluation, 'n' has its initial value
     |                            |    
     |                            assigned here, in the statement of an event
@@ -505,11 +502,11 @@ warning[L019]: 'n' does not keep the value that the statement of an event assign
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'q' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:557:35
+    --> /event_value_not_kept.va:559:35
     |
-557 |         @(cross(V(in) - 0.5, +1)) q = 1;    // warns: event_value_not_kept compact
+559 |         @(cross(V(in) - 0.5, +1)) q = 1;    // warns: event_value_not_kept compact
     |                                   ^ assigned here, in the statement of an event
-558 |         V(out) <+ transition(q, 0, 10n);
+560 |         V(out) <+ transition(q, 0, 10n);
     |                              - read here: without an assignment in front of it in the same evaluation, 'q' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
@@ -517,11 +514,11 @@ warning[L019]: 'q' does not keep the value that the statement of an event assign
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 's' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:569:35
+    --> /event_value_not_kept.va:571:35
     |
-569 |         @(cross(V(in) - 0.5, +1)) s = 0.25;    // warns: event_value_not_kept compact
+571 |         @(cross(V(in) - 0.5, +1)) s = 0.25;    // warns: event_value_not_kept compact
     |                                   ^ assigned here, in the statement of an event
-570 |         @(cross(V(in) - 0.5, -1)) held = s + 0.5;    // warns: event_value_not_kept compact
+572 |         @(cross(V(in) - 0.5, -1)) held = s + 0.5;    // warns: event_value_not_kept compact
     |                                          - read here: without an assignment in front of it in the same evaluation, 's' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
@@ -529,11 +526,11 @@ warning[L019]: 's' does not keep the value that the statement of an event assign
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'held' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:570:35
+    --> /event_value_not_kept.va:572:35
     |
-570 |         @(cross(V(in) - 0.5, -1)) held = s + 0.5;    // warns: event_value_not_kept compact
+572 |         @(cross(V(in) - 0.5, -1)) held = s + 0.5;    // warns: event_value_not_kept compact
     |                                   ^^^^ assigned here, in the statement of an event
-571 |         V(out) <+ held;
+573 |         V(out) <+ held;
     |                   ---- read here: without an assignment in front of it in the same evaluation, 'held' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
@@ -541,11 +538,11 @@ warning[L019]: 'held' does not keep the value that the statement of an event ass
     = event_value_not_kept is set to warn by default
 
 warning[L019]: 'held' does not keep the value that the statement of an event assigns to it
-    --> /event_value_not_kept.va:583:17
+    --> /event_value_not_kept.va:585:17
     |
-583 |                 held = V(in);    // warns: event_value_not_kept compact
+585 |                 held = V(in);    // warns: event_value_not_kept compact
     |                 ^^^^ assigned here, in the statement of an event
-584 |         V(out) <+ held;
+586 |         V(out) <+ held;
     |                   ---- read here: without an assignment in front of it in the same evaluation, 'held' has its initial value
     |
     = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
