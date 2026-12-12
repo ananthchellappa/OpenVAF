@@ -490,6 +490,15 @@ impl BodyLoweringCtx<'_, '_, '_> {
         rhs: Value,
         is_zero: bool,
     ) {
+        // Both ends of the branch are the reference node: nets that are declared ground, or
+        // one such net alone ("The node associated with the net will be the global reference
+        // node in the circuit.", Verilog-AMS 2023, 3.6.4). What flows from the reference
+        // node to itself is in no equation.
+        let (hi, lo) = write.nodes(self.ctx.db);
+        if self.ctx.node(hi).is_none() && lo.map_or(true, |lo| self.ctx.node(lo).is_none()) {
+            return;
+        }
+
         let mut negate = false;
         if let BranchWrite::Unnamed { hi, lo } = &mut write {
             self.lower_contribute_unnamed_branch(&mut negate, hi, lo, voltage_src)

@@ -19,6 +19,9 @@ pub struct NodeCollapse {
     pairs: TiSet<CollapsePair, (SimUnknown, Option<SimUnknown>)>,
     /// node pairs that are collapsed as a result of another node collapsing
     extra_pairs: TiVec<CollapsePair, HybridBitSet<CollapsePair>>,
+    /// The pairs that are collapsed in every instance: the node of a net that is declared
+    /// ground, with the reference node
+    always: Vec<CollapsePair>,
 }
 
 impl NodeCollapse {
@@ -40,6 +43,21 @@ impl NodeCollapse {
                 let lo =
                     lo.map(|lo| dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(lo)));
                 pairs.insert((hi, lo));
+            }
+        }
+        // "Each ground declaration is associated with an already declared net of continuous
+        // discipline. The node associated with the net will be the global reference node in
+        // the circuit." (Verilog-AMS 2023, 3.6.4) No potential is read from the node of such
+        // a net (it is zero), so its column of the matrix is empty: the node is collapsed
+        // into the reference node, and the simulator has no unknown for it. A port is a
+        // terminal, which the simulator connects, and is left as it is.
+        let mut always = Vec::new();
+        for node in ctx.module.module.internal_nodes(ctx.db) {
+            if !node.is_gnd(ctx.db) {
+                continue;
+            }
+            if let Some(node) = dae_system.unknowns.index(&SimUnknownKind::KirchoffLaw(node)) {
+                always.push(pairs.ensure((node, None)).0);
             }
         }
         let mut extra_pairs = TiVec::from(vec![HybridBitSet::default(); pairs.len()]);
@@ -65,7 +83,13 @@ impl NodeCollapse {
                 }
             }
         }
-        NodeCollapse { pairs, extra_pairs }
+        NodeCollapse { pairs, extra_pairs, always }
+    }
+
+    /// The pairs that are collapsed in every instance, whatever its parameters are: the
+    /// node of a net that is declared ground, with the reference node
+    pub fn always(&self) -> impl Iterator<Item = CollapsePair> + '_ {
+        self.always.iter().copied()
     }
 
     /// indicates that a collapse hint was provided, `f` is called

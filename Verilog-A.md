@@ -39,6 +39,7 @@ Verilog-A constructs that do not introduce hidden state
 - `analysis()` with one name or with a list: `analysis("ac", "noise")` is 1 if one of the names is the analysis that runs (Verilog-AMS 2023, 4.6.1). Which names are true in which evaluation is the simulator's side
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
 - module instantiation (via flattening). A port is connected to a net, to a bit or a part of a bus, or to a concatenation of these: `bus4 x1({a, c, w[1:0]}, b);`. A net between instances need not be declared (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one))
+- a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator (see [A net that is declared ground](#a-net-that-is-declared-ground))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
 - the escape sequences of a string literal: `\n`, `\t`, `\\`, `\"` and `\ddd` (see [Special characters in strings](#special-characters-in-strings))
@@ -721,6 +722,41 @@ Tokens that no blank separates. Where the tokens that a macro leaves stand again
 the comment of the macro took in the rest of the line, `*V(p, n);`. A `` `define `` with a text and a comment behind it is in 10 of the 26 model folders of the integration tests (counted in their text). Now the preprocessor makes a blank between two such tokens where they would read as something else, and a newline behind a comment to the end of the line that ends the text of a macro; see [Compiler directives](#compiler-directives).
 
 Tests: `instances_ports` (19 lists that keep the rules, with `-s` and without: the nodes of the descriptor and the currents at every node), `instances_port_errors` (15 that do not compile), the UI test `instance_port_errors.va`, and in `hir` `port_connection_errors_are_reported`, `syntax_errors_of_an_instantiation_are_reported`, `errors_are_reported_against_the_source`, `warnings_are_reported_against_the_source`, `the_options_decide_again` and `macros_of_a_flattened_file_keep_their_blanks`. Checked in ngspice with `-s` and without: 100 checks in `local-probes/ngspice-ver_55/instance-ports` (16 circuits by their currents, 15 lists that are refused with one error at their line, three errors elsewhere in the file). For what a port is connected to: `instances_concatenations` (17 concatenations by the currents at every node and 17 that are refused with their message, with `-s` and without), `instances_not_a_net` (15 connections to what is no net: the message, once, at the line of the connection in the file as it was written, no library), `instances_implicit_nets` (six circuits with nets that are not declared by the currents at every node, two refusals), the lint through the command line in `undeclared_net_lint` of the driver (six sets of flags), `instances_sizes` (five arrays of instances by the currents at every node, seven sizes that do not match), the exit status in `exit_status` of the driver, and in `hir` `concatenation_connects_a_bus_port`, `replication_connects_an_input_port`, `invalid_concatenations_are_refused`, `concatenations_resolve_through_parent_bindings`, `computed_index_of_a_concatenated_bus_port`, `concatenations_of_many_nets` (1 to 257 nets), `concatenation_and_an_array_of_instances`, `what_is_no_net_is_refused_at_the_connection`, `a_net_that_is_not_declared_is_a_net`, `incompatible_disciplines_are_refused_at_the_connection`, `the_sizes_of_a_port_and_of_its_connection_match` and `port_connection_refusals_have_their_place`. Checked in ngspice with `-s` and without: 306 checks in `local-probes/ngspice-ver_55/concat-ports` (19 circuits with a concatenation, five with an array of instances, one with a net at every bit and three with a concatenation of 8, 64 and 300 nets by their currents; 19 concatenations, 8 sizes that do not match and 30 connections to what is no net or to a net of a discipline that is not compatible, refused with their message at their line and status 65; five circuits with nets that the check lets through; 15 circuits with nets that are not declared, by their currents and their warnings: between instances, by name, in a concatenation, at an array of instances, in a module in between, three levels deep in arrays of instances, thermal nets, a chain of 8, 64 and 300 instances through 7, 63 and 299 such nets).
+
+A net that is declared ground
+=============================
+
+"Each ground declaration is associated with an already declared net of continuous discipline. The node associated with the net will be the global reference node in the circuit." (Verilog-AMS 2023, 3.6.4) "The potential of the reference node, which is called ground in electrical systems, is always zero (0)." (1.3.1.1)
+
+```verilog
+module top(a, b);
+    inout a, b;
+    electrical a, b, gnd, mid;
+    ground gnd;
+    analog begin
+        I(a, gnd) <+ 1m * V(a, gnd);
+        I(a, mid) <+ 2m * V(a, mid);
+        I(mid, b) <+ 3m * V(mid, b);
+        I(mid, gnd) <+ 4m * V(mid, gnd);
+    end
+endmodule
+```
+
+- The potential of such a net is zero wherever it is read, and its node is the reference node of the simulator. The descriptor has the node of the net and the reference node among its collapsible pairs, and the set-up of every instance marks the pair: this is the node collapsing of OSDI, as `V(x) <+ 0;` uses it. The simulator has no unknown for the net.
+- This holds for a branch with a name and without one, in both directions, for a potential contribution (`V(mid, gnd) <+ 1k * I(mid, gnd);`), for a net that is shorted to the ground net (`V(mid, gnd) <+ 0;`), for several ground nets, for a ground net of another discipline (`thermal tg; ground tg;`) and for a ground net at the ports of instances.
+- What flows from the reference node to itself is in no equation: `I(gnd) <+ x;` and a contribution to a branch between two ground nets are left out. Before, `I(gnd) <+ 1m;` was a panic of the compiler (`internal error: entered unreachable code`).
+
+Before, the node of the net was an unknown of the model and a node of its own in the simulator (`n1#gnd` in ngspice). No potential is read from it, so its column of the matrix was empty. Measured with 14 models, a at 1 V and b at the reference (compiler `d6f6ad35`; the module above is one of them, and 2.5556 mA is its current):
+
+- VACASK stopped on each of the 14: `NaN found in vector, row node 'nx:gnd'`, and the analysis was aborted.
+- ngspice with KLU (`option klu`, as an init file for the Skywater PDK has it; the default of ngspice is Sparse 1.3) gave 0 V at every node, also at the 1 V source, and 0 A, without a message, for 8 of the 14 (the module above among them). It was right for the other 6.
+- ngspice with Sparse (`option sparse`) was right for the 14. With a branch that has a name (`branch (a, gnd) br;`) it stopped too: `singular matrix: check node n1#gnd`.
+
+Now each is right in the three.
+
+Not done. A port that is declared ground stays a terminal: the module takes its potential as zero, and the node that the simulator connects to it is not tied to the reference node. A net that nothing is connected to is still an unknown with an empty row and column; ngspice with KLU gives 0 V at every node without a message where such a net is not the last one of the module, and VACASK stops with the name of the node.
+
+Tests: `ground_nets` (nine modules with `-s` and without: the collapsible pair, its mark after the set-up, the nodes of the simulation, the current at every node, an entry of the matrix for every unknown). Checked in ngspice with KLU and with Sparse and in VACASK, with `-s` and without: 280 checks in `local-probes/ngspice-ver_55/ground-net` (20 models, among them chains of 8, 64 and 300 nets with the ground net declared in the middle).
 
 Local parameters
 ================

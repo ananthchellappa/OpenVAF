@@ -669,6 +669,15 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         }
 
+        // The node of a net that is declared ground is collapsed into the reference node in
+        // every instance (Verilog-AMS 2023, 3.6.4): marked at the entry, so that it is
+        // marked however the set-up ends.
+        builder.select_bb_before_terminator(func.layout.entry_block().unwrap());
+        for pair in module.node_collapse.always() {
+            let idx = cx.const_unsigned_int(pair.into());
+            unsafe { inst_data.store_is_collapsible(cx, builder.llbuilder, instance, idx) };
+        }
+
         builder.select_bb(exit_bb);
         for (&kind, val) in module.init.intern.outputs.iter() {
             if let PlaceKind::CollapseImplicitEquation(eq) = kind {
