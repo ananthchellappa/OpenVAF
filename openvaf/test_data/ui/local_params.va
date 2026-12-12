@@ -1,0 +1,24 @@
+// A local parameter (Verilog-AMS 2023, 3.4.5) cannot be set: an instantiation does not name
+// it and does not count it among the parameters that it assigns by order (6.3.2), and no
+// alias gives it another name to be set by.
+`include "disciplines.vams"
+
+module lp(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1m;
+    localparam real twice = 2 * g;
+    parameter real h = 1.0;
+    aliasparam t = twice; // error: 'twice' is a local parameter and cannot have the alias 't'
+    aliasparam gg = g;
+    analog I(a, b) <+ (twice + h) * V(a, b);
+endmodule
+
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    lp #(.twice(5m)) x1(a, b); // error: 'twice' is a local parameter of module 'lp' and cannot be set (instance 'x1')
+    lp #(2m, 3.0) x2(a, b);
+    lp #(2m, 3.0, 4.0) x3(a, b); // error: instance 'x3' of module 'lp' has 3 positional parameter override(s), but 'lp' only declares 2
+    lp #(.g(2m), .h(3.0)) x4(a, b);
+endmodule

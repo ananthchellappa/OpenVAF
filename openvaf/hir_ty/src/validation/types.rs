@@ -13,7 +13,7 @@ use syntax::name::Name;
 use syntax::{ast, AstNode, SyntaxNodePtr};
 use typed_index_collections::TiSlice;
 
-use crate::db::HirTyDB;
+use crate::db::{Alias, HirTyDB};
 use crate::lower::{lookup_nature, parent_of, DisciplineTy, NatureKey, NatureTy};
 
 #[derive(PartialEq, Eq, Clone, Debug)]
@@ -36,6 +36,10 @@ pub enum TypeValidationDiagnostic {
     ExpectedPort { node: NodeId, src: ErasedAstId },
     IncompatibleBranch { branch: BranchId, node1: NodeId, node2: NodeId },
     NatureDiscipline { kind: NatureDisciplineError, src: ErasedAstId },
+    // `aliasparam alias = param;` for a local parameter. An alias "allows an alternate name
+    // to be used when overriding module parameter values" (Verilog-AMS 2023, 3.4.7), and a
+    // local parameter is one that cannot be overridden (3.4.5).
+    AliasOfLocalParam { decl: ErasedAstId, alias: Name, param: Name },
 }
 
 /// Errors in nature and discipline declarations
@@ -133,6 +137,17 @@ impl TypeValidationCtx<'_> {
     }
 
     fn verify_alias(&mut self, alias: AliasParamId) {
+        if let Some(Alias::Param(param)) = self.db.resolve_alias(alias) {
+            let param = self.db.param_data(param);
+            if param.is_local {
+                let decl = alias.lookup(self.db.upcast()).ast_id(self.db.upcast()).into();
+                self.report(TypeValidationDiagnostic::AliasOfLocalParam {
+                    decl,
+                    alias: self.db.alias_data(alias).name.clone(),
+                    param: param.declared_name().clone(),
+                });
+            }
+        }
         if self.db.resolve_alias(alias).is_none() {
             let loc = alias.lookup(self.db.upcast());
             let data = self.db.alias_data(alias);

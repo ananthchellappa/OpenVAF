@@ -172,15 +172,26 @@ impl ModuleInfo {
                         }
                     };
 
+                    // A local parameter has the value of its expression, with the
+                    // parameters as the instance has them: `localparam real area = w * l;`
+                    // with w and l of the instance. So it is one of the instance, whatever
+                    // its attribute says. Its name is for a message only, with its blocks.
+                    let is_local = param.is_local(db);
+                    let name = if is_local {
+                        declarations.to_block_path(&name)
+                    } else {
+                        declarations.to_path(name)
+                    };
                     params.insert(
                         param,
                         ParamInfo {
-                            name: declarations.to_path(name),
+                            name,
                             alias: Vec::new(),
                             unit: units,
                             description: desc,
                             group,
-                            is_instance,
+                            is_instance: is_instance || is_local,
+                            is_local,
                         },
                     );
                 }
@@ -293,6 +304,10 @@ pub struct ParamInfo {
     pub description: String,
     pub group: String,
     pub is_instance: bool,
+    /// A parameter that the simulator does not see and cannot set: a `localparam`
+    /// (Verilog-AMS 2023, 3.4.5) or a parameter of a named block (5.3.2). It is none of the
+    /// descriptor. `name` has the names of its blocks then, `block.p`.
+    pub is_local: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

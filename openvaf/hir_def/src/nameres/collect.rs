@@ -552,14 +552,23 @@ impl DefCollector<'_> {
 
         let target_tree_id = target.lookup(self.db).id;
         let target_module = &self.tree[target_tree_id];
-        let expected_params: Vec<Name> = target_module
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                ModuleItem::Parameter(p) => Some(self.tree[*p].name.clone()),
-                _ => None,
-            })
-            .collect();
+        // "Local parameter declarations are not considered when assigning by order"
+        // (Verilog-AMS 2023, 6.3.2), and a local parameter cannot be assigned by name
+        // (3.4.5).
+        let params_of = |local: bool| -> Vec<Name> {
+            target_module
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    ModuleItem::Parameter(p) if self.tree[*p].is_local == local => {
+                        Some(self.tree[*p].name.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let expected_params = params_of(false);
+        let local_params = params_of(true);
         let port_names: Vec<Name> = target_module
             .nodes
             .iter()
@@ -620,7 +629,14 @@ impl DefCollector<'_> {
                 for assign in &assigns {
                     if let Some(name) = assign.name() {
                         let name = name.as_name();
-                        if !expected_params.contains(&name) {
+                        if local_params.contains(&name) {
+                            self.map.diagnostics.push(DefDiagnostic::LocalInstanceParam {
+                                ast_id,
+                                instance: inst.name.clone(),
+                                module: inst.module.clone(),
+                                param: name,
+                            });
+                        } else if !expected_params.contains(&name) {
                             self.map.diagnostics.push(DefDiagnostic::UnknownInstanceParam {
                                 ast_id,
                                 instance: inst.name.clone(),

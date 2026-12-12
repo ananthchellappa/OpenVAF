@@ -431,6 +431,17 @@ impl OsdiInstance {
         unsafe { ptr::copy_nonoverlapping(vals.as_ptr(), ptr, vals.len()) };
     }
 
+    /// Sets the parameter `param` of the instance
+    pub fn set_real_param(&self, param: u32, val: f64) {
+        let flags = ACCESS_FLAG_SET | ACCESS_FLAG_INSTANCE;
+        let ptr = self.descriptor.access(self.data, ptr::null_mut(), param, flags);
+        let ptr = ptr as *mut f64;
+        if ptr.is_null() {
+            unreachable!("invalid parameter access")
+        }
+        unsafe { ptr.write(val) };
+    }
+
     /// Whether the simulator has set the parameter `param` of the instance
     pub fn param_given(&self, param: u32) -> bool {
         self.descriptor.given_flag_instance(self.data, param) != 0

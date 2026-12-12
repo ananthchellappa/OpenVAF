@@ -210,6 +210,20 @@ impl<'a> OsdiModule<'a> {
         )
     }
 
+    /// What a module reports if the local parameter `param` (`ParamInfo::is_local`) has a
+    /// value outside of its range of values (see `local_param_out_of_bounds` in stdlib.c):
+    /// with its name, that of the array for an element of one
+    pub fn local_param_out_of_bounds_msg(
+        &self,
+        db: &CompilationDB,
+        param: hir::Parameter,
+    ) -> String {
+        let name = &self.info.params[&param].name;
+        let name = crate::param_ids::array_name_and_len(db, param, name)
+            .map_or_else(|| name.to_string(), |(name, _)| name);
+        format!("local parameter {name} is out of bounds\n")
+    }
+
     /// The module keeps the offset of an `idt(expr, ic, assert)` call site, which is
     /// hidden state in a compact model too
     pub fn has_idt_offset(&self) -> bool {

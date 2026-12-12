@@ -26,6 +26,7 @@ mod genvar;
 mod jacobian_const;
 mod laplace;
 mod load;
+mod local_params;
 mod mock_sim;
 mod natures;
 mod random;
@@ -2873,6 +2874,9 @@ harness! {
         Test::new("functions_nested_calls", &functions::nested_calls),
         Test::new("functions_strings", &functions::strings),
         Test::new("functions_array_arguments", &functions::array_arguments),
+        Test::new("local_params_hidden", &local_params::hidden),
+        Test::new("local_params_out_of_range", &local_params::out_of_range),
+        Test::new("local_params_by_order", &local_params::by_order),
         Test::new("arrays_declaration", &arrays::declaration),
         Test::new("arrays_runtime_index", &arrays::runtime_index),
         Test::new("arrays_evaluation_order", &arrays::evaluation_order),

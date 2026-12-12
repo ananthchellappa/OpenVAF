@@ -411,7 +411,8 @@ impl ParValues {
 // Arrays of parameters: real and integer, ascending and descending, of the model and of the
 // instance, with a range of values that holds for every element, read with a constant index
 // and with one that a parameter gives, in the default of another parameter, and as a
-// localparam. The simulator sees one parameter per array, with the number of its elements
+// localparam, which the simulator does not see (Verilog-AMS 2023, 3.4.5). Of the others the
+// simulator sees one parameter per array, with the number of its elements
 // (`len`); it sets all of them at once, in the order of the range, and the array is given
 // then. A value outside of the range of values in any element is the error of the array.
 pub fn parameters() -> Result<()> {
@@ -458,7 +459,6 @@ endmodule
             ("g", 4, PARA_TY_REAL, PARA_KIND_MODEL),
             ("w", 3, PARA_TY_INT, PARA_KIND_MODEL),
             ("k", 2, PARA_TY_REAL, PARA_KIND_INST),
-            ("half", 2, PARA_TY_REAL, PARA_KIND_MODEL),
             ("sel", 0, PARA_TY_INT, PARA_KIND_MODEL),
             ("twice", 0, PARA_TY_REAL, PARA_KIND_MODEL),
         ] {
@@ -468,6 +468,7 @@ endmodule
             assert_eq!(param.flags & PARA_TY_MASK, ty, "type of {name}");
             assert_eq!(param.flags & PARA_KIND_MASK, kind, "kind of {name}");
         }
+        assert!(!names.contains(&"half"), "a local parameter is in the descriptor: {names:?}");
         // the parameters of the instance come first
         let instance_params =
             params.iter().filter(|param| param.flags & PARA_KIND_MASK == PARA_KIND_INST).count();
@@ -558,9 +559,9 @@ endmodule
 }
 
 // An analog function reads an array parameter of its module with an index that it computes,
-// a named block declares an array parameter (the descriptor has it under its own name, as
-// it has a single parameter of a block), and an alias is a second name of the array for
-// the simulator.
+// a named block declares an array parameter (which has local scope, Verilog-AMS 2023, 5.3.2:
+// the descriptor does not have it, as it has no single parameter of a block), and an alias
+// is a second name of the array for the simulator.
 pub fn parameter_scopes() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -596,21 +597,21 @@ endmodule
         let libs = compile_and_load_modules(&root_file, compact);
         let desc = module(libs, "arr_par_use");
 
-        // the descriptor: the array, its alias, the array of the block
+        // the descriptor: the array and its alias, not the array of the block
         let params = desc.params();
         let c = &params[desc.param_id("c") as usize];
         assert_eq!((c.len, c.num_alias), (3, 1));
         assert_eq!(unsafe { osdi_str(*c.name.add(1)) }, "coef");
-        let p = &params[desc.param_id("p") as usize];
-        assert_eq!((p.len, p.num_alias), (2, 0));
         let names: Vec<_> = params.iter().map(|param| unsafe { osdi_str(*param.name) }).collect();
+        assert!(!names.contains(&"p"), "the parameter of a block is in the descriptor: {names:?}");
         assert!(
             names.iter().all(|name| !name.contains('[')),
             "an element is a parameter: {names:?}"
         );
 
-        // c and p as declared, then both set
-        for (c, p) in [([1e-3, 2e-3, 3e-3], [0.5, 0.25]), ([-2e-3, 0.5e-3, 7e-3], [3.0, 1.5])] {
+        // c as declared, then set; p is what its declaration says
+        let p = [0.5, 0.25];
+        for c in [[1e-3, 2e-3, 3e-3], [-2e-3, 0.5e-3, 7e-3]] {
             let set = c != [1e-3, 2e-3, 3e-3];
             // an index outside of the range reads 0: with n > 3 the sum has the same terms
             for n in 0..=5 {
@@ -618,7 +619,6 @@ endmodule
                     let model = desc.new_model();
                     if set {
                         model.set_real_array_param(desc.param_id("c"), &c);
-                        model.set_real_array_param(desc.param_id("p"), &p);
                     }
                     model.set_int_param(desc.param_id("n"), n);
                     model.process_params()?;

@@ -1,0 +1,20 @@
+// The errors of the parameters of an instantiation are reported when no module is unknown and
+// none instantiates itself: a parameter that the instantiated module does not have, and a value
+// too many.
+`include "disciplines.vams"
+
+module resistor(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real r = 1000;
+    analog I(p, n) <+ V(p, n) / r;
+endmodule
+
+module top(in, out);
+    inout in, out;
+    electrical in, out;
+    resistor #(.rr(1e3)) r1(in, out); // error: module 'resistor' has no parameter named 'rr' (instance 'r1')
+    resistor #(1e3, 2e3) r2(in, out); // error: instance 'r2' of module 'resistor' has 2 positional parameter override(s), but 'resistor' only declares 1
+    resistor #(.r(2e3)) r3(in, out);
+    resistor #(3e3) r4(in, out);
+endmodule

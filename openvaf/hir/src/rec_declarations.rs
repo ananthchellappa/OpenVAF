@@ -49,6 +49,13 @@ impl<'a> RecDeclarations<'a> {
         self.path.iter().flat_map(|path| [path, "."]).chain(once(name.deref())).collect()
     }
 
+    /// The names of the named blocks around the declaration that `next` returned last, the
+    /// outermost first, and `name`: `outer.inner.name`. Without a block it is `name`.
+    pub fn to_block_path(&self, name: &Name) -> SmolStr {
+        let blocks = self.stack.iter().filter_map(|scope| scope.def.as_ref());
+        blocks.flat_map(|(block, _)| [block.deref(), "."]).chain(once(name.deref())).collect()
+    }
+
     pub fn current_path(&self) -> &[Name] {
         &self.path
     }

@@ -1,0 +1,12 @@
+error: module 'resistor' has no parameter named 'rr' (instance 'r1')
+   --> /instantiation_overrides.va:16:5
+   |
+16 |     resistor #(.rr(1e3)) r1(in, out); // error: module 'resistor' has no parameter named 'rr' (instance 'r1')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'rr' is not a parameter of 'resistor'
+
+error: instance 'r2' of module 'resistor' has 2 positional parameter override(s), but 'resistor' only declares 1
+   --> /instantiation_overrides.va:17:5
+   |
+17 |     resistor #(1e3, 2e3) r2(in, out); // error: instance 'r2' of module 'resistor' has 2 positional parameter override(s), but 'resistor' only declares 1
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ too many positional parameter overrides
+

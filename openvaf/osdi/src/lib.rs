@@ -484,6 +484,9 @@ impl OsdiModule<'_> {
             if let Some((array, _)) = param_ids::array_name_and_len(db, *id, &param.name) {
                 literals.get_or_intern(array);
             }
+            if param.is_local {
+                literals.get_or_intern(self.local_param_out_of_bounds_msg(db, *id));
+            }
             literals.get_or_intern(&*param.name);
             literals.get_or_intern(&param.unit);
             literals.get_or_intern(&param.description);

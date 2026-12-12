@@ -149,6 +149,21 @@ void push_invalid_param_err(void **dst, uint32_t *len, uint32_t *cap,
   push_error((OsdiInitError **)dst, len, cap, err);
 }
 
+// A local parameter (a localparam, or a parameter of a named block) has a value outside
+// of its range of values. It is none of the parameters of the descriptor, so that an
+// OsdiInitError, which names a parameter by its id there, cannot report it: it is the
+// message of a $fatal. A simulator may free a message that comes without LOG_FMT_ERR
+// (VACASK does), so it gets a copy of msg.
+void local_param_out_of_bounds(void *handle, uint32_t *flags, char *msg) {
+  *flags |= EVAL_RET_FLAG_FATAL;
+  char *copy = concat(msg, "");
+  if (copy == NULL) {
+    osdi_log(handle, msg, LOG_LVL_FATAL | LOG_FMT_ERR);
+  } else {
+    osdi_log(handle, copy, LOG_LVL_FATAL);
+  }
+}
+
 void bound_step(double *dst, double val) { *dst = val; }
 
 // Random number generation ($random, $arandom)

@@ -1102,6 +1102,20 @@ impl Diagnostic for TypeValidationDiagnosticWrapped<'_> {
                         "if port_without_direction is set to warn/allow the direciton will be set to 'inout'.".to_owned(), 
                         "note: port directions are always required by the language standard.".to_owned()])
             }
+            TypeValidationDiagnostic::AliasOfLocalParam { decl, ref alias, ref param } => {
+                let src = self.parse.to_file_span(self.map.get_syntax(decl).range(), self.sm);
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: "an alias is a name to set a parameter by".to_owned(),
+                    }])
+                    .with_message(format!(
+                        "'{param}' is a local parameter and cannot have the alias '{alias}'"
+                    ))
+            }
             TypeValidationDiagnostic::ExpectedPort { node, src } => {
                 let src = self.parse.to_file_span(self.map.get_syntax(src).range(), self.sm);
                 let decl = node.lookup(self.db.upcast()).ast_id(self.db.upcast());

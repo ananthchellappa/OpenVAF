@@ -84,6 +84,15 @@ pub enum DefDiagnostic {
         module: Name,
         param: Name,
     },
+    /// A named parameter override (`#(.twice(5m))`) names a local parameter of the
+    /// instantiated module, which "cannot directly be modified [...] by the ordered or named
+    /// parameter value assignment" (Verilog-AMS 2023, 3.4.5).
+    LocalInstanceParam {
+        ast_id: ErasedAstId,
+        instance: Name,
+        module: Name,
+        param: Name,
+    },
     /// A positional parameter-override list is longer than the number of
     /// parameters the instantiated module declares.
     TooManyInstanceParams {
@@ -212,6 +221,21 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                         file_id: span.file,
                         range: span.range.into(),
                         message: format!("'{param}' is not a parameter of '{module}'"),
+                    }])
+            }
+            DefDiagnostic::LocalInstanceParam { ast_id, instance, module, param } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "'{param}' is a local parameter of module '{module}' and cannot be set \
+                         (instance '{instance}')"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("the value of '{param}' is that of its declaration"),
                     }])
             }
             DefDiagnostic::TooManyInstanceParams { ast_id, instance, module, expected, found } => {

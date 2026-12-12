@@ -9,7 +9,7 @@ use crate::db::HirDefDB;
 use crate::item_tree::{
     self, ArrayElem, BranchKind, DisciplineAttrKind, DisciplineSlot, Domain, NatureRef,
 };
-use crate::nameres::ArrayDecl;
+use crate::nameres::{ArrayDecl, DefMapSource};
 use crate::{
     AliasParamId, BranchId, DisciplineId, FunctionId, Intern, ItemTree, LocalFunctionArgId,
     LocalNatureAttrId, Lookup, ModuleId, NatureId, NodeId, NodeLoc, ParamId, Path, Type, VarId,
@@ -187,6 +187,11 @@ pub struct ParamData {
     /// the name of the array, its range and the position of the element in it. `name` is
     /// then that of the element, `c[2]`.
     pub elem: Option<ArrayElem>,
+    /// A parameter that cannot be set from outside of its module: a `localparam`
+    /// (Verilog-AMS 2023, 3.4.5), or a parameter that is declared in a named block
+    /// ("Parameters declared within a named block have local scope and cannot be assigned
+    /// outside the scope.", 5.3.2) or in an analog function.
+    pub is_local: bool,
 }
 
 impl ParamData {
@@ -197,6 +202,7 @@ impl ParamData {
             name: param.name.clone(),
             ty: param.ty.clone(),
             elem: param.elem.clone(),
+            is_local: param.is_local || loc.scope.src != DefMapSource::Root,
         })
     }
 

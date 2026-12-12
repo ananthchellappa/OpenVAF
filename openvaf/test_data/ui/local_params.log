@@ -1,0 +1,18 @@
+error: 'twice' is a local parameter and cannot have the alias 't'
+   --> /local_params.va:12:5
+   |
+12 |     aliasparam t = twice; // error: 'twice' is a local parameter and cannot have the alias 't'
+   |     ^^^^^^^^^^^^^^^^^^^^^ an alias is a name to set a parameter by
+
+error: 'twice' is a local parameter of module 'lp' and cannot be set (instance 'x1')
+   --> /local_params.va:20:5
+   |
+20 |     lp #(.twice(5m)) x1(a, b); // error: 'twice' is a local parameter of module 'lp' and cannot be set (instance 'x1')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ the value of 'twice' is that of its declaration
+
+error: instance 'x3' of module 'lp' has 3 positional parameter override(s), but 'lp' only declares 2
+   --> /local_params.va:22:5
+   |
+22 |     lp #(2m, 3.0, 4.0) x3(a, b); // error: instance 'x3' of module 'lp' has 3 positional parameter override(s), but 'lp' only declares 2
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ too many positional parameter overrides
+

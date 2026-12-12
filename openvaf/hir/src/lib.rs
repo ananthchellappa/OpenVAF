@@ -553,6 +553,13 @@ impl Parameter {
         Some(ParameterArray { name: elem.array.to_string(), pos: elem.pos, len: elem.dims.len() })
     }
 
+    /// Whether the parameter cannot be set from outside of its module: a `localparam`
+    /// (Verilog-AMS 2023, 3.4.5) or a parameter of a named block (5.3.2). Its value is that
+    /// of its expression, always.
+    pub fn is_local(self, db: &CompilationDB) -> bool {
+        db.param_data(self.id).is_local
+    }
+
     pub fn default(self, db: &CompilationDB) -> ExprId {
         db.param_exprs(self.id).default
     }

@@ -582,14 +582,33 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     {
                         // the id in the descriptor: that of the array for one of its
                         // elements
-                        let id = self.param_ids.inst_id(pos as u32);
-                        let err_param = cx.const_unsigned_int(id);
-                        CallbackFun::Prebuilt(BuiltCallbackFun {
-                            fun_ty: invalid_param_err.0,
-                            fun: invalid_param_err.1,
-                            state: vec![err_ptr, err_len, err_cap, err_param].into_boxed_slice(),
-                            num_state: 0,
-                        })
+                        if let Some(id) = self.param_ids.inst_id(pos as u32) {
+                            let err_param = cx.const_unsigned_int(id);
+                            CallbackFun::Prebuilt(BuiltCallbackFun {
+                                fun_ty: invalid_param_err.0,
+                                fun: invalid_param_err.1,
+                                state: vec![err_ptr, err_len, err_cap, err_param]
+                                    .into_boxed_slice(),
+                                num_state: 0,
+                            })
+                        } else {
+                            // A local parameter is none of the descriptor, and an
+                            // OsdiInitError names a parameter by its id there: its value
+                            // outside of its range is a fatal message with its name.
+                            let msg = module.local_param_out_of_bounds_msg(self.db, *param);
+                            let msg = cx.const_str_uninterned(&msg);
+                            let fun = cx
+                                .get_func_by_name("local_param_out_of_bounds")
+                                .expect("stdlib function local_param_out_of_bounds is missing");
+                            let fun_ty =
+                                cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr(), cx.ty_ptr()], cx.ty_void());
+                            CallbackFun::Prebuilt(BuiltCallbackFun {
+                                fun_ty,
+                                fun,
+                                state: vec![unsafe { &*handle }, ret_flags, msg].into_boxed_slice(),
+                                num_state: 0,
+                            })
+                        }
                     } else {
                         CallbackFun::Prebuilt(trivial_cb.clone())
                     }

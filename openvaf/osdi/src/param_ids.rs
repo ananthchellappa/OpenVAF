@@ -10,6 +10,11 @@
 //! [`OsdiParamIds`] holds which parameters of the module make up a parameter of the
 //! descriptor. Without an array every parameter of the descriptor is one parameter of the
 //! module, and the id of a parameter is its position, as it was before arrays.
+//!
+//! A local parameter (`localparam`, Verilog-AMS 2023, 3.4.5, or a parameter of a named
+//! block, 5.3.2) is a parameter of the module and of the data of the instance like any
+//! other, and none of the descriptor: the simulator does not see it and cannot set it, so
+//! that it is never given and always has the value of its expression.
 
 use std::ops::Range;
 
@@ -35,10 +40,14 @@ impl OsdiParamIds {
         model_data: &OsdiModelData<'_>,
     ) -> OsdiParamIds {
         let inst = groups(inst_data.params.keys().map(|param| match param {
-            OsdiInstanceParam::User(param) => param.array(db),
-            OsdiInstanceParam::Builtin(_) => None,
+            OsdiInstanceParam::User(param) => (param.is_local(db), param.array(db)),
+            OsdiInstanceParam::Builtin(_) => (false, None),
         }));
-        let model = groups(model_data.params.keys().map(|param| param.array(db)));
+        // a local parameter is one of the instance (`ParamInfo::is_local`)
+        let model = groups(model_data.params.keys().map(|param| {
+            debug_assert!(!param.is_local(db));
+            (false, param.array(db))
+        }));
         OsdiParamIds { inst, model }
     }
 
@@ -53,9 +62,10 @@ impl OsdiParamIds {
     }
 
     /// The id in the descriptor of the parameter of the instance at `pos` in
-    /// `OsdiInstanceData::params`: that of its array if it is an element of one.
-    pub fn inst_id(&self, pos: u32) -> u32 {
-        self.inst.iter().position(|group| group.contains(&pos)).unwrap() as u32
+    /// `OsdiInstanceData::params`: that of its array if it is an element of one. `None`
+    /// for a local parameter, which the descriptor does not have.
+    pub fn inst_id(&self, pos: u32) -> Option<u32> {
+        self.inst.iter().position(|group| group.contains(&pos)).map(|id| id as u32)
     }
 
     /// The id in the descriptor of the parameter of the model at `pos` in
@@ -87,12 +97,18 @@ pub fn array_name_and_len(
 }
 
 /// Puts the elements of each array together: `params` says for every parameter of a list
-/// whether it is an element of an array and which.
-fn groups(params: impl Iterator<Item = Option<ParameterArray>>) -> Vec<Range<u32>> {
+/// whether it is a local one, which is in no group, and whether it is an element of an
+/// array and which.
+fn groups(params: impl Iterator<Item = (bool, Option<ParameterArray>)>) -> Vec<Range<u32>> {
     let mut groups: Vec<Range<u32>> = Vec::new();
     // the array whose elements are still to come
     let mut open: Option<ParameterArray> = None;
-    for (pos, array) in params.enumerate() {
+    for (pos, (is_local, array)) in params.enumerate() {
+        if is_local {
+            // all elements of an array are local or none is
+            assert!(open.is_none(), "the elements of an array follow each other");
+            continue;
+        }
         let pos = pos as u32;
         match array {
             Some(array) if array.pos != 0 => {

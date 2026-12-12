@@ -76,12 +76,21 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
     // Cycles cannot be flattened, and unresolved child modules must not be
     // silently dropped. Keep the original file so the normal diagnostic
     // path reports these errors against their source instantiations.
+    // The same holds for the errors of the parameters of an instantiation: the flattened
+    // text has no instantiation, so that a parameter that the instantiated module does not
+    // have, one value too many and a local parameter that is set would be dropped without
+    // a word, and the file would compile. (Not so for the two errors of its ports,
+    // `InstancePortCountMismatch` and `UnknownInstancePort`: they do not know a bus port,
+    // which the flattening binds bit by bit, and would refuse it.)
     let def_map = db.def_map(root_file);
     if def_map.diagnostics.iter().any(|d| {
         matches!(
             d,
             DefDiagnostic::CyclicInstantiation { .. }
                 | DefDiagnostic::UnknownInstantiatedModule { .. }
+                | DefDiagnostic::UnknownInstanceParam { .. }
+                | DefDiagnostic::LocalInstanceParam { .. }
+                | DefDiagnostic::TooManyInstanceParams { .. }
         )
     }) {
         return Ok(());
@@ -678,11 +687,16 @@ impl ElabCtx<'_> {
         let mut result = HashMap::new();
         let Some(overrides) = overrides else { return result };
         let assigns: Vec<_> = overrides.param_assigns().collect();
+        // without the local parameters: they are not counted in an assignment by order and
+        // not set by one by name (Verilog-AMS 2023, 6.3.2 and 3.4.5), which is an error
+        // that the collection of the names reports (`DefDiagnostic::LocalInstanceParam`)
         let param_names: Vec<Name> = target
             .items
             .iter()
             .filter_map(|it| match it {
-                ModuleItem::Parameter(p) => Some(self.tree[*p].name.clone()),
+                ModuleItem::Parameter(p) if !self.tree[*p].is_local => {
+                    Some(self.tree[*p].name.clone())
+                }
                 _ => None,
             })
             .collect();
@@ -696,7 +710,10 @@ impl ElabCtx<'_> {
         } else {
             for assign in &assigns {
                 if let (Some(name), Some(val)) = (assign.name(), assign.val()) {
-                    result.insert(name.as_name(), val.syntax().text().to_string());
+                    let name = name.as_name();
+                    if param_names.contains(&name) {
+                        result.insert(name, val.syntax().text().to_string());
+                    }
                 }
             }
         }
