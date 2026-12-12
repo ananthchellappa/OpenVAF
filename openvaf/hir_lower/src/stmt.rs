@@ -1,6 +1,6 @@
 use hir::{
-    BranchWrite, Case, CaseCond, ContributeKind, Event, ExprId, GlobalEvent, MonitoredEvent,
-    NamedEvent, Node, Stmt, StmtId, Type,
+    AssignmentLhs, BranchWrite, Case, CaseCond, ContributeKind, Event, ExprId, GlobalEvent,
+    MonitoredEvent, NamedEvent, Node, Stmt, StmtId, Type,
 };
 use mir::builder::InstBuilder;
 use mir::{Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
@@ -31,6 +31,15 @@ impl BodyLoweringCtx<'_, '_, '_> {
             // decided by the simulator.
             Stmt::EventTrigger { event } => {
                 self.ctx.def_place(PlaceKind::EventRaised(event), F_ONE)
+            }
+            // "variable_identifier [ analog_expression ] = analog_expression" (Verilog-AMS
+            // 2023, Syntax 5-7) with an index that is not constant: the index and the value
+            // are computed, then the element that the index selects changes
+            Stmt::Assignment { lhs: AssignmentLhs::ArraySelect(dst), rhs } => {
+                let select = self.body.array_select(dst).unwrap();
+                let index = self.lower_expr(select.index);
+                let val_ = self.lower_expr(rhs);
+                self.ctx.write_array_element(index, &select.elements(), val_);
             }
             Stmt::Assignment { lhs, rhs } => {
                 let val_ = self.lower_expr(rhs);

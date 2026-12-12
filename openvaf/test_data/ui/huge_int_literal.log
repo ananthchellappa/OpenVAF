@@ -1,8 +1,6 @@
-error: bus bit-select index must be a constant
-   --> /huge_int_literal.va:13:9
+error: type mismatch: expected integer value but found real literal
+   --> /huge_int_literal.va:13:16
    |
 13 |         coeffs[6134876650875544] = 1.0;
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^ non-constant bit-select index
-   |
-   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+   |                ^^^^^^^^^^^^^^^^ expected integer value
 

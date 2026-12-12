@@ -71,12 +71,17 @@ pub enum ItemTreeDiagnostic {
         msb: i32,
         lsb: i32,
     },
-    /// A `[msb:lsb]` array-variable declaration (`real [0:4] x;`) appeared
-    /// inside an `analog function` or a nested `begin..end` block, where
-    /// array-variable bit-select resolution isn't supported (only module
-    /// body scope is); the width clause was dropped and the declaration
-    /// was treated as a single ordinary scalar variable.
-    ArrayVarUnsupportedScope { ast_id: ErasedAstId },
+    /// An array variable with more than one range (`real x[0:1][0:2];`, or a range in
+    /// front of the names and one behind a name): arrays of arrays are not supported. The
+    /// first range was used.
+    ArrayVarDimensions { ast_id: ErasedAstId },
+    /// An array variable with more than `MAX_ARRAY_LEN` elements. It was declared as a
+    /// single variable.
+    ArrayVarTooLong { ast_id: ErasedAstId, len: u64 },
+    /// The initial value of an array variable is not an assignment pattern `'{...}`
+    /// (`found` is `None`) or the pattern has `found` values where the array has
+    /// `expected` elements.
+    ArrayVarInit { ast_id: ErasedAstId, expected: u32, found: Option<u32> },
     /// A `[msb:lsb]` instance-array range on a module instantiation
     /// (`resistor r[0:3](...)`) did not constant-fold to two integer
     /// literals; the instantiation was treated as a single (non-arrayed)
@@ -444,7 +449,38 @@ pub struct Var {
     pub name: Name,
     pub ty: Type,
     pub ast_id: AstId<ast::Var>,
+    /// `Some` for an element of an array (`real x[0:3];`, Verilog-AMS 2023, 3.2). An array
+    /// is taken apart here: every element is a variable of its own with the name
+    /// `bus_bit_name(array, index)`, and nothing behind the item tree sees an array.
+    pub elem: Option<VarElem>,
 }
+
+/// What an element of an array variable knows of its array.
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct VarElem {
+    /// The name of the array.
+    pub array: Name,
+    /// The bounds of the array as declared: `real x[left:right];`.
+    pub left: i32,
+    pub right: i32,
+    /// The position of the element counted from the left bound: that of its initial
+    /// value in the assignment pattern `'{...}` of the declaration.
+    pub pos: u32,
+}
+
+/// The index of the element at position `pos` (counted from the left bound) of an array
+/// declared with `[left:right]`.
+pub fn array_index(left: i32, right: i32, pos: u32) -> i32 {
+    if left <= right {
+        left + pos as i32
+    } else {
+        left - pos as i32
+    }
+}
+
+/// The largest number of elements of an array variable. Every element is a variable of
+/// its own and an index that is not constant selects among all of them.
+pub const MAX_ARRAY_LEN: u32 = 100_000;
 
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub struct Param {

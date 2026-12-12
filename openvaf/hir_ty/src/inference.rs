@@ -8,7 +8,7 @@ use hir_def::body::Body;
 use hir_def::db::HirDefDB;
 use hir_def::expr::{CaseCond, Event, Literal};
 use hir_def::nameres::diagnostics::PathResolveError;
-use hir_def::nameres::{NatureAccess, ResolvedPath, ScopeDefItem, ScopeDefItemKind};
+use hir_def::nameres::{NatureAccess, ResolvedPath, ScopeDefItem, ScopeDefItemKind, VarArray};
 use hir_def::{
     BranchId, BuiltIn, BusDecl, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId,
     LocalFunctionArgId, Lookup, NatureId, NodeId, ParamSysFun, Path, Stmt, StmtId, Type, VarId,
@@ -44,7 +44,13 @@ pub enum ResolvedFun {
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]
 pub enum AssignDst {
     Var(VarId),
-    FunVar { fun: FunctionId, arg: Option<LocalFunctionArgId> },
+    /// An element of an array variable whose index is not constant (`x[i] = ...`). The
+    /// expression is the left-hand side; `InferenceResult::array_selects` has the array.
+    ArrayElem(ExprId),
+    FunVar {
+        fun: FunctionId,
+        arg: Option<LocalFunctionArgId>,
+    },
     Flow(BranchWrite),
     Potential(BranchWrite),
 }
@@ -82,7 +88,22 @@ pub struct InferenceResult {
     /// literal: the variable's expanded scalar `VarId`s, in ascending declared-index order
     /// (`coeffs[0]`, `coeffs[1]`, ...). See `infere_laplace_array_arg`.
     pub array_var_refs: AHashMap<ExprId, Vec<VarId>>,
+    /// The elements of array variables that an expression selects with an index that is
+    /// not constant (`x[i]`, Verilog-AMS 2023, Syntax 5-7), read or assigned. An element
+    /// with a constant index is the variable of that element like any other variable.
+    pub array_selects: AHashMap<ExprId, ArraySelect>,
     pub diagnostics: Vec<InferenceDiagnostic>,
+}
+
+/// `array[index]` with an index that is only known when the module runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArraySelect {
+    /// The bounds of the array as declared.
+    pub left: i32,
+    pub right: i32,
+    /// The elements from the left bound to the right one.
+    pub elems: Vec<VarId>,
+    pub index: ExprId,
 }
 
 impl InferenceResult {
@@ -97,7 +118,14 @@ impl InferenceResult {
     pub fn event_assigned_vars(&self, db: &dyn HirDefDB, body: &Body) -> Vec<VarId> {
         let mut vars = Vec::new();
         let mut assigned = |expr: ExprId| {
-            if let Ty::Var(_, var) = self.expr_types[expr] {
+            // an element that an index selects when the module runs: any element
+            if let Some(select) = self.array_selects.get(&expr) {
+                for &var in &select.elems {
+                    if !vars.contains(&var) {
+                        vars.push(var);
+                    }
+                }
+            } else if let Ty::Var(_, var) = self.expr_types[expr] {
                 if !vars.contains(&var) {
                     vars.push(var);
                 }
@@ -386,6 +414,7 @@ impl Ctx<'_> {
 
         let (dst, ty) = match e? {
             Ty::Var(ty, var) => (AssignDst::Var(var), ty),
+            Ty::VarElem(ty) => (AssignDst::ArrayElem(expr), ty),
             Ty::FunctionVar { fun, ty, arg } => (AssignDst::FunVar { fun, arg }, ty),
             Ty::Val(Type::Real)
                 if matches!(
@@ -437,7 +466,7 @@ impl Ctx<'_> {
         // check that the correct operator is used
         match (&dst, assignment_kind) {
             (
-                AssignDst::Var(_) | AssignDst::FunVar { .. },
+                AssignDst::Var(_) | AssignDst::ArrayElem(_) | AssignDst::FunVar { .. },
                 ast::AssignOp::Contribute | ast::AssignOp::IndirectBranch,
             ) => {
                 self.result.diagnostics.push(InferenceDiagnostic::InvalidAssignDst {
@@ -476,7 +505,8 @@ impl Ctx<'_> {
 
             Expr::Path { ref path, port: false } => {
                 if let Some(name) = path.as_ident() {
-                    if self.find_bus(&name).is_some() || self.find_var_array(&name).is_some() {
+                    if self.find_bus(&name).is_some() || self.find_var_array(stmt, &name).is_some()
+                    {
                         self.result
                             .diagnostics
                             .push(InferenceDiagnostic::BareBusReference { expr, name });
@@ -1225,16 +1255,10 @@ impl Ctx<'_> {
 
         if let Expr::Path { ref path, port: false } = self.body.exprs[arg] {
             if let Some(name) = path.as_ident() {
-                if let Some(arr) = self.find_var_array(&name) {
-                    let (lo, hi) = arr.min_max();
-                    let mut vars = Vec::with_capacity((hi - lo + 1) as usize);
-                    for bit in lo..=hi {
-                        let synth_path = Path::new_ident(arr.bit_name(bit));
-                        match self.resolve_path(stmt, arg, &synth_path)? {
-                            ScopeDefItem::VarId(var) => vars.push(var),
-                            _ => return None,
-                        }
-                    }
+                if let Some(array) = self.find_var_array(stmt, &name) {
+                    // from the left bound to the right one: `d` stands for the assignment
+                    // pattern of its elements, '{d[left], ..., d[right]}
+                    let vars = array.elements(self.db.upcast());
                     let len = vars.len() as u32;
                     self.result.array_var_refs.insert(arg, vars);
                     let ty = Ty::Val(Type::Array { ty: Box::new(Type::Real), len });
@@ -1539,13 +1563,9 @@ impl Ctx<'_> {
         tree[loc.id].buses.iter().find(|bus| &bus.base_name == name).cloned()
     }
 
-    /// Same as `find_bus`, but for module-body-scope array-variable declarations
-    /// (`real [msb:lsb] x;`) instead of vectored nets/ports.
-    fn find_var_array(&self, name: &Name) -> Option<BusDecl> {
-        let DefWithBodyId::ModuleId { module, .. } = self.owner else { return None };
-        let loc = module.lookup(self.db.upcast());
-        let tree = loc.item_tree(self.db.upcast());
-        tree[loc.id].var_arrays.iter().find(|arr| &arr.base_name == name).cloned()
+    /// The array variable `name` (`real name[0:3];`) as seen from the scope of `stmt`.
+    fn find_var_array(&self, stmt: StmtId, name: &Name) -> Option<VarArray> {
+        self.body.stmt_scopes[stmt].resolve_array(self.db.upcast(), name)
     }
 
     fn infere_bit_select(
@@ -1560,49 +1580,72 @@ impl Ctx<'_> {
             return None;
         };
 
-        let bus = self.find_bus(&base_name).or_else(|| self.find_var_array(&base_name));
-        let Some(bus) = bus else {
+        // a bus (the bits are nodes) or an array variable (the elements are variables)
+        let bus = self.find_bus(&base_name);
+        let array = match bus {
+            Some(_) => None,
+            None => self.find_var_array(stmt, &base_name),
+        };
+        if bus.is_none() && array.is_none() {
             // Not a known bus/array: resolve normally so an ordinary "unresolved identifier"
             // diagnostic is produced (e.g. for a genuine typo), rather than a bus-specific one.
             self.resolve_path(stmt, expr, base)?;
             // a name that is declared but is no bus/array (a named event, a scalar) has no bits
             self.result.diagnostics.push(InferenceDiagnostic::InvalidBusReference { expr });
             return None;
-        };
+        }
 
         // The index is type-checked like any other expression (e.g. so a bad sub-expression
-        // still gets ordinary diagnostics), but it must also constant-fold to an integer.
-        self.infere_expr(stmt, index);
+        // still gets ordinary diagnostics). The index of a bus must also constant-fold to an
+        // integer: the nodes of a branch are fixed when the module is compiled.
+        let index_ty = self.infere_expr(stmt, index);
         let idx = match self.body.exprs[index] {
-            Expr::Literal(Literal::Int(i)) => i,
+            Expr::Literal(Literal::Int(i)) => Some(i),
             Expr::UnaryOp { expr: inner, op: UnaryOp::Neg } => match self.body.exprs[inner] {
-                Expr::Literal(Literal::Int(i)) => -i,
-                _ => {
-                    self.result
-                        .diagnostics
-                        .push(InferenceDiagnostic::NonConstantBitSelectIndex { expr });
-                    return None;
-                }
+                Expr::Literal(Literal::Int(i)) => Some(-i),
+                _ => None,
             },
-            _ => {
+            _ => None,
+        };
+        let Some(idx) = idx else {
+            let Some(array) = array else {
                 self.result
                     .diagnostics
                     .push(InferenceDiagnostic::NonConstantBitSelectIndex { expr });
                 return None;
-            }
+            };
+            // "variable_identifier [ analog_expression ]" (Syntax 5-7): an element that is
+            // selected when the module runs. The index is an integer.
+            self.expect::<false>(
+                index,
+                None,
+                index_ty?,
+                Cow::Borrowed(&[TyRequirement::Val(Type::Integer)]),
+            )?;
+            let ty = self.db.var_data(array.first).ty.clone();
+            let elems = array.elements(self.db.upcast());
+            let select = ArraySelect { left: array.left, right: array.right, elems, index };
+            self.result.array_selects.insert(expr, select);
+            return Some(Ty::VarElem(ty));
         };
 
-        if !bus.contains_bit(idx) {
+        let (in_range, left, right) = match (&bus, &array) {
+            (Some(bus), _) => (bus.contains_bit(idx), bus.msb, bus.lsb),
+            (None, Some(array)) => (array.contains(idx), array.left, array.right),
+            (None, None) => unreachable!(),
+        };
+        if !in_range {
             self.result.diagnostics.push(InferenceDiagnostic::BitSelectOutOfRange {
                 expr,
                 index: idx,
-                msb: bus.msb,
-                lsb: bus.lsb,
+                msb: left,
+                lsb: right,
+                array: array.is_some(),
             });
             return None;
         }
 
-        let synth_path = Path::new_ident(bus.bit_name(idx));
+        let synth_path = Path::new_ident(hir_def::bus_bit_name(&base_name, idx));
         match self.resolve_path(stmt, expr, &synth_path)? {
             ScopeDefItem::NodeId(node) => Some(Ty::Node(node)),
             ScopeDefItem::VarId(var) => Some(Ty::Var(self.db.var_data(var).ty.clone(), var)),
@@ -1678,6 +1721,8 @@ pub enum InferenceDiagnostic {
         index: i32,
         msb: i32,
         lsb: i32,
+        /// of an array variable, not of a bus
+        array: bool,
     },
 
     /// A vectored net/port was referenced by its base name without a bit-select.

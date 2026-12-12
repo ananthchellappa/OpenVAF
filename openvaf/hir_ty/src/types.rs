@@ -95,6 +95,10 @@ pub enum Ty {
     UserFunction(FunctionId),
     /// A named event is not a value: it is only triggered and waited for
     NamedEvent(NamedEventId),
+    /// An element of an array variable that an index selects when the module runs
+    /// (`x[i]`): like a variable it can be read, assigned and be an output argument.
+    /// `InferenceResult::array_selects` has the array and the index.
+    VarElem(Type),
 }
 
 // TODO coerce tys for nicer errors? Would that even be an improvement?
@@ -107,6 +111,7 @@ impl_display! {
         Ty::Nature(_) => "nature reference";
         Ty::Discipline(_) => "discipline reference";
         Ty::Var(ty,_) => "{} variable reference", ty;
+        Ty::VarElem(ty) => "{} variable reference", ty;
         Ty::NatureAttr(ty,_) => "{} nature attriubte reference", ty;
         Ty::FunctionVar{ty,..} => "{} variable reference", ty;
         Ty::Param(ty,_) => "{} parameter ref", ty;
@@ -177,6 +182,7 @@ impl Ty {
             (
                 Ty::Val(_)
                 | Ty::Var(_, _)
+                | Ty::VarElem(_)
                 | Ty::NatureAttr(_, _)
                 | Ty::Param(_, _)
                 | Ty::InfLiteral
@@ -202,6 +208,7 @@ impl Ty {
                 Ty::Val(ty1)
                 | Ty::Literal(ty1)
                 | Ty::Var(ty1, _)
+                | Ty::VarElem(ty1)
                 | Ty::NatureAttr(ty1, _)
                 | Ty::Param(ty1, _)
                 | Ty::FunctionVar { ty: ty1, .. },
@@ -212,6 +219,7 @@ impl Ty {
             (
                 Ty::Val(ty)
                 | Ty::Var(ty, _)
+                | Ty::VarElem(ty)
                 | Ty::NatureAttr(ty, _)
                 | Ty::Param(ty, _)
                 | Ty::Literal(ty)
@@ -227,7 +235,10 @@ impl Ty {
 
             // No conversion for explicit references
             (
-                Ty::Var(ty1, _) | Ty::NatureAttr(ty1, _) | Ty::FunctionVar { ty: ty1, .. },
+                Ty::Var(ty1, _)
+                | Ty::VarElem(ty1)
+                | Ty::NatureAttr(ty1, _)
+                | Ty::FunctionVar { ty: ty1, .. },
                 TyRequirement::Var(ty2),
             )
             | (Ty::Param(ty1, _), TyRequirement::Param(ty2)) => ty1 == ty2,
@@ -248,6 +259,7 @@ impl Ty {
         match self {
             Ty::Val(ty)
             | Ty::Var(ty, _)
+            | Ty::VarElem(ty)
             | Ty::NatureAttr(ty, _)
             | Ty::Param(ty, _)
             | Ty::Literal(ty)

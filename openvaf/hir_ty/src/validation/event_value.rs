@@ -487,6 +487,17 @@ fn is_output_var(db: &dyn HirTyDB, var: VarId) -> bool {
     map.get_attr(ast_id, "desc").is_some() || map.get_attr(ast_id, "units").is_some()
 }
 
+/// The variables that `expr` can assign as a destination (the left-hand side of an
+/// assignment, an output argument, a seed): the variable that it names, or all elements of
+/// an array if it is an element that an index selects when the module runs. `true` if the
+/// assignment may leave a variable of the list as it is (one element of them is assigned).
+fn as_dsts(body: &Body, infer: &InferenceResult, expr: ExprId) -> (Vec<VarId>, bool) {
+    match infer.array_selects.get(&expr) {
+        Some(select) => (select.elems.clone(), true),
+        None => (as_var(body, infer, expr).into_iter().collect(), false),
+    }
+}
+
 /// The variable that `expr` names, if it names one
 fn as_var(body: &Body, infer: &InferenceResult, expr: ExprId) -> Option<VarId> {
     match (&body.exprs[expr], &infer.expr_types[expr]) {
@@ -708,6 +719,13 @@ impl<'a> Flows<'a> {
             }
             return;
         }
+        // an element of an array that the index selects when the module runs: any of them
+        if let Some(select) = self.infer.array_selects.get(&expr) {
+            for &var in &select.elems {
+                self.read(var, taken);
+            }
+            return self.expr(select.index, taken);
+        }
         if let Some(var) = as_var(self.body, self.infer, expr) {
             return self.read(var, taken);
         }
@@ -740,10 +758,16 @@ impl<'a> Flows<'a> {
                 let first_read = self.reads.len();
                 let mut outputs = Vec::new();
                 for (arg, &expr) in fun.args.iter().zip(args) {
-                    // an argument that is only an output is not read
-                    let written = as_var(self.body, self.infer, expr).filter(|_| arg.is_output);
-                    if written.is_none() || arg.is_input {
+                    // an argument that is only an output is not read (the index of an
+                    // element of an array is)
+                    let (mut written, _) = as_dsts(self.body, self.infer, expr);
+                    if !arg.is_output {
+                        written.clear();
+                    }
+                    if written.is_empty() || arg.is_input {
                         self.expr(expr, taken || takes)
+                    } else if let Some(select) = self.infer.array_selects.get(&expr) {
+                        self.expr(select.index, taken || takes)
                     }
                     outputs.extend(written);
                 }
@@ -765,8 +789,9 @@ impl<'a> Flows<'a> {
                 if let (Some(RandomForm::VarSeed), true) =
                     (RandomForm::new(builtin, signature), self.in_monitored)
                 {
-                    let seed = args.first().and_then(|&arg| as_var(self.body, self.infer, arg));
-                    self.event_assigned.extend(seed);
+                    if let Some(&arg) = args.first() {
+                        self.event_assigned.extend(as_dsts(self.body, self.infer, arg).0);
+                    }
                 }
                 // without -s transition() and slew() are their first argument
                 let passed = self.compact && matches!(builtin, BuiltIn::transition | BuiltIn::slew);
@@ -839,6 +864,21 @@ impl<'a> Flows<'a> {
                         }
                         if self.in_monitored {
                             self.event_assigned.insert(var);
+                        }
+                    }
+                    // an element that the index selects when the module runs: the value
+                    // and the index go on into any of the elements
+                    Some(&AssignDst::ArrayElem(dst)) => {
+                        let select = &self.infer.array_selects[&dst];
+                        let mut on = on;
+                        on.extend(self.reads(select.index));
+                        for &var in &select.elems {
+                            for from in on.iter().chain(&self.conditions) {
+                                self.goes_on.entry(*from).or_default().push(var);
+                            }
+                            if self.in_monitored {
+                                self.event_assigned.insert(var);
+                            }
                         }
                     }
                     // what a contribution gets in the evaluation of an event is in no
@@ -1088,6 +1128,22 @@ pub(super) fn collect(
     }
     // in the order of the source
     diagnostics.sort_by_key(|(pos, _)| *pos);
+    // what holds for the elements of an array is said once, of the array: of its first
+    // element in the order of the source
+    let mut arrays = AHashSet::new();
+    diagnostics.retain(|(_, diagnostic)| {
+        let (var, solved) = match *diagnostic {
+            BodyValidationDiagnostic::EventValueNotKept { var, .. } => (var, false),
+            BodyValidationDiagnostic::EventValueNotSolved { var, .. } => (var, true),
+            _ => return true,
+        };
+        match db.var_data(var).array {
+            Some(ref array) => {
+                arrays.insert((var.lookup(db.upcast()).scope, array.clone(), solved))
+            }
+            None => true,
+        }
+    });
     dst.extend(diagnostics.into_iter().map(|(_, diagnostic)| diagnostic));
 }
 
@@ -1292,6 +1348,14 @@ impl Walk<'_> {
             }
             return;
         }
+        // an element of an array that the index selects when the module runs: any of
+        // them, so each under a condition
+        if let Some(select) = self.infer.array_selects.get(&expr) {
+            for &var in &select.elems {
+                self.read(var, expr, state, false);
+            }
+            return self.expr(select.index, state, definite);
+        }
         if let Some(var) = self.as_var(expr) {
             self.read(var, expr, state, definite);
             return;
@@ -1326,17 +1390,24 @@ impl Walk<'_> {
                 let fun = self.db.function_data(func);
                 let mut written = Vec::new();
                 for (arg, &expr) in fun.args.iter().zip(args) {
-                    match self.as_var(expr) {
-                        Some(var) if arg.is_output => {
-                            if arg.is_input {
-                                self.read(var, expr, state, definite);
-                            }
-                            written.push((var, expr));
+                    let (vars, some) = as_dsts(self.body, self.infer, expr);
+                    if !arg.is_output || vars.is_empty() {
+                        self.expr(expr, state, definite);
+                        continue;
+                    }
+                    // an element of an array that the index selects when the module runs:
+                    // one of the elements is written
+                    if let Some(select) = self.infer.array_selects.get(&expr) {
+                        self.expr(select.index, state, definite);
+                    }
+                    for var in vars {
+                        if arg.is_input {
+                            self.read(var, expr, state, definite && !some);
                         }
-                        _ => self.expr(expr, state, definite),
+                        written.push((var, expr, definite && !some));
                     }
                 }
-                for (var, expr) in written {
+                for (var, expr, definite) in written {
                     self.assign(var, expr, state, definite)
                 }
             }
@@ -1345,7 +1416,9 @@ impl Walk<'_> {
                     self.infer.resolved_signatures.get(&expr).copied().unwrap_or(NO_SIGNATURE);
                 let seed = match RandomForm::new(builtin, signature) {
                     // the call advances the generator, whose state is the variable
-                    Some(RandomForm::VarSeed) => args.first().and_then(|&arg| self.as_var(arg)),
+                    Some(RandomForm::VarSeed) => {
+                        args.first().map(|&arg| as_dsts(self.body, self.infer, arg))
+                    }
                     _ => None,
                 };
                 let stateful = builtin.is_analog_operator() && builtin != BuiltIn::ddx
@@ -1364,8 +1437,10 @@ impl Walk<'_> {
                     self.direct = direct;
                     self.through_operator = through_operator;
                 }
-                if let Some(var) = seed {
-                    self.assign(var, args[0], state, definite);
+                if let Some((vars, some)) = seed {
+                    for var in vars {
+                        self.assign(var, args[0], state, definite && !some);
+                    }
                 }
             }
             // $limit with a function of the module keeps a state like an analog operator;
@@ -1551,6 +1626,18 @@ impl Walk<'_> {
                         self.assigned_value = Some(val);
                         self.assign(var, dst, state, true);
                         self.assigned_value = None;
+                    }
+                    // an element that the index selects when the module runs: one of the
+                    // elements is assigned, the others stay as they are
+                    Some(&AssignDst::ArrayElem(select)) => {
+                        let select = &self.infer.array_selects[&select];
+                        self.rhs(stmt, select.index, Sink::None, state);
+                        for &var in &select.elems {
+                            self.rhs(stmt, val, Sink::Variable(var), state);
+                        }
+                        for &var in &select.elems {
+                            self.assign(var, dst, state, false);
+                        }
                     }
                     Some(AssignDst::Flow(_) | AssignDst::Potential(_))
                         if assignment_kind == AssignOp::Contribute =>

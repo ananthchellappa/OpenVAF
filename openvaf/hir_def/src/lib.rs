@@ -30,9 +30,10 @@ pub use crate::data::FunctionArg;
 use crate::db::HirDefDB;
 pub use crate::expr::{Case, Expr, ExprId, Literal, Stmt, StmtId};
 pub use crate::item_tree::{
-    AliasParam, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineSlot, Domain,
-    Function, Genvar, Instantiation, ItemTree, ItemTreeId, ItemTreeNode, Module, NamedEvent,
-    Nature, NatureAttr, NatureRef, NatureRefKind, NodeTypeDecl, Param, Var,
+    bus_bit_name, AliasParam, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr,
+    DisciplineSlot, Domain, Function, Genvar, Instantiation, ItemTree, ItemTreeId, ItemTreeNode,
+    Module, NamedEvent, Nature, NatureAttr, NatureRef, NatureRefKind, NodeTypeDecl, Param, Var,
+    VarElem,
 };
 use crate::nameres::ScopeDefItem;
 pub use crate::path::Path;
@@ -75,6 +76,11 @@ impl ScopeId {
             DefMapSource::Function(fun) => db.function_def_map(fun),
             DefMapSource::Root => db.def_map(self.root_file),
         }
+    }
+
+    /// The array variable `name` (`real name[0:3];`) as seen from this scope.
+    pub fn resolve_array(&self, db: &dyn HirDefDB, name: &Name) -> Option<nameres::VarArray> {
+        self.def_map(db).resolve_array_in_scope(self.local_scope, name, db)
     }
 
     pub fn resolve_path(

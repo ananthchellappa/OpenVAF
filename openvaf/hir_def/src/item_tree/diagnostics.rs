@@ -24,11 +24,19 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                      A macro can set the range (`define, or -D on the command line), a \
                      parameter cannot; the declaration was treated as a single scalar net/port"
                 } else {
-                    "help: only integer literals (optionally unary-negated) are supported \
-                     here; the declaration was treated as a single scalar net/port"
+                    "help: the range of an array variable is made of integer literals and \
+                     integer operators and fits in 32 bits: the variables of a module are fixed \
+                     when it is compiled. A macro can set the range (`define, or -D on the \
+                     command line), a parameter cannot; the declaration was treated as a single \
+                     variable"
+                };
+                let message = if *bus {
+                    "bus width `[msb:lsb]` is not a constant expression"
+                } else {
+                    "the range of an array variable is not a constant expression"
                 };
                 Report::error()
-                    .with_message("bus width `[msb:lsb]` is not a constant expression")
+                    .with_message(message)
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: span.file,
@@ -109,23 +117,69 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                             .to_owned(),
                     ])
             }
-            ItemTreeDiagnostic::ArrayVarUnsupportedScope { ast_id } => {
+            ItemTreeDiagnostic::ArrayVarDimensions { ast_id } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
                 Report::error()
-                    .with_message(
-                        "array-variable declarations are only supported at module body scope",
-                    )
+                    .with_message("an array variable with more than one range is not supported")
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: span.file,
                         range: span.range.into(),
-                        message: "`[msb:lsb]` width clause not supported here".to_owned(),
+                        message: "this array has more than one dimension".to_owned(),
                     }])
                     .with_notes(vec![
-                        "help: declare the array directly in the module body (not inside an \
-                         analog function or a nested begin..end block); the declaration was \
-                         treated as a single scalar variable"
+                        "help: declare one array with one range, `real x[0:5];`, and compute \
+                         the index; the first range was used"
+                            .to_owned(),
+                    ])
+            }
+            ItemTreeDiagnostic::ArrayVarTooLong { ast_id, len } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "an array variable with {len} elements is not supported: the limit is {}",
+                        super::MAX_ARRAY_LEN
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "this array is too long".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: every element of an array is a variable of its own in the \
+                         compiled module; the declaration was treated as a single variable"
+                            .to_owned(),
+                    ])
+            }
+            ItemTreeDiagnostic::ArrayVarInit { ast_id, expected, found } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                let (message, label) = match found {
+                    Some(found) => (
+                        format!(
+                            "an array of {expected} elements is initialized with {found} values"
+                        ),
+                        format!("expected {expected} values"),
+                    ),
+                    None => (
+                        "the initial value of an array is not an assignment pattern".to_owned(),
+                        format!("expected '{{...}} with {expected} values"),
+                    ),
+                };
+                Report::error()
+                    .with_message(message)
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: label,
+                    }])
+                    .with_notes(vec![
+                        "help: an array is initialized with one value per element, in the order \
+                         of its range from left to right: `real x[0:2] = '{1.0, 2.0, 3.0};`"
                             .to_owned(),
                     ])
             }

@@ -39,8 +39,8 @@ use syntax::sourcemap::FileSpan;
 
 pub use crate::attributes::AstCache;
 pub use crate::body::{
-    AssignmentLhs, Body, BodyRef, ContributeKind, Event, Expr, ExprId, GlobalEvent, MonitoredEvent,
-    Ref, ResolvedFun, Stmt, StmtId,
+    ArraySelect, AssignmentLhs, Body, BodyRef, ContributeKind, Event, Expr, ExprId, GlobalEvent,
+    MonitoredEvent, Ref, ResolvedFun, Stmt, StmtId,
 };
 pub use crate::db::CompilationDB;
 

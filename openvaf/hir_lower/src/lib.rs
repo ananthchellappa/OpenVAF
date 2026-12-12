@@ -425,6 +425,9 @@ impl From<hir::AssignmentLhs> for PlaceKind {
     fn from(hir: hir::AssignmentLhs) -> Self {
         match hir {
             hir::AssignmentLhs::Variable(var) => PlaceKind::Var(var),
+            hir::AssignmentLhs::ArraySelect(_) => {
+                unreachable!("an element that is selected when the module runs is no place")
+            }
             hir::AssignmentLhs::FunctionReturn(fun) => PlaceKind::FunctionReturn(fun),
             hir::AssignmentLhs::FunctionArg(arg) => PlaceKind::FunctionArg(arg),
         }

@@ -149,8 +149,20 @@ impl Body {
                     genvars: Genvars::new(&tree),
                 };
 
-                let expr = if let Some(expr) = ast.default() {
-                    ctx.collect_expr(expr)
+                // the initial value of an element of an array is its value in the
+                // assignment pattern of the declaration (`real x[0:1] = '{1.0, 2.0};`); a
+                // pattern of another length and anything else were reported with the
+                // declaration
+                let default = match (ast.default(), &tree[item_tree].elem) {
+                    (Some(ast::Expr::ArrayExpr(pattern)), Some(elem)) => {
+                        Some(pattern.exprs().nth(elem.pos as usize))
+                    }
+                    (Some(_), Some(_)) => Some(None),
+                    (Some(default), None) => Some(Some(default)),
+                    (None, _) => None,
+                };
+                let expr = if let Some(expr) = default {
+                    ctx.collect_opt_expr(expr)
                 } else {
                     let default_val = match db.var_data(var).ty {
                         Type::Real => Literal::Float(Ieee64::with_float(0.0)),

@@ -29,6 +29,7 @@ Verilog-A constructs that do not introduce hidden state
   `input [0:3] d;`  
   The range and the index of a bit are known when the module is compiled: they are made of integer literals and integer operators (``[0:`W-1]``, ``d[`W-1]``), and the index may name a genvar inside a loop on it (see [Analog for-loops with a genvar](#analog-for-loops-with-a-genvar))
 - analog for-loops with a genvar: `genvar i;`, `for (i = 0; i < 4; i = i + 1) I(n[i]) <+ ...;` (see [Analog for-loops with a genvar](#analog-for-loops-with-a-genvar))
+- arrays of variables: `real z[0:7];`, `integer n[1:4] = '{1, 2, 4, 8};`, `z[i] = z[i-1];` (see [Arrays of variables](#arrays-of-variables))
 - the repeat statement: `repeat (6) x = x - (x*x - V(a))/(2*x);` (see [The repeat statement](#the-repeat-statement)). The statement keeps nothing between two evaluations. A variable that is assigned only in its statement is hidden state with `-s`, as with a `while` or a `for` loop: assign it in front of the loop
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - module instantiation (via flattening)
@@ -435,9 +436,55 @@ The language:
 - A `for` on an integer variable is what it was: a loop at run time, and an analog operator or an event function in it is an error.
 - `genvar` is the reserved word it was. It starts a declaration only as a module item in front of a name.
 
-Not supported: `generate` regions, loop and conditional generate constructs, arrays of parameters, parameters in the bounds of a loop or in the range of a bus. The range of an array variable, the range of an array of instances and the bit index in a `branch` declaration take integer literals only. In an instance that leaves a bus port open, a bit of that port is selected by an integer literal only (the instance is flattened as text before loops are unrolled, and an open port has no bus behind it).
+Not supported: `generate` regions, loop and conditional generate constructs, arrays of parameters, parameters in the bounds of a loop or in the range of a bus. The range of an array of instances and the bit index in a `branch` declaration take integer literals only. In an instance that leaves a bus port open, a bit of that port is selected by an integer literal only (the instance is flattened as text before loops are unrolled, and an open port has no bus behind it).
 
 `-D NAME=VALUE` on the command line gives the macro `NAME` the text `VALUE`, as `` `define NAME VALUE `` in front of the source does; `-D NAME` defines a macro without a text. A source that guards its default with `` `ifndef NAME `` keeps the value of the command line.
+
+Arrays of variables
+===================
+"Arrays of integers can be declared using a range which defines the upper and lower indices of the array. Both indices shall be constant expressions and shall evaluate to a positive integer, a negative integer, or zero (0)." (Verilog-AMS 2023, 3.2, with the examples `integer a[1:64];` and `real gain_factor[1:30];`). An element is read and assigned as `variable_identifier [ analog_expression ]` (Syntax 5-7).
+```verilog
+module fir(in, out);
+    input in;
+    output out;
+    electrical in, out;
+    parameter real period = 1u from (0:inf);
+    parameter integer taps = 4 from [1:8];
+    real z[0:7];
+    real y;
+    integer i;
+    analog begin
+        @(timer(0, period)) begin
+            for (i = 7; i > 0; i = i - 1)
+                z[i] = z[i-1];
+            z[0] = V(in);
+            y = 0;
+            for (i = 0; i < taps; i = i + 1)
+                y = y + z[i];
+            y = y/taps;
+        end
+        V(out) <+ transition(y, 0, period/10);
+    end
+endmodule
+```
+An array is taken apart when the module is compiled: every element is a variable of its own, and nothing behind the declarations knows of an array. So a module with arrays whose indices are constant is the module with the elements written out as single variables, and it compiles to the same descriptor and the same numbers.
+
+The language:
+- `real x[0:7];`, `integer n[-1:1];`, `string s[0:1];` declare arrays, among single variables in one declaration as well (`integer n[1:4], k;`). The range is `[left:right]`, ascending or descending, with negative bounds if wanted. An array is declared wherever a variable is: in a module, in a named block, in an analog function.
+- The bounds are made of integer literals and integer operators, as the range of a bus is (``[0:`N-1]``): the variables of a module are fixed when it is compiled, so a macro can set a bound and a parameter cannot (`the range of an array variable is not a constant expression`).
+- An initial value is an assignment pattern with one value per element, in the order of the range from its left bound to its right one (4.2.14): `real g[0:2] = '{1.0, 2.0, 4.0};`, and `real w[3:1] = '{a, b, c};` gives `w[3]` the value `a`. The values are constant expressions as for a single variable. Without a pattern every element starts at 0, a string at the empty string.
+- `x[i]` with an index that is known when the module is compiled (integer literals, integer operators, a genvar in its loop) is the variable of that element. An index outside of the range is an error (`array index out of range`).
+- `x[i]` with any other index selects the element when the module runs: the variable of a `for` loop, a parameter, any integer expression. A real index is an error, as it is in Verilog. The derivative of what is read passes through the element.
+- An index that is outside of the range when the module runs reads 0 (the empty string) and assigns nothing. The standard is silent here; it says that its array assignments "are a subset of the requirements of IEEE Std 1800 SystemVerilog" (5.7), and this is what IEEE Std 1800 gives for a fixed-size array.
+- An assignment `x[i] = value;` computes the index and the value first and changes one element then: `n[n[0]] = 1;` with `n[0]` being 0 sets `n[0]` only.
+- An element is a variable in every respect: it can be an `output` or `inout` argument of an analog function (the index is that of the call) and the seed of a random function. With `-s` an element that is read before it is assigned keeps its value from one evaluation to the next, each element on its own; the delay line above is kept that way. The lints about a value from an event statement name the array, once.
+- What it costs: reading with a run-time index is a binary search among the elements, and assigning asks every element in turn whether the index is its own. A loop over all n elements on an integer variable therefore does work that grows with n*n when it assigns; a loop on a genvar has constant indices and costs nothing of that. An array has at most 100 000 elements.
+- `real [0:7] x;`, with the range in front of the names, is not in the standard. It was accepted before and declares the same array.
+- A name that is an array and something else in its scope is declared twice (`'x' was already declared in this scope`). The name of an array without an index is no value (`'x' requires a bit-select [i]`).
+
+Not supported yet: arrays with more than one range (`real m[0:1][0:2];`), the assignment of a whole array (`x = '{a, b, c};`, `x = y;`), arrays as arguments of analog functions, the replication in an assignment pattern (`'{8{0.0}}`), and arrays of parameters.
+
+Tests: `arrays_declaration`, `arrays_runtime_index`, `arrays_evaluation_order` and `arrays_scopes` (each holds its module against a twin or against its formula, with `-s` and without), the errors in `test_data/ui/array_var_errors.va`. Checked in ngspice with three models and their twins (a sampled moving average with a delay line in an array, a 4 bit converter, a table with interpolation) at three time scales and two tolerances, with `-s` and without: the same time points and the same output as the twin, and the values of the definition.
 
 The repeat statement
 ====================

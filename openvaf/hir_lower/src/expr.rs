@@ -32,6 +32,10 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
         let mut res = match self.body.get_expr(expr) {
             Expr::Read(Ref::Variable(var)) => self.ctx.read_variable(var),
+            Expr::ArraySelect(select) => {
+                let index = self.lower_expr(select.index);
+                self.ctx.read_array_element(index, &select.elements())
+            }
             Expr::Read(Ref::ParamSysFun(param)) => {
                 self.ctx.use_param(ParamKind::ParamSysFun(param))
             }
@@ -207,6 +211,22 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
     }
 
+    /// Assigns `val` to what the expression `dst` names: a variable, an argument or the
+    /// return value of a function, or the element of an array that an index selects when
+    /// the module runs. `index` is the value of that index if it was computed before.
+    fn assign(&mut self, dst: ExprId, index: Option<Value>, val: Value) {
+        match self.body.array_select(dst) {
+            Some(select) => {
+                let index = index.unwrap_or_else(|| self.lower_expr(select.index));
+                self.ctx.write_array_element(index, &select.elements(), val)
+            }
+            None => {
+                let dst = self.body.get_expr(dst).as_assignment_lhs();
+                self.ctx.def_place(dst.into(), val)
+            }
+        }
+    }
+
     fn lower_user_fun_impl(
         &mut self,
         fun: hir::Function,
@@ -223,6 +243,14 @@ impl BodyLoweringCtx<'_, '_, '_> {
             args.next();
             args.next();
         }
+        // the element of an array as an output: its index is that of the call
+        let output_index: Vec<_> = args
+            .clone()
+            .map(|(arg, &expr)| {
+                let select = self.body.array_select(expr).filter(|_| arg.is_output(self.ctx.db));
+                select.map(|select| self.lower_expr(select.index))
+            })
+            .collect();
         for (arg, expr) in args.clone() {
             let init = if arg.is_input(self.ctx.db) {
                 self.lower_expr(*expr)
@@ -248,15 +276,14 @@ impl BodyLoweringCtx<'_, '_, '_> {
         BodyLoweringCtx { body: body.borrow(), path: self.path, ctx: self.ctx }.lower_entry_stmts();
 
         // write outputs back to original (including possibly required cast)
-        for (arg, &expr) in args {
+        for ((arg, &expr), index) in zip(args, output_index) {
             if arg.is_output(self.ctx.db) {
                 let mut val = self.ctx.use_place(PlaceKind::FunctionArg(arg));
                 // casting in reverse here since we write back
                 if let Some((dst, src)) = self.body.needs_cast(expr) {
                     val = self.ctx.insert_cast(val, src, &dst)
                 }
-                let dst = self.body.get_expr(expr).as_assignment_lhs();
-                self.ctx.def_place(dst.into(), val);
+                self.assign(expr, index, val);
             }
         }
 
@@ -828,8 +855,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 let mut operands = vec![state];
                 operands.extend(args[1..].iter().map(|&arg| self.lower_expr(arg)));
                 let next = self.ctx.call1(next_cb, &operands);
-                let dst = self.body.get_expr(args[0]).as_assignment_lhs();
-                self.ctx.def_place(dst.into(), next);
+                self.assign(args[0], None, next);
                 self.ctx.call1(value_cb, &operands)
             }
             RandomForm::ConstSeed if self.ctx.pure_random => {

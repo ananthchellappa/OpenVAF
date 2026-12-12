@@ -94,9 +94,14 @@ pub(super) fn var_decl(p: &mut Parser, m: Marker) {
     m.complete(p, VAR_DECL);
 }
 
+/// `name`, `name = default` or, an array, `name[left:right] = '{...}` (Verilog-AMS 2023,
+/// Syntax 3-1). Every range behind the name is a dimension.
 fn var(p: &mut Parser) -> bool {
     let m = p.start();
-    name_r(p, TokenSet::new(&[T![,], T![=], T![;]]));
+    name_r(p, TokenSet::new(&[T![,], T![=], T![;], T!['[']]));
+    while p.at(T!['[']) {
+        width_range(p);
+    }
     if p.eat(T![=]) {
         expr(p);
     }

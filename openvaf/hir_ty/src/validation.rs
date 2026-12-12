@@ -814,11 +814,12 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                 set_back,
                 ..
             } => {
-                let assigned = self.db.var_data(var).name.clone();
+                // an array is named, not its element: the lint is raised once for an array
+                let assigned = self.db.var_data(var).declared_name().clone();
                 // the variable that does not keep the value: the one that the event
                 // assigns, or the one that takes the value over from it
                 let name = match through {
-                    Some((other, _)) => self.db.var_data(other).name.clone(),
+                    Some((other, _)) => self.db.var_data(other).declared_name().clone(),
                     None => assigned.clone(),
                 };
                 let mut labels = Vec::new();
@@ -886,7 +887,7 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                 through_operator,
                 ..
             } => {
-                let name = self.db.var_data(var).name.clone();
+                let name = self.db.var_data(var).declared_name().clone();
                 let mut labels = Vec::new();
                 labels.extend(self.expr_label(
                     assign,

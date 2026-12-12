@@ -17,8 +17,8 @@ use crate::db::HirDefDB;
 use crate::nameres::diagnostics::PathResolveError;
 use crate::{
     AliasParamId, BlockId, BranchId, DisciplineId, FunctionArgId, FunctionId, GenvarId,
-    InstantiationId, Lookup, ModuleId, NamedEventId, NatureAttrId, NatureId, NodeId, ParamId,
-    VarId,
+    InstantiationId, Intern, Lookup, ModuleId, NamedEventId, NatureAttrId, NatureId, NodeId,
+    ParamId, VarId,
 };
 
 mod collect;
@@ -333,6 +333,46 @@ pub struct Scope {
     parent: Option<LocalScopeId>,
     pub children: IndexMap<Name, LocalScopeId, BuildHasherDefault<FxHasher>>,
     pub declarations: IndexMap<Name, ScopeDefItem, BuildHasherDefault<FxHasher>>,
+    /// The array variables declared in this scope by the name of the array. Their elements
+    /// are among the `declarations`, each a variable with the name
+    /// `bus_bit_name(array, index)`; the name of the array itself is not.
+    pub arrays: IndexMap<Name, VarArray, BuildHasherDefault<FxHasher>>,
+}
+
+/// An array variable (`real x[left:right];`, Verilog-AMS 2023, 3.2) of a scope.
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub struct VarArray {
+    pub left: i32,
+    pub right: i32,
+    /// The element at the left bound.
+    pub first: VarId,
+}
+
+impl VarArray {
+    pub fn len(&self) -> u32 {
+        self.left.abs_diff(self.right) + 1
+    }
+
+    pub fn contains(&self, index: i32) -> bool {
+        self.left.min(self.right) <= index && index <= self.left.max(self.right)
+    }
+
+    /// The index of the element at position `pos` counted from the left bound.
+    pub fn index(&self, pos: u32) -> i32 {
+        crate::item_tree::array_index(self.left, self.right, pos)
+    }
+
+    /// The elements from the left bound to the right one: the order of the values of an
+    /// assignment pattern.
+    pub fn elements(&self, db: &dyn HirDefDB) -> Vec<VarId> {
+        let first = self.first.lookup(db);
+        let first_idx = u32::from(first.id);
+        (0..self.len())
+            .map(|pos| {
+                crate::VarLoc { scope: first.scope, id: (first_idx + pos).into() }.intern(db)
+            })
+            .collect()
+    }
 }
 
 impl DefMap {
@@ -361,6 +401,38 @@ impl DefMap {
             match self[scope].parent {
                 Some(parent) => scope = parent,
                 None => return Err(PathResolveError::NotFound { name: name.clone() }),
+            }
+        }
+    }
+
+    /// The array variable `name` as seen from `scope`: that of the innermost scope that
+    /// declares one, unless a scope further in declares something else with that name.
+    pub fn resolve_array_in_scope(
+        &self,
+        mut scope: LocalScopeId,
+        name: &Name,
+        db: &dyn HirDefDB,
+    ) -> Option<VarArray> {
+        let mut arc;
+        let mut current_map = self;
+        loop {
+            if let Some(array) = current_map.scopes[scope].arrays.get(name) {
+                return Some(*array);
+            }
+            if current_map.scopes[scope].declarations.contains_key(name) {
+                return None;
+            }
+            match current_map[scope].parent {
+                Some(parent) => scope = parent,
+                None => match current_map.src {
+                    DefMapSource::Block(block) => {
+                        let block = block.lookup(db);
+                        arc = block.parent.def_map(db);
+                        current_map = &*arc;
+                        scope = block.parent.local_scope;
+                    }
+                    DefMapSource::Root | DefMapSource::Function(_) => return None,
+                },
             }
         }
     }

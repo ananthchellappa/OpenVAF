@@ -322,6 +322,114 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         self.func.func.dfg.first_result(inst)
     }
 
+    /// Runs `lower_elem` where `index` is the index of an element of an array variable, with
+    /// that element, and `lower_miss` where it is the index of none. `elems` are the
+    /// elements of the array with their indices in ascending order (`hir::ArraySelect`).
+    /// The values that the two return are joined. The module finds the element with a
+    /// binary search for the index.
+    ///
+    /// An index outside of the range of the array reads the default of the type and
+    /// assigns nothing: Verilog-AMS 2023 says that its array assignments "are a subset of
+    /// the requirements of IEEE Std 1800 SystemVerilog" (5.7), and that is what IEEE Std
+    /// 1800 gives for a fixed-size array.
+    pub fn with_array_element(
+        &mut self,
+        index: Value,
+        elems: &[(i32, Variable)],
+        lower_elem: &mut dyn FnMut(&mut Self, Variable) -> Option<Value>,
+        lower_miss: &mut dyn FnMut(&mut Self) -> Option<Value>,
+    ) -> Option<Value> {
+        let (first, last) = (elems[0].0, elems[elems.len() - 1].0);
+        debug_assert_eq!(i64::from(last) - i64::from(first) + 1, elems.len() as i64);
+        let first = self.iconst(first);
+        let cond = self.func.ins().ige(index, first);
+        let branches = self.make_cond(cond, |ctx, not_below| {
+            if !not_below {
+                return lower_miss(ctx);
+            }
+            let last = ctx.iconst(last);
+            let cond = ctx.func.ins().ile(index, last);
+            let branches = ctx.make_cond(cond, |ctx, in_range| {
+                if in_range {
+                    ctx.search_array_element(index, elems, lower_elem)
+                } else {
+                    lower_miss(ctx)
+                }
+            });
+            ctx.join(branches)
+        });
+        self.join(branches)
+    }
+
+    /// The binary search of `with_array_element` among `elems`, of which `index` is known
+    /// to select one.
+    fn search_array_element(
+        &mut self,
+        index: Value,
+        elems: &[(i32, Variable)],
+        lower_elem: &mut dyn FnMut(&mut Self, Variable) -> Option<Value>,
+    ) -> Option<Value> {
+        if let [(_, elem)] = *elems {
+            return lower_elem(self, elem);
+        }
+        let (lower, upper) = elems.split_at(elems.len() / 2);
+        let first_upper = self.iconst(upper[0].0);
+        let cond = self.func.ins().ilt(index, first_upper);
+        let branches = self.make_cond(cond, |ctx, is_lower| {
+            ctx.search_array_element(index, if is_lower { lower } else { upper }, lower_elem)
+        });
+        self.join(branches)
+    }
+
+    /// The value that the two branches of `make_cond` leave, if they leave one.
+    fn join(
+        &mut self,
+        branches: ((Block, Option<Value>), (Block, Option<Value>)),
+    ) -> Option<Value> {
+        let ((then_bb, then_val), (else_bb, else_val)) = branches;
+        Some(self.func.ins().phi(&[(then_bb, then_val?), (else_bb, else_val?)]))
+    }
+
+    /// The value of the element of an array variable that `index` selects when the module
+    /// runs: 0, or the empty string, if there is none.
+    pub fn read_array_element(&mut self, index: Value, elems: &[(i32, Variable)]) -> Value {
+        let ty = elems[0].1.ty(self.db);
+        self.with_array_element(
+            index,
+            elems,
+            &mut |ctx, elem| Some(ctx.read_variable(elem)),
+            &mut |ctx| {
+                Some(match ty {
+                    Type::Real => ctx.fconst(0.0),
+                    Type::Integer => ctx.iconst(0),
+                    Type::String => ctx.sconst(""),
+                    ref ty => unreachable!("an array of {ty:?}"),
+                })
+            },
+        )
+        .unwrap()
+    }
+
+    /// Assigns `val` to the element of an array variable that `index` selects when the
+    /// module runs, to nothing if there is none.
+    ///
+    /// Every element is asked whether the index is its own, one after the other: `if (index
+    /// == k) elem_k = val;`. A search like that of a read would be shorter when the module
+    /// runs, but it leaves each of the n elements with a value that depends on which of
+    /// the n ways through the search was taken: n*n operands in the code that follows,
+    /// which no array of some hundred elements compiles with.
+    pub fn write_array_element(&mut self, index: Value, elems: &[(i32, Variable)], val: Value) {
+        for &(elem_index, elem) in elems {
+            let elem_index = self.iconst(elem_index);
+            let selected = self.func.ins().ieq(index, elem_index);
+            self.make_cond(selected, |ctx, selected| {
+                if selected {
+                    ctx.def_place(PlaceKind::Var(elem), val);
+                }
+            });
+        }
+    }
+
     pub fn make_select(
         &mut self,
         cond: Value,

@@ -220,6 +220,15 @@ impl OsdiModel {
         unsafe { ptr.write(val) };
     }
 
+    pub fn set_int_param(&self, param: u32, val: i32) {
+        let ptr = self.descriptor.access(ptr::null_mut(), self.data, param, ACCESS_FLAG_SET);
+        let ptr = ptr as *mut i32;
+        if ptr.is_null() {
+            unreachable!("invalid parameter access")
+        }
+        unsafe { ptr.write(val) };
+    }
+
     pub fn set_str_param(&self, param: u32, val: &'static CStr) {
         let ptr = self.descriptor.access(ptr::null_mut(), self.data, param, ACCESS_FLAG_SET);
         let ptr = ptr as *mut *const c_char;

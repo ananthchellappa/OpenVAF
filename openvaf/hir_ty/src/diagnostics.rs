@@ -391,12 +391,23 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                             .to_owned(),
                     ])
             }
-            InferenceDiagnostic::BitSelectOutOfRange { expr, index, msb, lsb } => {
+            InferenceDiagnostic::BitSelectOutOfRange { expr, index, msb, lsb, array } => {
                 let src = self.parse.to_file_span(
                     self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
                     self.sm,
                 );
 
+                let (message, help) = if array {
+                    (
+                        "array index out of range",
+                        format!("help: this array was declared with the range [{msb}:{lsb}]"),
+                    )
+                } else {
+                    (
+                        "bus bit-select index out of range",
+                        format!("help: this bus was declared with width [{msb}:{lsb}]"),
+                    )
+                };
                 Report::error()
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
@@ -404,10 +415,8 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         range: src.range.into(),
                         message: format!("index {index} out of range"),
                     }])
-                    .with_message("bus bit-select index out of range")
-                    .with_notes(vec![format!(
-                        "help: this bus was declared with width [{msb}:{lsb}]"
-                    )])
+                    .with_message(message)
+                    .with_notes(vec![help])
             }
             InferenceDiagnostic::BareBusReference { expr, ref name } => {
                 let src = self.parse.to_file_span(

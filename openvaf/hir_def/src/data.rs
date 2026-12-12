@@ -153,13 +153,22 @@ impl NatureData {
 pub struct VarData {
     pub name: Name,
     pub ty: Type,
+    /// The name of the array that the variable is an element of (`x` for `x[2]`).
+    pub array: Option<Name>,
 }
 
 impl VarData {
     pub fn var_data_query(db: &dyn HirDefDB, id: VarId) -> Arc<VarData> {
         let loc = id.lookup(db);
         let var = &loc.item_tree(db)[loc.id];
-        Arc::new(VarData { name: var.name.clone(), ty: var.ty.clone() })
+        let array = var.elem.as_ref().map(|elem| elem.array.clone());
+        Arc::new(VarData { name: var.name.clone(), ty: var.ty.clone(), array })
+    }
+
+    /// The name that the source has for the variable: its own, or that of its array for
+    /// an element (what is said of one element of an array is said once, of the array).
+    pub fn declared_name(&self) -> &Name {
+        self.array.as_ref().unwrap_or(&self.name)
     }
 }
 

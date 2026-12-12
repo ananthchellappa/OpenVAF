@@ -22,28 +22,16 @@ warning[L019]: 'held' does not keep the value that the statement of an event ass
    = help: compile with -s (--hidden-state): 'held' then keeps its value from one evaluation to the next
    = event_value_not_kept is set to warn by default
 
-warning[L019]: 'h[0]' does not keep the value that the statement of an event assigns to it
+warning[L019]: 'h' does not keep the value that the statement of an event assigns to it
    --> /event_value_not_kept.va:40:48
    |
-40 |             @(cross(V(in) - 0.25 - 0.5*i, +1)) h[i] = V(in);    // warns: event_value_not_kept compact    // warns: event_value_not_kept compact
+40 |             @(cross(V(in) - 0.25 - 0.5*i, +1)) h[i] = V(in);    // warns: event_value_not_kept compact
    |                                                ^^^^ assigned here, in the statement of an event
 41 |         V(out) <+ h[0] + h[1];
-   |                   ---- read here: without an assignment in front of it in the same evaluation, 'h[0]' has its initial value
+   |                   ---- read here: without an assignment in front of it in the same evaluation, 'h' has its initial value
    |
    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
-   = help: compile with -s (--hidden-state): 'h[0]' then keeps its value from one evaluation to the next
-   = event_value_not_kept is set to warn by default
-
-warning[L019]: 'h[1]' does not keep the value that the statement of an event assigns to it
-   --> /event_value_not_kept.va:40:48
-   |
-40 |             @(cross(V(in) - 0.25 - 0.5*i, +1)) h[i] = V(in);    // warns: event_value_not_kept compact    // warns: event_value_not_kept compact
-   |                                                ^^^^ assigned here, in the statement of an event
-41 |         V(out) <+ h[0] + h[1];
-   |                          ---- read here: without an assignment in front of it in the same evaluation, 'h[1]' has its initial value
-   |
-   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
-   = help: compile with -s (--hidden-state): 'h[1]' then keeps its value from one evaluation to the next
+   = help: compile with -s (--hidden-state): 'h' then keeps its value from one evaluation to the next
    = event_value_not_kept is set to warn by default
 
 warning[L019]: 'x' does not keep the value that the statement of an event assigns to it

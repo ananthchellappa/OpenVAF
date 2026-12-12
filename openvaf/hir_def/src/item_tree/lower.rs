@@ -13,7 +13,7 @@ use super::{
     Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineAttrKind, Domain,
     Function, FunctionArg, FunctionItem, Genvar, Instantiation, ItemTree, ItemTreeDiagnostic,
     ItemTreeId, Module, ModuleItem, NamedEvent, Nature, NatureAttr, NatureRef, NatureRefKind, Net,
-    Node, Param, Port, RootItem, Var,
+    Node, Param, Port, RootItem, Var, VarElem, MAX_ARRAY_LEN,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
@@ -877,11 +877,11 @@ impl Ctx {
         self.tree.blocks = blocks;
     }
 
-    /// Lowers a `VarDecl`. `var_arrays` is `Some` only when called from module body scope
-    /// (the only scope where array-variable bit-select resolution is supported, mirroring
-    /// `buses`/`find_bus`'s `DefWithBodyId::ModuleId`-only lookup, see `Enhancement-4.md` §3);
-    /// `None` from `analog function` bodies and nested `begin..end` blocks, where a width
-    /// clause is diagnosed and dropped (falls back to an ordinary scalar declaration).
+    /// Lowers a `VarDecl`. An array (`real x[0:3];`, Verilog-AMS 2023, 3.2, or with the
+    /// range in front of the names, `real [0:3] x;`) is taken apart: one variable per
+    /// element, in the order of the declared range from its left bound to its right one,
+    /// which is the order of the values in an assignment pattern. `var_arrays` is `Some`
+    /// in the body of a module and lists its arrays.
     fn lower_var<T: From<ItemTreeId<Var>>>(
         &mut self,
         decl: ast::VarDecl,
@@ -896,59 +896,93 @@ impl Ctx {
             let base_name = name.as_name();
             let ast_id = self.source_ast_id_map.ast_id(&var);
 
-            let Some(width) = width.clone() else {
-                // ordinary (non-array) variable declaration
-                let var = Var { name: base_name, ast_id, ty: ty.clone() };
-                let id = self.tree.data.variables.push_and_get_key(var);
-                dst.push(id.into());
-                continue;
+            let mut dimensions = var.dimensions();
+            let range = match (width.clone(), dimensions.next()) {
+                (None, None) => None,
+                (Some(range), None) | (None, Some(range)) => Some(range),
+                (Some(range), Some(_)) => {
+                    self.tree
+                        .diagnostics
+                        .push(ItemTreeDiagnostic::ArrayVarDimensions { ast_id: ast_id.into() });
+                    Some(range)
+                }
             };
-
-            let Some(var_arrays) = var_arrays.as_deref_mut() else {
-                // a width clause outside module body scope: diagnose and degrade to scalar
+            if dimensions.next().is_some() {
                 self.tree
                     .diagnostics
-                    .push(ItemTreeDiagnostic::ArrayVarUnsupportedScope { ast_id: ast_id.into() });
-                let var = Var { name: base_name, ast_id, ty: ty.clone() };
-                let id = self.tree.data.variables.push_and_get_key(var);
+                    .push(ItemTreeDiagnostic::ArrayVarDimensions { ast_id: ast_id.into() });
+            }
+
+            let mut scalar = |this: &mut Self| {
+                let var = Var { name: base_name.clone(), ast_id, ty: ty.clone(), elem: None };
+                let id = this.tree.data.variables.push_and_get_key(var);
                 dst.push(id.into());
+            };
+
+            let Some(range) = range else {
+                // ordinary (non-array) variable declaration
+                scalar(self);
                 continue;
             };
 
-            match fold_width_range(&width) {
-                Some((msb, lsb)) => {
-                    var_arrays.push(BusDecl {
-                        base_name: base_name.clone(),
-                        msb,
-                        lsb,
-                        ast_id: ast_id.into(),
-                    });
-                    let (lo, hi) = if msb >= lsb { (lsb, msb) } else { (msb, lsb) };
-                    // declare from lsb to msb (ascending), matching bus net/port expansion;
-                    // direction of the original [msb:lsb] only affects range checks
-                    for bit in lo..=hi {
-                        let var = Var {
-                            name: super::bus_bit_name(&base_name, bit),
-                            ast_id,
-                            ty: ty.clone(),
-                        };
-                        let id = self.tree.data.variables.push_and_get_key(var);
-                        dst.push(id.into());
+            let Some((left, right)) = fold_bus_range(&range) else {
+                self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth {
+                    ast_id: ast_id.into(),
+                    bus: false,
+                });
+                // fall back to a scalar declaration so compilation proceeds
+                scalar(self);
+                continue;
+            };
+
+            let len = (i64::from(left) - i64::from(right)).unsigned_abs() + 1;
+            if len > u64::from(MAX_ARRAY_LEN) {
+                self.tree
+                    .diagnostics
+                    .push(ItemTreeDiagnostic::ArrayVarTooLong { ast_id: ast_id.into(), len });
+                scalar(self);
+                continue;
+            }
+            let len = len as u32;
+
+            // "real_identifier { dimension } [ = constant_assignment_pattern ]" (Syntax 3-1):
+            // one value per element
+            match var.default() {
+                None => (),
+                Some(ast::Expr::ArrayExpr(pattern)) => {
+                    let found = pattern.exprs().count() as u32;
+                    if found != len {
+                        self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayVarInit {
+                            ast_id: ast_id.into(),
+                            expected: len,
+                            found: Some(found),
+                        });
                     }
-                    // Note: a default initializer (`real [0:4] x = ...;`) isn't meaningful
-                    // per-bit and is silently ignored for array variables — see
-                    // Enhancement-4.md known limitations.
                 }
-                None => {
-                    self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth {
-                        ast_id: ast_id.into(),
-                        bus: false,
-                    });
-                    // fall back to a scalar declaration so compilation proceeds
-                    let var = Var { name: base_name, ast_id, ty: ty.clone() };
-                    let id = self.tree.data.variables.push_and_get_key(var);
-                    dst.push(id.into());
-                }
+                Some(_) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayVarInit {
+                    ast_id: ast_id.into(),
+                    expected: len,
+                    found: None,
+                }),
+            }
+
+            if let Some(var_arrays) = var_arrays.as_deref_mut() {
+                var_arrays.push(BusDecl {
+                    base_name: base_name.clone(),
+                    msb: left,
+                    lsb: right,
+                    ast_id: ast_id.into(),
+                });
+            }
+            for pos in 0..len {
+                let var = Var {
+                    name: super::bus_bit_name(&base_name, super::array_index(left, right, pos)),
+                    ast_id,
+                    ty: ty.clone(),
+                    elem: Some(VarElem { array: base_name.clone(), left, right, pos }),
+                };
+                let id = self.tree.data.variables.push_and_get_key(var);
+                dst.push(id.into());
             }
         }
     }

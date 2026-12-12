@@ -29,7 +29,7 @@ module a_absdelta(in, out);
 endmodule
 
 // (A) The elements of an array variable, each assigned by the event of one pass of an analog for-loop: two
-// variables, two warnings at the same place. With -s the elements hold 0.25 V and 0.75 V.
+// variables, and one warning that names the array. With -s the elements hold 0.25 V and 0.75 V.
 module a_arr(in, out);
     inout in, out;
     electrical in, out;
@@ -37,7 +37,7 @@ module a_arr(in, out);
     genvar i;
     analog begin
         for (i = 0; i < 2; i = i + 1)
-            @(cross(V(in) - 0.25 - 0.5*i, +1)) h[i] = V(in);    // warns: event_value_not_kept compact    // warns: event_value_not_kept compact
+            @(cross(V(in) - 0.25 - 0.5*i, +1)) h[i] = V(in);    // warns: event_value_not_kept compact
         V(out) <+ h[0] + h[1];
     end
 endmodule

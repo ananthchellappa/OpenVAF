@@ -230,11 +230,14 @@ ModulePortKind = PortDecl| Name
 AnalogBehaviour =
   AttrList* 'analog' 'initial'? Stmt
 
+// `real x[0:3] = '{1.0, 2.0, 3.0, 4.0};` (Verilog-AMS 2023, Syntax 3-1): the ranges behind
+// the name of a variable are its `dimensions`, it is an array. The `width` in front of the
+// names (`real [0:3] x;`) is not in the standard and declares an array as well.
 VarDecl =
   AttrList* Type width:Range? (Var (',' Var)*) ';'
 
 Var =
-  Name ('=' default:Expr)?
+  Name dimensions:Range* ('=' default:Expr)?
 
 
 

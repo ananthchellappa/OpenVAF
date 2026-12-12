@@ -90,6 +90,19 @@ impl<'a> BodyRef<'a> {
         Some(ids.iter().map(|&id| Variable { id }).collect())
     }
 
+    /// `array[index]` with an index that is not constant (Verilog-AMS 2023, Syntax 5-7), as
+    /// `expr`: the elements that the index selects from. `None` for every other expression;
+    /// an element with a constant index is a variable.
+    pub fn array_select(&self, expr: ExprId) -> Option<ArraySelect<'a>> {
+        let select = self.infere.array_selects.get(&expr)?;
+        Some(ArraySelect {
+            left: select.left,
+            right: select.right,
+            elems: &select.elems,
+            index: select.index,
+        })
+    }
+
     fn resolve_path(&self, expr: ExprId) -> Ref {
         match self.infere.expr_types[expr] {
             Ty::Var(_, id) => Ref::Variable(Variable { id }),
@@ -206,7 +219,10 @@ impl<'a> BodyRef<'a> {
     pub fn get_expr(&self, expr: ExprId) -> Expr<'a> {
         match self.body.exprs[expr] {
             hir_def::Expr::Path { .. } | hir_def::Expr::BitSelect { .. } => {
-                Expr::Read(self.resolve_path(expr))
+                match self.array_select(expr) {
+                    Some(select) => Expr::ArraySelect(select),
+                    None => Expr::Read(self.resolve_path(expr)),
+                }
             }
             hir_def::Expr::BinaryOp { lhs, rhs, op: Some(op) } => Expr::BinaryOp { lhs, rhs, op },
             hir_def::Expr::UnaryOp { expr, op } => Expr::UnaryOp { expr, op },
@@ -283,6 +299,9 @@ impl<'a> BodyRef<'a> {
                     inference::AssignDst::Var(id) => {
                         Stmt::Assignment { lhs: AssignmentLhs::Variable(Variable { id }), rhs: val }
                     }
+                    inference::AssignDst::ArrayElem(dst) => {
+                        Stmt::Assignment { lhs: AssignmentLhs::ArraySelect(dst), rhs: val }
+                    }
                     inference::AssignDst::FunVar { fun, arg: None } => Stmt::Assignment {
                         lhs: AssignmentLhs::FunctionReturn(Function { id: fun }),
                         rhs: val,
@@ -321,6 +340,9 @@ impl<'a> BodyRef<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]
 pub enum AssignmentLhs {
     Variable(Variable),
+    /// An element of an array variable whose index is not constant. The expression is the
+    /// left-hand side: `BodyRef::array_select` has the elements and the index.
+    ArraySelect(ExprId),
     FunctionReturn(Function),
     FunctionArg(FunctionArg),
 }
@@ -400,10 +422,26 @@ impl Stmt<'_> {
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum Expr<'a> {
     Read(Ref),
-    BinaryOp { lhs: ExprId, rhs: ExprId, op: BinaryOp },
-    UnaryOp { expr: ExprId, op: UnaryOp },
-    Select { cond: ExprId, then_val: ExprId, else_val: ExprId },
-    Call { fun: ResolvedFun, args: &'a [ExprId] },
+    /// The element of an array variable that an index selects when the module runs.
+    ArraySelect(ArraySelect<'a>),
+    BinaryOp {
+        lhs: ExprId,
+        rhs: ExprId,
+        op: BinaryOp,
+    },
+    UnaryOp {
+        expr: ExprId,
+        op: UnaryOp,
+    },
+    Select {
+        cond: ExprId,
+        then_val: ExprId,
+        else_val: ExprId,
+    },
+    Call {
+        fun: ResolvedFun,
+        args: &'a [ExprId],
+    },
     Array(&'a [ExprId]),
     Literal(&'a Literal),
 }
@@ -423,6 +461,34 @@ impl Expr<'_> {
             Expr::Read(Ref::FunctionReturn(fun)) => AssignmentLhs::FunctionReturn(fun),
             _ => panic!("{self:?} is not a lhs reference"),
         }
+    }
+}
+
+/// `array[index]` where the index is not constant: one of the elements, or none of them
+/// if the index is outside of the range of the array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArraySelect<'a> {
+    /// The bounds of the array as declared: `real x[left:right];`.
+    pub left: i32,
+    pub right: i32,
+    elems: &'a [hir_def::VarId],
+    pub index: ExprId,
+}
+
+impl ArraySelect<'_> {
+    /// The elements with their indices, in ascending order of the index.
+    pub fn elements(&self) -> Vec<(i32, Variable)> {
+        let step = if self.left <= self.right { 1 } else { -1 };
+        let mut elems: Vec<_> = self
+            .elems
+            .iter()
+            .enumerate()
+            .map(|(pos, &id)| (self.left + step * pos as i32, Variable { id }))
+            .collect();
+        if step < 0 {
+            elems.reverse();
+        }
+        elems
     }
 }
 

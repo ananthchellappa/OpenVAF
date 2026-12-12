@@ -1,0 +1,172 @@
+error: an array of 2 elements is initialized with 1 values
+   --> /array_var_errors.va:37:10
+   |
+37 |     real short[0:1] = '{1.0}; // error: an array of 2 elements is initialized with 1 values
+   |          ^^^^^^^^^^^^^^^^^^^ expected 2 values
+   |
+   = help: an array is initialized with one value per element, in the order of its range from left to right: `real x[0:2] = '{1.0, 2.0, 3.0};`
+
+error: an array of 2 elements is initialized with 3 values
+   --> /array_var_errors.va:38:10
+   |
+38 |     real long[0:1] = '{1.0, 2.0, 3.0}; // error: an array of 2 elements is initialized with 3 values
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values
+   |
+   = help: an array is initialized with one value per element, in the order of its range from left to right: `real x[0:2] = '{1.0, 2.0, 3.0};`
+
+error: the initial value of an array is not an assignment pattern
+   --> /array_var_errors.va:39:10
+   |
+39 |     real scalar[0:1] = 1.0; // error: the initial value of an array is not an assignment pattern
+   |          ^^^^^^^^^^^^^^^^^ expected '{...} with 2 values
+   |
+   = help: an array is initialized with one value per element, in the order of its range from left to right: `real x[0:2] = '{1.0, 2.0, 3.0};`
+
+error: an array variable with more than one range is not supported
+   --> /array_var_errors.va:40:10
+   |
+40 |     real two[0:1][0:2]; // error: an array variable with more than one range is not supported
+   |          ^^^^^^^^^^^^^ this array has more than one dimension
+   |
+   = help: declare one array with one range, `real x[0:5];`, and compute the index; the first range was used
+
+error: an array variable with more than one range is not supported
+   --> /array_var_errors.va:41:16
+   |
+41 |     real [0:1] both[0:2]; // error: an array variable with more than one range is not supported
+   |                ^^^^^^^^^ this array has more than one dimension
+   |
+   = help: declare one array with one range, `real x[0:5];`, and compute the index; the first range was used
+
+error: the range of an array variable is not a constant expression
+   --> /array_var_errors.va:43:10
+   |
+43 |     real sized[0:n]; // error: the range of an array variable is not a constant expression
+   |          ^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the range of an array variable is made of integer literals and integer operators and fits in 32 bits: the variables of a module are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), a parameter cannot; the declaration was treated as a single variable
+
+error: an array variable with 100001 elements is not supported: the limit is 100000
+   --> /array_var_errors.va:44:10
+   |
+44 |     real huge[0:100000]; // error: an array variable with 100001 elements is not supported: the limit is 100000
+   |          ^^^^^^^^^^^^^^ this array is too long
+   |
+   = help: every element of an array is a variable of its own in the compiled module; the declaration was treated as a single variable
+
+error: 'x' was already declared in this scope
+   --> /array_var_errors.va:52:18
+   |
+52 |     real x[0:1], x; // error: 'x' was already declared in this scope
+   |          ------  ^ already declared in this scope
+   |          |        
+   |          help 'x' was first declared here
+
+error: 'y' was already declared in this scope
+   --> /array_var_errors.va:54:13
+   |
+53 |     real y;
+   |          - help 'y' was first declared here
+54 |     integer y[0:1]; // error: 'y' was already declared in this scope
+   |             ^^^^^^ already declared in this scope
+
+error: 'z' was already declared in this scope
+   --> /array_var_errors.va:56:10
+   |
+55 |     real z[0:1];
+   |          ------ help 'z' was first declared here
+56 |     real z[1:3]; // error: 'z' was already declared in this scope
+   |          ^^^^^^ already declared in this scope
+
+error: 'w' was already declared in this scope
+   --> /array_var_errors.va:58:10
+   |
+57 |     real [0:1] w;
+   |                - help 'w' was first declared here
+58 |     real w[0:1]; // error: 'w' was already declared in this scope
+   |          ^^^^^^ already declared in this scope
+
+error: 'p' was already declared in this scope
+   --> /array_var_errors.va:60:10
+   |
+59 |     parameter real p = 1.0;
+   |                    ------- help 'p' was first declared here
+60 |     real p[0:1]; // error: 'p' was already declared in this scope
+   |          ^^^^^^ already declared in this scope
+
+error: array index out of range
+   --> /array_var_errors.va:16:9
+   |
+16 |         x[3] = 1.0; // error: array index out of range
+   |         ^^^^ index 3 out of range
+   |
+   = help: this array was declared with the range [0:2]
+
+error: array index out of range
+   --> /array_var_errors.va:17:9
+   |
+17 |         x[-1] = 1.0; // error: array index out of range
+   |         ^^^^^ index -1 out of range
+   |
+   = help: this array was declared with the range [0:2]
+
+error: array index out of range
+   --> /array_var_errors.va:18:9
+   |
+18 |         down[0] = 1.0; // error: array index out of range
+   |         ^^^^^^^ index 0 out of range
+   |
+   = help: this array was declared with the range [3:1]
+
+error: array index out of range
+   --> /array_var_errors.va:19:9
+   |
+19 |         down[2+2] = 1.0; // error: array index out of range
+   |         ^^^^^^^^^ index 4 out of range
+   |
+   = help: this array was declared with the range [3:1]
+
+error: type mismatch: expected integer value but found real parameter ref
+   --> /array_var_errors.va:21:11
+   |
+21 |         x[r] = 1.0; // error: type mismatch: expected integer value but found real parameter ref
+   |           ^ expected integer value
+
+error: type mismatch: expected integer value but found real literal
+   --> /array_var_errors.va:22:11
+   |
+22 |         x[1.5] = 1.0; // error: type mismatch: expected integer value but found real literal
+   |           ^^^ expected integer value
+
+error: type mismatch: expected integer value but found real variable reference
+   --> /array_var_errors.va:23:15
+   |
+23 |         s = x[s]; // error: type mismatch: expected integer value but found real variable reference
+   |               ^ expected integer value
+
+error: 'x' requires a bit-select [i]
+   --> /array_var_errors.va:25:13
+   |
+25 |         s = x; // error: 'x' requires a bit-select [i]
+   |             ^ bus/array referenced without a bit-select
+   |
+   = help: use `x[i]` to select a single element
+
+error: invalid bus bit-select
+   --> /array_var_errors.va:27:9
+   |
+27 |         s[0] = 1.0; // error: invalid bus bit-select
+   |         ^^^^ invalid bus reference
+   |
+   = help: a bit-select base must be a simple bus name, e.g. `bus[2]`
+
+error: invalid destination for branch contribution
+   --> /array_var_errors.va:72:9
+   |
+72 |         x[i] <+ 1.0; // error: invalid destination for branch contribution
+   |         ^^^^ invalid destination
+   |
+   = help: expected nature access such as V(foo) or I(foo)
+   = help: found a variable
+     perhaps you meant to assign (=) a value
+
