@@ -913,13 +913,15 @@ Compiler directives
 
 A macro without formal arguments keeps the list that follows its call. With `` `define FUNC max ``, `` `FUNC(a, b) `` is `max(a, b)`. Before, the commas of the list were lost (`max(a b)`: "unexpected token real number; expected ','"), and an empty list as a whole (`` `FUNC() `` was `max`). A list with one element was right, which is why a macro that names a function of one argument worked.
 
+A file whose last line is a comment to the end of the line and has no newline (`endmodule // the end`) is compiled. Before, the compiler did not come back from it: the lexer read the comment on behind the end of the text, where no character is left to go on with. The same held for an included file that ends that way, for `` `endif // NAME `` and for `` `define LAST 1 // the last `` as the last line of a file. Of 25 ends of a file without a newline, 12 did not end in either mode (measured with a limit of 12 s each); all 25 now end, 21 with a library and 4 with the message of what is not closed.
+
 Three sources that the compiler did not come back from are errors now:
 
 - `` `ifdef ``, `` `else ``, `` `elsif ``, `` `endif ``, `` `include `` or `` `undef `` in the text of a macro (`` `define FIN `endif ``): "the compiler directive `endif cannot be part of the text of a macro". Before, the compiler filled the memory of the machine with one message until the system stopped it.
 - A macro whose text calls the macro again, itself or by way of other macros (`` `define A `A ``), where it is used: "macro '`A' was called recursively". Before, the compiler stopped with a full stack. A macro in an argument of its own call (`` `MAX(`MAX(a, b), c) ``) is no recursion.
 - Files that include one another more than 100 deep, which a file that includes itself does: "files are included more than 100 deep". Before, a full stack as well.
 
-Tests: in `openvaf/preprocessor/src/tests.rs` `ignored_directives`, `directive_arguments` (20 lines that are refused, 16 that are accepted, the two warnings), `directive_in_macro`, `macro_recursion`, `include_depth`, `macro_named_like_directive`, `undef_of_predefined_macro`, `macro_without_arguments_keeps_the_list`, `blanks_behind_macros_are_kept`; the ui tests `directives.va` (no message), `directives_errors.va`, `preprocessor_errors.va` and `include_self.va`. In ngspice: `local-probes/ngspice-ver_55/directives/run.py`, every case with `-s` and without, and the module with all the directives around it in an operating point.
+Tests: in `openvaf/preprocessor/src/tests.rs` `ignored_directives`, `directive_arguments` (20 lines that are refused, 16 that are accepted, the two warnings), `directive_in_macro`, `macro_recursion`, `include_depth`, `macro_named_like_directive`, `undef_of_predefined_macro`, `macro_without_arguments_keeps_the_list`, `blanks_behind_macros_are_kept`; `line_comment_at_the_end` in `openvaf/lexer/src/tests.rs`; the ui tests `directives.va` (no message), `directives_errors.va`, `preprocessor_errors.va` and `include_self.va`. In ngspice: `local-probes/ngspice-ver_55/directives/run.py`, every case with `-s` and without, and the module with all the directives around it in an operating point; `local-probes/ngspice-ver_55/expanded-text/run.py`: the 25 ends of a file, each with `-s` and without.
 
 The default transition time
 ===========================
