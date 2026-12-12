@@ -15,12 +15,18 @@ use mir::builder::InstBuilderBase;
 use mir::cursor::{Cursor, FuncCursor};
 pub(crate) use mir::ControlFlowGraph as CompleteCfg;
 use mir::{Block, Function, PhiNode, Value, ValueList, GRAVESTONE};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use stdx::iter::zip;
 use stdx::packed_option::PackedOption;
 use typed_index_collections::TiVec;
 
 use crate::Place;
+
+/// The key of the definition of `var` in `block` in `SSABuilder::variables`.
+fn var_def_key(var: Place, block: Block) -> u64 {
+    u64::from(u32::from(var)) << 32 | u64::from(u32::from(block))
+}
 
 pub(crate) trait ControlFlowGraph {
     type Predecessors<'a>: Iterator<Item = Block> + 'a
@@ -35,6 +41,11 @@ pub(crate) trait ControlFlowGraph {
     fn predecessors_rev(&self, bb: Block) -> Self::PredecessorsRev<'_>;
     fn sealed(&self, bb: Block) -> bool;
     fn push_undef_phis(&mut self, bb: Block, var: Place, val: Value);
+    /// The block in which a variable that is not defined in `bb` has the value that it
+    /// has in `bb` (see `SSABuilder::declare_bypass`), if one was declared.
+    fn bypass(&self, _bb: Block) -> Option<Block> {
+        None
+    }
 }
 
 impl<'c> ControlFlowGraph for &'c CompleteCfg {
@@ -82,10 +93,13 @@ impl<'c> ControlFlowGraph for &'c CompleteCfg {
 /// and it is said _sealed_ if all of its predecessors have been declared. Only filled predecessors
 /// can be declared.
 pub(crate) struct SSABuilder<Blocks> {
-    // TODO: Consider a sparse representation rather than SecondaryMap-of-SecondaryMap.
     /// Records for every variable and for every relevant block, the last definition of
     /// the variable in the block.
-    variables: TiVec<Place, TiVec<Block, PackedOption<Value>>>,
+    ///
+    /// The key is `var_def_key(variable, block)`. A table for each variable with an entry
+    /// for each block takes the product of the two: an array of 10 000 elements is 10 000
+    /// variables in a function of some 100 000 blocks.
+    variables: FxHashMap<u64, Value>,
 
     /// Records the position of the basic blocks and the list of values used but not defined in the
     /// block.
@@ -100,15 +114,13 @@ pub(crate) struct SSABuilder<Blocks> {
 impl<'a> SSABuilder<&'a CompleteCfg> {
     /// Allocate a new blank SSA builder struct. Use the API function to interact with the struct.
     pub fn new(cfg: &'a CompleteCfg) -> Self {
-        Self { variables: TiVec::new(), cfg, calls: Vec::new(), results: Vec::new() }
+        Self { variables: FxHashMap::default(), cfg, calls: Vec::new(), results: Vec::new() }
     }
 
     /// Clears a `SSABuilder` from all its data, letting it in a pristine state without
     /// deallocating memory.
     pub fn clear(&mut self) {
-        if let Some(defs) = self.variables.raw.get_mut(0) {
-            defs.clear();
-        }
+        self.variables.clear();
         debug_assert!(self.calls.is_empty());
         debug_assert!(self.results.is_empty());
     }
@@ -118,7 +130,7 @@ impl SSABuilder<IncompleteCfg> {
     /// Allocate a new blank SSA builder struct. Use the API function to interact with the struct.
     pub fn new() -> Self {
         Self {
-            variables: TiVec::new(),
+            variables: FxHashMap::default(),
             cfg: IncompleteCfg { blocks: TiVec::new() },
             calls: Vec::new(),
             results: Vec::new(),
@@ -150,7 +162,23 @@ impl SSABuilder<IncompleteCfg> {
             predecessors: SmallVec::new(),
             sealed: false,
             undef_phis: Vec::new(),
+            bypass: None.into(),
         })
+    }
+
+    /// Declares that every way to `block` leads through the end of `entry`, and that no
+    /// variable is defined on any of them after `entry` and before `block`.
+    ///
+    /// A variable that is not defined in `block` then has the value there that it has at
+    /// the end of `entry`, and that is where it is looked up: the blocks between the two
+    /// are not visited. Without this the lookup goes through all of them and makes a
+    /// value in each block that has more than one predecessor, for each variable that
+    /// is looked up. Between the two blocks there can be as many blocks as an array has
+    /// elements (the search for the element that an index selects), and the variables
+    /// are the elements of every array of the module.
+    pub fn declare_bypass(&mut self, block: Block, entry: Block) {
+        debug_assert_ne!(block, entry);
+        self.cfg.blocks[block].bypass = entry.into();
     }
 
     /// Declares a new predecessor for a `Block`
@@ -282,14 +310,7 @@ impl<C: ControlFlowGraph> SSABuilder<C> {
     /// The SSA value is passed as an argument because it should be created with
     /// `ir::DataFlowGraph::append_result`.
     pub fn def_var(&mut self, var: Place, val: Value, block: Block) {
-        if usize::from(var) >= self.variables.len() {
-            self.variables.resize(usize::from(var) + 1, TiVec::default());
-        }
-        let dst = &mut self.variables[var];
-        if usize::from(block) >= dst.len() {
-            dst.resize(usize::from(block) + 1, None.into());
-        }
-        dst[block] = PackedOption::from(val);
+        self.variables.insert(var_def_key(var, block), val);
     }
 
     /// Declares a use of a variable in a given basic block. Returns the SSA value corresponding
@@ -302,10 +323,8 @@ impl<C: ControlFlowGraph> SSABuilder<C> {
     pub fn use_var(&mut self, func: &mut Function, var: Place, block: Block) -> Value {
         // First, try Local Value Numbering (Algorithm 1 in the paper).
         // If the variable already has a known Value in this block, use that.
-        if let Some(var_defs) = self.variables.get(var) {
-            if let Some(val) = var_defs.get(block).and_then(|val| val.expand()) {
-                return val;
-            }
+        if let Some(&val) = self.variables.get(&var_def_key(var, block)) {
+            return val;
         }
 
         // Otherwise, use Global Value Numbering (Algorithm 2 in the paper).
@@ -360,6 +379,13 @@ impl<C: ControlFlowGraph> SSABuilder<C> {
     ///
     /// This function sets up state for `run_state_machine()` but does not execute it.
     fn use_var_nonlocal(&mut self, func: &mut Function, var: Place, block: Block) {
+        if let Some(entry) = self.cfg.bypass(block) {
+            // Nothing is defined between the end of `entry` and `block`: as with one
+            // predecessor, no param is needed.
+            self.calls.push(Call::FinishSealedOnePredecessor(block));
+            self.calls.push(Call::UseVar(entry));
+            return;
+        }
         let optimize_var_lookup = self.can_optimize_var_lookup(block, func.layout.num_blocks());
         if self.cfg.sealed(block) {
             // Optimize the common case of one predecessor: no param needed.
@@ -548,12 +574,10 @@ impl<C: ControlFlowGraph> SSABuilder<C> {
             match call {
                 Call::UseVar(ssa_block) => {
                     // First we lookup for the current definition of the variable in this block
-                    if let Some(var_defs) = self.variables.get(var) {
-                        if let Some(val) = var_defs.get(ssa_block).and_then(|val| val.expand()) {
-                            let val = func.dfg.resolve_alias(val);
-                            self.results.push(val);
-                            continue;
-                        }
+                    if let Some(&val) = self.variables.get(&var_def_key(var, ssa_block)) {
+                        let val = func.dfg.resolve_alias(val);
+                        self.results.push(val);
+                        continue;
                     }
                     self.use_var_nonlocal(func, var, ssa_block);
                 }
@@ -598,6 +622,10 @@ impl ControlFlowGraph for IncompleteCfg {
     fn push_undef_phis(&mut self, bb: Block, var: Place, val: Value) {
         self.blocks[bb].undef_phis.push((var, val));
     }
+
+    fn bypass(&self, bb: Block) -> Option<Block> {
+        self.blocks[bb].bypass.expand()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -610,6 +638,9 @@ struct SSABlockData {
     sealed: bool,
     // List of current phis for which an earlier def has not been found yet.
     undef_phis: Vec<(Place, Value)>,
+    // The block in which the variables that are not defined in this block are looked
+    // up (`SSABuilder::declare_bypass`).
+    bypass: PackedOption<Block>,
 }
 
 impl SSABlockData {

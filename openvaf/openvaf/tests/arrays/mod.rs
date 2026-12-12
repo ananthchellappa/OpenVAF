@@ -26,6 +26,9 @@
 //! array of the same size (4.2.14, 5.7): `measurements = '{a,b,c};`, `A = B;`
 //! ([`whole_assignment`]). In an assignment pattern a list of values can stand several
 //! times: `'{ 5{0.0} }` ([`replication`]).
+//!
+//! What an array costs the compiler grows with the number of its elements, and an array
+//! that is used with an index known only at run time has a limit of its own ([`large`]).
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -978,6 +981,73 @@ endmodule
             assert_eq!(i.to_bits(), i_twin.to_bits(), "compact={compact} v={v}");
             assert_eq!(q.to_bits(), q_twin.to_bits(), "compact={compact} v={v}");
             assert_eq!(c.to_bits(), c_twin.to_bits(), "compact={compact} v={v}");
+        }
+    }
+    Ok(())
+}
+
+// Arrays of 200 elements that loops assign and read with their variable, in both
+// directions, and an array of 5000 elements that is used as a whole, with constant indices
+// and with a genvar (an array of more than 2048 elements takes no other index:
+// test_data/ui/array_limit_errors.va).
+//
+// Before the lookup of a variable went past the search for an element
+// (`FunctionBuilder::declare_bypass`) the MIR of such a module grew with the square of the
+// number of elements; sim_back has the test of that (`array_runtime_index_is_linear`).
+pub fn large() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module arr_large(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer sel = 0;
+    real x[0:199];
+    real y[1:200];
+    real wide[0:4999];
+    integer i;
+    real s;
+    genvar g;
+    analog begin
+        for (i = 0; i < 200; i = i + 1)
+            x[i] = (i + 1)*V(a, b);
+        for (i = 200; i >= 1; i = i - 1)
+            y[i] = 2*x[i - 1];
+        s = 0;
+        for (i = 0; i < 200; i = i + 1)
+            s = s + x[i] + y[200 - i];
+        wide = '{5000{V(a, b)}};
+        wide[4999] = 3*V(a, b);
+        for (g = 0; g < 4; g = g + 1)
+            wide[1250*g] = wide[1250*g + 1] + g*V(a, b);
+        s = s + wide[0] + wide[1250] + wide[2500] + wide[3750] + wide[4999] + wide[1234];
+        I(a, b) <+ 1n*(s + 1000*x[sel] + 1000*y[sel]);
+    end
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_arrays_large_compact_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 1);
+        let arrays = module(libs, "arr_large");
+        // x[k] = (k + 1) V, y[k] = 2 x[k - 1] = 2 k V: the sums are 20100 V and 40200 V. Of
+        // wide the elements 0, 1250, 2500, 3750 are 1 V, 2 V, 3 V, 4 V, the last is 3 V
+        // and every other one is 1 V.
+        let sum = 20100.0 + 40200.0 + (1.0 + 2.0 + 3.0 + 4.0 + 3.0 + 1.0);
+        for sel in [-1, 0, 1, 77, 199, 200, 201] {
+            let x_sel = if (0..=199).contains(&sel) { f64::from(sel + 1) } else { 0.0 };
+            let y_sel = if (1..=200).contains(&sel) { f64::from(2 * sel) } else { 0.0 };
+            let g_exp = 1e-9 * (sum + 1000.0 * x_sel + 1000.0 * y_sel);
+            for v in [0.5, -0.25, 3.0] {
+                let (i, g) = current(arrays, &[("sel", sel)], v)?;
+                let at = format!("compact={compact} sel={sel} v={v}");
+                assert!(close(i, g_exp * v), "{at}: {i:e} for {:e}", g_exp * v);
+                assert!(close(g, g_exp), "{at}: {g:e} for {g_exp:e}");
+            }
         }
     }
     Ok(())

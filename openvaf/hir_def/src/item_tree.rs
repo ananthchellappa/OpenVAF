@@ -74,8 +74,9 @@ pub enum ItemTreeDiagnostic {
     /// x[0:1][0:2];`, or a range in front of the names and one behind a name): arrays of
     /// arrays are not supported. The first range was used.
     ArrayDimensions { ast_id: ErasedAstId, param: bool },
-    /// An array variable (`param`: an array parameter) with more than `MAX_ARRAY_LEN`
-    /// elements. It was declared as a single variable or parameter.
+    /// An array variable with more than `MAX_ARRAY_LEN` elements (`param`: an array
+    /// parameter with more than `MAX_ARRAY_PARAM_LEN`). It was declared as a single
+    /// variable or parameter.
     ArrayTooLong { ast_id: ErasedAstId, len: u64, param: bool },
     /// The initial value of an array variable (`param`: the default of an array parameter)
     /// is not an assignment pattern `'{...}` (`found` is `None`) or the pattern has `found`
@@ -503,6 +504,22 @@ pub fn array_index(left: i32, right: i32, pos: u32) -> i32 {
 /// The largest number of elements of an array variable. Every element is a variable of
 /// its own and an index that is not constant selects among all of them.
 pub const MAX_ARRAY_LEN: u32 = 100_000;
+
+/// The largest number of elements of an array parameter. Every element is a parameter of
+/// its own, and what the code generator needs to compile the functions that set up the
+/// parameters of a module grows with the square of their number (measured with LLVM 21
+/// for 1000, 2000 and 4000 parameters, of an array or not: 3 s, 10 s and 45 s).
+pub const MAX_ARRAY_PARAM_LEN: u32 = 4_096;
+
+/// The largest number of elements of an array of which an element is read or assigned
+/// with an index that is known only when the module runs (`x[i]`). Every element is a
+/// value of its own in the compiled module: such an index selects among all of them, and
+/// an assignment gives each of them a new value (`hir_lower`: `read_array_element`,
+/// `write_array_element`). What the code generator needs for so many values that are in
+/// use at once grows with the square of their number. Measured with LLVM 21 for a delay
+/// line that a loop shifts in the statement of an event, compiled with `-s`: 1024
+/// elements 6 s and 0.5 GB, 2048 elements 23 s and 1.2 GB, 4096 elements more than 6 GB.
+pub const MAX_ARRAY_INDEX_LEN: u32 = 2_048;
 
 #[derive(Debug, Eq, PartialEq, Clone)]
 pub struct Param {

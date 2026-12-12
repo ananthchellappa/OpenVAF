@@ -338,3 +338,60 @@ fn hidden_state() {
         assert_eq!(found, expected, "hidden state of module {name}");
     }
 }
+
+/// The numbers of values, instructions and blocks of the unoptimized MIR of a module
+/// with arrays of `len` elements that are read and written with an index that is known
+/// only when the module runs.
+fn runtime_index_mir_size(len: usize) -> [usize; 3] {
+    let last = len - 1;
+    let src = format!(
+        r#"`include "disciplines.vams"
+module big(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real p[0:{last}] = '{{{len}{{1.0}}}};
+    real x[0:{last}];
+    real y[0:{last}];
+    integer i;
+    real s;
+    analog begin
+        for (i = 0; i < {len}; i = i + 1)
+            x[i] = i + p[i];
+        for (i = 0; i < {len}; i = i + 1)
+            y[i] = 2*x[i];
+        s = 0;
+        for (i = 0; i < {len}; i = i + 1)
+            s = s + x[i] + y[{last} - i];
+        I(a, b) <+ 1u*s*V(a, b);
+    end
+endmodule
+"#
+    );
+    let db = CompilationDB::new_virtual(&src).unwrap();
+    let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+    let mut literals = Rodeo::new();
+    let context = Context::new(&db, &mut literals, &modules[0], &[], false);
+    let func = &context.func;
+    [func.dfg.num_values(), func.dfg.num_insts(), func.layout.num_blocks()]
+}
+
+/// The MIR of a module that reads and assigns its arrays with a run-time index grows
+/// with the number of their elements, not with the square of it: with four times the
+/// elements it has about four times the values, instructions and blocks.
+///
+/// It was the square. To find the value of a variable at the end of the search for
+/// the element that an index selects, the SSA construction went through every block
+/// of that search, for every element of every array, and made a value in each. An
+/// array of 5000 elements that is read in a loop asked for more than 6 GB.
+#[test]
+fn array_runtime_index_is_linear() {
+    let small = runtime_index_mir_size(64);
+    let large = runtime_index_mir_size(256);
+    for (what, small, large) in [
+        ("values", small[0], large[0]),
+        ("instructions", small[1], large[1]),
+        ("blocks", small[2], large[2]),
+    ] {
+        assert!(large <= 5 * small, "{what}: {small} with 64 elements, {large} with 256 elements");
+    }
+}

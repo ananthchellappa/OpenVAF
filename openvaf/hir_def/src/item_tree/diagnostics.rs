@@ -162,23 +162,26 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
             ItemTreeDiagnostic::ArrayTooLong { ast_id, len, param } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
-                let (kind, help) = if *param {
+                let (kind, limit, help) = if *param {
                     (
                         "parameter",
+                        super::MAX_ARRAY_PARAM_LEN,
                         "help: every element of an array is a parameter of its own in the \
-                         compiled module",
+                         compiled module, and the time to compile a module grows with the \
+                         square of the number of its parameters",
                     )
                 } else {
                     (
                         "variable",
+                        super::MAX_ARRAY_LEN,
                         "help: every element of an array is a variable of its own in the \
                          compiled module; the declaration was treated as a single variable",
                     )
                 };
                 Report::error()
                     .with_message(format!(
-                        "an array {kind} with {len} elements is not supported: the limit is {}",
-                        super::MAX_ARRAY_LEN
+                        "an array {kind} with {len} elements is not supported: the limit is \
+                         {limit}"
                     ))
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,

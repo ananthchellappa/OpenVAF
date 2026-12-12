@@ -7,6 +7,7 @@ use arena::ArenaMap;
 use hir_def::body::Body;
 use hir_def::db::HirDefDB;
 use hir_def::expr::{CaseCond, Event, Literal};
+use hir_def::item_tree::MAX_ARRAY_INDEX_LEN;
 use hir_def::nameres::diagnostics::PathResolveError;
 use hir_def::nameres::{
     ArrayDecl, ArrayElemId, ArrayElems, NatureAccess, ResolvedPath, ScopeDefItem, ScopeDefItemKind,
@@ -1812,6 +1813,11 @@ impl Ctx<'_> {
                 Cow::Borrowed(&[TyRequirement::Val(Type::Integer)]),
             )?;
             let elems = array.elements(self.db.upcast());
+            if elems.len() > MAX_ARRAY_INDEX_LEN as usize {
+                self.result
+                    .diagnostics
+                    .push(InferenceDiagnostic::ArrayIndexTooLong { expr, len: elems.len() });
+            }
             let select = ArraySelect { left: array.left, right: array.right, elems, index };
             self.result.array_selects.insert(expr, select);
             return Some(match array.first {
@@ -1926,6 +1932,13 @@ pub enum InferenceDiagnostic {
     BareBusReference {
         expr: ExprId,
         name: Name,
+    },
+
+    /// `expr` is an element that an index selects when the module runs of an array of
+    /// `len` elements: more than `MAX_ARRAY_INDEX_LEN`.
+    ArrayIndexTooLong {
+        expr: ExprId,
+        len: usize,
     },
 
     /// `dst = val;` where `dst` names an array variable as a whole and `val` is not what

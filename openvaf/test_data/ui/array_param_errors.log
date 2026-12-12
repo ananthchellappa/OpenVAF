@@ -46,13 +46,13 @@ error: the range of an array parameter is not a constant expression
    |
    = help: the range of an array parameter is made of integer literals and integer operators and fits in 32 bits: the parameters of a module and the number of their values are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), another parameter cannot
 
-error: an array parameter with 100001 elements is not supported: the limit is 100000
+error: an array parameter with 100001 elements is not supported: the limit is 4096
    --> /array_param_errors.va:21:20
    |
-21 |     parameter real huge[0:100000] = '{1.0, 2.0}; // error: an array parameter with 100001 elements is not supported: the limit is 100000
+21 |     parameter real huge[0:100000] = '{1.0, 2.0}; // error: an array parameter with 100001 elements is not supported: the limit is 4096
    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this array is too long
    |
-   = help: every element of an array is a parameter of its own in the compiled module
+   = help: every element of an array is a parameter of its own in the compiled module, and the time to compile a module grows with the square of the number of its parameters
 
 error: an assignment pattern is the default of a parameter that is no array
    --> /array_param_errors.va:23:15

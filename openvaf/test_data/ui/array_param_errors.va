@@ -18,7 +18,7 @@ module declaration(a, b);
     // the number of values of a parameter is fixed when the module is compiled: a parameter
     // is no bound
     parameter real sized[0:n] = '{1.0, 2.0}; // error: the range of an array parameter is not a constant expression
-    parameter real huge[0:100000] = '{1.0, 2.0}; // error: an array parameter with 100001 elements is not supported: the limit is 100000
+    parameter real huge[0:100000] = '{1.0, 2.0}; // error: an array parameter with 100001 elements is not supported: the limit is 4096
     // an assignment pattern is the value of an array only
     parameter pattern = '{1.0, 2.0}; // error: an assignment pattern is the default of a parameter that is no array
     parameter real typed = '{1.0, 2.0}; // error: type mismatch: expected real value but found real[0:2] value

@@ -322,99 +322,82 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         self.func.func.dfg.first_result(inst)
     }
 
-    /// Runs `lower_elem` where `index` is the index of an element of an array (of variables
-    /// or of parameters), with that element, and `lower_miss` where it is the index of none.
-    /// `elems` are the elements of the array with their indices in ascending order
-    /// (`hir::ArraySelect`).
-    /// The values that the two return are joined. The module finds the element with a
-    /// binary search for the index.
+    /// The value among `vals` that `index` selects when the module runs, and `miss` if it
+    /// selects none. `vals` are the values of the elements of an array (of variables or of
+    /// parameters) with their indices in ascending order (`hir::ArraySelect`), read where
+    /// this is called. The module finds the element with a binary search for the index.
     ///
     /// An index outside of the range of the array reads the default of the type and
     /// assigns nothing: Verilog-AMS 2023 says that its array assignments "are a subset of
     /// the requirements of IEEE Std 1800 SystemVerilog" (5.7), and that is what IEEE Std
     /// 1800 gives for a fixed-size array.
-    pub fn with_array_element<T: Copy>(
-        &mut self,
-        index: Value,
-        elems: &[(i32, T)],
-        lower_elem: &mut dyn FnMut(&mut Self, T) -> Option<Value>,
-        lower_miss: &mut dyn FnMut(&mut Self) -> Option<Value>,
-    ) -> Option<Value> {
-        let (first, last) = (elems[0].0, elems[elems.len() - 1].0);
-        debug_assert_eq!(i64::from(last) - i64::from(first) + 1, elems.len() as i64);
+    ///
+    /// The search is as many blocks as the array has elements, and none of them defines a
+    /// place. That is declared (`FunctionBuilder::declare_bypass`): the places that are
+    /// read after the search, the elements of every array among them, are otherwise each
+    /// looked up through each of these blocks.
+    fn select_array_element(&mut self, index: Value, vals: &[(i32, Value)], miss: Value) -> Value {
+        let (first, last) = (vals[0].0, vals[vals.len() - 1].0);
+        debug_assert_eq!(i64::from(last) - i64::from(first) + 1, vals.len() as i64);
+        let entry = self.func.current_block();
+        let defs = self.func.num_defs();
         let first = self.iconst(first);
         let cond = self.func.ins().ige(index, first);
-        let branches = self.make_cond(cond, |ctx, not_below| {
+        let val = self.make_select(cond, |ctx, not_below| {
             if !not_below {
-                return lower_miss(ctx);
+                return miss;
             }
             let last = ctx.iconst(last);
             let cond = ctx.func.ins().ile(index, last);
-            let branches = ctx.make_cond(cond, |ctx, in_range| {
+            ctx.make_select(cond, |ctx, in_range| {
                 if in_range {
-                    ctx.search_array_element(index, elems, lower_elem)
+                    ctx.search_array_element(index, vals)
                 } else {
-                    lower_miss(ctx)
+                    miss
                 }
-            });
-            ctx.join(branches)
+            })
         });
-        self.join(branches)
+        debug_assert_eq!(defs, self.func.num_defs());
+        self.func.declare_bypass(entry);
+        val
     }
 
-    /// The binary search of `with_array_element` among `elems`, of which `index` is known
+    /// The binary search of `select_array_element` among `vals`, of which `index` is known
     /// to select one.
-    fn search_array_element<T: Copy>(
-        &mut self,
-        index: Value,
-        elems: &[(i32, T)],
-        lower_elem: &mut dyn FnMut(&mut Self, T) -> Option<Value>,
-    ) -> Option<Value> {
-        if let [(_, elem)] = *elems {
-            return lower_elem(self, elem);
+    fn search_array_element(&mut self, index: Value, vals: &[(i32, Value)]) -> Value {
+        if let [(_, val)] = *vals {
+            return val;
         }
-        let (lower, upper) = elems.split_at(elems.len() / 2);
+        let (lower, upper) = vals.split_at(vals.len() / 2);
         let first_upper = self.iconst(upper[0].0);
         let cond = self.func.ins().ilt(index, first_upper);
-        let branches = self.make_cond(cond, |ctx, is_lower| {
-            ctx.search_array_element(index, if is_lower { lower } else { upper }, lower_elem)
-        });
-        self.join(branches)
-    }
-
-    /// The value that the two branches of `make_cond` leave, if they leave one.
-    fn join(
-        &mut self,
-        branches: ((Block, Option<Value>), (Block, Option<Value>)),
-    ) -> Option<Value> {
-        let ((then_bb, then_val), (else_bb, else_val)) = branches;
-        Some(self.func.ins().phi(&[(then_bb, then_val?), (else_bb, else_val?)]))
+        self.make_select(cond, |ctx, is_lower| {
+            ctx.search_array_element(index, if is_lower { lower } else { upper })
+        })
     }
 
     /// The value of the element of an array variable that `index` selects when the module
     /// runs: 0, or the empty string, if there is none.
     pub fn read_array_element(&mut self, index: Value, elems: &[(i32, Variable)]) -> Value {
         let ty = elems[0].1.ty(self.db);
-        self.with_array_element(
-            index,
-            elems,
-            &mut |ctx, elem| Some(ctx.read_variable(elem)),
-            &mut |ctx| Some(ctx.array_miss(&ty)),
-        )
-        .unwrap()
+        let vals: Vec<_> = elems
+            .iter()
+            .map(|&(elem_index, elem)| (elem_index, self.read_variable(elem)))
+            .collect();
+        let miss = self.array_miss(&ty);
+        self.select_array_element(index, &vals, miss)
     }
 
     /// The value of the element of an array parameter that `index` selects when the
     /// module runs: 0, or the empty string, if there is none.
     pub fn read_param_array_element(&mut self, index: Value, elems: &[(i32, Parameter)]) -> Value {
         let ty = elems[0].1.ty(self.db);
-        self.with_array_element(
-            index,
-            elems,
-            &mut |ctx, elem| Some(ctx.use_param(ParamKind::Param(elem))),
-            &mut |ctx| Some(ctx.array_miss(&ty)),
-        )
-        .unwrap()
+        let vals: Vec<_> = elems
+            .iter()
+            .map(|&(elem_index, elem)| (elem_index, self.use_param(ParamKind::Param(elem))))
+            .collect();
+        let miss = self.array_miss(&ty);
+        self.select_array_element(index, &vals, miss)
     }
 
     /// What an index outside of the range of an array of `ty` reads.
@@ -430,20 +413,38 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
     /// Assigns `val` to the element of an array variable that `index` selects when the
     /// module runs, to nothing if there is none.
     ///
-    /// Every element is asked whether the index is its own, one after the other: `if (index
-    /// == k) elem_k = val;`. A search like that of a read would be shorter when the module
-    /// runs, but it leaves each of the n elements with a value that depends on which of
-    /// the n ways through the search was taken: n*n operands in the code that follows,
-    /// which no array of some hundred elements compiles with.
+    /// Every element gets a new value: `val` if the index is its own, else the value that
+    /// it has (`elem_k = index == k ? val : elem_k`). The values that the elements have
+    /// are read before the first of these choices and the new ones are assigned after the
+    /// last: between the two no place is defined, which is declared as for a read
+    /// (`select_array_element`). With an assignment under each condition the value of an
+    /// element after the n conditions is looked up through each of them, for each
+    /// element that is read later.
+    ///
+    /// A search like that of a read would not be shorter: each of the n elements has a
+    /// new value that depends on the index. Halving the array down to runs of some
+    /// elements and choosing only in the run that the index is in was tried (runs of 64,
+    /// 256 and 1024): the code generator then needs a third of the memory and three to
+    /// seven times the time for an array of 4000 elements. Its cost is why the array of
+    /// such an assignment has at most `hir_def::item_tree::MAX_ARRAY_INDEX_LEN` elements.
     pub fn write_array_element(&mut self, index: Value, elems: &[(i32, Variable)], val: Value) {
-        for &(elem_index, elem) in elems {
-            let elem_index = self.iconst(elem_index);
-            let selected = self.func.ins().ieq(index, elem_index);
-            self.make_cond(selected, |ctx, selected| {
-                if selected {
-                    ctx.def_place(PlaceKind::Var(elem), val);
-                }
-            });
+        let old_vals: Vec<_> =
+            elems.iter().map(|&(_, elem)| self.use_place(PlaceKind::Var(elem))).collect();
+        let entry = self.func.current_block();
+        let defs = self.func.num_defs();
+        let new_vals: Vec<_> = elems
+            .iter()
+            .zip(old_vals)
+            .map(|(&(elem_index, _), old_val)| {
+                let elem_index = self.iconst(elem_index);
+                let selected = self.func.ins().ieq(index, elem_index);
+                self.make_select(selected, |_, selected| if selected { val } else { old_val })
+            })
+            .collect();
+        debug_assert_eq!(defs, self.func.num_defs());
+        self.func.declare_bypass(entry);
+        for (&(_, elem), new_val) in elems.iter().zip(new_vals) {
+            self.def_place(PlaceKind::Var(elem), new_val);
         }
     }
 

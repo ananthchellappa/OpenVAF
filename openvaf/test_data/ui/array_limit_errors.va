@@ -1,0 +1,59 @@
+// The two limits that are lower than the 100000 elements of an array variable: an array
+// parameter has at most 4096 elements, and an array of which an element is read or
+// assigned with an index that is known only when the module runs has at most 2048. With a
+// constant index, with a genvar and as a whole a larger array is accepted.
+
+`include "disciplines.vams"
+
+module array_limit_errors(a, b);
+    inout a, b;
+    electrical a, b;
+
+    parameter real p_ok[0:4095] = '{4096{1.0}};
+    parameter real p_big[0:4096] = '{4097{1.0}}; // error: an array parameter with 4097 elements is not supported: the limit is 4096
+    parameter real p_idx[0:2047] = '{2048{1.0}};
+    parameter integer sel = 0;
+
+    real x_ok[0:2047];
+    real x_big[0:2048] = '{2049{0.0}};
+    real y_big[-5000:-1];
+    integer i;
+    real s;
+    genvar g;
+
+    analog function real twice;
+        input v;
+        output w;
+        real v, w;
+        begin
+            w = 2*v;
+            twice = w;
+        end
+    endfunction
+
+    analog begin
+        // accepted: arrays of 2048 elements with any index
+        for (i = 0; i < 2048; i = i + 1)
+            x_ok[i] = p_idx[i];
+        s = twice(1.0, x_ok[sel]) + x_ok[sel];
+
+        // accepted with more elements: a constant index, a genvar, the whole array. Of the
+        // array parameter that is too long there is no second error
+        x_big[2048] = V(a, b);
+        for (g = 0; g < 2; g = g + 1)
+            x_big[g] = g + x_big[g + 1];
+        x_big = '{2049{1.0}};
+        y_big = '{5000{2.0}};
+        s = s + x_big[0] + y_big[-1] + p_ok[4095] + p_big[0];
+
+        // errors: more than 2048 elements and an index that is not a constant
+        s = s + x_big[i]; // error: an array with 2049 elements is used with an index that is not a constant: the limit is 2048
+        s = s + y_big[-sel]; // error: an array with 5000 elements is used with an index that is not a constant: the limit is 2048
+        s = s + p_ok[i]; // error: an array with 4096 elements is used with an index that is not a constant: the limit is 2048
+        x_big[i] = 1.0; // error: an array with 2049 elements is used with an index that is not a constant: the limit is 2048
+        x_big[sel + 1] = 1.0; // error: an array with 2049 elements is used with an index that is not a constant: the limit is 2048
+        s = s + twice(1.0, y_big[i]); // error: an array with 5000 elements is used with an index that is not a constant: the limit is 2048
+
+        I(a, b) <+ 1u*s*V(a, b);
+    end
+endmodule

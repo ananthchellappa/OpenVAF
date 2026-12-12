@@ -46,6 +46,8 @@ pub struct FunctionBuilder<'a> {
     func_ctx: &'a mut FunctionBuilderContext,
     position: Block,
     end: Block,
+    /// The number of calls of `def_var` and `def_var_at` so far.
+    num_defs: usize,
 }
 
 #[derive(Clone, Default)]
@@ -211,6 +213,7 @@ impl<'a> FunctionBuilder<'a> {
             position: entry,
             end: exit,
             tag_writes,
+            num_defs: 0,
         };
         res.seal_block(entry);
         res
@@ -265,6 +268,7 @@ impl<'a> FunctionBuilder<'a> {
             position: entry,
             end: exit,
             tag_writes,
+            num_defs: 0,
         };
         res.seal_block(entry);
         (res, term)
@@ -427,6 +431,7 @@ impl<'a> FunctionBuilder<'a> {
         if self.tag_writes {
             self.func.dfg.set_tag(val, Some(u32::from(var).into()));
         }
+        self.num_defs += 1;
         self.func_ctx.ssa.def_var(var, val, self.position);
     }
 
@@ -436,7 +441,26 @@ impl<'a> FunctionBuilder<'a> {
         if self.tag_writes {
             self.func.dfg.set_tag(val, Some(u32::from(var).into()));
         }
+        self.num_defs += 1;
         self.func_ctx.ssa.def_var(var, val, bb);
+    }
+
+    /// The number of definitions of user variables so far (`def_var`, `def_var_at`).
+    pub fn num_defs(&self) -> usize {
+        self.num_defs
+    }
+
+    /// Declares that every way to the current block leads through the end of `entry`, and
+    /// that no user variable was defined on any of them after `entry`: `num_defs` is what
+    /// it was when `entry` was left.
+    ///
+    /// A variable that is not defined in the current block is then looked up in `entry`
+    /// and the blocks between the two are not visited. Use it where these are many and
+    /// the variables that are looked up later are many, as with the search for the
+    /// element of an array that an index selects.
+    pub fn declare_bypass(&mut self, entry: Block) {
+        self.ensure_inserted_block();
+        self.func_ctx.ssa.declare_bypass(self.position, entry);
     }
 
     /// Declare an external function import.

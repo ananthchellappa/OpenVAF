@@ -14,6 +14,7 @@ use super::{
     Domain, Function, FunctionArg, FunctionItem, Genvar, Instantiation, ItemTree,
     ItemTreeDiagnostic, ItemTreeId, Module, ModuleItem, NamedEvent, Nature, NatureAttr, NatureRef,
     NatureRefKind, Net, Node, Param, Port, RangeOwner, RootItem, Var, MAX_ARRAY_LEN,
+    MAX_ARRAY_PARAM_LEN,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
@@ -1053,11 +1054,14 @@ impl Ctx {
                 Some(ast::Expr::ArrayExpr(pattern)) => pattern::len(&pattern).unwrap_or(0),
                 _ => 0,
             };
-            let recover = (1..=u64::from(MAX_ARRAY_LEN)).contains(&values);
+            let recover = (1..=u64::from(MAX_ARRAY_PARAM_LEN)).contains(&values);
+            // an array that is too long and has a default of as many values: declared with
+            // its first elements, which take the first values
+            let mut cut = false;
             let (left, right) = match fold_bus_range(&range) {
                 Some((left, right)) => {
                     let len = (i64::from(left) - i64::from(right)).unsigned_abs() + 1;
-                    if len <= u64::from(MAX_ARRAY_LEN) {
+                    if len <= u64::from(MAX_ARRAY_PARAM_LEN) {
                         (left, right)
                     } else {
                         self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayTooLong {
@@ -1065,11 +1069,15 @@ impl Ctx {
                             len,
                             param: true,
                         });
-                        if !recover {
+                        if recover {
+                            (0, values as i32 - 1)
+                        } else if values == len {
+                            cut = true;
+                            (left, super::array_index(left, right, MAX_ARRAY_PARAM_LEN - 1))
+                        } else {
                             scalar(self);
                             continue;
                         }
-                        (0, values as i32 - 1)
                     }
                 }
                 None => {
@@ -1092,6 +1100,7 @@ impl Ctx {
             match param.default() {
                 // a parameter without a default is a syntax error
                 None => (),
+                Some(_) if cut => (),
                 Some(ast::Expr::ArrayExpr(pattern)) => match pattern::len(&pattern) {
                     Some(found) if found == u64::from(len) => (),
                     Some(found) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {

@@ -8,6 +8,7 @@ use basedb::lints::builtin::non_standard_code;
 use basedb::lints::{Lint, LintSrc};
 use basedb::{BaseDB, FileId};
 use hir_def::body::BodySourceMap;
+use hir_def::item_tree::MAX_ARRAY_INDEX_LEN;
 use hir_def::{ExprId, FunctionId, Lookup, Type};
 use stdx::iter::zip;
 use stdx::pretty::List;
@@ -433,6 +434,33 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     }])
                     .with_message(format!("'{name}' requires a bit-select [i]"))
                     .with_notes(vec![format!("help: use `{name}[i]` to select a single element")])
+            }
+            InferenceDiagnostic::ArrayIndexTooLong { expr, len } => {
+                let expr = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: expr.file,
+                        range: expr.range.into(),
+                        message: format!("an element of an array of {len} elements"),
+                    }])
+                    .with_message(format!(
+                        "an array with {len} elements is used with an index that is not a \
+                         constant: the limit is {MAX_ARRAY_INDEX_LEN}"
+                    ))
+                    .with_notes(vec![
+                        "help: every element of an array is a variable of its own in the \
+                         compiled module and an index that is not a constant selects among \
+                         all of them: the time and the memory to compile that grow with the \
+                         square of the number of elements"
+                            .to_owned(),
+                        "help: a constant index, a genvar as the index and the array as a \
+                         whole have no such limit"
+                            .to_owned(),
+                    ])
             }
             InferenceDiagnostic::ArrayAssignMismatch { dst, val, ref err } => {
                 let dst = self.parse.to_file_span(

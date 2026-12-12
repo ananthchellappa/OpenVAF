@@ -1,0 +1,62 @@
+error: an array parameter with 4097 elements is not supported: the limit is 4096
+   --> /array_limit_errors.va:13:20
+   |
+13 |     parameter real p_big[0:4096] = '{4097{1.0}}; // error: an array parameter with 4097 elements is not supported: the limit is 4096
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this array is too long
+   |
+   = help: every element of an array is a parameter of its own in the compiled module, and the time to compile a module grows with the square of the number of its parameters
+
+error: an array with 2049 elements is used with an index that is not a constant: the limit is 2048
+   --> /array_limit_errors.va:50:17
+   |
+50 |         s = s + x_big[i]; // error: an array with 2049 elements is used with an index that is not a constant: the limit is 2048
+   |                 ^^^^^^^^ an element of an array of 2049 elements
+   |
+   = help: every element of an array is a variable of its own in the compiled module and an index that is not a constant selects among all of them: the time and the memory to compile that grow with the square of the number of elements
+   = help: a constant index, a genvar as the index and the array as a whole have no such limit
+
+error: an array with 5000 elements is used with an index that is not a constant: the limit is 2048
+   --> /array_limit_errors.va:51:17
+   |
+51 |         s = s + y_big[-sel]; // error: an array with 5000 elements is used with an index that is not a constant: the limit is 2048
+   |                 ^^^^^^^^^^^ an element of an array of 5000 elements
+   |
+   = help: every element of an array is a variable of its own in the compiled module and an index that is not a constant selects among all of them: the time and the memory to compile that grow with the square of the number of elements
+   = help: a constant index, a genvar as the index and the array as a whole have no such limit
+
+error: an array with 4096 elements is used with an index that is not a constant: the limit is 2048
+   --> /array_limit_errors.va:52:17
+   |
+52 |         s = s + p_ok[i]; // error: an array with 4096 elements is used with an index that is not a constant: the limit is 2048
+   |                 ^^^^^^^ an element of an array of 4096 elements
+   |
+   = help: every element of an array is a variable of its own in the compiled module and an index that is not a constant selects among all of them: the time and the memory to compile that grow with the square of the number of elements
+   = help: a constant index, a genvar as the index and the array as a whole have no such limit
+
+error: an array with 2049 elements is used with an index that is not a constant: the limit is 2048
+   --> /array_limit_errors.va:53:9
+   |
+53 |         x_big[i] = 1.0; // error: an array with 2049 elements is used with an index that is not a constant: the limit is 2048
+   |         ^^^^^^^^ an element of an array of 2049 elements
+   |
+   = help: every element of an array is a variable of its own in the compiled module and an index that is not a constant selects among all of them: the time and the memory to compile that grow with the square of the number of elements
+   = help: a constant index, a genvar as the index and the array as a whole have no such limit
+
+error: an array with 2049 elements is used with an index that is not a constant: the limit is 2048
+   --> /array_limit_errors.va:54:9
+   |
+54 |         x_big[sel + 1] = 1.0; // error: an array with 2049 elements is used with an index that is not a constant: the limit is 2048
+   |         ^^^^^^^^^^^^^^ an element of an array of 2049 elements
+   |
+   = help: every element of an array is a variable of its own in the compiled module and an index that is not a constant selects among all of them: the time and the memory to compile that grow with the square of the number of elements
+   = help: a constant index, a genvar as the index and the array as a whole have no such limit
+
+error: an array with 5000 elements is used with an index that is not a constant: the limit is 2048
+   --> /array_limit_errors.va:55:28
+   |
+55 |         s = s + twice(1.0, y_big[i]); // error: an array with 5000 elements is used with an index that is not a constant: the limit is 2048
+   |                            ^^^^^^^^ an element of an array of 5000 elements
+   |
+   = help: every element of an array is a variable of its own in the compiled module and an index that is not a constant selects among all of them: the time and the memory to compile that grow with the square of the number of elements
+   = help: a constant index, a genvar as the index and the array as a whole have no such limit
+
