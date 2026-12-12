@@ -18,6 +18,7 @@ use crate::load::{
 use crate::mock_sim::{MockSimulation, ALPHA};
 
 mod arrays;
+mod ddt;
 mod display;
 mod events;
 mod genvar;
@@ -2581,6 +2582,7 @@ harness! {
         Test::new("events_not_scheduled", &events::not_scheduled),
         Test::new("events_not_scheduled_threads", &events::not_scheduled_threads),
         Test::new("events_never_reached", &events::never_reached),
+        Test::new("ddt_value_used_twice", &ddt::value_used_twice),
         Test::new("arrays_declaration", &arrays::declaration),
         Test::new("arrays_runtime_index", &arrays::runtime_index),
         Test::new("arrays_evaluation_order", &arrays::evaluation_order),
