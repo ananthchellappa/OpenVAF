@@ -401,6 +401,14 @@ impl ast::StrLit {
             .replace("\\\r\n", "\r\n")
     }
 }
+impl ast::BitSelectExpr {
+    /// The indices of `x[i][j]`, the first one first: one for a bit of a bus and for an
+    /// element of an array with one range.
+    pub fn indices(&self) -> ast::AstChildren<ast::Expr> {
+        support::children(self.syntax())
+    }
+}
+
 impl ast::SelectExpr {
     pub fn then_val(&self) -> Option<ast::Expr> {
         support::children(self.syntax()).nth(1)

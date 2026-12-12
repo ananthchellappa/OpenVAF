@@ -10,7 +10,7 @@ use hir::signatures::{
     SIMPARAM_DEFAULT, SIMPARAM_NO_DEFAULT, STR_EQ,
 };
 use hir::{
-    ArrayElements, ArraySelectElements, Body, BuiltIn, Expr, ExprId, Literal,
+    ArrayElements, ArraySelectBy, ArraySelectElements, Body, BuiltIn, Expr, ExprId, Literal,
     /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, Type,
 };
 use mir::builder::InstBuilder;
@@ -29,9 +29,11 @@ use crate::{
 /// What a call gives an argument of an analog function that is an array, for its elements
 /// from the left bound to the right one.
 enum ArrayArgSrc {
-    /// The values of an assignment pattern: the list stands as often as the argument has
-    /// elements for it (`'{2{a, b}}`); for an `output` or `inout` argument once.
-    Pattern(Vec<ExprId>),
+    /// The values of an assignment pattern as they are written, and for each element the
+    /// place of its value among them: a list can stand several times (`'{2{a, b}}`), and
+    /// the pattern of an array with more than one range is a pattern of patterns. For an
+    /// `output` or `inout` argument each value stands once.
+    Pattern(Vec<ExprId>, Vec<u32>),
     /// The elements of an array of variables or of parameters.
     Vars(Vec<hir::Variable>),
     Params(Vec<hir::Parameter>),
@@ -45,6 +47,19 @@ enum ArgInit {
 }
 
 impl BodyLoweringCtx<'_, '_, '_> {
+    /// What finds the element of `select` among `ArraySelect::elements` when the module
+    /// runs: its index, or with more than one index the position that they give.
+    pub(crate) fn lower_array_index(&mut self, select: &hir::ArraySelect) -> Value {
+        match select.by() {
+            ArraySelectBy::Index(index) => self.lower_expr(index),
+            ArraySelectBy::Position(indices, dims) => {
+                let indices: Vec<Value> =
+                    indices.iter().map(|&index| self.lower_expr(index)).collect();
+                self.ctx.array_position(&indices, dims)
+            }
+        }
+    }
+
     pub fn lower_expr(&mut self, expr: ExprId) -> Value {
         let old_loc = self.ctx.get_srcloc();
         self.ctx.set_srcloc(mir::SourceLoc::new(u32::from(expr) as i32 + 1));
@@ -52,7 +67,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let mut res = match self.body.get_expr(expr) {
             Expr::Read(Ref::Variable(var)) => self.ctx.read_variable(var),
             Expr::ArraySelect(select) => {
-                let index = self.lower_expr(select.index);
+                let index = self.lower_array_index(&select);
                 match select.elements() {
                     ArraySelectElements::Vars(elems) => self.ctx.read_array_element(index, &elems),
                     ArraySelectElements::Params(elems) => {
@@ -237,7 +252,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
     fn assign(&mut self, dst: ExprId, index: Option<Value>, val: Value) {
         match self.body.array_select(dst) {
             Some(select) => {
-                let index = index.unwrap_or_else(|| self.lower_expr(select.index));
+                let index = index.unwrap_or_else(|| self.lower_array_index(&select));
                 self.ctx.write_array_element(index, &select.var_elements(), val)
             }
             None => {
@@ -313,9 +328,11 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 let src = match self.body.array_ref(expr) {
                     Some(ArrayElements::Vars(vars)) => ArrayArgSrc::Vars(vars),
                     Some(ArrayElements::Params(params)) => ArrayArgSrc::Params(params),
-                    None => match self.body.get_expr(expr) {
-                        Expr::Array { vals, .. } => ArrayArgSrc::Pattern(vals.to_vec()),
-                        _ => unreachable!("an argument that is an array is given an array"),
+                    None => match self.body.array_pattern(expr) {
+                        Some((vals, places)) => {
+                            ArrayArgSrc::Pattern(vals.to_vec(), places.to_vec())
+                        }
+                        None => unreachable!("an argument that is an array is given an array"),
                     },
                 };
                 Some((elems, src))
@@ -331,12 +348,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 }
                 let dsts = match array {
                     None => std::slice::from_ref(&expr),
-                    Some((_, ArrayArgSrc::Pattern(dsts))) => dsts.as_slice(),
+                    Some((_, ArrayArgSrc::Pattern(dsts, _))) => dsts.as_slice(),
                     Some(_) => &[],
                 };
                 dsts.iter()
                     .map(|&dst| {
-                        self.body.array_select(dst).map(|select| self.lower_expr(select.index))
+                        self.body.array_select(dst).map(|select| self.lower_array_index(&select))
                     })
                     .collect()
             })
@@ -355,10 +372,11 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     }
                     // a list that stands several times ('{n{a, b}}): each value is computed
                     // once
-                    Some((elems, ArrayArgSrc::Pattern(vals))) => {
+                    Some((elems, ArrayArgSrc::Pattern(vals, places))) => {
                         let vals: Vec<Value> =
                             vals.iter().map(|&val| self.lower_expr(val)).collect();
-                        ArgInit::Elements(vals.iter().copied().cycle().take(elems.len()).collect())
+                        debug_assert_eq!(places.len(), elems.len());
+                        ArgInit::Elements(places.iter().map(|&at| vals[at as usize]).collect())
                     }
                     Some((_, ArrayArgSrc::Vars(vars))) => ArgInit::Elements(
                         vars.iter().map(|&var| self.ctx.read_variable(var)).collect(),
@@ -415,7 +433,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     let vals: Vec<Value> =
                         elems.iter().map(|&elem| self.ctx.read_variable(elem)).collect();
                     match src {
-                        ArrayArgSrc::Pattern(dsts) => {
+                        ArrayArgSrc::Pattern(dsts, _) => {
                             for ((&dst, index), val) in zip(zip(dsts, index), vals) {
                                 self.assign(dst, index, val)
                             }

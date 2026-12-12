@@ -10,10 +10,10 @@ use syntax::{match_ast, AstNode, ConstExprValue, WalkEvent};
 use typed_index_collections::TiVec;
 
 use super::{
-    ArrayElem, Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineAttrKind,
-    Domain, Function, FunctionArg, FunctionItem, Genvar, Instantiation, ItemTree,
-    ItemTreeDiagnostic, ItemTreeId, Module, ModuleItem, NamedEvent, Nature, NatureAttr, NatureRef,
-    NatureRefKind, Net, Node, Param, Port, RangeOwner, RootItem, Var, MAX_ARRAY_LEN,
+    ArrayDims, ArrayElem, Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr,
+    DisciplineAttrKind, Domain, Function, FunctionArg, FunctionItem, Genvar, Instantiation,
+    ItemTree, ItemTreeDiagnostic, ItemTreeId, Module, ModuleItem, NamedEvent, Nature, NatureAttr,
+    NatureRef, NatureRefKind, Net, Node, Param, Port, RangeOwner, RootItem, Var, MAX_ARRAY_LEN,
     MAX_ARRAY_PARAM_LEN,
 };
 // use tracing::trace;
@@ -546,8 +546,8 @@ impl Ctx {
                 .first()
                 .filter(|_| arg.is_array())
                 .and_then(|elem| self.tree[*elem].elem.as_ref())
-                .map(|elem| (elem.left, elem.right));
-            if declared != Some(range) {
+                .map(|elem| elem.dims.clone());
+            if declared.as_ref().map(|declared| declared.ranges()) != Some(&[range][..]) {
                 self.tree.diagnostics.push(ItemTreeDiagnostic::FunctionArgRange {
                     ast_id: arg.ast_ids[0].into(),
                     name: arg.name.clone(),
@@ -922,6 +922,36 @@ impl Ctx {
         self.tree.blocks = blocks;
     }
 
+    /// Holds the initial value of an array variable (`param`: the default of an array
+    /// parameter) against the `shape` of the array: one value per element, and with more
+    /// than one range a pattern of patterns.
+    fn check_array_init(
+        &mut self,
+        default: Option<ast::Expr>,
+        shape: &[u32],
+        ast_id: ErasedAstId,
+        param: bool,
+    ) {
+        let rank = shape.len();
+        let err = match default {
+            // a parameter without a default is a syntax error
+            None => return,
+            Some(ast::Expr::ArrayExpr(pattern)) => match pattern::check_shape(&pattern, shape) {
+                Ok(()) => return,
+                Err(err) => err,
+            },
+            Some(_) => pattern::ShapeError::Values { range: 0, expected: shape[0], found: None },
+        };
+        self.tree.diagnostics.push(match err {
+            pattern::ShapeError::Values { range, expected, found } => {
+                ItemTreeDiagnostic::ArrayInit { ast_id, expected, found, param, range, rank }
+            }
+            pattern::ShapeError::ReplicationCount => {
+                ItemTreeDiagnostic::ReplicationCount { ast_id }
+            }
+        });
+    }
+
     /// Lowers a `VarDecl`. An array (`real x[0:3];`, Verilog-AMS 2023, 3.2, or with the
     /// range in front of the names, `real [0:3] x;`) is taken apart: one variable per
     /// element, in the order of the declared range from its left bound to its right one,
@@ -941,24 +971,20 @@ impl Ctx {
             let base_name = name.as_name();
             let ast_id = self.source_ast_id_map.ast_id(&var);
 
-            let mut dimensions = var.dimensions();
-            let range = match (width.clone(), dimensions.next()) {
-                (None, None) => None,
-                (Some(range), None) | (None, Some(range)) => Some(range),
-                (Some(range), Some(_)) => {
+            // the ranges of an array stand behind its name, one or more: "real_identifier {
+            // dimension }" (Syntax 3-1)
+            let dimensions: Vec<ast::Range> = var.dimensions().collect();
+            let ranges = match (width.clone(), dimensions.is_empty()) {
+                (None, _) => dimensions,
+                (Some(range), true) => vec![range],
+                (Some(range), false) => {
                     self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayDimensions {
                         ast_id: ast_id.into(),
                         param: false,
                     });
-                    Some(range)
+                    vec![range]
                 }
             };
-            if dimensions.next().is_some() {
-                self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayDimensions {
-                    ast_id: ast_id.into(),
-                    param: false,
-                });
-            }
 
             let mut scalar = |this: &mut Self| {
                 let var = Var { name: base_name.clone(), ast_id, ty: ty.clone(), elem: None };
@@ -966,13 +992,14 @@ impl Ctx {
                 dst.push(id.into());
             };
 
-            let Some(range) = range else {
+            if ranges.is_empty() {
                 // ordinary (non-array) variable declaration
                 scalar(self);
                 continue;
-            };
+            }
 
-            let Some((left, right)) = fold_bus_range(&range) else {
+            let folded: Option<Vec<(i32, i32)>> = ranges.iter().map(fold_bus_range).collect();
+            let Some(folded) = folded else {
                 self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth {
                     ast_id: ast_id.into(),
                     owner: RangeOwner::ArrayVar,
@@ -982,7 +1009,7 @@ impl Ctx {
                 continue;
             };
 
-            let len = (i64::from(left) - i64::from(right)).unsigned_abs() + 1;
+            let len = super::array_len(&folded);
             if len > u64::from(MAX_ARRAY_LEN) {
                 self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayTooLong {
                     ast_id: ast_id.into(),
@@ -993,33 +1020,17 @@ impl Ctx {
                 continue;
             }
             let len = len as u32;
+            let dims = ArrayDims::new(folded);
+            let shape = dims.shape();
 
             // "real_identifier { dimension } [ = constant_assignment_pattern ]" (Syntax 3-1):
-            // one value per element
-            match var.default() {
-                None => (),
-                Some(ast::Expr::ArrayExpr(pattern)) => match pattern::len(&pattern) {
-                    Some(found) if found == u64::from(len) => (),
-                    Some(found) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
-                        ast_id: ast_id.into(),
-                        expected: len,
-                        found: Some(found),
-                        param: false,
-                    }),
-                    None => self
-                        .tree
-                        .diagnostics
-                        .push(ItemTreeDiagnostic::ReplicationCount { ast_id: ast_id.into() }),
-                },
-                Some(_) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
-                    ast_id: ast_id.into(),
-                    expected: len,
-                    found: None,
-                    param: false,
-                }),
-            }
+            // one value per element; with more than one range a pattern of patterns
+            self.check_array_init(var.default(), &shape, ast_id.into(), false);
 
             if let Some(var_arrays) = var_arrays.as_deref_mut() {
+                // the name of the array, for the module that instantiates this one; an array
+                // is no port, so that its range is of no use there
+                let (left, right) = dims.ranges()[0];
                 var_arrays.push(BusDecl {
                     base_name: base_name.clone(),
                     msb: left,
@@ -1027,17 +1038,21 @@ impl Ctx {
                     ast_id: ast_id.into(),
                 });
             }
-            let repeats_from = match var.default() {
-                Some(ast::Expr::ArrayExpr(pattern)) => pattern::repeats_from(&pattern),
-                _ => None,
+            let repeated = match var.default() {
+                Some(ast::Expr::ArrayExpr(pattern)) => array_repeats(&pattern, &shape),
+                _ => ArrayRepeats::None,
             };
             for pos in 0..len {
-                let repeated = repeats_from.map_or(false, |from| pos as usize >= from);
                 let var = Var {
-                    name: super::bus_bit_name(&base_name, super::array_index(left, right, pos)),
+                    name: ArrayDims::elem_name(&base_name, &dims.indices(pos)),
                     ast_id,
                     ty: ty.clone(),
-                    elem: Some(ArrayElem { array: base_name.clone(), left, right, pos, repeated }),
+                    elem: Some(ArrayElem {
+                        array: base_name.clone(),
+                        dims: dims.clone(),
+                        pos,
+                        repeated: repeated.at(pos),
+                    }),
                 };
                 let id = self.tree.data.variables.push_and_get_key(var);
                 dst.push(id.into());
@@ -1064,7 +1079,81 @@ impl Ctx {
                 dst.push(id.into());
             };
 
-            let mut dimensions = param.dimensions();
+            // more than one range: `parameter real c[0:2][0:2] = '{'{...}, ...};` (3.4.8)
+            let ranges: Vec<ast::Range> = param.dimensions().collect();
+            if ranges.len() > 1 {
+                if ty.is_none() {
+                    self.tree
+                        .diagnostics
+                        .push(ItemTreeDiagnostic::ArrayParamNoType { ast_id: ast_id.into() });
+                }
+                // Ranges that cannot be used are reported; so that the rest of the module
+                // is checked without errors that follow from it, the array then has the
+                // ranges that its default has values for.
+                let recover = match param.default() {
+                    Some(ast::Expr::ArrayExpr(pattern)) => {
+                        pattern::own_shape(&pattern, ranges.len())
+                    }
+                    _ => None,
+                }
+                .map(|shape| shape.iter().map(|&len| (0, len as i32 - 1)).collect::<Vec<_>>())
+                .filter(|ranges| super::array_len(ranges) <= u64::from(MAX_ARRAY_PARAM_LEN));
+                let folded: Option<Vec<(i32, i32)>> = ranges.iter().map(fold_bus_range).collect();
+                let folded = match folded {
+                    Some(folded) => {
+                        let len = super::array_len(&folded);
+                        if len <= u64::from(MAX_ARRAY_PARAM_LEN) {
+                            Some(folded)
+                        } else {
+                            self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayTooLong {
+                                ast_id: ast_id.into(),
+                                len,
+                                param: true,
+                            });
+                            recover
+                        }
+                    }
+                    None => {
+                        self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth {
+                            ast_id: ast_id.into(),
+                            owner: RangeOwner::ArrayParam,
+                        });
+                        recover
+                    }
+                };
+                let Some(folded) = folded else {
+                    // fall back to a scalar declaration so compilation proceeds
+                    scalar(self);
+                    continue;
+                };
+                let len = super::array_len(&folded);
+                let dims = ArrayDims::new(folded);
+                let shape = dims.shape();
+                self.check_array_init(param.default(), &shape, ast_id.into(), true);
+                let repeated = match param.default() {
+                    Some(ast::Expr::ArrayExpr(pattern)) => array_repeats(&pattern, &shape),
+                    _ => ArrayRepeats::None,
+                };
+                for pos in 0..len as u32 {
+                    let param = Param {
+                        name: ArrayDims::elem_name(&base_name, &dims.indices(pos)),
+                        is_local,
+                        ty: ty.clone(),
+                        ast_id,
+                        elem: Some(ArrayElem {
+                            array: base_name.clone(),
+                            dims: dims.clone(),
+                            pos,
+                            repeated: repeated.at(pos),
+                        }),
+                    };
+                    let id = self.tree.data.parameters.push_and_get_key(param);
+                    dst.push(id.into());
+                }
+                continue;
+            }
+
+            let mut dimensions = ranges.into_iter();
             let Some(range) = dimensions.next() else {
                 // ordinary (non-array) parameter. A pattern is no value of it: with a type
                 // that is a type mismatch, without one there is no type to hold it against
@@ -1076,12 +1165,6 @@ impl Ctx {
                 scalar(self);
                 continue;
             };
-            if dimensions.next().is_some() {
-                self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayDimensions {
-                    ast_id: ast_id.into(),
-                    param: true,
-                });
-            }
             // "A type of a parameter array shall be given in the declaration." (3.4.4)
             if ty.is_none() {
                 self.tree
@@ -1150,6 +1233,8 @@ impl Ctx {
                         expected: len,
                         found: Some(found),
                         param: true,
+                        range: 0,
+                        rank: 1,
                     }),
                     None => self
                         .tree
@@ -1161,6 +1246,8 @@ impl Ctx {
                     expected: len,
                     found: None,
                     param: true,
+                    range: 0,
+                    rank: 1,
                 }),
             }
 
@@ -1168,6 +1255,7 @@ impl Ctx {
                 Some(ast::Expr::ArrayExpr(pattern)) => pattern::repeats_from(&pattern),
                 _ => None,
             };
+            let dims = ArrayDims::one(left, right);
             for pos in 0..len {
                 let repeated = repeats_from.map_or(false, |from| pos as usize >= from);
                 let param = Param {
@@ -1175,7 +1263,12 @@ impl Ctx {
                     is_local,
                     ty: ty.clone(),
                     ast_id,
-                    elem: Some(ArrayElem { array: base_name.clone(), left, right, pos, repeated }),
+                    elem: Some(ArrayElem {
+                        array: base_name.clone(),
+                        dims: dims.clone(),
+                        pos,
+                        repeated,
+                    }),
                 };
                 let id = self.tree.data.parameters.push_and_get_key(param);
                 dst.push(id.into());
@@ -1204,5 +1297,33 @@ impl Ctx {
             let param = self.tree.data.alias_parameters.push_and_get_key(param);
             dst.push(param.into())
         }
+    }
+}
+
+/// Which places of the pattern of a declaration have a value that a place before them
+/// has (`ArrayElem::repeated`).
+enum ArrayRepeats {
+    None,
+    /// An array with one range: the places from this one on.
+    From(usize),
+    /// An array with more than one range: place by place.
+    Places(Vec<bool>),
+}
+
+impl ArrayRepeats {
+    fn at(&self, pos: u32) -> bool {
+        match self {
+            ArrayRepeats::None => false,
+            ArrayRepeats::From(from) => pos as usize >= *from,
+            ArrayRepeats::Places(places) => places.get(pos as usize).copied().unwrap_or(false),
+        }
+    }
+}
+
+fn array_repeats(pattern: &ast::ArrayExpr, shape: &[u32]) -> ArrayRepeats {
+    if shape.len() == 1 {
+        pattern::repeats_from(pattern).map_or(ArrayRepeats::None, ArrayRepeats::From)
+    } else {
+        ArrayRepeats::Places(pattern::repeated_places(pattern, shape))
     }
 }

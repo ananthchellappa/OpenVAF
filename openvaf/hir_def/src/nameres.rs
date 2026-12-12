@@ -14,6 +14,7 @@ use syntax::{AstNode, Parse, SourceFile, TextRange};
 use self::diagnostics::DefDiagnostic;
 use crate::builtin::{insert_builtin_scope, BuiltIn, ParamSysFun};
 use crate::db::HirDefDB;
+use crate::item_tree::ArrayDims;
 use crate::nameres::diagnostics::PathResolveError;
 use crate::{
     AliasParamId, BlockId, BranchId, DisciplineId, FunctionArgId, FunctionId, GenvarId,
@@ -341,11 +342,11 @@ pub struct Scope {
 
 /// An array variable (`real x[left:right];`, Verilog-AMS 2023, 3.2) or an array parameter
 /// (`parameter real c[left:right] = '{...};`, 3.4.4) of a scope.
-#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+#[derive(PartialEq, Eq, Clone, Debug)]
 pub struct ArrayDecl {
-    pub left: i32,
-    pub right: i32,
-    /// The element at the left bound.
+    /// The ranges of the array, one or more (`real x[0:1][0:2];`).
+    pub dims: ArrayDims,
+    /// The element at the left bound, of every range.
     pub first: ArrayElemId,
 }
 
@@ -394,21 +395,18 @@ impl ArrayElems {
 }
 
 impl ArrayDecl {
+    /// The number of elements.
     pub fn len(&self) -> u32 {
-        self.left.abs_diff(self.right) + 1
+        self.dims.len()
     }
 
-    pub fn contains(&self, index: i32) -> bool {
-        self.left.min(self.right) <= index && index <= self.left.max(self.right)
-    }
-
-    /// The index of the element at position `pos` counted from the left bound.
-    pub fn index(&self, pos: u32) -> i32 {
-        crate::item_tree::array_index(self.left, self.right, pos)
+    pub fn is_empty(&self) -> bool {
+        false
     }
 
     /// The elements from the left bound to the right one: the order of the values of an
-    /// assignment pattern.
+    /// assignment pattern. With more than one range the last range runs first
+    /// ([`ArrayDims`]).
     pub fn elements(&self, db: &dyn HirDefDB) -> ArrayElems {
         match self.first {
             ArrayElemId::Var(first) => {
@@ -483,7 +481,7 @@ impl DefMap {
         let mut current_map = self;
         loop {
             if let Some(array) = current_map.scopes[scope].arrays.get(name) {
-                return Some(*array);
+                return Some(array.clone());
             }
             if current_map.scopes[scope].declarations.contains_key(name) {
                 return None;

@@ -27,11 +27,24 @@ impl_display! {
         Void => "void";
         String => "string";
         EmptyArray => "_[0:0]";
-        Array{ty,len} => "{}[0:{}]",ty,len;
+        array @ Array{..} => "{}{}", array.base_type(), array.display_ranges();
     }
 }
 
 impl Type {
+    /// The ranges of an array type as an array of its size could be declared, the first
+    /// range first: `[0:1][0:2]` for two times three values.
+    fn display_ranges(&self) -> std::string::String {
+        use std::fmt::Write;
+        let mut ranges = std::string::String::new();
+        let mut curr = self;
+        while let Type::Array { ty, len } = curr {
+            write!(ranges, "[0:{}]", len.saturating_sub(1)).unwrap();
+            curr = ty;
+        }
+        ranges
+    }
+
     pub fn is_numeric(&self) -> bool {
         matches!(self, Type::Real | Type::Integer | Type::Bool)
     }

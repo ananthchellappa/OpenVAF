@@ -1,0 +1,134 @@
+`include "disciplines.vams"
+
+// Arrays with more than one range (Verilog-AMS 2023, 3.2: `integer flag_array[0:8][0:3];`,
+// 3.4.8): what is refused. An element has one index for each range; the pattern of such an
+// array is a pattern of patterns; arrays are assigned and given to an argument if "every
+// dimension of the source array" has "the same number of elements as the target array" (5.7).
+
+// the declaration
+module declaration(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer n = 3;
+    real ok[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};
+    real outer[0:1][0:2] = '{'{1.0, 2.0, 3.0}}; // error: a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+    real inner[0:1][0:2] = '{'{1.0, 2.0}, '{4.0, 5.0, 6.0}}; // error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+    real flat[0:1][0:2] = '{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}; // error: a pattern for the first range of an array with 2 ranges has 6 values for 2 elements
+    real values[0:1][0:2] = '{1.0, 2.0}; // error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+    real scalar[0:1][0:2] = 1.0; // error: the initial value of an array is not an assignment pattern
+    real rep[0:1][0:2] = '{2{'{2{0.0}}}}; // error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+    real count[0:1][0:2] = '{n{'{3{0.0}}}}; // error: the replication count of an assignment pattern is not a positive integer constant
+    real deep[0:1] = '{'{1.0}, 2.0}; // error: type mismatch: expected real value but found real[0:0] value
+    real third[0:1][0:1][0:1] = '{'{'{1.0, 2.0}, '{3.0}}, '{'{5.0, 6.0}, '{7.0, 8.0}}}; // error: a pattern for the third range of an array with 3 ranges has 1 value for 2 elements
+    real [0:1] both[0:2]; // error: an array variable with a range in front of the names and a range behind a name is not supported
+    real sized[0:1][0:n]; // error: the range of an array variable is not a constant expression
+    real huge[0:999][0:999]; // error: an array variable with 1000000 elements is not supported: the limit is 100000
+    parameter real c[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};
+    parameter real pshort[0:1][0:2] = '{'{1.0, 2.0, 3.0}}; // error: a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+    parameter real pflat[0:1][0:1] = '{1.0, 2.0}; // error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+    parameter real pscalar[0:1][0:1] = 1.0; // error: the default of an array parameter is not an assignment pattern
+    parameter untyped[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}}; // error: an array parameter is declared without a type
+    parameter real psized[0:n][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}}; // error: the range of an array parameter is not a constant expression
+    parameter real phuge[0:99][0:99] = '{'{1.0, 2.0}, '{3.0, 4.0}}; // error: an array parameter with 10000 elements is not supported: the limit is 4096
+    analog I(a, b) <+ (ok[0][0] + c[0][0] + psized[1][1] + phuge[0][1])*V(a, b);
+endmodule
+
+// an element
+module element(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:1] bus;
+    parameter real c[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};
+    real m[0:1][0:2];
+    real l[0:5];
+    real big[0:63][0:63];
+    real x;
+    integer i;
+    analog begin
+        x = m[0]; // error: 'm' has 2 ranges and is used with 1 index
+        x = m[0][1][2]; // error: 'm' has 2 ranges and is used with 3 indices
+        x = l[0][1]; // error: 'l' has 1 range and is used with 2 indices
+        x = c[1]; // error: 'c' has 2 ranges and is used with 1 index
+        x = m[0][3]; // error: array index out of range
+        x = m[2][0]; // error: array index out of range
+        x = m[-1][2]; // error: array index out of range
+        x = c[0][-1]; // error: array index out of range
+        x = m[1.5][0]; // error: type mismatch: expected integer value but found real literal
+        x = m[i][x]; // error: type mismatch: expected integer value but found real variable reference
+        m[0] = 1.0; // error: 'm' has 2 ranges and is used with 1 index
+        m[i] = 1.0; // error: 'm' has 2 ranges and is used with 1 index
+        x = m; // error: 'm' requires an index for each of its 2 ranges
+        x = V(bus[0][1]); // error: 'bus' has 1 range and is used with 2 indices
+        x = big[i][0] + big[0][i] + big[63][63];
+        x = big[i][i]; // error: an array with 4096 elements is used with an index that is not a constant: the limit is 2048
+        big[i][i + 1] = 1.0; // error: an array with 4096 elements is used with an index that is not a constant: the limit is 2048
+        I(a, b) <+ x*V(a, b);
+    end
+endmodule
+
+// a whole array
+module whole(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};
+    real m[0:1][0:2];
+    real o[0:2][0:1];
+    real l[0:5];
+    real t[0:1][0:2][0:0];
+    integer n[0:1][0:2];
+    real x;
+
+    analog function real sum;
+        input v;
+        real v[0:1][0:2];
+        sum = v[0][0] + v[1][2];
+    endfunction
+
+    analog function real fill;
+        output v;
+        real v[0:1][0:1];
+        begin
+            v = '{'{1.0, 2.0}, '{3.0, 4.0}};
+            fill = 0.0;
+        end
+    endfunction
+
+    analog function real ranged;
+        input [0:1] v; // error: the argument 'v' has the range [0:1] and is declared as an array with the ranges [0:1][0:2]
+        real v[0:1][0:2];
+        ranged = v[0][0];
+    endfunction
+
+    analog begin
+        m = c;
+        m = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};
+        m = '{2{'{3{V(a, b)}}}};
+        m = o; // error: an array with the ranges [0:1][0:2] is assigned an array with the ranges [0:2][0:1]
+        m = l; // error: an array with the ranges [0:1][0:2] is assigned an array with the range [0:5]
+        l = m; // error: an array with the range [0:5] is assigned an array with the ranges [0:1][0:2]
+        m = t; // error: an array with the ranges [0:1][0:2] is assigned an array with the ranges [0:1][0:2][0:0]
+        m = n; // error: an array of real elements is assigned an array of integer elements
+        m = '{'{1.0, 2.0, 3.0}}; // error: a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+        m = '{'{1.0, 2.0, 3.0}, '{1.0, 2.0}}; // error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+        m = '{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}; // error: a pattern for the first range of an array with 2 ranges has 6 values for 2 elements
+        m = '{1.0, 2.0}; // error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+        m = '{2{'{2{0.0}}}}; // error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+        m = '{l, l}; // error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+        l = '{'{1.0, 2.0, 3.0}, 2.0, 3.0, 4.0, 5.0, 6.0}; // error: type mismatch: expected real value but found real[0:2] value
+        m = 1.0; // error: the array 'm' is assigned a value that is no array
+        x = sum(m) + sum(c) + sum('{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}});
+        x = sum(o); // error: the argument 'v' of 'sum' is an array with the ranges [0:1][0:2] and is given an array with the ranges [0:2][0:1]
+        x = sum(l); // error: the argument 'v' of 'sum' is an array with the ranges [0:1][0:2] and is given an array with the range [0:5]
+        x = sum('{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}); // error: the argument 'v' of 'sum': a pattern for the first range of an array with 2 ranges has 6 values for 2 elements
+        x = sum('{'{1.0, 2.0, 3.0}}); // error: the argument 'v' of 'sum': a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+        x = sum('{'{1.0, 2.0}, '{4.0, 5.0, 6.0}}); // error: the argument 'v' of 'sum': a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+        x = fill('{'{m[0][0], m[0][1]}, '{m[1][0], x}});
+        x = fill('{2{'{m[0][0], m[0][1]}}}); // error: the output argument 'v' of 'fill' is given an assignment pattern with a replication
+        x = fill('{'{m[0][0], 1.0}, '{m[1][0], x}}); // error: type mismatch: expected real variable reference but found real literal
+        x = laplace_nd(V(a, b), m, l); // error: the array 'm' has 2 ranges where an array with 1 range is expected
+        x = laplace_nd(V(a, b), l, '{'{1.0, 2.0}, '{3.0, 4.0}}); // error: type mismatch: expected array (real) but found real[0:1][0:1] value
+        x = laplace_nd(V(a, b), '{"a", "b"}, l); // error: type mismatch: expected array (real) but found string[0:1] value
+        x = laplace_nd(V(a, b), '{1, 2}, l) + laplace_nd(V(a, b), '{1.0}, '{2{1.0}});
+        I(a, b) <+ x*V(a, b);
+    end
+endmodule

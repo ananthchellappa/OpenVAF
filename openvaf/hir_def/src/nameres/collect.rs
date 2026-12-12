@@ -244,7 +244,7 @@ impl DefCollector<'_> {
                         .arrays
                         .iter()
                         .filter(|(_, array)| matches!(array.first, ArrayElemId::Param(_)))
-                        .map(|(name, array)| (name.clone(), *array))
+                        .map(|(name, array)| (name.clone(), array.clone()))
                         .collect(),
                 };
 
@@ -751,13 +751,13 @@ impl DefCollector<'_> {
 
     /// Declares the array of the element `first`, which stands at its left bound.
     fn insert_array_decl(&mut self, dst: LocalScopeId, elem: ArrayElem, first: ArrayElemId) {
-        let ArrayElem { array, left, right, .. } = elem;
+        let ArrayElem { array, dims, .. } = elem;
         // the name of the array is declared twice if it names something else or another
         // array of this scope; the array that comes second is the one that an index
         // selects from
         let scope = &mut self.map.scopes[dst];
         let other = scope.declarations.get(&array).copied();
-        let old_array = scope.arrays.insert(array.clone(), ArrayDecl { left, right, first });
+        let old_array = scope.arrays.insert(array.clone(), ArrayDecl { dims, first });
         if let Some(old) = other.or(old_array.map(|old| old.first.into())) {
             self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
                 new: first.into(),

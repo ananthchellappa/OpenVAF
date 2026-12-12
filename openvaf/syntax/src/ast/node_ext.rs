@@ -118,9 +118,13 @@ impl ast::Expr {
     }
 
     /// If this expression is a bus bit-select (`base[index]`), returns the base path and the
-    /// (unevaluated) index expression.
+    /// (unevaluated) index expression. A bit of a bus has one index (`x[i][j]` is an
+    /// element of an array with two ranges).
     pub fn as_bit_select(&self) -> Option<(Path, ast::Expr)> {
         if let ast::Expr::BitSelectExpr(bit_select) = self {
+            if bit_select.indices().count() != 1 {
+                return None;
+            }
             Some((bit_select.base()?, bit_select.index()?))
         } else {
             None

@@ -64,10 +64,12 @@ pub enum Expr {
         path: Path,
         port: bool,
     },
-    /// A vectored-net bit-select, e.g. `bus[2]`.
+    /// A vectored-net bit-select, e.g. `bus[2]`, or an element of an array, `x[i]`. An
+    /// array with more than one range has an index for each of them: `x[i][j]`. There is
+    /// at least one index.
     BitSelect {
         base: Path,
-        index: ExprId,
+        indices: Vec<ExprId>,
     },
     BinaryOp {
         lhs: ExprId,
@@ -109,7 +111,11 @@ impl Expr {
     pub fn walk_child_exprs(&self, mut f: impl FnMut(ExprId)) {
         match *self {
             Expr::Missing | Expr::Path { .. } | Expr::Literal(_) => {}
-            Expr::BitSelect { index, .. } => f(index),
+            Expr::BitSelect { ref indices, .. } => {
+                for index in indices {
+                    f(*index)
+                }
+            }
             Expr::BinaryOp { lhs, rhs, .. } => {
                 f(lhs);
                 f(rhs);

@@ -70,9 +70,9 @@ pub enum ItemTreeDiagnostic {
         msb: i32,
         lsb: i32,
     },
-    /// An array variable (`param`: an array parameter) with more than one range (`real
-    /// x[0:1][0:2];`, or a range in front of the names and one behind a name): arrays of
-    /// arrays are not supported. The first range was used.
+    /// An array variable with a range in front of the names and one behind a name (`real
+    /// [0:1] x[0:2];`). The ranges of an array stand behind its name; the range in front
+    /// was used.
     ArrayDimensions { ast_id: ErasedAstId, param: bool },
     /// An array variable with more than `MAX_ARRAY_LEN` elements (`param`: an array
     /// parameter with more than `MAX_ARRAY_PARAM_LEN`). It was declared as a single
@@ -81,7 +81,18 @@ pub enum ItemTreeDiagnostic {
     /// The initial value of an array variable (`param`: the default of an array parameter)
     /// is not an assignment pattern `'{...}` (`found` is `None`) or the pattern has `found`
     /// values where the array has `expected` elements.
-    ArrayInit { ast_id: ErasedAstId, expected: u32, found: Option<u64>, param: bool },
+    ///
+    /// For an array with more than one range (`rank`) this is about the pattern for its
+    /// range `range` (0 is the first), which has `expected` elements: a value of the
+    /// pattern for the range before it is no pattern, or it has `found` values.
+    ArrayInit {
+        ast_id: ErasedAstId,
+        expected: u32,
+        found: Option<u64>,
+        param: bool,
+        range: usize,
+        rank: usize,
+    },
     /// The count of a replication in the assignment pattern of a declaration
     /// (`'{count{...}}`, Verilog-AMS 2023, Syntax 4-2) is no positive integer that is known
     /// when the module is compiled.
@@ -100,7 +111,7 @@ pub enum ItemTreeDiagnostic {
         ast_id: ErasedAstId,
         name: Name,
         range: (i32, i32),
-        declared: Option<(i32, i32)>,
+        declared: Option<ArrayDims>,
     },
     /// A `[msb:lsb]` instance-array range on a module instantiation
     /// (`resistor r[0:3](...)`) did not constant-fold to two integer
@@ -489,11 +500,11 @@ pub enum RangeOwner {
 pub struct ArrayElem {
     /// The name of the array.
     pub array: Name,
-    /// The bounds of the array as declared: `real x[left:right];`.
-    pub left: i32,
-    pub right: i32,
-    /// The position of the element counted from the left bound: that of its initial
-    /// value in the assignment pattern `'{...}` of the declaration.
+    /// The ranges of the array as declared: `real x[left:right];`, or more than one.
+    pub dims: ArrayDims,
+    /// The position of the element counted from the left bound (of every range, see
+    /// [`ArrayDims`]): that of its initial value in the assignment pattern `'{...}` of
+    /// the declaration.
     pub pos: u32,
     /// The value of the element in the assignment pattern is one that an element before
     /// it has: the list of a replication `'{count{...}}` that starts over. It is lowered
@@ -509,6 +520,101 @@ pub fn array_index(left: i32, right: i32, pos: u32) -> i32 {
     } else {
         left - pos as i32
     }
+}
+
+/// The ranges of an array as they are declared, the first one first: `real x[0:1][0:2];`
+/// (Verilog-AMS 2023, 3.2: `integer flag_array[0:8][0:3];`) has `(0, 1)` and `(0, 2)`.
+///
+/// The elements of the array stand in the order of the values of its assignment pattern,
+/// `'{'{x[0][0], x[0][1], x[0][2]}, '{x[1][0], x[1][1], x[1][2]}}`: every range runs from
+/// its left bound to its right one and the last range runs first. The position of an
+/// element is its place in that order.
+#[derive(Debug, Eq, PartialEq, Clone, Hash)]
+pub struct ArrayDims(Arc<[(i32, i32)]>);
+
+impl ArrayDims {
+    /// `ranges` is not empty and the array has at most `u32::MAX` elements.
+    pub fn new(ranges: Vec<(i32, i32)>) -> ArrayDims {
+        debug_assert!(!ranges.is_empty());
+        debug_assert!(array_len(&ranges) <= u64::from(u32::MAX));
+        ArrayDims(ranges.into())
+    }
+
+    pub fn one(left: i32, right: i32) -> ArrayDims {
+        ArrayDims::new(vec![(left, right)])
+    }
+
+    /// The ranges `(left, right)`, the first one first.
+    pub fn ranges(&self) -> &[(i32, i32)] {
+        &self.0
+    }
+
+    /// The number of ranges.
+    pub fn rank(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The number of elements.
+    pub fn len(&self) -> u32 {
+        array_len(&self.0) as u32
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// The number of elements of each range.
+    pub fn shape(&self) -> Vec<u32> {
+        self.0.iter().map(|&(left, right)| left.abs_diff(right) + 1).collect()
+    }
+
+    /// The position of the element with `indices`, one for each range. `None` if an index
+    /// is outside of its range.
+    pub fn pos(&self, indices: &[i32]) -> Option<u32> {
+        debug_assert_eq!(indices.len(), self.rank());
+        let mut pos = 0;
+        for (&(left, right), &index) in self.0.iter().zip(indices) {
+            if index < left.min(right) || index > left.max(right) {
+                return None;
+            }
+            pos = pos * (left.abs_diff(right) + 1) + left.abs_diff(index);
+        }
+        Some(pos)
+    }
+
+    /// The indices of the element at position `pos`, one for each range.
+    pub fn indices(&self, pos: u32) -> Vec<i32> {
+        let mut indices = vec![0; self.rank()];
+        let mut rest = pos;
+        for (index, &(left, right)) in indices.iter_mut().zip(&*self.0).rev() {
+            let len = left.abs_diff(right) + 1;
+            *index = array_index(left, right, rest % len);
+            rest /= len;
+        }
+        indices
+    }
+
+    /// The name of the element with `indices` of the array `array`: `x[1][2]`.
+    pub fn elem_name(array: &Name, indices: &[i32]) -> Name {
+        use std::fmt::Write;
+        let mut name = array.to_string();
+        for index in indices {
+            write!(name, "[{index}]").unwrap();
+        }
+        Name::resolve(&name)
+    }
+
+    /// The ranges as they are declared: `[0:1][0:2]`.
+    pub fn display(&self) -> String {
+        self.0.iter().map(|(left, right)| format!("[{left}:{right}]")).collect()
+    }
+}
+
+/// The number of elements of an array with `ranges`; `u64::MAX` if that is more.
+pub fn array_len(ranges: &[(i32, i32)]) -> u64 {
+    ranges
+        .iter()
+        .fold(1u64, |len, &(left, right)| len.saturating_mul(u64::from(left.abs_diff(right)) + 1))
 }
 
 /// The largest number of elements of an array variable. Every element is a variable of

@@ -29,6 +29,10 @@
 //!
 //! What an array costs the compiler grows with the number of its elements, and an array
 //! that is used with an index known only at run time has a limit of its own ([`large`]).
+//!
+//! An array can have more than one range (3.2: `integer flag_array[0:8][0:3];`, `real
+//! vtable[0:16][0:7][0:64];`, and 3.4.8 for a parameter): an element has one index for each
+//! range, and a pattern for the array is a pattern of patterns ([`multidim`]).
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -1047,6 +1051,347 @@ endmodule
                 let at = format!("compact={compact} sel={sel} v={v}");
                 assert!(close(i, g_exp * v), "{at}: {i:e} for {:e}", g_exp * v);
                 assert!(close(g, g_exp), "{at}: {g:e} for {g_exp:e}");
+            }
+        }
+    }
+    Ok(())
+}
+
+// More than one range: `real m[0:1][0:2];` (3.2), `parameter real c[0:2][0:2] = '{'{...},
+// ...};` (3.4.8). The elements stand in the order of the patterns: the last index runs
+// first. The twin has arrays with one range and the positions computed by hand, with what
+// an index outside of its range does written out: it reads 0 and assigns nothing, for each
+// range on its own, so that `m[0][3]` is not `m[1][0]`.
+pub fn multidim() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module arr_md(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer k = 0 from [-3:5];
+    parameter integer j = 0 from [-3:5];
+    parameter real c[0:1][0:2] = '{'{1m, 2m, 3m}, '{4m, 5m, 6m}};
+    parameter integer w[1:0][-1:0] = '{'{8, 4}, '{2, 1}};
+    real m[0:1][0:2];
+    real q[2:1][-1:1] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};
+    real z[0:1][0:2] = '{2{'{3{0.5}}}};
+    real h[0:1][0:2] = '{'{3{1.5}}, '{1.0, 2.0, 3.0}};
+    real t[0:1][0:1][0:2];
+    real u[0:1][0:2];
+    real y[0:1][0:2];
+    integer n[1:2][1:2];
+    string s[0:1][0:1] = '{'{"a", "bb"}, '{"ccc", "dddd"}};
+    real v, acc;
+    integer ii, jj, kk;
+
+    analog function real trace;
+        input x;
+        real x[0:1][0:1];
+        trace = x[0][0] + x[1][1];
+    endfunction
+
+    analog function real scale;
+        inout x;
+        input f;
+        real x[0:1][0:2];
+        real f;
+        integer r, cc;
+        begin
+            for (r = 0; r < 2; r = r + 1)
+                for (cc = 0; cc < 3; cc = cc + 1)
+                    x[r][cc] = f*x[r][cc];
+            scale = x[1][2];
+        end
+    endfunction
+
+    analog begin
+        v = V(a, b);
+        // constant indices
+        m[0][0] = v; m[0][1] = 2*v; m[0][2] = v*v;
+        m[1][0] = 3*v; m[1][1] = 1 + v; m[1][2] = exp(v/4);
+        acc = m[0][0] + 10*m[0][1] + 100*m[0][2] + 1e3*m[1][0] + 1e4*m[1][1] + 1e5*m[1][2];
+        // a range that descends, a negative bound, initial values, a replication
+        acc = acc + q[2][-1] + 2*q[2][0] + 3*q[2][1] + 4*q[1][-1] + 5*q[1][0] + 6*q[1][1]
+              + z[0][0] + z[1][2] + h[0][2] + 7*h[1][1];
+        // indices that are known when the module runs: both, the first, the second
+        acc = acc + 1e-1*m[k][j] + 1e-2*m[k][1] + 1e-3*m[1][j] + 1e-4*q[k][j] + 1e-2*c[k][j]
+              + 1e-6*w[k][j] + c[1][2]*v + w[0][-1];
+        // ... as a destination, and an element that is read and assigned
+        u = '{'{v, 2.0, 3.0}, '{4.0, 5.0, 6.0*v}};
+        u[k][j] = 100*v;
+        u[k][0] = u[k][0] + 1;
+        u[0][j] = u[0][j] - v;
+        for (ii = 0; ii < 2; ii = ii + 1)
+            for (jj = 0; jj < 3; jj = jj + 1)
+                acc = acc + (ii + 2*jj + 1)*u[ii][jj];
+        // three ranges
+        for (ii = 0; ii < 2; ii = ii + 1)
+            for (jj = 0; jj < 2; jj = jj + 1)
+                for (kk = 0; kk < 3; kk = kk + 1)
+                    t[ii][jj][kk] = (ii + 1)*(jj + 2)*(kk + 3)*v;
+        acc = acc + t[1][0][2] + t[0][1][1] + t[k][j][1] + t[1][k][j];
+        // whole arrays: another array, a pattern whose value stands six times
+        m = u;
+        acc = acc + m[1][2] + m[0][0];
+        y = '{2{'{3{v*v}}}};
+        acc = acc + y[0][1] + y[1][2];
+        // integers and strings
+        n = '{'{1, 2}, '{3, 4}};
+        n[k][j] = 7;
+        acc = acc + 1e-7*(n[1][1] + 10*n[1][2] + 100*n[2][1] + 1000*n[2][2]);
+        if (s[k][j] == "ccc")
+            acc = acc + 1e-3;
+        if (s[0][1] == "bb")
+            acc = acc + 2e-3;
+        // in a named block
+        begin : blk
+            real g[0:1][0:1];
+            g = '{'{1.0, v}, '{v, 2.0}};
+            acc = acc + g[0][1]*g[1][0] + g[k][j] + trace(g);
+        end
+        // as arguments of analog functions
+        acc = acc + trace('{'{v, 2.0}, '{3.0, 4*v}});
+        acc = acc + scale(u, 2.0);
+        acc = acc + u[0][0] + u[1][1];
+        I(a, b) <+ acc*1e-3;
+    end
+endmodule
+
+module arr_md_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer k = 0 from [-3:5];
+    parameter integer j = 0 from [-3:5];
+    parameter real c[0:5] = '{1m, 2m, 3m, 4m, 5m, 6m};
+    parameter integer w[0:3] = '{8, 4, 2, 1};
+    real m[0:5];
+    real q[0:5] = '{1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+    real z[0:5] = '{6{0.5}};
+    real h[0:5] = '{1.5, 1.5, 1.5, 1.0, 2.0, 3.0};
+    real t[0:11];
+    real u[0:5];
+    real y[0:5];
+    integer n[0:3];
+    string s[0:3] = '{"a", "bb", "ccc", "dddd"};
+    real v, acc;
+    integer ii, jj, kk, p23, p22, pq, pw, pn, pk, pj;
+
+    analog function real trace;
+        input x;
+        real x[0:3];
+        trace = x[0] + x[3];
+    endfunction
+
+    analog function real scale;
+        inout x;
+        input f;
+        real x[0:5];
+        real f;
+        integer r;
+        begin
+            for (r = 0; r < 6; r = r + 1)
+                x[r] = f*x[r];
+            scale = x[5];
+        end
+    endfunction
+
+    analog begin
+        v = V(a, b);
+        // the place that k and j select in an array with the ranges ..., -1 for none
+        p23 = (k >= 0 && k <= 1 && j >= 0 && j <= 2) ? 3*k + j : -1;            // [0:1][0:2]
+        p22 = (k >= 0 && k <= 1 && j >= 0 && j <= 1) ? 2*k + j : -1;            // [0:1][0:1]
+        pq = (k >= 1 && k <= 2 && j >= -1 && j <= 1) ? 3*(2 - k) + j + 1 : -1;  // [2:1][-1:1]
+        pw = (k >= 0 && k <= 1 && j >= -1 && j <= 0) ? 2*(1 - k) + j + 1 : -1;  // [1:0][-1:0]
+        pn = (k >= 1 && k <= 2 && j >= 1 && j <= 2) ? 2*(k - 1) + j - 1 : -1;   // [1:2][1:2]
+        pk = (k >= 0 && k <= 1) ? 3*k : -1;                                     // [k][0]
+        pj = (j >= 0 && j <= 2) ? j : -1;                                       // [0][j]
+        m[0] = v; m[1] = 2*v; m[2] = v*v;
+        m[3] = 3*v; m[4] = 1 + v; m[5] = exp(v/4);
+        acc = m[0] + 10*m[1] + 100*m[2] + 1e3*m[3] + 1e4*m[4] + 1e5*m[5];
+        acc = acc + q[0] + 2*q[1] + 3*q[2] + 4*q[3] + 5*q[4] + 6*q[5]
+              + z[0] + z[5] + h[2] + 7*h[4];
+        acc = acc + 1e-1*m[p23] + 1e-2*m[(k >= 0 && k <= 1) ? 3*k + 1 : -1]
+              + 1e-3*m[(j >= 0 && j <= 2) ? 3 + j : -1] + 1e-4*q[pq] + 1e-2*c[p23]
+              + 1e-6*w[pw] + c[5]*v + w[2];
+        u = '{v, 2.0, 3.0, 4.0, 5.0, 6.0*v};
+        u[p23] = 100*v;
+        u[pk] = u[pk] + 1;
+        u[pj] = u[pj] - v;
+        for (ii = 0; ii < 2; ii = ii + 1)
+            for (jj = 0; jj < 3; jj = jj + 1)
+                acc = acc + (ii + 2*jj + 1)*u[3*ii + jj];
+        for (ii = 0; ii < 2; ii = ii + 1)
+            for (jj = 0; jj < 2; jj = jj + 1)
+                for (kk = 0; kk < 3; kk = kk + 1)
+                    t[6*ii + 3*jj + kk] = (ii + 1)*(jj + 2)*(kk + 3)*v;
+        acc = acc + t[8] + t[4] + t[(p22 >= 0) ? 6*k + 3*j + 1 : -1]
+              + t[(p23 >= 0) ? 6 + 3*k + j : -1];
+        m = u;
+        acc = acc + m[5] + m[0];
+        y = '{6{v*v}};
+        acc = acc + y[1] + y[5];
+        n = '{1, 2, 3, 4};
+        n[pn] = 7;
+        acc = acc + 1e-7*(n[0] + 10*n[1] + 100*n[2] + 1000*n[3]);
+        if (s[p22] == "ccc")
+            acc = acc + 1e-3;
+        if (s[1] == "bb")
+            acc = acc + 2e-3;
+        begin : blk
+            real g[0:3];
+            g = '{1.0, v, v, 2.0};
+            acc = acc + g[1]*g[2] + g[p22] + trace(g);
+        end
+        acc = acc + trace('{v, 2.0, 3.0, 4*v});
+        acc = acc + scale(u, 2.0);
+        acc = acc + u[0] + u[4];
+        I(a, b) <+ acc*1e-3;
+    end
+endmodule
+
+module arr_md_sel(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer k = 0 from [-3:5];
+    parameter integer j = 0 from [-3:5];
+    parameter real c[0:1][0:2] = '{'{1m, 2m, 3m}, '{4m, 5m, 6m}} from [0:1);
+    parameter integer w[1:0][-1:0] = '{'{8, 4}, '{2, 1}};
+    real q[2:1][-1:1] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};
+    real h[0:1][0:2] = '{'{3{1.5}}, '{1.0, 2.0, 3.0}};
+    analog begin
+        I(a, b) <+ (q[k][j] + 10*h[k][j] + 1e3*c[k][j] + 100*w[k][j])*V(a, b);
+    end
+endmodule
+"#;
+    // what `arr_md_sel` selects, by the indices as they are declared
+    let q = |k: i32, j: i32| -> f64 {
+        match (k, j) {
+            (2, -1) => 1.0,
+            (2, 0) => 2.0,
+            (2, 1) => 3.0,
+            (1, -1) => 4.0,
+            (1, 0) => 5.0,
+            (1, 1) => 6.0,
+            _ => 0.0,
+        }
+    };
+    let h = |k: i32, j: i32| -> f64 {
+        match (k, j) {
+            (0, 0..=2) => 1.5,
+            (1, 0) => 1.0,
+            (1, 1) => 2.0,
+            (1, 2) => 3.0,
+            _ => 0.0,
+        }
+    };
+    // the values of a parameter as the simulator gives them: the last index runs first
+    let c = |vals: &[f64; 6], k: i32, j: i32| -> f64 {
+        match (k, j) {
+            (0..=1, 0..=2) => vals[(3 * k + j) as usize],
+            _ => 0.0,
+        }
+    };
+    let w = |vals: &[i32; 4], k: i32, j: i32| -> f64 {
+        match (k, j) {
+            (1, -1) => f64::from(vals[0]),
+            (1, 0) => f64::from(vals[1]),
+            (0, -1) => f64::from(vals[2]),
+            (0, 0) => f64::from(vals[3]),
+            _ => 0.0,
+        }
+    };
+
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_arrays_multidim_compact_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let (desc, twin, sel) =
+            (module(libs, "arr_md"), module(libs, "arr_md_ref"), module(libs, "arr_md_sel"));
+
+        for k in -1..=3 {
+            for j in -2..=3 {
+                for v in [0.5, -0.25, 3.0, 1e-3] {
+                    let (i, di) = current(desc, &[("k", k), ("j", j)], v)?;
+                    let (i_ref, di_ref) = current(twin, &[("k", k), ("j", j)], v)?;
+                    let at = format!("compact={compact} k={k} j={j} v={v}");
+                    assert!(i_ref != 0.0 && di_ref != 0.0, "{at}: the twin gives {i_ref:e}");
+                    assert!(close(i, i_ref), "{at}: {i:e} for {i_ref:e}");
+                    assert!(close(di, di_ref), "{at}: derivative {di:e} for {di_ref:e}");
+                }
+            }
+        }
+
+        // to the simulator an array parameter is one parameter with a value for each
+        // element, whatever its ranges are
+        let params = sel.params();
+        let names: Vec<_> = params.iter().map(|param| unsafe { osdi_str(*param.name) }).collect();
+        assert!(names.iter().all(|name| !name.contains('[')), "an element: {names:?}");
+        let (id_c, id_w) = (sel.param_id("c"), sel.param_id("w"));
+        for (id, len, ty) in [(id_c, 6, PARA_TY_REAL), (id_w, 4, PARA_TY_INT)] {
+            let param = &params[id as usize];
+            assert_eq!(param.len, len, "len of {}", names[id as usize]);
+            assert_eq!(param.flags & PARA_TY_MASK, ty, "type of {}", names[id as usize]);
+        }
+
+        let sets: [(Option<[f64; 6]>, Option<[i32; 4]>); 3] = [
+            (None, None),
+            (Some([0.125, 0.25, 0.375, 0.5, 0.625, 0.75]), None),
+            (Some([0.0, 0.9, 0.0, 0.3, 0.0, 0.1]), Some([-5, 70, 900, 11000])),
+        ];
+        for (n, (c_vals, w_vals)) in sets.iter().enumerate() {
+            for k in -1..=3 {
+                for j in -2..=3 {
+                    let model = sel.new_model();
+                    model.set_int_param(sel.param_id("k"), k);
+                    model.set_int_param(sel.param_id("j"), j);
+                    if let Some(vals) = c_vals {
+                        model.set_real_array_param(id_c, vals);
+                    }
+                    if let Some(vals) = w_vals {
+                        model.set_int_array_param(id_w, vals);
+                    }
+                    model.process_params()?;
+                    let mut instance = model.new_instance();
+                    let mut sim = instance.mock_simulation(&model, sel.num_terminals, 300.0)?;
+                    let v = 0.75;
+                    sim.set_voltage("a", v);
+                    sim.set_voltage("b", 0.0);
+                    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+                    instance.load_dae(&model, &mut sim);
+                    let (i, di) = (sim.read_residual("a").0, sim.read_jacobian_entry("a", "a"));
+                    let c_vals = c_vals.unwrap_or([1e-3, 2e-3, 3e-3, 4e-3, 5e-3, 6e-3]);
+                    let w_vals = w_vals.unwrap_or([8, 4, 2, 1]);
+                    let g = q(k, j)
+                        + 10.0 * h(k, j)
+                        + 1e3 * c(&c_vals, k, j)
+                        + 100.0 * w(&w_vals, k, j);
+                    let at = format!("compact={compact} set {n} k={k} j={j}");
+                    assert!(close(i, g * v), "{at}: {i:e} for {:e}", g * v);
+                    let di = di.map_or(0.0, |entry| entry.0);
+                    assert!(close(di, g), "{at}: derivative {di:e} for {g:e}");
+                }
+            }
+        }
+
+        // the range of values holds for every element
+        for (vals, ok) in [
+            ([0.0, 0.0, 0.0, 0.0, 0.0, 0.0], true),
+            ([0.0, 0.0, 0.0, 0.0, 0.0, 1.0], false),
+            ([0.0, -1e-9, 0.0, 0.0, 0.0, 0.0], false),
+        ] {
+            let model = sel.new_model();
+            model.set_real_array_param(id_c, &vals);
+            match model.process_params() {
+                Ok(()) => assert!(ok, "compact={compact}: c = {vals:?} was accepted"),
+                Err(err) => {
+                    assert!(!ok, "compact={compact}: c = {vals:?} was refused: {err}");
+                    let msg = err.to_string();
+                    assert_eq!(msg, "value supplied for parameter 'c' is out of bounds");
+                }
             }
         }
     }

@@ -103,12 +103,16 @@ impl<'a> BodyRef<'a> {
     /// an element with a constant index is a variable or a parameter.
     pub fn array_select(&self, expr: ExprId) -> Option<ArraySelect<'a>> {
         let select = self.infere.array_selects.get(&expr)?;
-        Some(ArraySelect {
-            left: select.left,
-            right: select.right,
-            elems: &select.elems,
-            index: select.index,
-        })
+        Some(ArraySelect { dims: &select.dims, elems: &select.elems, indices: &select.indices })
+    }
+
+    /// The values of the assignment pattern `expr` that a call gives an argument of an
+    /// analog function that is an array, in the order of the elements of the argument:
+    /// the values as they are written, and for each element the place of its value among
+    /// them. An expression is evaluated once however often its value is used.
+    pub fn array_pattern(&self, expr: ExprId) -> Option<(&'a [ExprId], &'a [u32])> {
+        let pattern = self.infere.array_patterns.get(&expr)?;
+        Some((&pattern.vals, &pattern.places))
     }
 
     fn resolve_path(&self, expr: ExprId) -> Ref {
@@ -500,10 +504,12 @@ pub struct ArrayAssignment<'a> {
 /// What an array is assigned: as many values as it has elements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArrayAssignmentRhs<'a> {
-    /// An assignment pattern: the list `vals`, `repeat` times, which is one value for
-    /// each element. Each expression is evaluated once and converted to the type of the
-    /// elements where it has another one (`BodyRef::needs_cast`).
-    Pattern { vals: &'a [ExprId], repeat: u32 },
+    /// An assignment pattern: the values `vals` as they are written, and for each element
+    /// the place of its value among them (a list can stand several times, and the pattern
+    /// of an array with more than one range is a pattern of patterns). Each expression is
+    /// evaluated once and converted to the type of the elements where it has another one
+    /// (`BodyRef::needs_cast`).
+    Pattern { vals: &'a [ExprId], places: &'a [u32] },
     /// The elements of another array variable, of the same type.
     Vars(Vec<Variable>),
     /// The elements of an array parameter, of the same type.
@@ -519,8 +525,8 @@ impl<'a> ArrayAssignment<'a> {
     /// The values, in the order of [`ArrayAssignment::dst`].
     pub fn rhs(&self) -> ArrayAssignmentRhs<'a> {
         match self.assign.src {
-            inference::ArrayAssignSrc::Pattern { ref vals, repeat } => {
-                ArrayAssignmentRhs::Pattern { vals, repeat }
+            inference::ArrayAssignSrc::Pattern(ref pattern) => {
+                ArrayAssignmentRhs::Pattern { vals: &pattern.vals, places: &pattern.places }
             }
             inference::ArrayAssignSrc::Array(ArrayElems::Vars(ref ids)) => {
                 ArrayAssignmentRhs::Vars(ids.iter().map(|&id| Variable { id }).collect())
@@ -536,23 +542,50 @@ impl<'a> ArrayAssignment<'a> {
 /// if the index is outside of the range of the array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArraySelect<'a> {
-    /// The bounds of the array as declared: `real x[left:right];`.
-    pub left: i32,
-    pub right: i32,
+    /// The ranges, as declared (`real x[left:right];`), of the indices that are not
+    /// constant. An array with more than one range has an index for each: `x[i][j]`.
+    dims: &'a [(i32, i32)],
     elems: &'a ArrayElems,
-    pub index: ExprId,
+    /// The indices that are not constant, one for each range of `dims`.
+    indices: &'a [ExprId],
+}
+
+/// How the indices of an [`ArraySelect`] find the element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArraySelectBy<'a> {
+    /// One index: the element with that index ([`ArraySelect::elements`] has the elements
+    /// with their indices).
+    Index(ExprId),
+    /// More than one index, each with its range `(left, right)`: the element at the
+    /// position that they give in the order of the elements, where the last index runs
+    /// first ([`ArraySelect::elements`] has the elements with their positions, from 0).
+    /// An index outside of its range selects nothing.
+    Position(&'a [ExprId], &'a [(i32, i32)]),
 }
 
 /// The elements that an index selects from, with their indices, in ascending order of the
-/// index.
+/// index. For more than one index: with their positions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArraySelectElements {
     Vars(Vec<(i32, Variable)>),
     Params(Vec<(i32, Parameter)>),
 }
 
-impl ArraySelect<'_> {
-    /// The elements with their indices, in ascending order of the index.
+impl<'a> ArraySelect<'a> {
+    /// The indices that are not constant, the first one first.
+    pub fn indices(&self) -> &'a [ExprId] {
+        self.indices
+    }
+
+    pub fn by(&self) -> ArraySelectBy<'a> {
+        match *self.indices {
+            [index] => ArraySelectBy::Index(index),
+            _ => ArraySelectBy::Position(self.indices, self.dims),
+        }
+    }
+
+    /// The elements with their indices, in ascending order of the index (for more than
+    /// one index: with their positions, see [`ArraySelectBy`]).
     pub fn elements(&self) -> ArraySelectElements {
         match self.elems {
             ArrayElems::Vars(elems) => {
@@ -576,11 +609,15 @@ impl ArraySelect<'_> {
     }
 
     fn with_indices<I: Copy, T>(&self, elems: &[I], elem: impl Fn(I) -> T) -> Vec<(i32, T)> {
-        let step = if self.left <= self.right { 1 } else { -1 };
+        let &[(left, right)] = self.dims else {
+            // more than one index: the positions
+            return elems.iter().enumerate().map(|(pos, &id)| (pos as i32, elem(id))).collect();
+        };
+        let step = if left <= right { 1 } else { -1 };
         let mut elems: Vec<_> = elems
             .iter()
             .enumerate()
-            .map(|(pos, &id)| (self.left + step * pos as i32, elem(id)))
+            .map(|(pos, &id)| (left + step * pos as i32, elem(id)))
             .collect();
         if step < 0 {
             elems.reverse();

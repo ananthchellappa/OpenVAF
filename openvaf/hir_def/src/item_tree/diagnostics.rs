@@ -136,28 +136,23 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
             ItemTreeDiagnostic::ArrayDimensions { ast_id, param } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
-                let (message, help) = if *param {
-                    (
-                        "an array parameter with more than one range is not supported",
-                        "help: declare one array with one range, `parameter real c[0:5] = \
-                         '{...};`, and compute the index; the first range was used",
-                    )
-                } else {
-                    (
-                        "an array variable with more than one range is not supported",
-                        "help: declare one array with one range, `real x[0:5];`, and compute \
-                         the index; the first range was used",
-                    )
-                };
+                let kind = if *param { "parameter" } else { "variable" };
                 Report::error()
-                    .with_message(message)
+                    .with_message(format!(
+                        "an array {kind} with a range in front of the names and a range \
+                         behind a name is not supported"
+                    ))
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: span.file,
                         range: span.range.into(),
-                        message: "this array has more than one dimension".to_owned(),
+                        message: "this array has a range behind its name as well".to_owned(),
                     }])
-                    .with_notes(vec![help.to_owned()])
+                    .with_notes(vec![
+                        "help: the ranges of an array stand behind its name: `real x[0:1][0:2];`; \
+                         the range in front of the names was used"
+                            .to_owned(),
+                    ])
             }
             ItemTreeDiagnostic::ArrayTooLong { ast_id, len, param } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
@@ -204,7 +199,65 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                     }])
                     .with_notes(vec![REPLICATION_COUNT_HELP.to_owned()])
             }
-            ItemTreeDiagnostic::ArrayInit { ast_id, expected, found, param } => {
+            ItemTreeDiagnostic::ArrayInit { ast_id, expected, found, param, range, rank }
+                if *rank > 1 =>
+            {
+                let src_range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(src_range, self.sm);
+                let nth = ordinal(*range);
+                let (message, label) = match found {
+                    Some(found) => {
+                        let values = if *found == 1 { "value" } else { "values" };
+                        let elements = if *expected == 1 { "element" } else { "elements" };
+                        (
+                            format!(
+                                "a pattern for the {nth} range of an array with {rank} ranges \
+                                 has {found} {values} for {expected} {elements}"
+                            ),
+                            format!(
+                                "expected {expected} {values_expected} for the {nth} range",
+                                values_expected = if *expected == 1 { "value" } else { "values" }
+                            ),
+                        )
+                    }
+                    None if *range == 0 => (
+                        if *param {
+                            "the default of an array parameter is not an assignment pattern"
+                                .to_owned()
+                        } else {
+                            "the initial value of an array is not an assignment pattern".to_owned()
+                        },
+                        format!("expected '{{...}} with {expected} patterns"),
+                    ),
+                    None => (
+                        format!(
+                            "a value for an element of the {} range of an array with {rank} \
+                             ranges is not an assignment pattern",
+                            ordinal(*range - 1)
+                        ),
+                        format!("expected '{{...}} with {expected} values for the {nth} range"),
+                    ),
+                };
+                let help = if *param {
+                    "help: an array parameter with more than one range has a pattern of \
+                     patterns, one for each element of its first range: `parameter real \
+                     c[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`"
+                } else {
+                    "help: an array with more than one range is initialized with a pattern of \
+                     patterns, one for each element of its first range: `real x[0:1][0:2] = \
+                     '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`"
+                };
+                Report::error()
+                    .with_message(message)
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: label,
+                    }])
+                    .with_notes(vec![help.to_owned()])
+            }
+            ItemTreeDiagnostic::ArrayInit { ast_id, expected, found, param, .. } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
                 let (message, label) = match found {
@@ -264,11 +317,13 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                 let span = self.parse.to_file_span(src_range, self.sm);
                 let (left, right) = *range;
                 let (message, label) = match declared {
-                    Some((dleft, dright)) => (
+                    Some(declared) => (
                         format!(
-                            "the argument '{name}' has the range [{left}:{right}] and is declared as an array with the range [{dleft}:{dright}]"
+                            "the argument '{name}' has the range [{left}:{right}] and is declared as an array with the range{} {}",
+                            if declared.rank() > 1 { "s" } else { "" },
+                            declared.display()
                         ),
-                        format!("'{name}' is declared with [{dleft}:{dright}]"),
+                        format!("'{name}' is declared with {}", declared.display()),
                     ),
                     None => (
                         format!(
@@ -285,12 +340,20 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         range: span.range.into(),
                         message: label,
                     }])
-                    .with_notes(vec![format!(
-                        "help: an argument that is an array is declared as one with its type: \
-                         `input [{left}:{right}] {name}; real {name}[{left}:{right}];` \
-                         (Verilog-AMS 2023, 4.7.1). The range behind the direction can be left \
-                         out: `input {name}; real {name}[{left}:{right}];`"
-                    )])
+                    .with_notes(vec![match declared {
+                        Some(declared) if declared.rank() > 1 => format!(
+                            "help: an argument that is an array with more than one range has no \
+                             range behind its direction: `input {name}; real {name}{};`",
+                            declared.display()
+                        ),
+                        _ => format!(
+                            "help: an argument that is an array is declared as one with its \
+                             type: `input [{left}:{right}] {name}; real \
+                             {name}[{left}:{right}];` (Verilog-AMS 2023, 4.7.1). The range \
+                             behind the direction can be left out: `input {name}; real \
+                             {name}[{left}:{right}];`"
+                        ),
+                    }])
             }
             ItemTreeDiagnostic::ParamPatternNoRange { ast_id } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
@@ -312,5 +375,16 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                     ])
             }
         }
+    }
+}
+
+/// "first", "second", ... for the range `range` of an array (0 is the first).
+fn ordinal(range: usize) -> String {
+    match range {
+        0 => "first".to_owned(),
+        1 => "second".to_owned(),
+        2 => "third".to_owned(),
+        3 => "fourth".to_owned(),
+        n => format!("{}th", n + 1),
     }
 }

@@ -156,7 +156,7 @@ impl Body {
                 // declaration
                 let default = match (ast.default(), &tree[item_tree].elem) {
                     (Some(ast::Expr::ArrayExpr(pattern)), Some(elem)) => {
-                        Some(pattern::value(&pattern, elem.pos as usize))
+                        Some(pattern::value_at(&pattern, &elem.dims.shape(), elem.pos as usize))
                     }
                     (Some(_), Some(_)) => Some(None),
                     (Some(default), None) => Some(Some(default)),
@@ -261,7 +261,7 @@ impl Body {
         // length and anything else were reported with the declaration
         let default = match (ast.default(), &tree[item_tree].elem) {
             (Some(ast::Expr::ArrayExpr(pattern)), Some(elem)) => {
-                pattern::value(&pattern, elem.pos as usize)
+                pattern::value_at(&pattern, &elem.dims.shape(), elem.pos as usize)
             }
             (Some(_), Some(_)) => None,
             (default, None) => default,

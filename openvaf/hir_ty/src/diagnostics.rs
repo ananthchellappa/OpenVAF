@@ -19,7 +19,7 @@ use syntax::{Parse, SourceFile, TextSize};
 use typed_index_collections::TiSlice;
 
 use crate::db::HirTyDB;
-use crate::inference::{ArrayArgError, ArrayAssignError, InferenceDiagnostic};
+use crate::inference::{ArrayArgError, ArrayAssignError, InferenceDiagnostic, PatternShapeError};
 use crate::types::{Signature, SignatureData, Ty, TyRequirement};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -419,38 +419,121 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     .with_message(message)
                     .with_notes(vec![help])
             }
-            InferenceDiagnostic::BareBusReference { expr, ref name } => {
+            InferenceDiagnostic::BareBusReference { expr, ref name, ranges } => {
                 let src = self.parse.to_file_span(
                     self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
                     self.sm,
                 );
+                let (message, label, help) = if ranges > 1 {
+                    let indices = index_names(ranges);
+                    (
+                        format!("'{name}' requires an index for each of its {ranges} ranges"),
+                        "array referenced without an index".to_owned(),
+                        format!("help: use `{name}{indices}` to select a single element"),
+                    )
+                } else {
+                    (
+                        format!("'{name}' requires a bit-select [i]"),
+                        "bus/array referenced without a bit-select".to_owned(),
+                        format!("help: use `{name}[i]` to select a single element"),
+                    )
+                };
 
                 Report::error()
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: src.file,
                         range: src.range.into(),
-                        message: "bus/array referenced without a bit-select".to_owned(),
+                        message: label,
                     }])
-                    .with_message(format!("'{name}' requires a bit-select [i]"))
-                    .with_notes(vec![format!("help: use `{name}[i]` to select a single element")])
+                    .with_message(message)
+                    .with_notes(vec![help])
             }
-            InferenceDiagnostic::ArrayIndexTooLong { expr, len } => {
+            InferenceDiagnostic::ArrayIndexCount { expr, ref name, ranges, indices, whole } => {
                 let expr = self.parse.to_file_span(
                     self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
                     self.sm,
                 );
+                let plural = |n: usize, what: &str| {
+                    if n == 1 {
+                        format!("{n} {what}")
+                    } else if what == "index" {
+                        format!("{n} indices")
+                    } else {
+                        format!("{n} {what}s")
+                    }
+                };
+                let (message, label, help) = match whole {
+                    Some(expected) => (
+                        format!(
+                            "the array '{name}' has {} where an array with {} is expected",
+                            plural(ranges, "range"),
+                            plural(expected, "range")
+                        ),
+                        format!("an array with {}", plural(ranges, "range")),
+                        "help: the coefficients of a filter are a list of values: an array with \
+                         one range or an assignment pattern '{...}"
+                            .to_owned(),
+                    ),
+                    None => (
+                        format!(
+                            "'{name}' has {} and is used with {}",
+                            plural(ranges, "range"),
+                            plural(indices, "index")
+                        ),
+                        format!("expected {}", plural(ranges, "index")),
+                        if ranges > 1 {
+                            format!(
+                                "help: an element of an array has one index for each of its \
+                                 ranges: `{name}{}`; a part of an array with more than one \
+                                 range (a row) is not supported",
+                                index_names(ranges)
+                            )
+                        } else {
+                            format!("help: use `{name}[i]` to select a single element")
+                        },
+                    ),
+                };
                 Report::error()
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: expr.file,
                         range: expr.range.into(),
-                        message: format!("an element of an array of {len} elements"),
+                        message: label,
                     }])
-                    .with_message(format!(
-                        "an array with {len} elements is used with an index that is not a \
-                         constant: the limit is {MAX_ARRAY_INDEX_LEN}"
-                    ))
+                    .with_message(message)
+                    .with_notes(vec![help])
+            }
+            InferenceDiagnostic::ArrayIndexTooLong { expr, len, of } => {
+                let expr = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+                let (message, label) = if len == of {
+                    (
+                        format!(
+                            "an array with {len} elements is used with an index that is not a \
+                             constant: the limit is {MAX_ARRAY_INDEX_LEN}"
+                        ),
+                        format!("an element of an array of {len} elements"),
+                    )
+                } else {
+                    (
+                        format!(
+                            "indices that are not constants select among {len} elements of \
+                             an array: the limit is {MAX_ARRAY_INDEX_LEN}"
+                        ),
+                        format!("one of {len} of the {of} elements of the array"),
+                    )
+                };
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: expr.file,
+                        range: expr.range.into(),
+                        message: label,
+                    }])
+                    .with_message(message)
                     .with_notes(vec![
                         "help: every element of an array is a variable of its own in the \
                          compiled module and an index that is not a constant selects among \
@@ -478,6 +561,31 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         format!("an array of {expected} elements"),
                         "help: an assignment pattern has one value for each element of the array, \
                          from its left bound to its right one"
+                            .to_owned(),
+                    ),
+                    ArrayAssignError::Pattern { err, rank } => {
+                        let (message, found, expected) = pattern_shape_error(*err, *rank);
+                        (
+                            message,
+                            found,
+                            expected,
+                            "help: an array with more than one range is assigned a pattern of \
+                             patterns, one for each element of its first range: `x = '{'{1.0, \
+                             2.0, 3.0}, '{4.0, 5.0, 6.0}};` for `real x[0:1][0:2];`"
+                                .to_owned(),
+                        )
+                    }
+                    ArrayAssignError::Shape { expected, found } => (
+                        format!(
+                            "an array with the range{} {expected} is assigned an array with \
+                             the range{} {found}",
+                            if expected.matches('[').count() > 1 { "s" } else { "" },
+                            if found.matches('[').count() > 1 { "s" } else { "" },
+                        ),
+                        format!("an array {found}"),
+                        format!("an array {expected}"),
+                        "\"Every dimension of the source array shall have the same number of \
+                         elements as the target array.\" (Verilog-AMS 2023, 5.7)"
                             .to_owned(),
                     ),
                     ArrayAssignError::Len { expected, found } => (
@@ -550,6 +658,30 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         format!("{found} values"),
                         "help: an assignment pattern has one value for each element of the array, \
                          from its left bound to its right one"
+                            .to_owned(),
+                    ),
+                    ArrayArgError::Pattern { err, rank } => {
+                        let (message, found, _) = pattern_shape_error(*err, *rank);
+                        (
+                            format!("the argument '{name}' of '{fun}': {message}"),
+                            found,
+                            "help: an argument that is an array with more than one range is \
+                             given a pattern of patterns, one for each element of its first \
+                             range: '{'{a, b, c}, '{d, e, f}} for `real x[0:1][0:2];`"
+                                .to_owned(),
+                        )
+                    }
+                    ArrayArgError::Shape { expected, found } => (
+                        format!(
+                            "the argument '{name}' of '{fun}' is an array with the range{} {expected} and is given an array with the range{} {found}",
+                            if expected.matches('[').count() > 1 { "s" } else { "" },
+                            if found.matches('[').count() > 1 { "s" } else { "" },
+                        ),
+                        format!("an array {found}"),
+                        "help: an argument that is an array takes an array with as many \
+                         elements in each of its ranges: \"an analog variable or an array \
+                         assignment pattern of analog variables of equivalent size\" \
+                         (Verilog-AMS 2023, 4.7.2.3)"
                             .to_owned(),
                     ),
                     ArrayArgError::Len { expected, found } => (
@@ -813,4 +945,46 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
             None
         }
     }
+}
+
+/// What is wrong with an assignment pattern for an array with `rank` ranges, more than
+/// one: the message, what was found and what is expected.
+fn pattern_shape_error(err: PatternShapeError, rank: usize) -> (String, String, String) {
+    let nth = |range: usize| match range {
+        0 => "first".to_owned(),
+        1 => "second".to_owned(),
+        2 => "third".to_owned(),
+        3 => "fourth".to_owned(),
+        n => format!("{}th", n + 1),
+    };
+    match err {
+        PatternShapeError::Values { range, expected, found } => {
+            let values = if found == 1 { "value" } else { "values" };
+            let elements = if expected == 1 { "element" } else { "elements" };
+            (
+                format!(
+                    "a pattern for the {} range of an array with {rank} ranges has {found} \
+                     {values} for {expected} {elements}",
+                    nth(range)
+                ),
+                format!("{found} {values} for the {} range", nth(range)),
+                format!("{expected} {elements} in the {} range", nth(range)),
+            )
+        }
+        PatternShapeError::NoPattern { range, expected } => (
+            format!(
+                "a value for an element of the {} range of an array with {rank} ranges is \
+                 not an assignment pattern",
+                nth(range - 1)
+            ),
+            format!("expected '{{...}} with {expected} values for the {} range", nth(range)),
+            format!("an array with {rank} ranges"),
+        ),
+        PatternShapeError::Reported => unreachable!("reported with the pattern"),
+    }
+}
+
+/// `[i][j][k]`: an index for each of `ranges` ranges, as the help of a message writes it.
+fn index_names(ranges: usize) -> String {
+    (0..ranges).map(|at| format!("[{}]", (b'i' + (at % 6) as u8) as char)).collect()
 }

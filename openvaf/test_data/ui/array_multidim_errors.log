@@ -1,0 +1,476 @@
+error: a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+   --> /array_multidim_errors.va:14:10
+   |
+14 |     real outer[0:1][0:2] = '{'{1.0, 2.0, 3.0}}; // error: a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values for the first range
+   |
+   = help: an array with more than one range is initialized with a pattern of patterns, one for each element of its first range: `real x[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+   --> /array_multidim_errors.va:15:10
+   |
+15 |     real inner[0:1][0:2] = '{'{1.0, 2.0}, '{4.0, 5.0, 6.0}}; // error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 3 values for the second range
+   |
+   = help: an array with more than one range is initialized with a pattern of patterns, one for each element of its first range: `real x[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: a pattern for the first range of an array with 2 ranges has 6 values for 2 elements
+   --> /array_multidim_errors.va:16:10
+   |
+16 |     real flat[0:1][0:2] = '{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}; // error: a pattern for the first range of an array with 2 ranges has 6 values for 2 elements
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values for the first range
+   |
+   = help: an array with more than one range is initialized with a pattern of patterns, one for each element of its first range: `real x[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+   --> /array_multidim_errors.va:17:10
+   |
+17 |     real values[0:1][0:2] = '{1.0, 2.0}; // error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 3 values for the second range
+   |
+   = help: an array with more than one range is initialized with a pattern of patterns, one for each element of its first range: `real x[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: the initial value of an array is not an assignment pattern
+   --> /array_multidim_errors.va:18:10
+   |
+18 |     real scalar[0:1][0:2] = 1.0; // error: the initial value of an array is not an assignment pattern
+   |          ^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 patterns
+   |
+   = help: an array with more than one range is initialized with a pattern of patterns, one for each element of its first range: `real x[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+   --> /array_multidim_errors.va:19:10
+   |
+19 |     real rep[0:1][0:2] = '{2{'{2{0.0}}}}; // error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 3 values for the second range
+   |
+   = help: an array with more than one range is initialized with a pattern of patterns, one for each element of its first range: `real x[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_multidim_errors.va:20:10
+   |
+20 |     real count[0:1][0:2] = '{n{'{3{0.0}}}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ '{count{...}} with such a count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: a pattern for the third range of an array with 3 ranges has 1 value for 2 elements
+   --> /array_multidim_errors.va:22:10
+   |
+22 |     real third[0:1][0:1][0:1] = '{'{'{1.0, 2.0}, '{3.0}}, '{'{5.0, 6.0}, '{7.0, 8.0}}}; // error: a pattern for the third range of an array with 3 ranges has 1 value for 2 elements
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values for the third range
+   |
+   = help: an array with more than one range is initialized with a pattern of patterns, one for each element of its first range: `real x[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: an array variable with a range in front of the names and a range behind a name is not supported
+   --> /array_multidim_errors.va:23:16
+   |
+23 |     real [0:1] both[0:2]; // error: an array variable with a range in front of the names and a range behind a name is not supported
+   |                ^^^^^^^^^ this array has a range behind its name as well
+   |
+   = help: the ranges of an array stand behind its name: `real x[0:1][0:2];`; the range in front of the names was used
+
+error: the range of an array variable is not a constant expression
+   --> /array_multidim_errors.va:24:10
+   |
+24 |     real sized[0:1][0:n]; // error: the range of an array variable is not a constant expression
+   |          ^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the range of an array variable is made of integer literals and integer operators and fits in 32 bits: the variables of a module are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), a parameter cannot; the declaration was treated as a single variable
+
+error: an array variable with 1000000 elements is not supported: the limit is 100000
+   --> /array_multidim_errors.va:25:10
+   |
+25 |     real huge[0:999][0:999]; // error: an array variable with 1000000 elements is not supported: the limit is 100000
+   |          ^^^^^^^^^^^^^^^^^^ this array is too long
+   |
+   = help: every element of an array is a variable of its own in the compiled module; the declaration was treated as a single variable
+
+error: a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+   --> /array_multidim_errors.va:27:20
+   |
+27 |     parameter real pshort[0:1][0:2] = '{'{1.0, 2.0, 3.0}}; // error: a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values for the first range
+   |
+   = help: an array parameter with more than one range has a pattern of patterns, one for each element of its first range: `parameter real c[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+   --> /array_multidim_errors.va:28:20
+   |
+28 |     parameter real pflat[0:1][0:1] = '{1.0, 2.0}; // error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 values for the second range
+   |
+   = help: an array parameter with more than one range has a pattern of patterns, one for each element of its first range: `parameter real c[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: the default of an array parameter is not an assignment pattern
+   --> /array_multidim_errors.va:29:20
+   |
+29 |     parameter real pscalar[0:1][0:1] = 1.0; // error: the default of an array parameter is not an assignment pattern
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 patterns
+   |
+   = help: an array parameter with more than one range has a pattern of patterns, one for each element of its first range: `parameter real c[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};`
+
+error: an array parameter is declared without a type
+   --> /array_multidim_errors.va:30:15
+   |
+30 |     parameter untyped[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}}; // error: an array parameter is declared without a type
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `real`, `integer` or `string` in front of the name
+   |
+   = help: "A type of a parameter array shall be given in the declaration." (Verilog-AMS 2023, 3.4.4): `parameter real c[0:1] = '{1.0, 2.0};`
+
+error: the range of an array parameter is not a constant expression
+   --> /array_multidim_errors.va:31:20
+   |
+31 |     parameter real psized[0:n][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}}; // error: the range of an array parameter is not a constant expression
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the range of an array parameter is made of integer literals and integer operators and fits in 32 bits: the parameters of a module and the number of their values are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), another parameter cannot
+
+error: an array parameter with 10000 elements is not supported: the limit is 4096
+   --> /array_multidim_errors.va:32:20
+   |
+32 |     parameter real phuge[0:99][0:99] = '{'{1.0, 2.0}, '{3.0, 4.0}}; // error: an array parameter with 10000 elements is not supported: the limit is 4096
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this array is too long
+   |
+   = help: every element of an array is a parameter of its own in the compiled module, and the time to compile a module grows with the square of the number of its parameters
+
+error: the argument 'v' has the range [0:1] and is declared as an array with the ranges [0:1][0:2]
+   --> /array_multidim_errors.va:97:9
+   |
+97 |         input [0:1] v; // error: the argument 'v' has the range [0:1] and is declared as an array with the ranges [0:1][0:2]
+   |         ^^^^^^^^^^^^^^ 'v' is declared with [0:1][0:2]
+   |
+   = help: an argument that is an array with more than one range has no range behind its direction: `input v; real v[0:1][0:2];`
+
+error: type mismatch: expected real value but found real[0:0] value
+   --> /array_multidim_errors.va:21:24
+   |
+21 |     real deep[0:1] = '{'{1.0}, 2.0}; // error: type mismatch: expected real value but found real[0:0] value
+   |                        ^^^^^^ expected real value
+
+error: 'm' has 2 ranges and is used with 1 index
+   --> /array_multidim_errors.va:48:13
+   |
+48 |         x = m[0]; // error: 'm' has 2 ranges and is used with 1 index
+   |             ^^^^ expected 2 indices
+   |
+   = help: an element of an array has one index for each of its ranges: `m[i][j]`; a part of an array with more than one range (a row) is not supported
+
+error: 'm' has 2 ranges and is used with 3 indices
+   --> /array_multidim_errors.va:49:13
+   |
+49 |         x = m[0][1][2]; // error: 'm' has 2 ranges and is used with 3 indices
+   |             ^^^^^^^^^^ expected 2 indices
+   |
+   = help: an element of an array has one index for each of its ranges: `m[i][j]`; a part of an array with more than one range (a row) is not supported
+
+error: 'l' has 1 range and is used with 2 indices
+   --> /array_multidim_errors.va:50:13
+   |
+50 |         x = l[0][1]; // error: 'l' has 1 range and is used with 2 indices
+   |             ^^^^^^^ expected 1 index
+   |
+   = help: use `l[i]` to select a single element
+
+error: 'c' has 2 ranges and is used with 1 index
+   --> /array_multidim_errors.va:51:13
+   |
+51 |         x = c[1]; // error: 'c' has 2 ranges and is used with 1 index
+   |             ^^^^ expected 2 indices
+   |
+   = help: an element of an array has one index for each of its ranges: `c[i][j]`; a part of an array with more than one range (a row) is not supported
+
+error: array index out of range
+   --> /array_multidim_errors.va:52:13
+   |
+52 |         x = m[0][3]; // error: array index out of range
+   |             ^^^^^^^ index 3 out of range
+   |
+   = help: this array was declared with the range [0:2]
+
+error: array index out of range
+   --> /array_multidim_errors.va:53:13
+   |
+53 |         x = m[2][0]; // error: array index out of range
+   |             ^^^^^^^ index 2 out of range
+   |
+   = help: this array was declared with the range [0:1]
+
+error: array index out of range
+   --> /array_multidim_errors.va:54:13
+   |
+54 |         x = m[-1][2]; // error: array index out of range
+   |             ^^^^^^^^ index -1 out of range
+   |
+   = help: this array was declared with the range [0:1]
+
+error: array index out of range
+   --> /array_multidim_errors.va:55:13
+   |
+55 |         x = c[0][-1]; // error: array index out of range
+   |             ^^^^^^^^ index -1 out of range
+   |
+   = help: this array was declared with the range [0:2]
+
+error: type mismatch: expected integer value but found real literal
+   --> /array_multidim_errors.va:56:15
+   |
+56 |         x = m[1.5][0]; // error: type mismatch: expected integer value but found real literal
+   |               ^^^ expected integer value
+
+error: type mismatch: expected integer value but found real variable reference
+   --> /array_multidim_errors.va:57:18
+   |
+57 |         x = m[i][x]; // error: type mismatch: expected integer value but found real variable reference
+   |                  ^ expected integer value
+
+error: 'm' has 2 ranges and is used with 1 index
+   --> /array_multidim_errors.va:58:9
+   |
+58 |         m[0] = 1.0; // error: 'm' has 2 ranges and is used with 1 index
+   |         ^^^^ expected 2 indices
+   |
+   = help: an element of an array has one index for each of its ranges: `m[i][j]`; a part of an array with more than one range (a row) is not supported
+
+error: 'm' has 2 ranges and is used with 1 index
+   --> /array_multidim_errors.va:59:9
+   |
+59 |         m[i] = 1.0; // error: 'm' has 2 ranges and is used with 1 index
+   |         ^^^^ expected 2 indices
+   |
+   = help: an element of an array has one index for each of its ranges: `m[i][j]`; a part of an array with more than one range (a row) is not supported
+
+error: 'm' requires an index for each of its 2 ranges
+   --> /array_multidim_errors.va:60:13
+   |
+60 |         x = m; // error: 'm' requires an index for each of its 2 ranges
+   |             ^ array referenced without an index
+   |
+   = help: use `m[i][j]` to select a single element
+
+error: 'bus' has 1 range and is used with 2 indices
+   --> /array_multidim_errors.va:61:15
+   |
+61 |         x = V(bus[0][1]); // error: 'bus' has 1 range and is used with 2 indices
+   |               ^^^^^^^^^ expected 1 index
+   |
+   = help: use `bus[i]` to select a single element
+
+error: an array with 4096 elements is used with an index that is not a constant: the limit is 2048
+   --> /array_multidim_errors.va:63:13
+   |
+63 |         x = big[i][i]; // error: an array with 4096 elements is used with an index that is not a constant: the limit is 2048
+   |             ^^^^^^^^^ an element of an array of 4096 elements
+   |
+   = help: every element of an array is a variable of its own in the compiled module and an index that is not a constant selects among all of them: the time and the memory to compile that grow with the square of the number of elements
+   = help: a constant index, a genvar as the index and the array as a whole have no such limit
+
+error: an array with 4096 elements is used with an index that is not a constant: the limit is 2048
+   --> /array_multidim_errors.va:64:9
+   |
+64 |         big[i][i + 1] = 1.0; // error: an array with 4096 elements is used with an index that is not a constant: the limit is 2048
+   |         ^^^^^^^^^^^^^ an element of an array of 4096 elements
+   |
+   = help: every element of an array is a variable of its own in the compiled module and an index that is not a constant selects among all of them: the time and the memory to compile that grow with the square of the number of elements
+   = help: a constant index, a genvar as the index and the array as a whole have no such limit
+
+error: an array with the ranges [0:1][0:2] is assigned an array with the ranges [0:2][0:1]
+    --> /array_multidim_errors.va:106:13
+    |
+106 |         m = o; // error: an array with the ranges [0:1][0:2] is assigned an array with the ranges [0:2][0:1]
+    |         -   ^ an array [0:2][0:1]
+    |         |    
+    |         an array [0:1][0:2]
+    |
+    = "Every dimension of the source array shall have the same number of elements as the target array." (Verilog-AMS 2023, 5.7)
+
+error: an array with the ranges [0:1][0:2] is assigned an array with the range [0:5]
+    --> /array_multidim_errors.va:107:13
+    |
+107 |         m = l; // error: an array with the ranges [0:1][0:2] is assigned an array with the range [0:5]
+    |         -   ^ an array [0:5]
+    |         |    
+    |         an array [0:1][0:2]
+    |
+    = "Every dimension of the source array shall have the same number of elements as the target array." (Verilog-AMS 2023, 5.7)
+
+error: an array with the range [0:5] is assigned an array with the ranges [0:1][0:2]
+    --> /array_multidim_errors.va:108:13
+    |
+108 |         l = m; // error: an array with the range [0:5] is assigned an array with the ranges [0:1][0:2]
+    |         -   ^ an array [0:1][0:2]
+    |         |    
+    |         an array [0:5]
+    |
+    = "Every dimension of the source array shall have the same number of elements as the target array." (Verilog-AMS 2023, 5.7)
+
+error: an array with the ranges [0:1][0:2] is assigned an array with the ranges [0:1][0:2][0:0]
+    --> /array_multidim_errors.va:109:13
+    |
+109 |         m = t; // error: an array with the ranges [0:1][0:2] is assigned an array with the ranges [0:1][0:2][0:0]
+    |         -   ^ an array [0:1][0:2][0:0]
+    |         |    
+    |         an array [0:1][0:2]
+    |
+    = "Every dimension of the source array shall have the same number of elements as the target array." (Verilog-AMS 2023, 5.7)
+
+error: an array of real elements is assigned an array of integer elements
+    --> /array_multidim_errors.va:110:13
+    |
+110 |         m = n; // error: an array of real elements is assigned an array of integer elements
+    |         -   ^ an array of integer elements
+    |         |    
+    |         an array of real elements
+    |
+    = "The element types of source and target shall be equivalent." (Verilog-AMS 2023, 5.7); a value of an assignment pattern '{...} is converted
+
+error: a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+    --> /array_multidim_errors.va:111:13
+    |
+111 |         m = '{'{1.0, 2.0, 3.0}}; // error: a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+    |         -   ^^^^^^^^^^^^^^^^^^^ 1 value for the first range
+    |         |    
+    |         2 elements in the first range
+    |
+    = help: an array with more than one range is assigned a pattern of patterns, one for each element of its first range: `x = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};` for `real x[0:1][0:2];`
+
+error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+    --> /array_multidim_errors.va:112:13
+    |
+112 |         m = '{'{1.0, 2.0, 3.0}, '{1.0, 2.0}}; // error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+    |         -   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 2 values for the second range
+    |         |    
+    |         3 elements in the second range
+    |
+    = help: an array with more than one range is assigned a pattern of patterns, one for each element of its first range: `x = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};` for `real x[0:1][0:2];`
+
+error: a pattern for the first range of an array with 2 ranges has 6 values for 2 elements
+    --> /array_multidim_errors.va:113:13
+    |
+113 |         m = '{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}; // error: a pattern for the first range of an array with 2 ranges has 6 values for 2 elements
+    |         -   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 6 values for the first range
+    |         |    
+    |         2 elements in the first range
+    |
+    = help: an array with more than one range is assigned a pattern of patterns, one for each element of its first range: `x = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};` for `real x[0:1][0:2];`
+
+error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+    --> /array_multidim_errors.va:114:13
+    |
+114 |         m = '{1.0, 2.0}; // error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+    |         -   ^^^^^^^^^^^ expected '{...} with 3 values for the second range
+    |         |    
+    |         an array with 2 ranges
+    |
+    = help: an array with more than one range is assigned a pattern of patterns, one for each element of its first range: `x = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};` for `real x[0:1][0:2];`
+
+error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+    --> /array_multidim_errors.va:115:13
+    |
+115 |         m = '{2{'{2{0.0}}}}; // error: a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+    |         -   ^^^^^^^^^^^^^^^ 2 values for the second range
+    |         |    
+    |         3 elements in the second range
+    |
+    = help: an array with more than one range is assigned a pattern of patterns, one for each element of its first range: `x = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};` for `real x[0:1][0:2];`
+
+error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+    --> /array_multidim_errors.va:116:13
+    |
+116 |         m = '{l, l}; // error: a value for an element of the first range of an array with 2 ranges is not an assignment pattern
+    |         -   ^^^^^^^ expected '{...} with 3 values for the second range
+    |         |    
+    |         an array with 2 ranges
+    |
+    = help: an array with more than one range is assigned a pattern of patterns, one for each element of its first range: `x = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};` for `real x[0:1][0:2];`
+
+error: type mismatch: expected real value but found real[0:2] value
+    --> /array_multidim_errors.va:117:15
+    |
+117 |         l = '{'{1.0, 2.0, 3.0}, 2.0, 3.0, 4.0, 5.0, 6.0}; // error: type mismatch: expected real value but found real[0:2] value
+    |               ^^^^^^^^^^^^^^^^ expected real value
+
+error: the array 'm' is assigned a value that is no array
+    --> /array_multidim_errors.va:118:13
+    |
+118 |         m = 1.0; // error: the array 'm' is assigned a value that is no array
+    |         -   ^^^ no array
+    |         |    
+    |         an array
+    |
+    = help: assign an assignment pattern '{...} or an array of the same size, or an element: m[i] = ...
+
+error: the argument 'v' of 'sum' is an array with the ranges [0:1][0:2] and is given an array with the ranges [0:2][0:1]
+    --> /array_multidim_errors.va:120:17
+    |
+120 |         x = sum(o); // error: the argument 'v' of 'sum' is an array with the ranges [0:1][0:2] and is given an array with the ranges [0:2][0:1]
+    |                 ^ an array [0:2][0:1]
+    |
+    = help: an argument that is an array takes an array with as many elements in each of its ranges: "an analog variable or an array assignment pattern of analog variables of equivalent size" (Verilog-AMS 2023, 4.7.2.3)
+
+error: the argument 'v' of 'sum' is an array with the ranges [0:1][0:2] and is given an array with the range [0:5]
+    --> /array_multidim_errors.va:121:17
+    |
+121 |         x = sum(l); // error: the argument 'v' of 'sum' is an array with the ranges [0:1][0:2] and is given an array with the range [0:5]
+    |                 ^ an array [0:5]
+    |
+    = help: an argument that is an array takes an array with as many elements in each of its ranges: "an analog variable or an array assignment pattern of analog variables of equivalent size" (Verilog-AMS 2023, 4.7.2.3)
+
+error: the argument 'v' of 'sum': a pattern for the first range of an array with 2 ranges has 6 values for 2 elements
+    --> /array_multidim_errors.va:122:17
+    |
+122 |         x = sum('{1.0, 2.0, 3.0, 4.0, 5.0, 6.0}); // error: the argument 'v' of 'sum': a pattern for the first range of an array with 2 ranges has 6 values for 2 elements
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 6 values for the first range
+    |
+    = help: an argument that is an array with more than one range is given a pattern of patterns, one for each element of its first range: '{'{a, b, c}, '{d, e, f}} for `real x[0:1][0:2];`
+
+error: the argument 'v' of 'sum': a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+    --> /array_multidim_errors.va:123:17
+    |
+123 |         x = sum('{'{1.0, 2.0, 3.0}}); // error: the argument 'v' of 'sum': a pattern for the first range of an array with 2 ranges has 1 value for 2 elements
+    |                 ^^^^^^^^^^^^^^^^^^^ 1 value for the first range
+    |
+    = help: an argument that is an array with more than one range is given a pattern of patterns, one for each element of its first range: '{'{a, b, c}, '{d, e, f}} for `real x[0:1][0:2];`
+
+error: the argument 'v' of 'sum': a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+    --> /array_multidim_errors.va:124:17
+    |
+124 |         x = sum('{'{1.0, 2.0}, '{4.0, 5.0, 6.0}}); // error: the argument 'v' of 'sum': a pattern for the second range of an array with 2 ranges has 2 values for 3 elements
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 2 values for the second range
+    |
+    = help: an argument that is an array with more than one range is given a pattern of patterns, one for each element of its first range: '{'{a, b, c}, '{d, e, f}} for `real x[0:1][0:2];`
+
+error: the output argument 'v' of 'fill' is given an assignment pattern with a replication
+    --> /array_multidim_errors.va:126:18
+    |
+126 |         x = fill('{2{'{m[0][0], m[0][1]}}}); // error: the output argument 'v' of 'fill' is given an assignment pattern with a replication
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^ the same variables several times
+    |
+    = help: the function writes every element of the argument to the variable at its place in the pattern: name each variable once
+
+error: type mismatch: expected real variable reference but found real literal
+    --> /array_multidim_errors.va:127:31
+    |
+127 |         x = fill('{'{m[0][0], 1.0}, '{m[1][0], x}}); // error: type mismatch: expected real variable reference but found real literal
+    |                               ^^^ expected real variable reference
+
+error: the array 'm' has 2 ranges where an array with 1 range is expected
+    --> /array_multidim_errors.va:128:33
+    |
+128 |         x = laplace_nd(V(a, b), m, l); // error: the array 'm' has 2 ranges where an array with 1 range is expected
+    |                                 ^ an array with 2 ranges
+    |
+    = help: the coefficients of a filter are a list of values: an array with one range or an assignment pattern '{...}
+
+error: type mismatch: expected array (real) but found real[0:1][0:1] value
+    --> /array_multidim_errors.va:129:36
+    |
+129 |         x = laplace_nd(V(a, b), l, '{'{1.0, 2.0}, '{3.0, 4.0}}); // error: type mismatch: expected array (real) but found real[0:1][0:1] value
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected array (real)
+
+error: type mismatch: expected array (real) but found string[0:1] value
+    --> /array_multidim_errors.va:130:33
+    |
+130 |         x = laplace_nd(V(a, b), '{"a", "b"}, l); // error: type mismatch: expected array (real) but found string[0:1] value
+    |                                 ^^^^^^^^^^^ expected array (real)
+

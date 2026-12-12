@@ -14,17 +14,16 @@ module declaration(a, b);
     parameter real short[0:1] = '{1.0}; // error: an array of 2 elements is initialized with 1 values
     parameter real long[0:1] = '{1.0, 2.0, 3.0}; // error: an array of 2 elements is initialized with 3 values
     parameter real scalar[0:1] = 1.0; // error: the default of an array parameter is not an assignment pattern
-    parameter real two[0:1][0:1] = '{1.0, 2.0}; // error: an array parameter with more than one range is not supported
     // the number of values of a parameter is fixed when the module is compiled: a parameter
     // is no bound
     parameter real sized[0:n] = '{1.0, 2.0}; // error: the range of an array parameter is not a constant expression
     parameter real huge[0:100000] = '{1.0, 2.0}; // error: an array parameter with 100001 elements is not supported: the limit is 4096
     // an assignment pattern is the value of an array only
     parameter pattern = '{1.0, 2.0}; // error: an assignment pattern is the default of a parameter that is no array
-    parameter real typed = '{1.0, 2.0}; // error: type mismatch: expected real value but found real[0:2] value
+    parameter real typed = '{1.0, 2.0}; // error: type mismatch: expected real value but found real[0:1] value
     // every value is of the type of the array
     parameter real mixed[0:1] = '{1.0, "x"}; // error: type mismatch: expected real value but found string literal
-    analog I(a, b) <+ (untyped[0] + short[0] + long[0] + scalar[0] + two[0] + sized[1]
+    analog I(a, b) <+ (untyped[0] + short[0] + long[0] + scalar[0] + sized[1]
                        + huge[1] + mixed[0])*V(a, b);
 endmodule
 

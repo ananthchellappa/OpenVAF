@@ -518,11 +518,24 @@ fn as_dsts(body: &Body, infer: &InferenceResult, expr: ExprId) -> (Vec<VarId>, b
 /// the module runs, alone or as a value of an assignment pattern (an output argument that
 /// is an array).
 fn dst_indices(body: &Body, infer: &InferenceResult, expr: ExprId) -> Vec<ExprId> {
-    let dsts = match body.exprs[expr] {
-        Expr::Array { ref vals, .. } => vals.as_slice(),
-        _ => std::slice::from_ref(&expr),
-    };
-    dsts.iter().filter_map(|dst| infer.array_selects.get(dst).map(|select| select.index)).collect()
+    fn collect(body: &Body, infer: &InferenceResult, expr: ExprId, indices: &mut Vec<ExprId>) {
+        match body.exprs[expr] {
+            // a pattern, and for an array with more than one range a pattern of patterns
+            Expr::Array { ref vals, .. } => {
+                for &val in vals {
+                    collect(body, infer, val, indices)
+                }
+            }
+            _ => {
+                if let Some(select) = infer.array_selects.get(&expr) {
+                    indices.extend_from_slice(&select.indices)
+                }
+            }
+        }
+    }
+    let mut indices = Vec::new();
+    collect(body, infer, expr, &mut indices);
+    indices
 }
 
 /// The variable that `expr` names, if it names one
@@ -751,7 +764,10 @@ impl<'a> Flows<'a> {
             for &var in select.elems.vars() {
                 self.read(var, taken);
             }
-            return self.expr(select.index, taken);
+            for &index in &select.indices {
+                self.expr(index, taken);
+            }
+            return;
         }
         if let Some(var) = as_var(self.body, self.infer, expr) {
             return self.read(var, taken);
@@ -889,8 +905,8 @@ impl<'a> Flows<'a> {
                 let assign = &self.infer.array_assigns[&stmt];
                 for (place, &var) in assign.dst.iter().enumerate() {
                     let on = match assign.src {
-                        ArrayAssignSrc::Pattern { ref vals, .. } => {
-                            self.reads(vals[place % vals.len()])
+                        ArrayAssignSrc::Pattern(ref pattern) => {
+                            self.reads(pattern.vals[pattern.places[place] as usize])
                         }
                         ArrayAssignSrc::Array(ref elems) => {
                             elems.vars().get(place).copied().into_iter().collect()
@@ -920,7 +936,9 @@ impl<'a> Flows<'a> {
                     Some(&AssignDst::ArrayElem(dst)) => {
                         let select = &self.infer.array_selects[&dst];
                         let mut on = on;
-                        on.extend(self.reads(select.index));
+                        for &index in &select.indices {
+                            on.extend(self.reads(index));
+                        }
                         for &var in select.elems.vars() {
                             for from in on.iter().chain(&self.conditions) {
                                 self.goes_on.entry(*from).or_default().push(var);
@@ -1403,7 +1421,10 @@ impl Walk<'_> {
             for &var in select.elems.vars() {
                 self.read(var, expr, state, false);
             }
-            return self.expr(select.index, state, definite);
+            for &index in &select.indices {
+                self.expr(index, state, definite);
+            }
+            return;
         }
         if let Some(var) = self.as_var(expr) {
             self.read(var, expr, state, definite);
@@ -1673,8 +1694,9 @@ impl Walk<'_> {
                 let assign = &self.infer.array_assigns[&stmt];
                 for (place, &var) in assign.dst.iter().enumerate() {
                     match assign.src {
-                        ArrayAssignSrc::Pattern { ref vals, .. } => {
-                            self.rhs(stmt, vals[place % vals.len()], Sink::Variable(var), state)
+                        ArrayAssignSrc::Pattern(ref pattern) => {
+                            let val = pattern.vals[pattern.places[place] as usize];
+                            self.rhs(stmt, val, Sink::Variable(var), state)
                         }
                         ArrayAssignSrc::Array(ref elems) => {
                             if let Some(&from) = elems.vars().get(place) {
@@ -1689,8 +1711,8 @@ impl Walk<'_> {
                     }
                 }
                 for (place, &var) in assign.dst.iter().enumerate() {
-                    if let ArrayAssignSrc::Pattern { ref vals, .. } = assign.src {
-                        self.assigned_value = Some(vals[place % vals.len()]);
+                    if let ArrayAssignSrc::Pattern(ref pattern) = assign.src {
+                        self.assigned_value = Some(pattern.vals[pattern.places[place] as usize]);
                     }
                     self.assign(var, dst, state, true);
                     self.assigned_value = None;
@@ -1708,7 +1730,9 @@ impl Walk<'_> {
                     // elements is assigned, the others stay as they are
                     Some(&AssignDst::ArrayElem(select)) => {
                         let select = &self.infer.array_selects[&select];
-                        self.rhs(stmt, select.index, Sink::None, state);
+                        for &index in &select.indices {
+                            self.rhs(stmt, index, Sink::None, state);
+                        }
                         for &var in select.elems.vars() {
                             self.rhs(stmt, val, Sink::Variable(var), state);
                         }

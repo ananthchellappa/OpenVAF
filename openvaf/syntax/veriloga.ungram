@@ -134,6 +134,9 @@ Expr =
 
 
 PathExpr = Path // Required to allow
+// `bus[2]`, `x[i]`; an element of an array with more than one range has an index for each
+// of them, each in its own brackets: `x[i][j]`. `index` is the first one;
+// `ast::BitSelectExpr::indices` (expr_ext.rs) has all of them.
 BitSelectExpr = base: Path '[' index: Expr ']'
 PartSelectExpr = base: Path range: Range
 PortFlow = '<' port: Path '>'

@@ -37,7 +37,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
             // are computed, then the element that the index selects changes
             Stmt::Assignment { lhs: AssignmentLhs::ArraySelect(dst), rhs } => {
                 let select = self.body.array_select(dst).unwrap();
-                let index = self.lower_expr(select.index);
+                let index = self.lower_array_index(&select);
                 let val_ = self.lower_expr(rhs);
                 self.ctx.write_array_element(index, &select.var_elements(), val_);
             }
@@ -52,10 +52,10 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 let vals: Vec<Value> = match assign.rhs() {
                     // a list that stands several times ('{n{a, b}}): each value is
                     // computed once ("the operands shall be evaluated exactly once", 4.2.13)
-                    ArrayAssignmentRhs::Pattern { vals, repeat } => {
+                    ArrayAssignmentRhs::Pattern { vals, places } => {
                         let vals: Vec<Value> =
                             vals.iter().map(|&val| self.lower_expr(val)).collect();
-                        (0..repeat).flat_map(|_| vals.iter().copied()).collect()
+                        places.iter().map(|&at| vals[at as usize]).collect()
                     }
                     ArrayAssignmentRhs::Vars(vars) => {
                         vars.into_iter().map(|var| self.ctx.read_variable(var)).collect()

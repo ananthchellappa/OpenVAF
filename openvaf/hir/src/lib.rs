@@ -39,9 +39,9 @@ use syntax::sourcemap::FileSpan;
 
 pub use crate::attributes::AstCache;
 pub use crate::body::{
-    ArrayAssignment, ArrayAssignmentRhs, ArrayElements, ArraySelect, ArraySelectElements,
-    AssignmentLhs, Body, BodyRef, ContributeKind, Event, Expr, ExprId, GlobalEvent, MonitoredEvent,
-    Ref, ResolvedFun, Stmt, StmtId,
+    ArrayAssignment, ArrayAssignmentRhs, ArrayElements, ArraySelect, ArraySelectBy,
+    ArraySelectElements, AssignmentLhs, Body, BodyRef, ContributeKind, Event, Expr, ExprId,
+    GlobalEvent, MonitoredEvent, Ref, ResolvedFun, Stmt, StmtId,
 };
 pub use crate::db::CompilationDB;
 
@@ -550,11 +550,7 @@ impl Parameter {
     pub fn array(self, db: &CompilationDB) -> Option<ParameterArray> {
         let data = db.param_data(self.id);
         let elem = data.elem.as_ref()?;
-        Some(ParameterArray {
-            name: elem.array.to_string(),
-            pos: elem.pos,
-            len: elem.left.abs_diff(elem.right) + 1,
-        })
+        Some(ParameterArray { name: elem.array.to_string(), pos: elem.pos, len: elem.dims.len() })
     }
 
     pub fn default(self, db: &CompilationDB) -> ExprId {

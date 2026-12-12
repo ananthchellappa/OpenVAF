@@ -152,15 +152,18 @@ impl LowerCtx<'_> {
 
             ast::Expr::BitSelectExpr(bit_select) => {
                 if let Some(base) = bit_select.base().and_then(Path::resolve) {
-                    let index = match bit_select.index() {
-                        Some(index) => match self.collect_bus_index(index) {
-                            Some(index) => index,
+                    let mut indices = Vec::new();
+                    for index in bit_select.indices() {
+                        match self.collect_bus_index(index) {
+                            Some(index) => indices.push(index),
                             // the index has no value: that was reported
                             None => return self.missing_expr(),
-                        },
-                        None => self.missing_expr(),
-                    };
-                    Expr::BitSelect { base, index }
+                        }
+                    }
+                    if indices.is_empty() {
+                        indices.push(self.missing_expr());
+                    }
+                    Expr::BitSelect { base, indices }
                 } else {
                     return self.missing_expr();
                 }

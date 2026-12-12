@@ -99,7 +99,44 @@ pub struct InferenceResult {
     /// The assignments of a whole array (`x = '{a, b, c};`, `x = y;`, Verilog-AMS 2023,
     /// 4.2.14 and 5.7). Such a statement has no entry in `assignment_destination`.
     pub array_assigns: AHashMap<StmtId, ArrayAssign>,
+    /// The assignment patterns that a call gives an argument of an analog function that is
+    /// an array (`f('{a, b})`, `f('{'{a, b}, '{c, d}})`): their values in the order of the
+    /// elements.
+    pub array_patterns: AHashMap<ExprId, PatternValues>,
     pub diagnostics: Vec<InferenceDiagnostic>,
+}
+
+/// The values of an assignment pattern that stands for a whole array, in the order of the
+/// elements of the array. For an array with more than one range the pattern is a pattern
+/// of patterns (`'{'{a, b, c}, '{d, e, f}}` for `real x[0:1][0:2];`), and a list can stand
+/// several times in each of them (`'{2{'{3{0.0}}}}`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PatternValues {
+    /// The values as they are written, each once: an expression is evaluated once however
+    /// often its value is used ("the operands shall be evaluated exactly once", 4.2.13).
+    pub vals: Vec<ExprId>,
+    /// For each element of the array the place of its value in `vals`.
+    pub places: Vec<u32>,
+}
+
+impl PatternValues {
+    /// Whether a value stands for more than one element: a list that stands several times.
+    pub fn repeats(&self) -> bool {
+        self.places.len() > self.vals.len()
+    }
+}
+
+/// Why an assignment pattern is none for an array with a given number of elements in each
+/// of its ranges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatternShapeError {
+    /// The pattern for the range `range` (0 is the first) has `found` values for
+    /// `expected` elements.
+    Values { range: usize, expected: u32, found: u64 },
+    /// A value for an element of the range before `range` is no pattern.
+    NoPattern { range: usize, expected: u32 },
+    /// A pattern without a value, which was reported.
+    Reported,
 }
 
 /// `array = '{...};` or `array = other_array;`: every element of `dst` gets the value at
@@ -114,10 +151,10 @@ pub struct ArrayAssign {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArrayAssignSrc {
-    /// An assignment pattern: the list `vals`, `repeat` times (`'{repeat{...}}`; 1 without
-    /// a replication), which is one value for each element. A value is evaluated once and
-    /// converted like one that is assigned to the element (`InferenceResult::casts`).
-    Pattern { vals: Vec<ExprId>, repeat: u32 },
+    /// An assignment pattern, which has one value for each element. A value is evaluated
+    /// once and converted like one that is assigned to the element
+    /// (`InferenceResult::casts`).
+    Pattern(PatternValues),
     /// Another array with as many elements of the same type, from its left bound to its
     /// right one. The expression that names it is in `InferenceResult::array_refs` too.
     Array(ArrayElems),
@@ -128,8 +165,14 @@ pub enum ArrayAssignSrc {
 pub enum ArrayAssignError {
     /// An assignment pattern with another number of values.
     Values { expected: usize, found: u64 },
+    /// An assignment pattern for an array with more than one range (`rank`) that is no
+    /// pattern of patterns with the numbers of elements of the ranges.
+    Pattern { err: PatternShapeError, rank: usize },
     /// An array with another number of elements.
     Len { expected: usize, found: usize },
+    /// An array with other numbers of elements in its ranges (as declared: `[0:1][0:2]`),
+    /// where one of the two has more than one range.
+    Shape { expected: String, found: String },
     /// An array with elements of another type.
     ElemTy { expected: Type, found: Type },
     /// A value that is no array.
@@ -142,8 +185,14 @@ pub enum ArrayAssignError {
 pub enum ArrayArgError {
     /// An assignment pattern with another number of values.
     Values { expected: usize, found: u64 },
+    /// An assignment pattern for an array with more than one range (`rank`) that is no
+    /// pattern of patterns with the numbers of elements of the ranges.
+    Pattern { err: PatternShapeError, rank: usize },
     /// An array with another number of elements.
     Len { expected: usize, found: usize },
+    /// An array with other numbers of elements in its ranges (as declared: `[0:1][0:2]`),
+    /// where one of the two has more than one range.
+    Shape { expected: String, found: String },
     /// An array with elements of another type.
     ElemTy { expected: Type, found: Type },
     /// A value that is no array.
@@ -155,16 +204,19 @@ pub enum ArrayArgError {
     ParamOutput,
 }
 
-/// `array[index]` with an index that is only known when the module runs.
+/// `array[index]` with an index that is only known when the module runs. An array with
+/// more than one range has an index for each of them (`x[i][j]`), of which some can be
+/// constants (`x[1][j]`): those leave a part of the array, and the others select in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArraySelect {
-    /// The bounds of the array as declared.
-    pub left: i32,
-    pub right: i32,
-    /// The elements from the left bound to the right one: variables, or parameters, which
-    /// are read only.
+    /// The ranges, as declared, of the indices that are known when the module runs.
+    pub dims: Vec<(i32, i32)>,
+    /// The elements that these indices select from, in the order of the elements of an
+    /// array with the ranges `dims` (`hir_def::ArrayDims`): variables, or parameters,
+    /// which are read only.
     pub elems: ArrayElems,
-    pub index: ExprId,
+    /// The indices that are known when the module runs, one for each of `dims`.
+    pub indices: Vec<ExprId>,
 }
 
 impl InferenceResult {
@@ -198,14 +250,14 @@ impl InferenceResult {
                 add(vars, var);
             }
         };
-        let assigned = |vars: &mut Vec<VarId>, expr: ExprId| match body.exprs[expr] {
+        let assigned = |vars: &mut Vec<VarId>, expr: ExprId| match self.array_patterns.get(&expr) {
             // an assignment pattern of variables, as an output argument that is an array
-            Expr::Array { ref vals, .. } => {
-                for &val in vals {
+            Some(pattern) => {
+                for &val in &pattern.vals {
                     assigned_one(vars, val)
                 }
             }
-            _ => assigned_one(vars, expr),
+            None => assigned_one(vars, expr),
         };
 
         let mut stmts: Vec<StmtId> = body
@@ -461,6 +513,74 @@ impl Ctx<'_> {
         }
     }
 
+    /// The values of the assignment pattern `pattern` for an array with `shape` (the
+    /// number of elements of each of its ranges), in the order of the elements.
+    fn pattern_values(
+        &self,
+        pattern: ExprId,
+        shape: &[u32],
+    ) -> Result<PatternValues, PatternShapeError> {
+        let mut values = PatternValues::default();
+        self.collect_pattern_values(pattern, shape, 0, &mut values)?;
+        Ok(values)
+    }
+
+    fn collect_pattern_values(
+        &self,
+        pattern: ExprId,
+        shape: &[u32],
+        range: usize,
+        dst: &mut PatternValues,
+    ) -> Result<(), PatternShapeError> {
+        let expected = shape[range];
+        let (vals, repeat) = match self.body.exprs[pattern] {
+            Expr::Array { ref vals, repeat } => (vals, repeat),
+            Expr::Missing => return Err(PatternShapeError::Reported),
+            _ => return Err(PatternShapeError::NoPattern { range, expected }),
+        };
+        let found = vals.len() as u64 * u64::from(repeat);
+        if found != u64::from(expected) {
+            return Err(PatternShapeError::Values { range, expected, found });
+        }
+        let start = dst.places.len();
+        if range + 1 == shape.len() {
+            let first = dst.vals.len() as u32;
+            dst.vals.extend_from_slice(vals);
+            dst.places.extend(first..first + vals.len() as u32);
+        } else {
+            for &val in vals {
+                self.collect_pattern_values(val, shape, range + 1, dst)?;
+            }
+        }
+        // a list that stands several times
+        let once = dst.places[start..].to_vec();
+        for _ in 1..repeat {
+            dst.places.extend_from_slice(&once);
+        }
+        Ok(())
+    }
+
+    /// The values of the assignment pattern `pattern` for an array with `rank` ranges as
+    /// they are written, each once: a pattern of patterns down to the last range, whose
+    /// values these are.
+    fn pattern_leaves(&self, pattern: ExprId, rank: usize) -> Vec<ExprId> {
+        fn collect(body: &Body, expr: ExprId, depth: usize, dst: &mut Vec<ExprId>) {
+            match body.exprs[expr] {
+                Expr::Array { ref vals, .. } if depth > 0 => {
+                    for &val in vals {
+                        collect(body, val, depth - 1, dst)
+                    }
+                }
+                _ if depth == 0 => dst.push(expr),
+                // no pattern where one is expected: the pattern is refused as a whole
+                _ => (),
+            }
+        }
+        let mut leaves = Vec::new();
+        collect(self.body, pattern, rank, &mut leaves);
+        leaves
+    }
+
     /// `array = '{a, b, c};` and `array = other_array;` (Verilog-AMS 2023, 4.2.14 and 5.7).
     /// "Array assignments shall only be done with arrays that are compatible.": "The element
     /// types of source and target shall be equivalent." and "Every dimension of the source
@@ -489,20 +609,30 @@ impl Ctx<'_> {
             }
         };
         let len = array.len() as usize;
+        let rank = array.dims.rank();
         let mismatch = |err| InferenceDiagnostic::ArrayAssignMismatch { dst, val, err };
 
         let src = match self.body.exprs[val] {
-            Expr::Array { ref vals, repeat } => {
-                for &val in vals {
+            Expr::Array { .. } => {
+                let pattern = self.pattern_values(val, &array.dims.shape());
+                // the values of the pattern, whatever is wrong with their number
+                for val in self.pattern_leaves(val, rank) {
                     self.infere_assignment(stmt, val, Some(elem_ty.clone()));
                 }
-                let found = vals.len() as u64 * u64::from(repeat);
-                if found != len as u64 {
-                    let err = ArrayAssignError::Values { expected: len, found };
-                    self.result.diagnostics.push(mismatch(err));
-                    return;
+                match pattern {
+                    Ok(pattern) => ArrayAssignSrc::Pattern(pattern),
+                    Err(PatternShapeError::Reported) => return,
+                    Err(PatternShapeError::Values { expected, found, .. }) if rank == 1 => {
+                        let err = ArrayAssignError::Values { expected: expected as usize, found };
+                        self.result.diagnostics.push(mismatch(err));
+                        return;
+                    }
+                    Err(err) => {
+                        let err = ArrayAssignError::Pattern { err, rank };
+                        self.result.diagnostics.push(mismatch(err));
+                        return;
+                    }
                 }
-                ArrayAssignSrc::Pattern { vals: vals.clone(), repeat }
             }
             // a pattern without a value, which was reported
             Expr::Missing => return,
@@ -534,8 +664,15 @@ impl Ctx<'_> {
                     self.result.diagnostics.push(mismatch(err));
                     return;
                 }
-                if src.len() != array.len() {
-                    let err = ArrayAssignError::Len { expected: len, found: src.len() as usize };
+                if src.dims.shape() != array.dims.shape() {
+                    let err = if rank == 1 && src.dims.rank() == 1 {
+                        ArrayAssignError::Len { expected: len, found: src.len() as usize }
+                    } else {
+                        ArrayAssignError::Shape {
+                            expected: array.dims.display(),
+                            found: src.dims.display(),
+                        }
+                    };
                     self.result.diagnostics.push(mismatch(err));
                     return;
                 }
@@ -719,9 +856,12 @@ impl Ctx<'_> {
                         }
                     }
                     if self.find_bus(&name).is_some() || array.is_some() {
-                        self.result
-                            .diagnostics
-                            .push(InferenceDiagnostic::BareBusReference { expr, name });
+                        let ranges = array.map_or(1, |array| array.dims.rank());
+                        self.result.diagnostics.push(InferenceDiagnostic::BareBusReference {
+                            expr,
+                            name,
+                            ranges,
+                        });
                         return None;
                     }
                 }
@@ -780,8 +920,8 @@ impl Ctx<'_> {
                 }
             }
 
-            Expr::BitSelect { ref base, index } => {
-                self.infere_bit_select(stmt, expr, base, index)?
+            Expr::BitSelect { ref base, ref indices } => {
+                self.infere_bit_select(stmt, expr, base, indices)?
             }
 
             Expr::BinaryOp { op: None, lhs, rhs } => {
@@ -992,11 +1132,13 @@ impl Ctx<'_> {
         let fun_info = db.function_data(func);
         let (elem_ty, is_output) = (fun_info.args[arg].ty.clone(), fun_info.args[arg].is_output);
         let len = array.len() as usize;
+        let rank = array.dims.rank();
         let mismatch = |err| InferenceDiagnostic::ArrayArgMismatch { val, func, arg, err };
 
         match self.body.exprs[val] {
-            Expr::Array { ref vals, repeat } => {
-                for &elem in vals {
+            Expr::Array { .. } => {
+                let pattern = self.pattern_values(val, &array.dims.shape());
+                for elem in self.pattern_leaves(val, rank) {
                     if is_output {
                         // a variable of the type of the elements: what the function leaves
                         // in the element is written to it
@@ -1008,12 +1150,23 @@ impl Ctx<'_> {
                         self.infere_assignment(stmt, elem, Some(elem_ty.clone()));
                     }
                 }
-                let found = vals.len() as u64 * u64::from(repeat);
-                if found != len as u64 {
-                    let err = ArrayArgError::Values { expected: len, found };
-                    self.result.diagnostics.push(mismatch(err));
-                } else if is_output && repeat != 1 {
-                    self.result.diagnostics.push(mismatch(ArrayArgError::RepeatedOutput));
+                match pattern {
+                    Ok(pattern) if is_output && pattern.repeats() => {
+                        self.result.diagnostics.push(mismatch(ArrayArgError::RepeatedOutput));
+                    }
+                    Ok(pattern) => {
+                        self.result.array_patterns.insert(val, pattern);
+                    }
+                    Err(PatternShapeError::Reported) => (),
+                    Err(PatternShapeError::Values { expected, found, .. }) if rank == 1 => {
+                        let err = ArrayArgError::Values { expected: expected as usize, found };
+                        self.result.diagnostics.push(mismatch(err));
+                    }
+                    Err(err) => {
+                        self.result
+                            .diagnostics
+                            .push(mismatch(ArrayArgError::Pattern { err, rank }));
+                    }
                 }
             }
             // a pattern without a value, which was reported
@@ -1040,8 +1193,15 @@ impl Ctx<'_> {
                     self.result.diagnostics.push(mismatch(err));
                     return;
                 }
-                if src.len() != array.len() {
-                    let err = ArrayArgError::Len { expected: len, found: src.len() as usize };
+                if src.dims.shape() != array.dims.shape() {
+                    let err = if rank == 1 && src.dims.rank() == 1 {
+                        ArrayArgError::Len { expected: len, found: src.len() as usize }
+                    } else {
+                        ArrayArgError::Shape {
+                            expected: array.dims.display(),
+                            found: src.dims.display(),
+                        }
+                    };
                     self.result.diagnostics.push(mismatch(err));
                     return;
                 }
@@ -1566,6 +1726,25 @@ impl Ctx<'_> {
             } else {
                 self.infere_array(stmt, &elems, repeat)?
             };
+            // a list of real values: no strings, and no pattern of patterns
+            let is_list = match &ty {
+                Ty::Val(Type::EmptyArray) => true,
+                Ty::Val(Type::Array { ty: elem, .. }) => elem.is_convertible_to(&Type::Real),
+                _ => false,
+            };
+            if !is_list {
+                self.result.diagnostics.push(
+                    TypeMismatch {
+                        expected: Cow::Borrowed(&[TyRequirement::ArrayAnyLength {
+                            ty: Type::Real,
+                        }]),
+                        found_ty: ty,
+                        expr: arg,
+                    }
+                    .into(),
+                );
+                return None;
+            }
             self.result.expr_types[arg] = ty.clone();
             return Some(ty);
         }
@@ -1573,6 +1752,17 @@ impl Ctx<'_> {
         if let Expr::Path { ref path, port: false } = self.body.exprs[arg] {
             if let Some(name) = path.as_ident() {
                 if let Some(array) = self.find_array(stmt, &name) {
+                    // the coefficients are a list: an array with one range
+                    if array.dims.rank() > 1 {
+                        self.result.diagnostics.push(InferenceDiagnostic::ArrayIndexCount {
+                            expr: arg,
+                            name,
+                            ranges: array.dims.rank(),
+                            indices: 0,
+                            whole: Some(1),
+                        });
+                        return None;
+                    }
                     // from the left bound to the right one: `d` stands for the assignment
                     // pattern of its elements, '{d[left], ..., d[right]}
                     let elems = array.elements(self.db.upcast());
@@ -1894,7 +2084,7 @@ impl Ctx<'_> {
         stmt: StmtId,
         expr: ExprId,
         base: &Path,
-        index: ExprId,
+        indices: &[ExprId],
     ) -> Option<Ty> {
         let Some(base_name) = base.as_ident() else {
             self.result.diagnostics.push(InferenceDiagnostic::InvalidBusReference { expr });
@@ -1916,40 +2106,116 @@ impl Ctx<'_> {
             return None;
         }
 
-        // The index is type-checked like any other expression (e.g. so a bad sub-expression
-        // still gets ordinary diagnostics). The index of a bus must also constant-fold to an
-        // integer: the nodes of a branch are fixed when the module is compiled.
-        let index_ty = self.infere_expr(stmt, index);
-        let idx = match self.body.exprs[index] {
-            Expr::Literal(Literal::Int(i)) => Some(i),
-            Expr::UnaryOp { expr: inner, op: UnaryOp::Neg } => match self.body.exprs[inner] {
-                Expr::Literal(Literal::Int(i)) => Some(-i),
-                _ => None,
-            },
-            _ => None,
+        // one index for each range: a bus has one range, an array one or more
+        let ranges: Vec<(i32, i32)> = match (&bus, &array) {
+            (Some(bus), _) => vec![(bus.msb, bus.lsb)],
+            (None, Some(array)) => array.dims.ranges().to_vec(),
+            (None, None) => unreachable!(),
         };
-        let Some(idx) = idx else {
-            let Some(array) = array else {
-                self.result
-                    .diagnostics
-                    .push(InferenceDiagnostic::NonConstantBitSelectIndex { expr });
-                return None;
-            };
-            // "variable_identifier [ analog_expression ]" (Syntax 5-7): an element that is
-            // selected when the module runs. The index is an integer.
-            self.expect::<false>(
-                index,
-                None,
-                index_ty?,
-                Cow::Borrowed(&[TyRequirement::Val(Type::Integer)]),
-            )?;
-            let elems = array.elements(self.db.upcast());
-            if elems.len() > MAX_ARRAY_INDEX_LEN as usize {
-                self.result
-                    .diagnostics
-                    .push(InferenceDiagnostic::ArrayIndexTooLong { expr, len: elems.len() });
+        if indices.len() != ranges.len() {
+            for &index in indices {
+                self.infere_expr(stmt, index);
             }
-            let select = ArraySelect { left: array.left, right: array.right, elems, index };
+            self.result.diagnostics.push(InferenceDiagnostic::ArrayIndexCount {
+                expr,
+                name: base_name,
+                ranges: ranges.len(),
+                indices: indices.len(),
+                whole: None,
+            });
+            return None;
+        }
+
+        // An index is type-checked like any other expression (e.g. so a bad sub-expression
+        // still gets ordinary diagnostics). The index of a bus must also constant-fold to an
+        // integer: the nodes of a branch are fixed when the module is compiled. An index
+        // of an array that is no constant selects when the module runs.
+        let mut consts: Vec<Option<i32>> = Vec::with_capacity(indices.len());
+        let mut failed = false;
+        for (&index, &(left, right)) in indices.iter().zip(&ranges) {
+            let index_ty = self.infere_expr(stmt, index);
+            let idx = match self.body.exprs[index] {
+                Expr::Literal(Literal::Int(i)) => Some(i),
+                Expr::UnaryOp { expr: inner, op: UnaryOp::Neg } => match self.body.exprs[inner] {
+                    Expr::Literal(Literal::Int(i)) => Some(-i),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match idx {
+                Some(idx) => {
+                    if idx < left.min(right) || idx > left.max(right) {
+                        self.result.diagnostics.push(InferenceDiagnostic::BitSelectOutOfRange {
+                            expr,
+                            index: idx,
+                            msb: left,
+                            lsb: right,
+                            array: array.is_some(),
+                        });
+                        failed = true;
+                    }
+                }
+                None if array.is_none() => {
+                    self.result
+                        .diagnostics
+                        .push(InferenceDiagnostic::NonConstantBitSelectIndex { expr });
+                    return None;
+                }
+                None => {
+                    // "variable_identifier [ analog_expression ]" (Syntax 5-7): an element
+                    // that is selected when the module runs. The index is an integer.
+                    let req = Cow::Borrowed(&[TyRequirement::Val(Type::Integer)][..]);
+                    let is_int = index_ty.and_then(|ty| self.expect::<false>(index, None, ty, req));
+                    failed |= is_int.is_none();
+                }
+            }
+            consts.push(idx);
+        }
+        if failed {
+            return None;
+        }
+
+        if let Some(array) = array.filter(|_| consts.iter().any(Option::is_none)) {
+            // the constant indices leave a part of the array (all of it if there is none);
+            // the others select in it, by their ranges
+            let all = array.elements(self.db.upcast());
+            let elems = if consts.iter().all(Option::is_none) {
+                all.clone()
+            } else {
+                let kept: Vec<usize> = (0..array.len())
+                    .filter(|&pos| {
+                        let at = array.dims.indices(pos);
+                        consts.iter().zip(&at).all(|(idx, at)| idx.map_or(true, |idx| idx == *at))
+                    })
+                    .map(|pos| pos as usize)
+                    .collect();
+                match &all {
+                    ArrayElems::Vars(all) => {
+                        ArrayElems::Vars(kept.iter().map(|&pos| all[pos]).collect())
+                    }
+                    ArrayElems::Params(all) => {
+                        ArrayElems::Params(kept.iter().map(|&pos| all[pos]).collect())
+                    }
+                }
+            };
+            if elems.len() > MAX_ARRAY_INDEX_LEN as usize {
+                self.result.diagnostics.push(InferenceDiagnostic::ArrayIndexTooLong {
+                    expr,
+                    len: elems.len(),
+                    of: all.len(),
+                });
+            }
+            let run_time = |it: (usize, &Option<i32>)| it.1.is_none().then_some(it.0);
+            let select = ArraySelect {
+                dims: consts.iter().enumerate().filter_map(run_time).map(|at| ranges[at]).collect(),
+                elems,
+                indices: consts
+                    .iter()
+                    .enumerate()
+                    .filter_map(run_time)
+                    .map(|at| indices[at])
+                    .collect(),
+            };
             self.result.array_selects.insert(expr, select);
             return Some(match array.first {
                 ArrayElemId::Var(first) => Ty::VarElem(self.db.var_data(first).ty.clone()),
@@ -1960,25 +2226,11 @@ impl Ctx<'_> {
                     Ty::Val(self.db.param_data(first).ty.clone().unwrap_or(Type::Err))
                 }
             });
-        };
-
-        let (in_range, left, right) = match (&bus, &array) {
-            (Some(bus), _) => (bus.contains_bit(idx), bus.msb, bus.lsb),
-            (None, Some(array)) => (array.contains(idx), array.left, array.right),
-            (None, None) => unreachable!(),
-        };
-        if !in_range {
-            self.result.diagnostics.push(InferenceDiagnostic::BitSelectOutOfRange {
-                expr,
-                index: idx,
-                msb: left,
-                lsb: right,
-                array: array.is_some(),
-            });
-            return None;
         }
 
-        let synth_path = Path::new_ident(hir_def::bus_bit_name(&base_name, idx));
+        // all indices are constants: the node, the variable or the parameter of that name
+        let consts: Vec<i32> = consts.into_iter().flatten().collect();
+        let synth_path = Path::new_ident(hir_def::ArrayDims::elem_name(&base_name, &consts));
         match self.resolve_path(stmt, expr, &synth_path)? {
             ScopeDefItem::NodeId(node) => Some(Ty::Node(node)),
             ScopeDefItem::VarId(var) => Some(Ty::Var(self.db.var_data(var).ty.clone(), var)),
@@ -2059,17 +2311,34 @@ pub enum InferenceDiagnostic {
         array: bool,
     },
 
-    /// A vectored net/port was referenced by its base name without a bit-select.
+    /// A vectored net/port was referenced by its base name without a bit-select, or an
+    /// array without an index. `ranges` is the number of ranges of the array (1 for a bus).
     BareBusReference {
         expr: ExprId,
         name: Name,
+        ranges: usize,
     },
 
-    /// `expr` is an element that an index selects when the module runs of an array of
-    /// `len` elements: more than `MAX_ARRAY_INDEX_LEN`.
+    /// `expr` is an element that its indices select when the module runs among `len`
+    /// elements of an array of `of` elements: more than `MAX_ARRAY_INDEX_LEN`. `len` is
+    /// less than `of` if the array has more than one range and an index of `expr` is a
+    /// constant.
     ArrayIndexTooLong {
         expr: ExprId,
         len: usize,
+        of: usize,
+    },
+
+    /// `expr` names the bus or the array `name`, which has `ranges` ranges, with `indices`
+    /// indices: an element has one index for each range. `whole` is `Some` where the
+    /// array is named as a whole in a place that takes an array with that many ranges
+    /// (the coefficients of a Laplace filter: one).
+    ArrayIndexCount {
+        expr: ExprId,
+        name: Name,
+        ranges: usize,
+        indices: usize,
+        whole: Option<usize>,
     },
 
     /// `val` is given to the argument `arg` of the analog function `func`, which is an

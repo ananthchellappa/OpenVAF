@@ -310,7 +310,7 @@ impl FunctionData {
             return None;
         }
         let def_map = db.function_def_map(id);
-        def_map[def_map.entry()].arrays.get(&self.args[arg].name).copied()
+        def_map[def_map.entry()].arrays.get(&self.args[arg].name).cloned()
     }
 }
 

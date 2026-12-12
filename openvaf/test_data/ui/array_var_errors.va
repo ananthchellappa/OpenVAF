@@ -37,12 +37,11 @@ module declaration(a, b);
     real short[0:1] = '{1.0}; // error: an array of 2 elements is initialized with 1 values
     real long[0:1] = '{1.0, 2.0, 3.0}; // error: an array of 2 elements is initialized with 3 values
     real scalar[0:1] = 1.0; // error: the initial value of an array is not an assignment pattern
-    real two[0:1][0:2]; // error: an array variable with more than one range is not supported
-    real [0:1] both[0:2]; // error: an array variable with more than one range is not supported
+    real [0:1] both[0:2]; // error: an array variable with a range in front of the names and a range behind a name is not supported
     // the variables of a module are fixed when it is compiled: a parameter is no bound
     real sized[0:n]; // error: the range of an array variable is not a constant expression
     real huge[0:100000]; // error: an array variable with 100001 elements is not supported: the limit is 100000
-    analog I(a, b) <+ (short[0] + long[0] + scalar[0] + two[0] + both[0])*V(a, b);
+    analog I(a, b) <+ (short[0] + long[0] + scalar[0] + both[0])*V(a, b);
 endmodule
 
 // a name that is an array and something else

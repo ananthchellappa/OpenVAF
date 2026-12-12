@@ -31,9 +31,10 @@ pub use crate::data::FunctionArg;
 use crate::db::HirDefDB;
 pub use crate::expr::{Case, Expr, ExprId, Literal, Stmt, StmtId};
 pub use crate::item_tree::{
-    bus_bit_name, AliasParam, ArrayElem, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr,
-    DisciplineSlot, Domain, Function, Genvar, Instantiation, ItemTree, ItemTreeId, ItemTreeNode,
-    Module, NamedEvent, Nature, NatureAttr, NatureRef, NatureRefKind, NodeTypeDecl, Param, Var,
+    bus_bit_name, AliasParam, ArrayDims, ArrayElem, Branch, BranchKind, BusDecl, Discipline,
+    DisciplineAttr, DisciplineSlot, Domain, Function, Genvar, Instantiation, ItemTree, ItemTreeId,
+    ItemTreeNode, Module, NamedEvent, Nature, NatureAttr, NatureRef, NatureRefKind, NodeTypeDecl,
+    Param, Var,
 };
 use crate::nameres::ScopeDefItem;
 pub use crate::path::Path;

@@ -376,6 +376,46 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         })
     }
 
+    /// The position that `indices` select in an array with the ranges `dims` when the
+    /// module runs: an array with more than one range (`x[i][j]`), whose elements stand in
+    /// the order of its patterns, so that the last index runs first. `-1` if an index is
+    /// outside of its range: such an element reads the default of the type and assigns
+    /// nothing, as for one range (`select_array_element`), and that for each range on its
+    /// own (`x[0][3]` of `real x[0:1][0:2];` is no element, not `x[1][0]`).
+    ///
+    /// No block: the position is `in_range*(position + 1) - 1`, with integers that wrap.
+    pub fn array_position(&mut self, indices: &[Value], dims: &[(i32, i32)]) -> Value {
+        debug_assert_eq!(indices.len(), dims.len());
+        let zero = self.iconst(0);
+        let one = self.iconst(1);
+        let mut pos = zero;
+        let mut in_range = one;
+        for (&index, &(left, right)) in indices.iter().zip(dims) {
+            let len = left.abs_diff(right) + 1;
+            // the place in this range, counted from its left bound
+            let ascends = left <= right;
+            let left = self.iconst(left);
+            let at = if ascends {
+                self.func.ins().isub(index, left)
+            } else {
+                self.func.ins().isub(left, index)
+            };
+            let last = self.iconst((len - 1) as i32);
+            let not_below = self.func.ins().ige(at, zero);
+            let not_above = self.func.ins().ile(at, last);
+            let not_below = self.func.ins().bicast(not_below);
+            let not_above = self.func.ins().bicast(not_above);
+            in_range = self.func.ins().iand(in_range, not_below);
+            in_range = self.func.ins().iand(in_range, not_above);
+            let len = self.iconst(len as i32);
+            pos = self.func.ins().imul(pos, len);
+            pos = self.func.ins().iadd(pos, at);
+        }
+        let pos = self.func.ins().iadd(pos, one);
+        let pos = self.func.ins().imul(in_range, pos);
+        self.func.ins().isub(pos, one)
+    }
+
     /// The value of the element of an array variable that `index` selects when the module
     /// runs: 0, or the empty string, if there is none.
     pub fn read_array_element(&mut self, index: Value, elems: &[(i32, Variable)]) -> Value {

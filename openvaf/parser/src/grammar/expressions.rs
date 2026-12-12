@@ -130,6 +130,12 @@ fn atom_expr(p: &mut Parser, port_actual: bool) -> Option<CompletedMarker> {
                 } else {
                     p.expect(T![']']);
                     range.abandon(p);
+                    // an element of an array with more than one range: `x[i][j]`
+                    while p.at(T!['[']) {
+                        p.bump(T!['[']);
+                        expr(p);
+                        p.expect(T![']']);
+                    }
                     m.complete(p, BIT_SELECT_EXPR)
                 }
             } else {
