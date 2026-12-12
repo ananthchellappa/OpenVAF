@@ -1,6 +1,7 @@
+use ahash::AHashSet;
 use bitset::HybridBitSet;
-use hir::BranchWrite;
-use hir_lower::{CallBackKind, PlaceKind};
+use hir::{BranchWrite, Node};
+use hir_lower::{CallBackKind, ParamKind, PlaceKind};
 use stdx::{impl_debug_display, impl_idx_from};
 use typed_index_collections::TiVec;
 use typed_indexmap::TiSet;
@@ -20,7 +21,7 @@ pub struct NodeCollapse {
     /// node pairs that are collapsed as a result of another node collapsing
     extra_pairs: TiVec<CollapsePair, HybridBitSet<CollapsePair>>,
     /// The pairs that are collapsed in every instance: the node of a net that is declared
-    /// ground, with the reference node
+    /// ground or that nothing is connected to, with the reference node
     always: Vec<CollapsePair>,
 }
 
@@ -37,11 +38,15 @@ impl NodeCollapse {
                 pairs.insert((eq, None));
             }
         }
+        // the nets that a potential of zero ties to another net (or to the reference node)
+        let mut tied: AHashSet<SimUnknown> = AHashSet::new();
         for kind in init.intern.callbacks.iter() {
             if let CallBackKind::CollapseHint(hi, lo) = *kind {
                 let hi = dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(hi));
                 let lo =
                     lo.map(|lo| dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(lo)));
+                tied.insert(hi);
+                tied.extend(lo);
                 pairs.insert((hi, lo));
             }
         }
@@ -51,13 +56,42 @@ impl NodeCollapse {
         // a net (it is zero), so its column of the matrix is empty: the node is collapsed
         // into the reference node, and the simulator has no unknown for it. A port is a
         // terminal, which the simulator connects, and is left as it is.
+        //
+        // A net that nothing is connected to is in no equation either: no contribution and
+        // no noise source has it, no potential of zero ties it to another net, and its
+        // potential is read nowhere. Its row and its column of the matrix are empty, and no
+        // simulator can solve for it. What its potential is, nothing can tell: its node is
+        // collapsed into the reference node as well. A net whose potential is read stays an
+        // unknown, also where nothing drives it. A net that a potential of zero ties to
+        // another net is that net: collapsed into the reference node, it would take the
+        // other net with it.
+        let mut in_equation = tied;
+        for entry in dae_system.jacobian.iter() {
+            in_equation.insert(entry.row);
+            in_equation.insert(entry.col);
+        }
+        for source in &dae_system.noise_sources {
+            in_equation.insert(source.hi);
+            in_equation.extend(source.lo);
+        }
+        let mut read: AHashSet<Node> = AHashSet::new();
+        for (_, &kind, _) in ctx.intern.live_params(&ctx.func.dfg) {
+            if let ParamKind::Voltage { hi, lo } = kind {
+                read.insert(hi);
+                read.extend(lo);
+            }
+        }
         let mut always = Vec::new();
         for node in ctx.module.module.internal_nodes(ctx.db) {
-            if !node.is_gnd(ctx.db) {
+            let Some(unknown) = dae_system.unknowns.index(&SimUnknownKind::KirchoffLaw(node))
+            else {
                 continue;
-            }
-            if let Some(node) = dae_system.unknowns.index(&SimUnknownKind::KirchoffLaw(node)) {
-                always.push(pairs.ensure((node, None)).0);
+            };
+            let in_no_equation = dae_system.residual[unknown].is_trivial()
+                && !in_equation.contains(&unknown)
+                && !read.contains(&node);
+            if node.is_gnd(ctx.db) || in_no_equation {
+                always.push(pairs.ensure((unknown, None)).0);
             }
         }
         let mut extra_pairs = TiVec::from(vec![HybridBitSet::default(); pairs.len()]);
@@ -87,7 +121,8 @@ impl NodeCollapse {
     }
 
     /// The pairs that are collapsed in every instance, whatever its parameters are: the
-    /// node of a net that is declared ground, with the reference node
+    /// node of a net that is declared ground or that nothing is connected to, with the
+    /// reference node
     pub fn always(&self) -> impl Iterator<Item = CollapsePair> + '_ {
         self.always.iter().copied()
     }

@@ -3029,6 +3029,7 @@ harness! {
         Test::new("loops_prints", &loops::prints),
         Test::new("output_vars_blocks", &output_vars::blocks),
         Test::new("ground_nets", &ground::nets),
+        Test::new("ground_unconnected", &ground::unconnected),
         Test::new("instances_ports", &instances::ports),
         Test::new("instances_port_errors", &instances::port_errors),
         Test::new("instances_concatenations", &instances::concatenations),
