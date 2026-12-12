@@ -12,11 +12,11 @@ error: module 'resistor' has no parameter named 'rr' (instance 'r1')
 27 |     resistor #(.rr(1e3)) r1(in, out);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'rr' is not a parameter of 'resistor'
 
-error: instance 'r2' of module 'resistor' has 3 port connection(s), expected 2
+error: instance 'r2' of module 'resistor' has 3 port connection(s), but 'resistor' only declares 2 port(s)
    --> /instantiation_errors.va:28:5
    |
 28 |     resistor r2(in, out, gnd);
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ 'resistor' declares 2 port(s)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ too many port connections
 
 error: unknown module 'nonexistent_module'
    --> /instantiation_errors.va:29:5

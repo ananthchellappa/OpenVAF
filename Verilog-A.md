@@ -301,7 +301,7 @@ What is not detected, and what a warning cannot know:
 - An event control with `initial_step` or `final_step` in its list is not a monitored statement. Without `-s` its statement runs in every evaluation: `@(initial_step or cross(V(smpl) - 2.5, +1)) vout = V(in) > 2.5;`, the example of the standard (5.10.1), follows its input in every evaluation there and samples only with `-s`. No warning says so. With `-s`, a variable that such a statement sets and the block clears in every evaluation is not reported either.
 - Without `-s`, an output variable that the analog block never reads (`@(cross(...)) tlast = $abstime;` with `tlast` only shown) loses the value and is not reported, although the simulator reads it after every evaluation. With `-s` it is kept.
 - A variable that the block clears behind the event statement in every evaluation is taken for one that is meant for the evaluation of the event: no warning, also where an earlier read was meant to have the value in the next evaluation.
-- A file in which a module instantiates another one is flattened as a text before it is compiled. Every warning of such a file, also one for a module on its own, names a place in that text (`FILE__elaborated.va`, which is not written to disk, and a line of it), as every diagnostic of such a file does, and a module that is instantiated is reported once on its own and once more per instance.
+- A file in which a module instantiates another one is flattened as a text before it is compiled. Its warnings are those of the file as it was written, each once and at its place (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one)). Before that, every warning of such a file named a place in the flattened text (`FILE__elaborated.va`, which is not written to disk), and a module that is instantiated was reported once on its own and once more per instance.
 
 The cost: the analysis runs only for an analog block in which a monitored statement assigns a variable, looks at each statement twice, and its time grows with the size of the block (a loop is walked like the statement of an `if`, so the depth of loops does not matter). At every branch it copies what it knows of the variables that monitored statements assign and of those that their values go on into, so a block with thousands of such variables and thousands of branches takes about twice the time in the front end (measured on a generated module with 5000 variables, 714 of them assigned by an event, and 5000 `if` statements: 9.5 s in place of 4.6 s in a debug build).
 
@@ -583,6 +583,40 @@ In the simulators:
 - VACASK (0.3.4) loads a module with array parameters and uses their default values. It does not set one: `OSDI parameter id=2 has unsupported type (real vector).`
 
 Tests: `arrays_parameters` (the descriptor, the values that the model holds, the given flags, every index from below the range to above it, the range of values for every element) and `arrays_parameter_scopes` (an analog function, a named block, an alias), `laplace_nd_array_params` and `laplace_zp_array_params`, each with `-s` and without; the errors in `test_data/ui/array_param_errors.va` and `test_data/ui/array_limit_errors.va`. Checked in ngspice with four models and their twins with single parameters (a polynomial conductance, a second-order filter, a sampled FIR filter with its weights in an array parameter, a selection among strings), with `-s` and without: the same numbers as the twin and the values of the definition, for the default values and for values set on the model card and on the instance, for real values given to an integer array, and for the values read back.
+
+Instantiations: port connections, and the messages of a file that has one
+=========================================================================
+"One way to connect the ports listed in a module instantiation with the ports defined by the instantiated module is via an ordered list—that is, the ports listed for the module instance shall be in the same order as the ports listed in the module definition." (Verilog-AMS 2023, 6.5.4). The second way is by name (6.5.5): "The name of port shall be the name specified in the module definition.", "The name of port cannot be a bit select or a part select.", "The port expression is optional so the instantiating module can document the existence of the port without connecting it to anything. The parentheses are required.", "The two types of module port connections can not be mixed; connections to the ports of a particular module instance shall be all by order or all by name." And "When a module is instantiated, all of its ports need not be connected." (6.5.6)
+
+```
+leaf x1(a, b);                                    // by order
+leaf x2(.n(b), .p(a));                            // by name
+leaf x3(a);  leaf x4(a, );  leaf x5(.p(a), .n()); // n is not connected
+bus2 x6(w, b);  bus2 x7(.c(b), .d(w[0:1]));       // a bus port: a bus, or a slice of one
+```
+
+A module that instantiates another one is flattened as a text before it is compiled, and that text has no instantiation. What was wrong with a list of connections was lost with it, and the file compiled. For `module leaf(p, n)`:
+
+- `leaf x1(a, b, c);` connected `a` and `b` and dropped `c`. Now: `instance 'x1' of module 'leaf' has 3 port connection(s), but 'leaf' only declares 2 port(s)`.
+- `leaf x1(.p(a), .q(b));` left `n` open. Now: `module 'leaf' has no port named 'q' (instance 'x1')`.
+- `leaf x1(a, .n(b));` and `leaf x1(.p(a), b);` dropped the connection by order. Now: `instance 'x1' of module 'leaf' connects its ports by order and by name`.
+- `leaf x1(.p(a), .p(c), .n(b));` took the last one. Now: `port 'p' of module 'leaf' is connected more than once (instance 'x1')`. The standard has no sentence for this; it is an error here because one of the two connections would be dropped.
+- What the parser did not understand of an instantiation was dropped as well: `leaf x1(a, b` without its parenthesis and semicolon, `leaf x1(.p a, .n(b));`, `leaf #(.g 2m) x1(a, b);` and `bus2 x1(.d[0](a), .c(b));` compiled. Now each is `unexpected token ...` at its place.
+
+What holds:
+
+- The ports are those of the header of the module, in its order, and a bus port is one port. The two errors that existed before (a count that differs, an unknown name) were only seen in a file with another error of an instantiation, and the second took the bits of a bus for its ports.
+- A list by order may be shorter than the list of ports, an empty place in it leaves a port out (`leaf x1(, b);`), and a list by name may name fewer ports. A port that is not connected is a node of the instance (`x1__open__n`), connected to nothing else. A list that is longer than the list of ports is an error.
+- The terminals of a bus port stand at the place of the port, from its lowest index up, for both directions of its range: `inout [1:0] w;` and `inout [0:1] w;` both give the terminals `w[0]`, `w[1]`.
+
+The messages of a file with an instantiation are those of the file as it was written:
+
+- A file with an error is not flattened, so that every error is reported once and at its place. Before, the place was one in the flattened text (`FILE__elaborated.va:162:25` for line 25 of the file; that text is not on disk), and an error in a module that is instantiated was reported once for the module and once more for each instance.
+- A warning is reported once and at its place too: the warnings are those of the file as it was written, and those of the flattened text are left out. The summary lines name the file, and no longer the flattened text.
+- What is an error can depend on `-s` (`$random` without a type string is one only without it), so the file is looked at again when that option is set.
+- An error that the file as written does not have and the flattened text has would still name that text.
+
+Tests: `instances_ports` (19 lists that keep the rules, with `-s` and without: the nodes of the descriptor and the currents at every node), `instances_port_errors` (15 that do not compile), the UI test `instance_port_errors.va`, and in `hir` `port_connection_errors_are_reported`, `syntax_errors_of_an_instantiation_are_reported`, `errors_are_reported_against_the_source`, `warnings_are_reported_against_the_source` and `the_options_decide_again`. Checked in ngspice with `-s` and without: 100 checks in `local-probes/ngspice-ver_55/instance-ports` (16 circuits by their currents, 15 lists that are refused with one error at their line, three errors elsewhere in the file).
 
 Local parameters
 ================

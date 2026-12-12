@@ -1,0 +1,52 @@
+error: instance 'many' of module 'leaf' has 3 port connection(s), but 'leaf' only declares 2 port(s)
+   --> /instance_port_errors.va:47:5
+   |
+47 |     leaf many(a, b, c); // error: instance 'many' of module 'leaf' has 3 port connection(s), but 'leaf' only declares 2 port(s)
+   |     ^^^^^^^^^^^^^^^^^^^ too many port connections
+
+error: instance 'bmany' of module 'bus2' has 3 port connection(s), but 'bus2' only declares 2 port(s)
+   --> /instance_port_errors.va:48:5
+   |
+48 |     bus2 bmany(w, b, c); // error: instance 'bmany' of module 'bus2' has 3 port connection(s), but 'bus2' only declares 2 port(s)
+   |     ^^^^^^^^^^^^^^^^^^^^ too many port connections
+
+error: module 'leaf' has no port named 'q' (instance 'unknown')
+   --> /instance_port_errors.va:49:5
+   |
+49 |     leaf unknown(.p(a), .q(b)); // error: module 'leaf' has no port named 'q' (instance 'unknown')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'q' is not a port of 'leaf'
+
+error: module 'bus2' has no port named 'e' (instance 'bunknown')
+   --> /instance_port_errors.va:50:5
+   |
+50 |     bus2 bunknown(.d(w), .e(b)); // error: module 'bus2' has no port named 'e' (instance 'bunknown')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'e' is not a port of 'bus2'
+
+error: instance 'mixed1' of module 'leaf' connects its ports by order and by name
+   --> /instance_port_errors.va:51:5
+   |
+51 |     leaf mixed1(a, .n(b)); // error: instance 'mixed1' of module 'leaf' connects its ports by order and by name
+   |     ^^^^^^^^^^^^^^^^^^^^^^ some connections are by order, some by name
+   |
+   = help: the connections to the ports of an instance are all by order, leaf x1(a, b);, or all by name, leaf x1(.p(a), .n(b));
+
+error: instance 'mixed2' of module 'leaf' connects its ports by order and by name
+   --> /instance_port_errors.va:52:5
+   |
+52 |     leaf mixed2(.p(a), b); // error: instance 'mixed2' of module 'leaf' connects its ports by order and by name
+   |     ^^^^^^^^^^^^^^^^^^^^^^ some connections are by order, some by name
+   |
+   = help: the connections to the ports of an instance are all by order, leaf x1(a, b);, or all by name, leaf x1(.p(a), .n(b));
+
+error: port 'p' of module 'leaf' is connected more than once (instance 'twice')
+   --> /instance_port_errors.va:53:5
+   |
+53 |     leaf twice(.p(a), .p(c), .n(b)); // error: port 'p' of module 'leaf' is connected more than once (instance 'twice')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'p' is named by more than one connection
+
+error: instance 'two2' of module 'leaf' has 3 port connection(s), but 'leaf' only declares 2 port(s)
+   --> /instance_port_errors.va:54:5
+   |
+54 |     leaf two1(a, b), two2(a, b, c); // error: instance 'two2' of module 'leaf' has 3 port connection(s), but 'leaf' only declares 2 port(s)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ too many port connections
+

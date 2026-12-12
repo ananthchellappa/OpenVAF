@@ -58,10 +58,10 @@ pub enum DefDiagnostic {
         ast_id: ErasedAstId,
         module: Name,
     },
-    /// An instantiation's port-connection list has a different length than
-    /// the instantiated module's port list (only checked for a fully
-    /// positional connection list, where the count must match exactly).
-    InstancePortCountMismatch {
+    /// A list of port connections by order is longer than the list of ports in the header
+    /// of the instantiated module. A shorter one is none: "When a module is instantiated,
+    /// all of its ports need not be connected." (Verilog-AMS 2023, 6.5.6)
+    TooManyInstancePorts {
         ast_id: ErasedAstId,
         instance: Name,
         module: Name,
@@ -75,6 +75,21 @@ pub enum DefDiagnostic {
         instance: Name,
         module: Name,
         port: Name,
+    },
+    /// A list of port connections names a port twice (`.p(a), .p(b)`)
+    InstancePortConnectedTwice {
+        ast_id: ErasedAstId,
+        instance: Name,
+        module: Name,
+        port: Name,
+    },
+    /// "The two types of module port connections can not be mixed; connections to the
+    /// ports of a particular module instance shall be all by order or all by name."
+    /// (Verilog-AMS 2023, 6.5.5)
+    MixedInstancePorts {
+        ast_id: ErasedAstId,
+        instance: Name,
+        module: Name,
     },
     /// A named parameter override (`#(.r(1e3))`) named a parameter that the
     /// instantiated module doesn't declare.
@@ -174,26 +189,55 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                     }],
                 )
             }
-            DefDiagnostic::InstancePortCountMismatch {
-                ast_id,
-                instance,
-                module,
-                expected,
-                found,
-            } => {
+            DefDiagnostic::TooManyInstancePorts { ast_id, instance, module, expected, found } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
                 Report::error()
                     .with_message(format!(
                         "instance '{instance}' of module '{module}' has {found} port \
-                         connection(s), expected {expected}"
+                         connection(s), but '{module}' only declares {expected} port(s)"
                     ))
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: span.file,
                         range: span.range.into(),
-                        message: format!("'{module}' declares {expected} port(s)"),
+                        message: "too many port connections".to_owned(),
                     }])
+            }
+            DefDiagnostic::InstancePortConnectedTwice { ast_id, instance, module, port } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "port '{port}' of module '{module}' is connected more than once \
+                         (instance '{instance}')"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("'{port}' is named by more than one connection"),
+                    }])
+            }
+            DefDiagnostic::MixedInstancePorts { ast_id, instance, module } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "instance '{instance}' of module '{module}' connects its ports by \
+                         order and by name"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "some connections are by order, some by name".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: the connections to the ports of an instance are all by order, \
+                         leaf x1(a, b);, or all by name, leaf x1(.p(a), .n(b));"
+                            .to_owned(),
+                    ])
             }
             DefDiagnostic::UnknownInstancePort { ast_id, instance, module, port } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();

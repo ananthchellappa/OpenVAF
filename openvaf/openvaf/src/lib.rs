@@ -178,7 +178,7 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
         opts.input.canonicalize().with_context(|| format!("failed to resolve {}", opts.input))?;
     let input = AbsPathBuf::assert(input);
     let mut db = CompilationDB::new_fs(input, &opts.include, &opts.defines, &opts.lints)?;
-    db.set_full_semantics_flag(!opts.compact);
+    db.set_full_semantics_flag(!opts.compact)?;
     db.set_ieee1364_flag(opts.ieee1364);
 
     let lib_file = match &opts.output {

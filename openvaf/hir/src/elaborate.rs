@@ -46,10 +46,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
+use basedb::diagnostics::{DiagnosticSink, Report, Severity};
 use basedb::{AstId, AstIdMap, BaseDB, VfsStorage};
 use hir_def::db::HirDefDB;
 use hir_def::item_tree::{bus_bit_name, BusDecl, ItemTree, Module as TreeModule, ModuleItem, Node};
-use hir_def::nameres::diagnostics::DefDiagnostic;
 use hir_def::ItemTreeId;
 use syntax::name::{AsName, Name};
 use syntax::{ast, AstNode, ConstExprValue, Parse, SourceFile, TextRange, TextSize};
@@ -57,11 +57,27 @@ use tokens::lexer::TokenKind;
 
 use crate::db::CompilationDB;
 
-/// Entry point, called once from [`CompilationDB::new`]. No-op (and cheap:
-/// one `item_tree` lookup) for the overwhelming majority of files, which
-/// contain no instantiations at all.
+/// Counts the errors among the diagnostics of a file, and prints nothing
+struct ErrorCount(usize);
+
+impl DiagnosticSink for ErrorCount {
+    fn add_report(&mut self, report: Report) {
+        if report.severity == Severity::Error {
+            self.0 += 1
+        }
+    }
+}
+
+/// Entry point, called from [`CompilationDB::new`], and once more when an option changes
+/// that decides what is an error ([`CompilationDB::set_full_semantics_flag`]). No-op (and
+/// cheap: one `item_tree` lookup) for the overwhelming majority of files, which contain no
+/// instantiations at all.
+///
+/// It starts from the file as it was written every time, and makes that file the root
+/// file again if it is not flattened.
 pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result<()> {
-    let root_file = db.compilation_unit().root_file();
+    let root_file = db.source_file();
+    db.set_root_file(root_file);
     let tree = db.item_tree(root_file);
 
     let has_any_instantiation = tree
@@ -73,26 +89,19 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         return Ok(());
     }
 
-    // Cycles cannot be flattened, and unresolved child modules must not be
-    // silently dropped. Keep the original file so the normal diagnostic
-    // path reports these errors against their source instantiations.
-    // The same holds for the errors of the parameters of an instantiation: the flattened
-    // text has no instantiation, so that a parameter that the instantiated module does not
-    // have, one value too many and a local parameter that is set would be dropped without
-    // a word, and the file would compile. (Not so for the two errors of its ports,
-    // `InstancePortCountMismatch` and `UnknownInstancePort`: they do not know a bus port,
-    // which the flattening binds bit by bit, and would refuse it.)
-    let def_map = db.def_map(root_file);
-    if def_map.diagnostics.iter().any(|d| {
-        matches!(
-            d,
-            DefDiagnostic::CyclicInstantiation { .. }
-                | DefDiagnostic::UnknownInstantiatedModule { .. }
-                | DefDiagnostic::UnknownInstanceParam { .. }
-                | DefDiagnostic::LocalInstanceParam { .. }
-                | DefDiagnostic::TooManyInstanceParams { .. }
-        )
-    }) {
+    // A file with an error is not flattened: it stays the root file, so that the normal
+    // diagnostic path reports what is wrong with it against the text that was written.
+    //
+    // The flattened text is made of the syntax tree of the file and has no instantiation.
+    // What is wrong with an instantiation is therefore not in it, and the file would
+    // compile without a word: a cycle, a module that is not there, a parameter or a port
+    // that the instantiated module does not have, one connection too many, and what the
+    // parser did not understand of it (`leaf x1(a, b` without its parenthesis). Every
+    // other error would be reported against the flattened text, at a place that is none
+    // of the file, and once more for each instance of the module that has it.
+    let mut errors = ErrorCount(0);
+    crate::diagnostics::collect(db, root_file, &mut errors);
+    if errors.0 != 0 {
         return Ok(());
     }
 
@@ -596,24 +605,6 @@ fn bind_port(
     Ok(())
 }
 
-/// The module's syntactic port list, in true header-declaration order
-/// (`module foo(p, n, bus);`), used for positional port-connection
-/// matching. Reading this from the AST header (rather than reconstructing
-/// order from `Module::nodes`) is necessary because a vectored port's
-/// extra bits (beyond its first) are appended to `nodes` wherever their
-/// `[msb:lsb]` width clause happens to be declared in the module body,
-/// not kept adjacent to the port's original header position.
-fn target_port_names(module_ast: &ast::ModuleDecl) -> Vec<Name> {
-    let Some(ports) = module_ast.module_ports() else { return Vec::new() };
-    ports
-        .ports()
-        .flat_map(|port| match port.kind() {
-            ast::ModulePortKind::Name(name) => vec![name.as_name()],
-            ast::ModulePortKind::PortDecl(decl) => decl.names().map(|n| n.as_name()).collect(),
-        })
-        .collect()
-}
-
 /// Runs `apply_rename` over every raw (unrenamed) text held in a
 /// `PortBinding`/plain-`String` map, producing the fully-resolved form the
 /// callee expects to receive (see `render_with_holes`'s "resolve, then
@@ -654,7 +645,8 @@ impl ElabCtx<'_> {
         let mut result = HashMap::new();
         let Some(port_conns) = unit.port_conns() else { return result };
         let conns: Vec<_> = port_conns.port_conns().collect();
-        let port_names = target_port_names(target_ast);
+        // in the order of the header: see `ast::ModuleDecl::header_port_names`
+        let port_names = target_ast.header_port_names();
 
         if conns.iter().all(|c| c.name().is_none()) {
             for (name, conn) in port_names.iter().zip(conns.iter()) {
@@ -910,7 +902,7 @@ impl ElabCtx<'_> {
         let mut extra_decls = Vec::new();
         // NOTE: a vectored port's bits beyond the first are appended to
         // `nodes` wherever their `[msb:lsb]` clause is declared in the
-        // module body (see `target_port_names`'s doc comment), so `nodes`
+        // module body (see `ast::ModuleDecl::header_port_names`), so `nodes`
         // is *not* cleanly partitioned into "first `num_ports` entries are
         // ports"; `node.is_port` (set correctly on every bit) is the only
         // reliable per-node test. `port_names` holds *base* names (a bus
@@ -1397,5 +1389,192 @@ module mid(p, b);
 endmodule
 "#;
         refused(&source, "m1__x1");
+    }
+
+    /// A module `top(a, b, c)` with the instantiation `inst` of
+    /// `leaf(p, n)`, and `body` in its analog block
+    fn hierarchy(inst: &str, body: &str) -> String {
+        format!(
+            r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1m;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    {inst}
+    analog begin
+        {body}
+        I(c, b) <+ 1u * V(c, b);
+    end
+endmodule
+"#
+        )
+    }
+
+    /// The diagnostics of `source`, and whether its instantiations were flattened
+    fn diagnosed(db: &CompilationDB) -> (String, bool) {
+        let diagnostics = db.compilation_unit().test_diagnostics(db);
+        let root = db.compilation_unit().root_file();
+        let path = db.vfs().read().file_path(root).to_string();
+        (diagnostics, path.ends_with("__elaborated.va"))
+    }
+
+    // The flattened text is made of the syntax tree: what the parser did not understand
+    // of an instantiation is not in it, and was lost without a word.
+    #[test]
+    fn syntax_errors_of_an_instantiation_are_reported() {
+        // the instantiation, and the line of the token that the parser did not expect
+        let wrong = [
+            ("leaf x1(.p a, .n(b));", 11),
+            // the parenthesis is missed at the next statement
+            ("leaf x1(a, b", 12),
+            ("leaf x1(a b);", 11),
+            ("leaf #(.g 2m) x1(a, b);", 11),
+            ("leaf #(2m x1(a, b);", 11),
+            ("leaf x1(.p[0](a), .n(b));", 11),
+            ("leaf x1(a, b) x2(a, b);", 11),
+        ];
+        for (inst, line) in wrong {
+            let db = CompilationDB::new_virtual(&hierarchy(inst, "")).unwrap();
+            let (diagnostics, flattened) = diagnosed(&db);
+            assert!(!flattened, "{inst} was flattened");
+            assert!(diagnostics.contains("error: unexpected token"), "{inst}: {diagnostics}");
+            // the place is one of the file as it was written
+            assert!(
+                diagnostics.contains(&format!("--> /root.va:{line}:")),
+                "{inst}: {diagnostics}"
+            );
+        }
+        let db = CompilationDB::new_virtual(&hierarchy("leaf x1(a, b);", "")).unwrap();
+        assert_eq!(diagnosed(&db), (String::new(), true));
+    }
+
+    // What is wrong with a file that has an instantiation is reported for the file as it
+    // was written: once, and at its place.
+    #[test]
+    fn errors_are_reported_against_the_source() {
+        // a name that is not declared, in the module that has the instantiation
+        let db =
+            CompilationDB::new_virtual(&hierarchy("leaf x1(a, b);", "I(a, b) <+ nosuch;")).unwrap();
+        let (diagnostics, flattened) = diagnosed(&db);
+        assert!(!flattened);
+        assert_eq!(diagnostics.matches("error: ").count(), 1, "{diagnostics}");
+        assert!(diagnostics.contains("'nosuch' was not found in the current scope"));
+        assert!(diagnostics.contains("--> /root.va:13:20"), "{diagnostics}");
+
+        // and in the module that is instantiated: once, not once more for each instance
+        let source = hierarchy("leaf x1(a, b); leaf x2(a, c);", "").replace("g * V(p, n)", "gg");
+        let db = CompilationDB::new_virtual(&source).unwrap();
+        let (diagnostics, flattened) = diagnosed(&db);
+        assert!(!flattened);
+        assert_eq!(diagnostics.matches("error: ").count(), 1, "{diagnostics}");
+        assert!(diagnostics.contains("--> /root.va:6:23"), "{diagnostics}");
+
+        // a syntax error anywhere in the file
+        let db =
+            CompilationDB::new_virtual(&hierarchy("leaf x1(a, b);", "I(a, b) <+ 1u * * V(a, b);"))
+                .unwrap();
+        let (diagnostics, flattened) = diagnosed(&db);
+        assert!(!flattened);
+        assert!(diagnostics.contains("--> /root.va:13:25"), "{diagnostics}");
+    }
+
+    // A warning of a file with an instantiation is one of the file as it was written too:
+    // once, at its place, and not one of the flattened text.
+    #[test]
+    fn warnings_are_reported_against_the_source() {
+        // in the module that has the instantiation
+        let source = hierarchy(
+            "leaf x1(a, b);\n    real held;",
+            "@(cross(V(a, b) - 0.5, +1)) held = V(a, b);\n        I(a, b) <+ 1u * held;",
+        );
+        let db = CompilationDB::new_virtual(&source).unwrap();
+        let (diagnostics, flattened) = diagnosed(&db);
+        assert!(flattened);
+        assert_eq!(diagnostics.matches("warning[").count(), 1, "{diagnostics}");
+        assert!(diagnostics.contains("--> /root.va:14:"), "{diagnostics}");
+        assert!(!diagnostics.contains("__elaborated"), "{diagnostics}");
+        assert_eq!(db.compilation_unit().name(&db), "root.va");
+
+        // in the module that is instantiated: once, not once more for each instance
+        let source = hierarchy("leaf x1(a, b), x2(a, c);", "").replace(
+            "analog I(p, n) <+ g * V(p, n);",
+            "real h;\n    analog begin\n        @(cross(V(p, n), +1)) h = V(p, n);\n        \
+             I(p, n) <+ g * h;\n    end",
+        );
+        let db = CompilationDB::new_virtual(&source).unwrap();
+        let (diagnostics, flattened) = diagnosed(&db);
+        assert!(flattened);
+        assert_eq!(diagnostics.matches("warning[").count(), 1, "{diagnostics}");
+        assert!(diagnostics.contains("--> /root.va:8:"), "{diagnostics}");
+        assert!(!diagnostics.contains("__elaborated"), "{diagnostics}");
+    }
+
+    // What is an error depends on the options (-s): the file is looked at again when they
+    // change. $random is an error in a compact model and none with -s.
+    #[test]
+    fn the_options_decide_again() {
+        let source = hierarchy("leaf x1(a, b);", "I(a, b) <+ 1u * $random;");
+        let mut db = CompilationDB::new_virtual(&source).unwrap();
+        let (diagnostics, flattened) = diagnosed(&db);
+        assert!(!flattened);
+        assert_eq!(diagnostics.matches("error: ").count(), 1, "{diagnostics}");
+        assert!(diagnostics.contains("--> /root.va:13:"), "{diagnostics}");
+
+        db.set_full_semantics_flag(true).unwrap();
+        assert_eq!(diagnosed(&db), (String::new(), true));
+        let text = db.parse(db.compilation_unit().root_file()).tree().syntax().text().to_string();
+        assert!(text.contains("x1__g"), "{text}");
+
+        // and back: the file as it was written, with its error
+        db.set_full_semantics_flag(false).unwrap();
+        let (diagnostics, flattened) = diagnosed(&db);
+        assert!(!flattened);
+        assert_eq!(diagnostics.matches("error: ").count(), 1, "{diagnostics}");
+
+        // a file without an error is flattened with both
+        let mut db = CompilationDB::new_virtual(&hierarchy("leaf x1(a, b);", "")).unwrap();
+        assert!(diagnosed(&db).1);
+        db.set_full_semantics_flag(true).unwrap();
+        assert_eq!(diagnosed(&db), (String::new(), true));
+    }
+
+    // The connections of the ports of an instance: one too many, a name that is no port,
+    // by order and by name in one list, a port twice. Each was dropped without a word.
+    #[test]
+    fn port_connection_errors_are_reported() {
+        let wrong = [
+            ("leaf x1(a, b, c);", "has 3 port connection(s), but 'leaf' only declares 2 port(s)"),
+            ("leaf x1(.p(a), .q(b));", "module 'leaf' has no port named 'q' (instance 'x1')"),
+            ("leaf x1(a, .n(b));", "connects its ports by order and by name"),
+            ("leaf x1(.p(a), b);", "connects its ports by order and by name"),
+            ("leaf x1(.p(a), .p(c), .n(b));", "port 'p' of module 'leaf' is connected more than"),
+        ];
+        for (inst, message) in wrong {
+            let db = CompilationDB::new_virtual(&hierarchy(inst, "")).unwrap();
+            let (diagnostics, flattened) = diagnosed(&db);
+            assert!(!flattened, "{inst} was flattened");
+            assert_eq!(diagnostics.matches("error: ").count(), 1, "{inst}: {diagnostics}");
+            assert!(diagnostics.contains(message), "{inst}: {diagnostics}");
+            assert!(diagnostics.contains("--> /root.va:11:5"), "{inst}: {diagnostics}");
+        }
+        // "When a module is instantiated, all of its ports need not be connected." (6.5.6)
+        let right = [
+            "leaf x1(a, b);",
+            "leaf x1(.n(b), .p(a));",
+            "leaf x1(a);",
+            "leaf x1(a, );",
+            "leaf x1(.p(a), .n());",
+            "leaf x1(.n(b));",
+            "leaf x1();",
+        ];
+        for inst in right {
+            let db = CompilationDB::new_virtual(&hierarchy(inst, "")).unwrap();
+            assert_eq!(diagnosed(&db), (String::new(), true), "{inst}");
+        }
     }
 }

@@ -1,0 +1,57 @@
+// The port connections of an instantiation (Verilog-AMS 2023, 6.5.4 to 6.5.6): "the ports listed for
+// the module instance shall be in the same order as the ports listed in the module definition",
+// "The name of port shall be the name specified in the module definition.", "The two types of module
+// port connections can not be mixed; connections to the ports of a particular module instance shall
+// be all by order or all by name.", "When a module is instantiated, all of its ports need not be
+// connected."
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1m;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+
+module bus2(d, c);
+    inout [1:0] d;
+    inout c;
+    electrical [1:0] d;
+    electrical c;
+    analog begin
+        I(d[0], c) <+ 1m * V(d[0], c);
+        I(d[1], c) <+ 2m * V(d[1], c);
+    end
+endmodule
+
+module top(a, b, c, w);
+    inout a, b, c;
+    inout [1:0] w;
+    electrical a, b, c;
+    electrical [1:0] w;
+
+    // what is right: by order and by name, ports that are left open, a bus port
+    leaf ok1(a, b);
+    leaf ok2(.n(b), .p(a));
+    leaf few(a);
+    leaf open1(a, );
+    leaf open2(.p(a), .n());
+    leaf none();
+    bus2 bok1(w, b);
+    bus2 bok2(.c(b), .d(w));
+    bus2 bok3(w[1:0], b);
+    bus2 bok4(.d(w[0:1]), .c(b));
+    leaf arr[0:1](w, b);
+
+    // what is wrong
+    leaf many(a, b, c); // error: instance 'many' of module 'leaf' has 3 port connection(s), but 'leaf' only declares 2 port(s)
+    bus2 bmany(w, b, c); // error: instance 'bmany' of module 'bus2' has 3 port connection(s), but 'bus2' only declares 2 port(s)
+    leaf unknown(.p(a), .q(b)); // error: module 'leaf' has no port named 'q' (instance 'unknown')
+    bus2 bunknown(.d(w), .e(b)); // error: module 'bus2' has no port named 'e' (instance 'bunknown')
+    leaf mixed1(a, .n(b)); // error: instance 'mixed1' of module 'leaf' connects its ports by order and by name
+    leaf mixed2(.p(a), b); // error: instance 'mixed2' of module 'leaf' connects its ports by order and by name
+    leaf twice(.p(a), .p(c), .n(b)); // error: port 'p' of module 'leaf' is connected more than once (instance 'twice')
+    leaf two1(a, b), two2(a, b, c); // error: instance 'two2' of module 'leaf' has 3 port connection(s), but 'leaf' only declares 2 port(s)
+
+    analog I(a, b) <+ 1u * V(a, b);
+endmodule

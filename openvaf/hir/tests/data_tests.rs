@@ -138,7 +138,7 @@ fn event_value_test(file: &Path) -> Result {
             &cli_lints(file),
         )
         .unwrap();
-        db.set_full_semantics_flag(full);
+        db.set_full_semantics_flag(full).unwrap();
         let actual = db.compilation_unit().test_diagnostics(&db);
 
         // warning[L019]: <message>

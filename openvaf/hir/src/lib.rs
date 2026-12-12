@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use basedb::diagnostics::sink::Buffer;
-use basedb::diagnostics::ConsoleSink;
 pub use basedb::diagnostics::DiagnosticSink;
+use basedb::diagnostics::{ConsoleSink, Report, Severity};
 use basedb::{BaseDB, FileId};
 pub use hir_def::body::{ConstraintValue, ParamConstraint};
 use hir_def::db::HirDefDB;
@@ -71,14 +71,38 @@ pub struct CompilationUnit {
     root_file: FileId,
 }
 
+/// Passes on the errors of the flattened text of a file, and none of its warnings
+struct ErrorsOnly<'a, S>(&'a mut S);
+
+impl<S: DiagnosticSink> DiagnosticSink for ErrorsOnly<'_, S> {
+    fn add_report(&mut self, report: Report) {
+        if matches!(report.severity, Severity::Error | Severity::Bug) {
+            self.0.add_report(report)
+        }
+    }
+}
+
 impl CompilationUnit {
+    /// The name of the file as it was written, also where the root file is the text that
+    /// its instantiations were flattened to
     pub fn name(self, db: &CompilationDB) -> String {
-        db.file_path(self.root_file).name().unwrap_or_else(|| String::from("~.va"))
+        db.file_path(db.source_file()).name().unwrap_or_else(|| String::from("~.va"))
     }
 
     // Lowering AST -> HIR for module body
+    //
+    // What is said about a file is said about the file as it was written: every error
+    // and every warning, at its place. Where the instantiations of the file were
+    // flattened (`crate::elaborate`), the root file is another text. The file has no
+    // error then, and its warnings would come once more from that text, at places that
+    // are none of the file and once for each instance of a module: they are left out. An
+    // error of that text is one that only the flattening brings about.
     pub fn diagnostics(self, db: &CompilationDB, sink: &mut impl DiagnosticSink) {
-        diagnostics::collect(db, self.root_file, sink)
+        let source_file = db.source_file();
+        diagnostics::collect(db, source_file, sink);
+        if source_file != self.root_file {
+            diagnostics::collect(db, self.root_file, &mut ErrorsOnly(sink))
+        }
     }
 
     pub fn root_file(self) -> FileId {

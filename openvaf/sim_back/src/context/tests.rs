@@ -73,7 +73,7 @@ module rnd(a, c);
 endmodule
 "#;
     let mut db = CompilationDB::new_virtual(src).unwrap();
-    db.set_full_semantics_flag(true);
+    db.set_full_semantics_flag(true).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
     let found: Vec<String> = Context::detect_hidden_state(&db, &mut literals, &modules[0])
@@ -166,7 +166,7 @@ module ev_opvar(a, b);
 endmodule
 "#;
     let mut db = CompilationDB::new_virtual(src).unwrap();
-    db.set_full_semantics_flag(true);
+    db.set_full_semantics_flag(true).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
     let mut found: Vec<String> = Context::detect_hidden_state(&db, &mut literals, &modules[0])
@@ -229,7 +229,7 @@ endmodule
 "#;
     for compact in [true, false] {
         let mut db = CompilationDB::new_virtual(src).unwrap();
-        db.set_full_semantics_flag(!compact);
+        db.set_full_semantics_flag(!compact).unwrap();
         let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
         let mut literals = Rodeo::new();
         let module =
@@ -286,7 +286,7 @@ endmodule
 "#;
     let dump = |src: &str, compact: bool| {
         let mut db = CompilationDB::new_virtual(src).unwrap();
-        db.set_full_semantics_flag(!compact);
+        db.set_full_semantics_flag(!compact).unwrap();
         let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
         let mut literals = Rodeo::new();
         let compiled =

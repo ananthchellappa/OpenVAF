@@ -569,44 +569,65 @@ impl DefCollector<'_> {
         };
         let expected_params = params_of(false);
         let local_params = params_of(true);
-        let port_names: Vec<Name> = target_module
-            .nodes
-            .iter()
-            .filter(|node| node.is_port)
-            .map(|node| node.name.clone())
-            .collect();
-        let num_ports = target_module.num_ports as usize;
-
         let ast_id_map = self.db.ast_id_map(self.root_file);
-        let ast =
-            ast_id_map.get(inst.ast_id).to_node(&self.db.parse(self.root_file).tree().syntax());
+        let root = self.db.parse(self.root_file).tree();
+        let ast = ast_id_map.get(inst.ast_id).to_node(root.syntax());
         let Some(unit) = ast.instance_units().nth(inst.unit_idx) else { return };
+
+        // The ports as the header of the module lists them, a bus port once: an
+        // instantiation connects a port, not its bits (Verilog-AMS 2023, 6.5.4 and 6.5.5:
+        // "The name of port cannot be a bit select or a part select").
+        let port_names: Vec<Name> =
+            ast_id_map.get(target_module.ast_id).to_node(root.syntax()).header_port_names();
 
         if let Some(port_conns) = unit.port_conns() {
             let conns: Vec<_> = port_conns.port_conns().collect();
-            let all_positional = conns.iter().all(|c| c.name().is_none());
-            if all_positional {
-                if conns.len() != num_ports {
-                    self.map.diagnostics.push(DefDiagnostic::InstancePortCountMismatch {
+            let by_name = conns.iter().filter(|conn| conn.name().is_some()).count();
+            if by_name != 0 && by_name != conns.len() {
+                // "The two types of module port connections can not be mixed; connections
+                // to the ports of a particular module instance shall be all by order or
+                // all by name." (6.5.5)
+                self.map.diagnostics.push(DefDiagnostic::MixedInstancePorts {
+                    ast_id,
+                    instance: inst.name.clone(),
+                    module: inst.module.clone(),
+                });
+            } else if by_name == 0 {
+                // "When a module is instantiated, all of its ports need not be connected."
+                // (6.5.6): a list by order may be shorter than that of the ports
+                if conns.len() > port_names.len() {
+                    self.map.diagnostics.push(DefDiagnostic::TooManyInstancePorts {
                         ast_id,
                         instance: inst.name.clone(),
                         module: inst.module.clone(),
-                        expected: num_ports,
+                        expected: port_names.len(),
                         found: conns.len(),
                     });
                 }
             } else {
-                for conn in &conns {
-                    if let Some(name) = conn.name() {
-                        let name = name.as_name();
-                        if !port_names.contains(&name) {
-                            self.map.diagnostics.push(DefDiagnostic::UnknownInstancePort {
-                                ast_id,
-                                instance: inst.name.clone(),
-                                module: inst.module.clone(),
-                                port: name,
-                            });
-                        }
+                let mut connected: Vec<Name> = Vec::new();
+                let mut twice: Vec<Name> = Vec::new();
+                for name in conns.iter().filter_map(|conn| conn.name()) {
+                    let name = name.as_name();
+                    if !port_names.contains(&name) {
+                        // "The name of port shall be the name specified in the module
+                        // definition." (6.5.5)
+                        self.map.diagnostics.push(DefDiagnostic::UnknownInstancePort {
+                            ast_id,
+                            instance: inst.name.clone(),
+                            module: inst.module.clone(),
+                            port: name,
+                        });
+                    } else if !connected.contains(&name) {
+                        connected.push(name);
+                    } else if !twice.contains(&name) {
+                        self.map.diagnostics.push(DefDiagnostic::InstancePortConnectedTwice {
+                            ast_id,
+                            instance: inst.name.clone(),
+                            module: inst.module.clone(),
+                            port: name.clone(),
+                        });
+                        twice.push(name);
                     }
                 }
             }

@@ -21,6 +21,9 @@ pub struct CompilationDB {
     storage: salsa::Storage<CompilationDB>,
     vfs: Arc<RwLock<Vfs>>,
     root_file: FileId,
+    /// The file as it was written. It is the root file unless its instantiations were
+    /// flattened (`crate::elaborate`), which makes a text of its own the root file.
+    source_file: FileId,
 }
 
 impl Upcast<dyn HirDefDB> for CompilationDB {
@@ -66,8 +69,16 @@ impl CompilationDB {
 
     /// Selects full Verilog-A semantics (`-s`, hidden state allowed) or a compact
     /// model (default). Validation depends on it.
-    pub fn set_full_semantics_flag(&mut self, full: bool) {
-        self.set_full_semantics(full)
+    ///
+    /// A file with an error is not flattened, and what is an error depends on this option:
+    /// the instantiations of the file are looked at again when it changes. That fails as
+    /// [`CompilationDB::new`] does, if the file cannot be flattened.
+    pub fn set_full_semantics_flag(&mut self, full: bool) -> Result<()> {
+        if self.full_semantics() == full {
+            return Ok(());
+        }
+        self.set_full_semantics(full);
+        crate::elaborate::elaborate_instantiations(self)
     }
 
     /// Selects the IEEE 1364-2005 generator for `$random`/`$arandom` (`--ieee1364`).
@@ -92,6 +103,11 @@ impl CompilationDB {
         self.root_file = root_file;
     }
 
+    /// The file as it was written, also where a flattened text is the root file
+    pub(crate) fn source_file(&self) -> FileId {
+        self.source_file
+    }
+
     pub fn new<'a>(
         root_file: VfsPath,
         contents: Result<Vec<u8>, io::Error>,
@@ -108,8 +124,12 @@ impl CompilationDB {
         let root_file = vfs.ensure_file_id(root_file);
         vfs.set_file_contents(root_file, contents.into());
 
-        let mut res =
-            Self { storage: salsa::Storage::default(), vfs: Arc::new(RwLock::new(vfs)), root_file };
+        let mut res = Self {
+            storage: salsa::Storage::default(),
+            vfs: Arc::new(RwLock::new(vfs)),
+            root_file,
+            source_file: root_file,
+        };
 
         let include_dirs: Result<Arc<[_]>> =
             once(Ok(VfsPath::new_virtual_path("/std".to_owned()))).chain(include_dirs).collect();
@@ -173,6 +193,7 @@ impl ParallelDatabase for CompilationDB {
             storage: self.storage.snapshot(),
             vfs: self.vfs.clone(),
             root_file: self.root_file,
+            source_file: self.source_file,
         };
 
         salsa::Snapshot::new(db)

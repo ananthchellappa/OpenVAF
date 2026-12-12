@@ -10,7 +10,7 @@ use super::{
     EventStmt, Expr, ForStmt, Function, ModulePortKind, Path, PortFlow, Range, Stmt, StrLit,
 };
 use crate::ast::{self, support, AstNode};
-use crate::name::kw;
+use crate::name::{kw, AsName, Name};
 use crate::SyntaxKind::{IDENT, NULL_ARG, ROOT_KW};
 use crate::{SyntaxNode, SyntaxToken, T};
 
@@ -177,6 +177,23 @@ impl ast::ModuleDecl {
 
     pub fn body_ports(&self) -> AstChildren<ast::BodyPortDecl> {
         support::children(self.syntax())
+    }
+
+    /// The names of the ports in the order of the header (`module foo(p, n, bus);`), a bus
+    /// port once: the ports as an instantiation connects them, by order or by name.
+    ///
+    /// They are read from the header and not from the nodes of the module, where the bits
+    /// of a vectored port beyond its first stand wherever its `[msb:lsb]` range is
+    /// declared in the body of the module, and not at the place of the port.
+    pub fn header_port_names(&self) -> Vec<Name> {
+        let Some(ports) = self.module_ports() else { return Vec::new() };
+        ports
+            .ports()
+            .flat_map(|port| match port.kind() {
+                ModulePortKind::Name(name) => vec![name.as_name()],
+                ModulePortKind::PortDecl(decl) => decl.names().map(|n| n.as_name()).collect(),
+            })
+            .collect()
     }
 }
 
