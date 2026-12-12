@@ -183,13 +183,7 @@ impl Topology {
                 } else {
                     return Contribution::default();
                 };
-                let is_collapsed = ctx
-                    .intern
-                    .outputs
-                    .get(&PlaceKind::CollapseImplicitEquation(eq))
-                    .and_then(|val| val.expand())
-                    .map(|val| strip_optbarrier(&ctx.func, val));
-                if is_collapsed == Some(TRUE) {
+                if Self::is_never_reached(ctx, eq) {
                     ctx.func.dfg.replace_uses(eq_val, F_ZERO);
                     return Contribution::default();
                 }
@@ -346,6 +340,23 @@ impl Topology {
     fn branches(&self) -> typed_indexmap::map::Iter<'_, BranchId, BranchWrite, BranchInfo> {
         self.branches.iter_enumerated()
     }
+
+    /// Whether the statement that made the implicit equation `eq` is never reached, as in
+    /// `if (0) x = idt(y);`.
+    ///
+    /// The flag that collapses the unknown of the equation is true at the start and is set
+    /// to false where the statement runs. It is the constant true at the end exactly when
+    /// no path leads to the statement.
+    pub(crate) fn is_never_reached(ctx: &Context, eq: ImplicitEquation) -> bool {
+        let collapse = ctx
+            .intern
+            .outputs
+            .get(&PlaceKind::CollapseImplicitEquation(eq))
+            .and_then(|val| val.expand())
+            .map(|val| strip_optbarrier(&ctx.func, val));
+        collapse == Some(TRUE)
+    }
+
     fn new_implicit_equation(&mut self, eq: ImplicitEquation, contributes: Contribution) {
         if contributes.resist != F_ZERO {
             self.contributes.insert(

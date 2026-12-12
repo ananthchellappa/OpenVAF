@@ -55,6 +55,24 @@ pub struct DaeSystem {
 
 impl DaeSystem {
     pub(crate) fn new(ctx: &mut Context, contributions: topology::Topology) -> DaeSystem {
+        // The implicit equations of statements that are never reached
+        // (`if (0) x = idt(y);`). The topology keeps an entry without a contribution for
+        // such an equation, so that the indices of the others hold. Nothing writes a row
+        // for it, the simulator does not either (it stamps the rows of a delay that
+        // runs), and nothing reads its unknown. As an unknown it is an empty row and an
+        // empty column of the matrix: the simulator reports a singular matrix, or solves
+        // it and returns wrong values for the other unknowns. It gets no unknown.
+        let never_reached: Vec<_> = contributions
+            .implicit_equations
+            .iter_enumerated()
+            .filter(|(eq, contribution)| {
+                contribution.unknown.is_none()
+                    && contribution.is_trivial()
+                    && topology::Topology::is_never_reached(ctx, *eq)
+            })
+            .map(|(eq, _)| eq)
+            .collect();
+
         // Topology is consumed here.
         let mut builder =
             Builder::new(ctx).with_small_signal_network(contributions.small_signal_vals);
@@ -63,6 +81,9 @@ impl DaeSystem {
             builder.build_branch(branch, &contributions)
         }
         for (eq, contributions) in contributions.implicit_equations.iter_enumerated() {
+            if never_reached.contains(&eq) {
+                continue;
+            }
             builder.build_implicit_equation(eq, contributions)
         }
         builder.finish()

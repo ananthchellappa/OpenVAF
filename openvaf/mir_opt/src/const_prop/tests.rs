@@ -1,5 +1,5 @@
 use expect_test::{expect, Expect};
-use mir::ControlFlowGraph;
+use mir::{ControlFlowGraph, Function, Value};
 use mir_reader::parse_function;
 
 use crate::sparse_conditional_constant_propagation;
@@ -10,6 +10,100 @@ fn check(src: &str, data_flow_result: Expect) {
     cfg.compute(&func);
     sparse_conditional_constant_propagation(&mut func, &cfg);
     data_flow_result.assert_eq(&func.to_debug_string());
+}
+
+/// Every use that a value lists is an operand that reads this value, and belongs to an
+/// instruction of the layout
+fn check_use_lists(func: &Function) {
+    for val in 0..func.dfg.num_values() {
+        let val: Value = val.into();
+        for use_ in func.dfg.uses(val) {
+            let (inst, pos) = func.dfg.use_to_operand(use_);
+            assert_eq!(
+                func.dfg.use_to_value(use_),
+                val,
+                "{val} lists operand {pos} of {inst}, which reads another value"
+            );
+            assert!(
+                func.layout.inst_block(inst).is_some(),
+                "{val} lists operand {pos} of {inst}, which is not in the layout"
+            );
+        }
+    }
+}
+
+/// A block that is never reached may end in a branch on a value that lives on, such as a
+/// parameter. The pass turns the condition of such a branch into `false`. The use lists must
+/// follow: otherwise the parameter goes on listing the branch after the block is removed, and
+/// a pass that walks the uses of the parameter reaches an instruction that no longer exists
+/// (`if (0) y = idt(x);` stopped the compiler that way).
+#[test]
+pub fn dead_branch_on_param() {
+    let raw = r##"
+        function %bar(v20, v21) {
+        block0:
+            br v1, block1, block3
+        block1:
+            br v20, block2, block3
+        block2:
+            jmp block3
+        block3:
+            v22 = bnot v20
+            v23 = imul v21, v21
+        }
+    "##;
+
+    let (mut func, _) = parse_function(raw).unwrap();
+    let mut cfg = ControlFlowGraph::new();
+    cfg.compute(&func);
+    let dead_branch = func.layout.last_inst(func.layout.blocks().nth(1).unwrap()).unwrap();
+    assert_eq!(func.dfg.uses(20u32.into()).count(), 2);
+
+    sparse_conditional_constant_propagation(&mut func, &cfg);
+    check_use_lists(&func);
+
+    // what the removal of the dead block does
+    func.dfg.zap_inst(dead_branch);
+    func.layout.remove_inst(dead_branch);
+    check_use_lists(&func);
+    assert_eq!(func.dfg.uses(20u32.into()).count(), 1);
+}
+
+/// The same with the dead branch as the first, the last and the only use of the parameter:
+/// the place in the list decides which links a wrong removal breaks
+#[test]
+pub fn dead_branch_on_param_any_place() {
+    const BLOCKS: [&str; 3] = [
+        "block1:\n br v20, block2, block3\n block2:\n jmp block3\n block3:\n v22 = bnot v20\n",
+        "block1:\n v22 = bnot v20\n br v1, block2, block3\n block2:\n br v20, block3, block3\n \
+         block3:\n v23 = bnot v20\n",
+        "block1:\n br v20, block2, block3\n block2:\n jmp block3\n block3:\n v22 = bnot v2\n",
+    ];
+    for (k, blocks) in BLOCKS.iter().enumerate() {
+        let raw = format!("function %bar(v20) {{\n block0:\n br v1, block1, block3\n {blocks} }}");
+        let (mut func, _) = parse_function(&raw).unwrap();
+        let mut cfg = ControlFlowGraph::new();
+        cfg.compute(&func);
+        let before = func.dfg.uses(20u32.into()).count();
+
+        sparse_conditional_constant_propagation(&mut func, &cfg);
+        check_use_lists(&func);
+
+        let dead: Vec<_> = func
+            .layout
+            .blocks()
+            .filter_map(|bb| func.layout.last_inst(bb))
+            .filter(
+                |inst| matches!(func.dfg.as_branch(*inst), Some((cond, ..)) if cond == mir::FALSE),
+            )
+            .collect();
+        for inst in dead {
+            func.dfg.zap_inst(inst);
+            func.layout.remove_inst(inst);
+        }
+        check_use_lists(&func);
+        assert!(func.dfg.uses(20u32.into()).count() < before, "case {k}");
+    }
 }
 
 #[test]

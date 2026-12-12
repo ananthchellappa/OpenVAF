@@ -455,6 +455,25 @@ The limits:
 
 Checked in ngspice and in VACASK, with and without `-s`, against modules without a repeat statement (the passes written out, a `while` loop with a counter of its own, the closed form) and against numbers worked out by hand: operating point, small signal, DC sweeps of a voltage and of the voltage that is the count (with every half from -0.5 V to 3.5 V), a sweep of the parameter that is the count, transients with `ddt()` and `idt()` behind the loop, a `timer()` event in ngspice with a trigger of a named event in the loop, the lines of a `$strobe` in the statement. The derivative of every output is also held against a finite difference of the operating points, and a count that does not fit an integer against an integer variable that is assigned the same value.
 
+Statements that are never reached
+=================================
+An analog operator may stand under a condition that does not change: "Analog operators shall not be used inside conditional (if, case, or ?:) statements unless the conditional expression controlling the statement consists of terms which can not change their value during the course of a simulation" (Verilog-AMS 2023, 4.5.15). A condition that the compiler can work out, as in `if (0) x = idt(y);`, the `else` of `if (1)` or the unused item of `case (1)`, leaves a statement that is never reached. Models have such statements where a macro switches a part of them off.
+
+A statement that is never reached changes nothing of the equations: the module has the unknowns, the matrix entries and the delays of the module without the statement, and its results are the same, digit for digit (for an event statement see below).
+
+- The operators with an unknown of their own (`idt`, `idtmod`, `laplace_*`, `absdelay`) get no unknown for a statement that is never reached, and a delay gets no entry in the table of delays. Before, the unknown stayed without an equation, an empty row and column of the matrix: for a never-reached delay ngspice reported a singular matrix, and for a never-reached integrator or filter in front of a live operator it returned a wrong result without a message (the integral of a ramp from 0 V to 1 V over 1 s read 0.0043 V·s in place of 0.5 V·s; a live delay behind a never-reached filter returned 0).
+- A never-reached `idt`, `idtmod` or `$limit`, and with `-s` a never-reached `@(initial_step)` or `@(final_step)`, stopped the compiler ("called `Option::unwrap()` on a `None` value"). They compile.
+- A condition on a parameter (`if (p) x = idt(y);`) is not such a case and is what it was: the statement has its unknown, and the simulator removes it for an instance whose parameter switches the statement off.
+
+What a never-reached statement still leaves is storage, flags and the entry of an event, which the description of a module takes from the source:
+
+- a few unused bytes in each instance for a delay (its delay time) and for an `idt` with a reset (its stored values), and for the latter the flag that the module has hidden state;
+- a state for a `$limit` on a branch that no live `$limit` uses;
+- the flag that the module waits for `@(initial_step)` or `@(final_step)`: the simulator signals the step, and no statement runs;
+- the entry of a never-reached `@(cross())`, `@(above())`, `@(timer())` or `@(absdelta())` in the table of events. The simulator monitors an event whose arguments are all 0 and whose statement never runs. The values of a simulation are those of the module without the statement; the time points of a transient are not (ngspice treats a module with an event differently from one without). ngspice does not load a module with `absdelta` and makes no exception for one that is never reached.
+
+Checked in ngspice with and without `-s`, at two time scales (a ramp of 1 s and of 1 µs) and two tolerances (`reltol` 1e-3 and 1e-6), with the statement in front of and behind the live ones: 31 cases. Before the change 26 of them failed in one of their forms: the compiler stopped on 17, ngspice reported a singular matrix for 6 and returned wrong values for 7 (some cases fail in one way with the statement in front and in another with it behind). The other 5 are a never-reached filter alone and the four that a parameter switches.
+
 Random generators
 =================
 The Verilog specification IEEE-1364 specifies the random generator and the corresponding code for generating the distributions provided by Verilog/Verilog-AMS. This generator uses a 32-bit state and is not very good (just like other 32-bit state random generators). Furthermore, the approach for generating other distributions from the basic uniform random generator is quite inefficient in IEEE-1364. OpenVAF tries to improve this to some extent by mixing the resulting values, avoiding the skipping of certain combinations, and introducing better algorithms for generating other distributions. The improved generators are used by default. If you want the old IEEE-1364 generators, pass the `--ieee1364` command line option. 

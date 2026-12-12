@@ -445,11 +445,20 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             .absdelay_equations
             .iter()
             .enumerate()
-            .map(|(i, &(eq_y, eq_z, _))| OsdiAbsDelay {
-                y_node: find_node(eq_y),
-                z_node: find_node(eq_z),
-                td_offset: inst_data.delay_time_offset(i, target_data).unwrap_or(u32::MAX),
-                maxdelay_offset: inst_data.delay_max_offset(i, target_data).unwrap_or(u32::MAX),
+            .filter_map(|(i, &(eq_y, eq_z, _))| {
+                let (y_node, z_node) = (find_node(eq_y), find_node(eq_z));
+                // A delay that is never reached (`if (0) x = absdelay(y, td);`) has no
+                // unknowns and is left out: the simulator has nothing to stamp for it,
+                // and it reads the nodes of every delay of the table
+                if y_node == u32::MAX && z_node == u32::MAX {
+                    return None;
+                }
+                Some(OsdiAbsDelay {
+                    y_node,
+                    z_node,
+                    td_offset: inst_data.delay_time_offset(i, target_data).unwrap_or(u32::MAX),
+                    maxdelay_offset: inst_data.delay_max_offset(i, target_data).unwrap_or(u32::MAX),
+                })
             })
             .collect()
     }
@@ -527,6 +536,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
     ) -> OsdiDescriptor<'ll> {
         let collapsible = self.collapsible();
         let inputs = self.inputs();
+        let absdelays = self.absdelays(target_data);
         let OsdiCompilationUnit { ref inst_data, ref model_data, module, cx, .. } = *self;
 
         unsafe {
@@ -662,8 +672,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 noise_source_type,
                 load_noise_params: self.load_noise_params(),
                 module_flags,
-                absdelay_count: module.intern.absdelay_equations.len() as u32,
-                absdelays: self.absdelays(target_data),
+                absdelay_count: absdelays.len() as u32,
+                absdelays,
                 jacobian_values: self.jacobian_values(target_data),
                 accept: self.accept(),
                 transition_count: self.inst_data.num_transitions,

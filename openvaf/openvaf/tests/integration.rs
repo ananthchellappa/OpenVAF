@@ -2291,6 +2291,168 @@ fn unsupported_in_equations_test() -> Result<()> {
     Ok(())
 }
 
+/// A statement that is never reached changes nothing of the equations: the module with it
+/// has the unknowns, the matrix entries and the delays of the module without it. What such
+/// a statement still leaves is storage, flags and the entry of an event (`Left` below).
+///
+/// Two defects are covered. Such a statement stopped the compiler when it holds a branch on
+/// a flag of the simulator that the compiler writes itself: `idt` and `idtmod` (the flag
+/// that enables integration), `$limit`, and with `-s` `@(initial_step)` and `@(final_step)`.
+/// And an operator with an unknown of its own (`idt`, `idtmod`, `laplace_*`, `absdelay`)
+/// kept that unknown without an equation, an empty row and column of the matrix: ngspice
+/// reported a singular matrix for a delay, and for an integrator before a live one it
+/// returned a wrong integral without a message.
+fn dead_code_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // What a statement that is never reached may still leave: nothing of the equations,
+    // only storage and flags, which the description of the module takes from the source
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Left {
+        Nothing,
+        /// bytes of the instance that nothing uses
+        Storage,
+        /// a flag of the module: the simulator signals a step that no statement waits for
+        Flag,
+        /// both, for the stored values of an `idt` with a reset
+        StorageAndFlag,
+        /// a state of `$limit`
+        State,
+        /// the entry of an event in the table of events, with its storage: the simulator
+        /// monitors an event whose arguments are 0 and whose statement never runs
+        Event,
+    }
+    use Left::*;
+
+    // the statements that run, the statement that never runs, and what it leaves
+    const CASES: [(&str, &str, Left); 34] = [
+        ("", "if (0) y = idt(V(a, b), 0);", Nothing),
+        ("", "if (0) y = idt(V(a, b));", Nothing),
+        ("", "if (0) y = idt(1.0);", Nothing),
+        ("", "if (0) y = idtmod(V(a, b), 0, 1);", Nothing),
+        ("", "if (0) begin y = idt(V(a, b), 0, V(a, b) > 0.5); end", StorageAndFlag),
+        ("x = 1;", "if (1) x = 1; else y = idt(V(a, b), 0);", Nothing),
+        ("x = 1;", "if (2 > 1) x = 1; else y = idtmod(V(a, b), 0, 1);", Nothing),
+        ("x = 1;", "case (1) 0: y = idt(V(a, b), 0); default: x = 1; endcase", Nothing),
+        ("x = idt(V(a, b), 0);", "if (0) y = idt(V(a, b), 0);", Nothing),
+        ("x = idt(V(a, b), 0);", "if (0) y = idtmod(V(a, b), 0, 1);", Nothing),
+        ("", "if (0) y = $limit(V(a, b), \"pnjlim\", 0.025, 0.6);", State),
+        (
+            "x = $limit(V(a, b), \"pnjlim\", 0.025, 0.6);",
+            "if (0) y = $limit(V(a, b), \"pnjlim\", 0.025, 0.6);",
+            // the two share the state of the branch
+            Nothing,
+        ),
+        ("", "if (0) begin @(initial_step) y = 1; end", Flag),
+        ("", "if (0) begin @(final_step) y = 1; end", Flag),
+        ("@(initial_step) x = 1;", "if (0) begin @(initial_step) y = 1; end", Nothing),
+        ("@(cross(V(a, b) - 0.5, +1)) x = 1;", "if (0) begin @(initial_step) y = 1; end", Flag),
+        ("", "if (0) y = laplace_nd(V(a, b), {1}, {1, 1});", Nothing),
+        ("x = idt(V(a, b), 0);", "if (0) y = laplace_nd(V(a, b), {1}, {1, 1});", Nothing),
+        (
+            "x = laplace_nd(V(a, b), {1}, {1, 1});",
+            "if (0) y = laplace_zp(V(a, b), {-1, 0}, {-2, 0});",
+            Nothing,
+        ),
+        ("", "if (0) y = absdelay(V(a, b), 1e-9);", Storage),
+        ("x = idt(V(a, b), 0);", "if (0) y = absdelay(V(a, b), 1e-9);", Storage),
+        ("x = absdelay(V(a, b), 1e-9);", "if (0) y = absdelay(V(a, b), 2e-9);", Storage),
+        (
+            "x = absdelay(V(a, b), 1e-9, 2e-9);",
+            "if (0) y = absdelay(V(a, b), 2e-9, 3e-9);",
+            Storage,
+        ),
+        ("x = absdelay(V(a, b), 1e-9);", "if (0) y = idt(absdelay(V(a, b), 2e-9), 0);", Storage),
+        ("", "if (0) begin @(cross(V(a, b) - 0.5, +1)) y = 1; end", Event),
+        (
+            "@(cross(V(a, b) - 0.5, +1)) x = 1;",
+            "if (0) begin @(cross(V(a, b) - 0.3, -1)) y = 1; end",
+            Event,
+        ),
+        ("", "if (0) begin @(timer(1e-9)) y = 1; end", Event),
+        ("", "if (0) begin @(above(V(a, b) - 0.5)) y = 1; end", Event),
+        ("", "if (0) begin @(absdelta(V(a, b), 0.1)) y = 1; end", Event),
+        ("", "if (0) y = transition(V(a, b) > 0.5 ? 1.0 : 0.0, 0, 1e-9);", Nothing),
+        ("", "if (0) y = slew(V(a, b), 1e6);", Nothing),
+        ("", "if (0) y = last_crossing(V(a, b) - 0.5, +1);", Nothing),
+        ("", "if (0) y = ddt(V(a, b));", Nothing),
+        ("x = ddt(V(a, b));", "if (0) y = ddt(2 * V(a, b));", Nothing),
+    ];
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut failures = Vec::new();
+    for (k, (live, dead, left)) in CASES.iter().enumerate() {
+        // the dead statement after the live ones, and before them: its place in the lists
+        // of the compiler differs
+        for (order, body) in [format!("{live}\n        {dead}"), format!("{dead}\n        {live}")]
+            .iter()
+            .enumerate()
+        {
+            for compact in [true, false] {
+                // the equations of the module, and its storage, flags and events
+                let facts = |name: &str, body: &str| -> Result<(Vec<u32>, [u32; 4])> {
+                    let src = format!(
+                        "`include \"disciplines.vams\"\nmodule test(a, b);\n    inout a, b;\n    \
+                         electrical a, b;\n    real x, y;\n    analog begin\n        x = 0.0;\n        \
+                         y = 0.0;\n        {body}\n        I(a, b) <+ (1e-3 + x + y) * V(a, b);\n    \
+                         end\nendmodule\n"
+                    );
+                    let root_file = dir.join(format!("openvaf_dead_code_test_{k}_{name}.va"));
+                    std::fs::write(&root_file, src)?;
+                    let desc = &compile_and_load_modules(&root_file, compact)[0];
+                    let equations = vec![
+                        desc.num_nodes,
+                        desc.num_terminals,
+                        desc.num_jacobian_entries,
+                        desc.num_resistive_jacobian_entries,
+                        desc.num_reactive_jacobian_entries,
+                        desc.num_params,
+                        desc.num_opvars,
+                        desc.num_inputs,
+                        desc.num_collapsible,
+                        desc.model_size,
+                        desc.absdelay_count,
+                    ];
+                    let events = desc.events().len() as u32;
+                    Ok((
+                        equations,
+                        [desc.instance_size, desc.module_flags, desc.num_states, events],
+                    ))
+                };
+                let (with, rest) = facts(&format!("with_{order}"), body)?;
+                let (without, rest0) = facts("without", live)?;
+                let [size, flags, states, events] = rest;
+                let [size0, flags0, states0, events0] = rest0;
+                let storage = size > size0;
+                let flag = flags != flags0 && flags & flags0 == flags0;
+                let state = states > states0;
+                let event = events == events0 + 1;
+                let found = match (storage, flag, state, event) {
+                    _ if size < size0 || states < states0 || flags & flags0 != flags0 => None,
+                    _ if events != events0 && !event => None,
+                    (false, false, false, false) => Some(Nothing),
+                    (true, false, false, false) => Some(Storage),
+                    (false, true, false, false) => Some(Flag),
+                    (true, true, false, false) => Some(StorageAndFlag),
+                    (false, false, true, false) => Some(State),
+                    (true, false, false, true) => Some(Event),
+                    _ => None,
+                };
+                if with != without || found != Some(*left) {
+                    failures.push(format!(
+                        "compact = {compact}, order {order}: {dead} changes the module of: \
+                         {live}\n    with    {with:?} {rest:?}\n    without {without:?} \
+                         {rest0:?}\n    left {found:?}, expected {left:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
 /// The values of a string parameter are given by a list, `from '{"a", "b"}` or
 /// `exclude '{"a", "b"}` (Verilog-AMS 2023, 3.4.2). Every string of the list counts.
 fn string_param_range_test() -> Result<()> {
@@ -2354,6 +2516,7 @@ harness! {
         Test::new("noise", &test_noise),
         Test::new("absdelay_maxdelay_offset", &absdelay_maxdelay_offset_test),
         Test::new("unsupported_in_equations", &unsupported_in_equations_test),
+        Test::new("dead_code", &dead_code_test),
         Test::new("idt_initial_condition", &idt_initial_condition_test),
         Test::new("idt_reset", &idt_reset_test),
         Test::new("idt_reset_accept", &idt_reset_accept_test),

@@ -58,15 +58,39 @@ pub fn sparse_conditional_constant_propagation(func: &mut Function, cfg: &Contro
             }
         }
     }
-    for bb in func.layout.blocks() {
-        if !executable_blocks.contains(bb) {
-            if let Some(last_inst) = func.layout.last_inst(bb) {
-                // break loops so bb simplify has an easier time
-                if let InstructionData::Branch { cond, .. } = &mut func.dfg.insts[last_inst] {
-                    *cond = FALSE;
-                }
-            }
-        }
+    // break loops so bb simplify has an easier time
+    let dead_branches: Vec<_> = func
+        .layout
+        .blocks()
+        .filter(|bb| !executable_blocks.contains(*bb))
+        .filter_map(|bb| func.layout.last_inst(bb))
+        .filter_map(|inst| match func.dfg.insts[inst] {
+            InstructionData::Branch { cond, .. } => Some((inst, cond)),
+            _ => None,
+        })
+        .collect();
+    for (inst, cond) in dead_branches {
+        set_dead_branch_cond(func, inst, cond);
+    }
+}
+
+/// Turns the condition `cond` of the branch `inst` of a block that is never reached into
+/// `false`.
+///
+/// The use lists follow the change. The condition may be a value that lives on, a parameter
+/// for instance. Written in place, such a value goes on listing the branch as a use: the
+/// removal of the block then looks the use up under `false`, takes it out of the wrong list,
+/// and a pass that walks the uses of the value reaches an instruction that no longer exists.
+fn set_dead_branch_cond(func: &mut Function, inst: Inst, cond: Value) {
+    if cond == FALSE {
+        return;
+    }
+    let use_ = func.dfg.operands(inst)[0];
+    if func.dfg.is_use_detachted(use_) {
+        // no list holds the use, so there is none to keep in step
+        func.dfg.instr_args_mut(inst)[0] = FALSE;
+    } else {
+        func.dfg.set_operand_value(FALSE, inst, 0);
     }
 }
 
