@@ -456,6 +456,8 @@ impl<'a> Processor<'a> {
                         parse_macro_call(p, err, &[], &mut self.source_map, p.end());
                     let span = CtxSpan { range, ctx: p.ctx() };
                     self.call_macro(&call, span, TiSlice::from_ref(&[]), p.dst, err);
+                    // `T `N is `real x`: the blanks behind the call stay behind its text
+                    p.save_trivia_behind_previous(err);
                 }
 
                 _ => {

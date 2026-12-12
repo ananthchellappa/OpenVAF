@@ -222,6 +222,50 @@ impl<'a, 'd> Parser<'a, 'd> {
         }))
     }
 
+    /// The blanks and comments between the token that was consumed last and the current
+    /// one, as far as they stand in front of `end`: where they are among the tokens of the
+    /// lexer, and where the first of them begins in the text.
+    ///
+    /// The call of a macro and an argument in the text of a macro are consumed without
+    /// them ([`Parser::bump`]). They belong behind what the call or the argument stands
+    /// for: `` `T `N `` is `real x` and not `realx`.
+    fn trivia_behind_previous(&self, end: FullTokenIdx) -> (Range<FullTokenIdx>, TextSize) {
+        let first = self.relevant_tokens[self.pos - 1u32].1 + 1u32;
+        let len: TextSize =
+            self.full_tokens[first..self.full_token_pos].iter().map(|token| token.len).sum();
+        (first..min(end, self.full_token_pos).max(first), self.offset - len)
+    }
+
+    /// Writes the blanks and comments behind the token that was consumed last to the
+    /// tokens that leave the preprocessor (see [`Parser::trivia_behind_previous`])
+    pub(crate) fn save_trivia_behind_previous(&mut self, err: &mut Vec<PreprocessorDiagnostic>) {
+        let (range, mut offset) = self.trivia_behind_previous(self.full_token_pos);
+        self.dst.extend(self.full_tokens[range].iter().filter_map(|token| {
+            let res = Self::convert_lexer_token(*token, offset, self.src, err, self.ctx);
+            offset += token.len;
+            let (kind, range) = res?;
+            Some(crate::Token { span: CtxSpan { range, ctx: self.ctx }, kind })
+        }))
+    }
+
+    /// Writes the blanks and comments behind the token that was consumed last to the text
+    /// of a macro or of an argument that ends at `end` (see
+    /// [`Parser::trivia_behind_previous`])
+    pub(crate) fn save_trivia_behind_previous_to_macro(
+        &mut self,
+        dst: &mut Vec<ParsedToken<'a>>,
+        end: FullTokenIdx,
+        err: &mut Vec<PreprocessorDiagnostic>,
+    ) {
+        let (range, mut offset) = self.trivia_behind_previous(end);
+        dst.extend(self.full_tokens[range].iter().filter_map(|token| {
+            let res = Self::convert_lexer_token(*token, offset, self.src, err, self.ctx);
+            offset += token.len;
+            let (kind, range) = res?;
+            Some(ParsedToken { kind: kind.into(), range })
+        }))
+    }
+
     pub(crate) fn bump_to_macro(
         &mut self,
         dst: &mut Vec<ParsedToken<'a>>,

@@ -442,6 +442,74 @@ fn macro_without_arguments_keeps_the_list() {
     assert!(text.contains("max(a,b);") && text.contains("max();"), "{text}");
 }
 
+/// The blanks and comments behind the call of a macro, and behind an argument in the text of a
+/// macro, stay in the text. Without them the text of the syntax tree does not read as its
+/// tokens: `` `T `N; `` was `realx;` and `nam=def from[lwr:upr]` of a parameter macro was
+/// `g=1.0from[0.0:10.0]`. The tokens were right all the same; a file with an instantiation is
+/// compiled from that text, read once more, and failed.
+#[test]
+fn blanks_behind_macros_are_kept() {
+    let (tokens, messages, _) = expanded_tokens(
+        "`define T real\n\
+         `define N x\n\
+         `define TWO 2.0\n\
+         `define MPRcc(nam,def,lwr,upr) parameter real nam=def from[lwr:upr];\n\
+         `define DECL(t, n) t n;\n\
+         `define BOTH `T `N;\n\
+         `define LAST(t) t `N\n\
+         `T `N;\n\
+         `TWO (a, b);\n\
+         `MPRcc(g,1.0,0.0,10.0)\n\
+         `DECL(real,y)\n\
+         `BOTH\n\
+         `T /* a comment */ `N;\n\
+         `MPRcc(h,`TWO,0.0,`TWO * 2)\n\
+         `LAST(real) ;\n\
+         `T\n\
+         `N\n\
+         ;\n\
+         `MPRcc(k,`TWO /* two */,0.0,10.0)\n",
+    );
+    assert_eq!(messages, [] as [String; 0]);
+    let text: String = tokens.iter().map(|(_, text)| text.as_str()).collect();
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    assert_eq!(
+        lines,
+        [
+            "real x;",
+            "2.0 (a, b);",
+            "parameter real g=1.0 from[0.0:10.0];",
+            "real y;",
+            "real x;",
+            "real /* a comment */ x;",
+            "parameter real h=2.0 from[0.0:2.0 * 2];",
+            "real x ;",
+            "real",
+            "x",
+            ";",
+            "parameter real k=2.0 /* two */ from[0.0:10.0];",
+        ]
+    );
+
+    // the text reads as its tokens
+    let mut pos = 0;
+    let read_again: Vec<&str> = lexer::tokenize(&text)
+        .into_iter()
+        .filter_map(|token| {
+            let range = pos..pos + usize::from(token.len);
+            pos = range.end;
+            let (kind, _) = token.kind.to_syntax(&text[range.clone()]);
+            kind.filter(|kind| !kind.is_trivia()).map(|_| &text[range])
+        })
+        .collect();
+    let written: Vec<&str> = tokens
+        .iter()
+        .filter(|(kind, _)| !kind.is_trivia())
+        .map(|(_, text)| text.as_str())
+        .collect();
+    assert_eq!(read_again, written);
+}
+
 /// `` `default_transition `` (Verilog-AMS 2023, 10.3): "the default rise and fall times for a
 /// transition filter are derived from the transition_time value of the directive which
 /// immediately precedes the transition filter". The directive leaves nothing in the text;

@@ -208,6 +208,8 @@ fn parse_macro_token<'a>(
                 range: p.current_range(),
                 kind: ParsedTokenKind::ArgumentReference(MacroArg::from(arg)),
             });
+            // `nam=def from[lwr:upr]`: the blank behind the argument is text of the macro
+            p.save_trivia_behind_previous_to_macro(dst, end, err);
             return;
         }
     }
@@ -217,6 +219,7 @@ fn parse_macro_token<'a>(
             CompilerDirective::Macro => {
                 let (call, range) = parse_macro_call(p, err, args, sm, end);
                 dst.push(ParsedToken { range, kind: ParsedTokenKind::MacroCall(call) });
+                p.save_trivia_behind_previous_to_macro(dst, end, err);
             }
             // A directive that is read and has no effect has none here either: nothing of
             // it becomes text of the macro. Its arguments may name those of the macro, so

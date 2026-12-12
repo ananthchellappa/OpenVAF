@@ -1701,6 +1701,45 @@ endmodule
         }
     }
 
+    // The flattened text is the text of the syntax tree, read once more. The preprocessor
+    // dropped the blank behind the call of a macro and behind an argument in the text of a
+    // macro: `g=1.0 from[0.0:10.0]` of a parameter macro was `g=1.0from[0.0:10.0]` in that
+    // text, and a file that is compiled alone failed with an instantiation in it.
+    #[test]
+    fn macros_of_a_flattened_file_keep_their_blanks() {
+        let source = r#"`include "disciplines.vams"
+`define MPRcc(nam,def,uni,lwr,upr,des) (*units=uni, desc=des*) parameter real nam=def from[lwr:upr];
+`define T real
+`define N scale
+`define TWO 2.0
+`define ASSIGN(v, e) v = e
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    `MPRcc(g,1.0m,"S",0.0,10.0,"conductance")
+    `MPRcc(k,`TWO,"",0.0,`TWO * 5,"factor")
+    `T `N;
+    analog begin
+        `ASSIGN(`N, `TWO) ;
+        if (g > 0) `ASSIGN(scale, k) ; else scale = 1.0;
+        I(p, n) <+ `N * g * V(p, n);
+    end
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, b);
+    leaf #(.g(3m)) x2(a, b);
+endmodule
+"#;
+        let db = CompilationDB::new_virtual(source).unwrap();
+        assert_eq!(diagnosed(&db), (String::new(), true));
+        let text = flattened(source);
+        assert!(text.contains("x1__g=1.0m from[0.0:10.0];"), "{text}");
+        assert!(text.contains("x2__k=2.0 from[0.0:2.0 * 5];"), "{text}");
+        assert!(text.contains("real x1__scale;"), "{text}");
+    }
+
     /// Modules with their text in front of them: `leaf` has `filter` in its analog block,
     /// `top` and `over` have an instance of `leaf`, `over` one of `top` too
     fn transition_hierarchy(front: [&str; 4], filter: &str) -> String {

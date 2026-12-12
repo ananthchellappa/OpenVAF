@@ -617,7 +617,16 @@ The messages of a file with an instantiation are those of the file as it was wri
 - What is an error can depend on `-s` (`$random` without a type string is one only without it), so the file is looked at again when that option is set.
 - An error that the file as written does not have and the flattened text has would still name that text.
 
-Tests: `instances_ports` (19 lists that keep the rules, with `-s` and without: the nodes of the descriptor and the currents at every node), `instances_port_errors` (15 that do not compile), the UI test `instance_port_errors.va`, and in `hir` `port_connection_errors_are_reported`, `syntax_errors_of_an_instantiation_are_reported`, `errors_are_reported_against_the_source`, `warnings_are_reported_against_the_source` and `the_options_decide_again`. Checked in ngspice with `-s` and without: 100 checks in `local-probes/ngspice-ver_55/instance-ports` (16 circuits by their currents, 15 lists that are refused with one error at their line, three errors elsewhere in the file).
+Macros in a file with an instantiation. The flattened text is the text of the modules after the preprocessor, read once more. The preprocessor dropped the blank behind the call of a macro and behind an argument in the text of a macro. The tokens were right, the text was not: with the parameter macro of the CMC models
+
+```verilog
+`define MPRcc(nam,def,uni,lwr,upr,des) (*units=uni, desc=des*) parameter real nam=def from[lwr:upr];
+`MPRcc(g,1.0,"S",0.0,10.0,"conductance")
+```
+
+the text was `parameter real g=1.0from[0.0:10.0];`, in which `1.0f` reads as a number with a scale factor. A file that compiled alone failed with `unexpected token identifier; expected 'exclude' or 'from'` at a place in `FILE__elaborated.va` as soon as it had an instantiation; `` `T `N; `` with `` `define T real `` and `` `define N x `` was `realx;`. Now the blanks and comments behind the call of a macro and behind an argument stay in the text, so that the text reads as its tokens. A file without an instantiation is compiled from the tokens and is what it was.
+
+Tests: `instances_ports` (19 lists that keep the rules, with `-s` and without: the nodes of the descriptor and the currents at every node), `instances_port_errors` (15 that do not compile), the UI test `instance_port_errors.va`, and in `hir` `port_connection_errors_are_reported`, `syntax_errors_of_an_instantiation_are_reported`, `errors_are_reported_against_the_source`, `warnings_are_reported_against_the_source`, `the_options_decide_again` and `macros_of_a_flattened_file_keep_their_blanks`. Checked in ngspice with `-s` and without: 100 checks in `local-probes/ngspice-ver_55/instance-ports` (16 circuits by their currents, 15 lists that are refused with one error at their line, three errors elsewhere in the file).
 
 Local parameters
 ================
@@ -902,13 +911,15 @@ Compiler directives
 - The name of a compiler directive cannot be the name of a macro: `` `define line(x) x `` is "`line is a compiler directive: it cannot be the name of a macro". IEEE Std 1364-2005 (19.3.1) has the directives as macro names that are taken; its text was not at hand, this is not a quotation. Before, such a macro could be defined and, for the directives that the compiler did not know, called.
 - `__VAMS_ENABLE__` is defined, as the standard asks ("This macro shall always be defined during the parsing of Verilog-AMS source text", 10.5), beside `__OPENVAF__`, `__VAMS__` and `__VAMS_COMPACT_MODELING__`. `` `undef `` of a macro whose name begins with `__VAMS_` does nothing: "The `undef compiler directive shall have no effect on predefined Verilog-AMS macros" (10.4).
 
+A macro without formal arguments keeps the list that follows its call. With `` `define FUNC max ``, `` `FUNC(a, b) `` is `max(a, b)`. Before, the commas of the list were lost (`max(a b)`: "unexpected token real number; expected ','"), and an empty list as a whole (`` `FUNC() `` was `max`). A list with one element was right, which is why a macro that names a function of one argument worked.
+
 Three sources that the compiler did not come back from are errors now:
 
 - `` `ifdef ``, `` `else ``, `` `elsif ``, `` `endif ``, `` `include `` or `` `undef `` in the text of a macro (`` `define FIN `endif ``): "the compiler directive `endif cannot be part of the text of a macro". Before, the compiler filled the memory of the machine with one message until the system stopped it.
 - A macro whose text calls the macro again, itself or by way of other macros (`` `define A `A ``), where it is used: "macro '`A' was called recursively". Before, the compiler stopped with a full stack. A macro in an argument of its own call (`` `MAX(`MAX(a, b), c) ``) is no recursion.
 - Files that include one another more than 100 deep, which a file that includes itself does: "files are included more than 100 deep". Before, a full stack as well.
 
-Tests: in `openvaf/preprocessor/src/tests.rs` `ignored_directives`, `directive_arguments` (20 lines that are refused, 16 that are accepted, the two warnings), `directive_in_macro`, `macro_recursion`, `include_depth`, `macro_named_like_directive`, `undef_of_predefined_macro`; the ui tests `directives.va` (no message), `directives_errors.va`, `preprocessor_errors.va` and `include_self.va`. In ngspice: `local-probes/ngspice-ver_55/directives/run.py`, every case with `-s` and without, and the module with all the directives around it in an operating point.
+Tests: in `openvaf/preprocessor/src/tests.rs` `ignored_directives`, `directive_arguments` (20 lines that are refused, 16 that are accepted, the two warnings), `directive_in_macro`, `macro_recursion`, `include_depth`, `macro_named_like_directive`, `undef_of_predefined_macro`, `macro_without_arguments_keeps_the_list`, `blanks_behind_macros_are_kept`; the ui tests `directives.va` (no message), `directives_errors.va`, `preprocessor_errors.va` and `include_self.va`. In ngspice: `local-probes/ngspice-ver_55/directives/run.py`, every case with `-s` and without, and the module with all the directives around it in an operating point.
 
 The default transition time
 ===========================
