@@ -1,8 +1,16 @@
-// use std::hash::{Hash, Hasher};
+use std::hash::Hasher;
 use std::iter::repeat;
 
 use bitset::BitSet;
-use mir::{Block, ControlFlowGraph, Function, InstructionData, /* Value,*/ ValueDef, FALSE, TRUE,};
+use mir::{
+    Block, ControlFlowGraph, Function, Inst, InstructionData, /* Value,*/ ValueDef, FALSE,
+    TRUE,
+};
+use rustc_hash::{FxHashMap, FxHasher};
+
+/// The most phis of a block that `simplify_duplicates_phis` compares each with each other
+/// one: what it does with more grows with their number, not with its square.
+const MAX_PHIS_NAIVE: usize = 256;
 
 #[cfg(test)]
 mod tests;
@@ -189,62 +197,65 @@ impl<'a> SimplifyCfg<'a> {
         }
     }
 
-    // fn simplify_duplicates_phis_large(&mut self, bb: Block) {
-    //     let mut cursor = self.func.layout.block_inst_cursor(bb);
-
-    //     // TODO benchmark reserve on each insert instead
-    //     let len = self.func.layout.block_insts(bb).count();
-    //     self.table.reserve(len, |_| unreachable!());
-
-    //     while let Some(inst) = cursor.next(&self.func.layout) {
-    //         if let InstructionData::PhiNode(phi) = self.func.dfg.insts[inst] {
-    //             let mut hasher = self.hash_builer.build_hasher();
-    //             self.func.dfg.phi_edges(phi).for_each(|(_, val)| val.hash(&mut hasher));
-    //             let hash = hasher.finish();
-
-    //             let eq_phi = self.table.get(hash, |inst| {
-    //                 let other = self.func.dfg.insts[*inst].unwrap_phi();
-    //                 let edge1 = self.func.dfg.phi_edges(other).map(|(_, val)| val);
-    //                 let edge2 = self.func.dfg.phi_edges(other).map(|(_, val)| val);
-    //                 edge1.eq(edge2)
-    //             });
-
-    //             if let Some(eq_phi) = eq_phi {
-    //                 let val = self.func.dfg.first_result(inst);
-    //                 let eq_val = self.func.dfg.first_result(*eq_phi);
-    //                 for use_ in self.func.dfg.uses(val) {
-    //                     let inst = self.func.dfg.use_to_operand(use_).0;
-    //                     if let Some(inst) = self.func.layout.inst_block(inst) {
-    //                         self.vals_changed.insert(inst);
-    //                     }
-    //                 }
-    //                 self.func.dfg.zap_inst(inst);
-    //                 self.func.dfg.replace_uses(val, eq_val);
-    //                 self.func.layout.remove_inst(inst);
-    //                 self.local_changed = true;
-    //             } else {
-    //                 unsafe { self.table.insert_no_grow(hash, inst) };
-    //             }
-    //         }
-    //     }
-
-    //     self.table.clear_no_drop();
-    // }
+    /// Removes the phis of `bb` that have the edges of an earlier phi of the block, like
+    /// `simplify_duplicates_phis_naive`, without comparing every phi with every other
+    /// one: a phi is compared with the earlier phis that have the hash of its edges.
+    ///
+    /// A block has a phi for every variable that is assigned on one way to it and not on
+    /// another. That is every variable that the statement of an event assigns, in the
+    /// block behind that statement: thousands, if the variables are the elements of an
+    /// array.
+    ///
+    /// The uses of a phi that is removed are replaced by the phi that stays, which can be
+    /// operands of other phis of the block. A phi that has changed that way is compared by
+    /// what its edges are now, but is found by the hash of what they were: a duplicate of
+    /// it can stay until the block is looked at again, which it is, because something
+    /// has changed.
+    fn simplify_duplicates_phis_large(&mut self, bb: Block) {
+        let mut phis: FxHashMap<u64, Vec<Inst>> = FxHashMap::default();
+        let mut cursor = self.func.layout.block_inst_cursor(bb);
+        while let Some(inst) = cursor.next(&self.func.layout) {
+            let InstructionData::PhiNode(phi) = self.func.dfg.insts[inst].clone() else { break };
+            let mut hasher = FxHasher::default();
+            phi.hash(&mut hasher, &self.func.dfg.insts.value_lists, &self.func.dfg.phi_forest);
+            let same_hash = phis.entry(hasher.finish()).or_default();
+            let first =
+                same_hash.iter().copied().find(|&earlier| match &self.func.dfg.insts[earlier] {
+                    InstructionData::PhiNode(earlier) => self.func.dfg.phi_eq(earlier, &phi),
+                    _ => unreachable!("a phi that stays in its block"),
+                });
+            let Some(first) = first else {
+                same_hash.push(inst);
+                continue;
+            };
+            let val = self.func.dfg.first_result(first);
+            let duplicate_val = self.func.dfg.first_result(inst);
+            for use_ in self.func.dfg.uses(duplicate_val) {
+                let inst = self.func.dfg.use_to_operand(use_).0;
+                if let Some(inst) = self.func.layout.inst_block(inst) {
+                    self.vals_changed.insert(inst);
+                }
+            }
+            self.func.dfg.zap_inst(inst);
+            self.func.dfg.replace_uses(duplicate_val, val);
+            self.func.layout.remove_inst(inst);
+            self.local_changed = true;
+        }
+    }
 
     fn simplify_duplicates_phis(&mut self, bb: Block) {
-        // // TODO benchmark: is this worth it? Is 32 the right number
-        // if self
-        //     .func
-        //     .layout
-        //     .block_insts(bb)
-        //     .enumerate()
-        //     .filter(|(_, inst)| matches!(self.func.dfg.insts[*inst], InstructionData::PhiNode(..)))
-        //     .all(|(i, _)| i < 32)
-        // {
-        self.simplify_duplicates_phis_naive(bb)
-        // } else {
-        // self.simplify_duplicates_phis_large(bb)
-        // }
+        let num_phis = self
+            .func
+            .layout
+            .block_insts(bb)
+            .take_while(|&inst| matches!(self.func.dfg.insts[inst], InstructionData::PhiNode(_)))
+            .take(MAX_PHIS_NAIVE + 1)
+            .count();
+        if num_phis <= MAX_PHIS_NAIVE {
+            self.simplify_duplicates_phis_naive(bb)
+        } else {
+            self.simplify_duplicates_phis_large(bb)
+        }
     }
 
     fn merge_block_into_predecessor(&mut self, bb: Block) -> bool {

@@ -238,3 +238,81 @@ pub fn duplicate_phis_set() {
     "#]];
     expect.assert_eq(&func.to_debug_string())
 }
+
+/// A function whose last block has `classes * copies` phis, of which each `copies` have
+/// the same edges, and a use of every phi.
+fn many_phis(classes: usize, copies: usize) -> String {
+    let params: Vec<String> = (0..2 * classes).map(|i| format!("v{}", 10 + i)).collect();
+    let mut raw = format!("function %many_phis(v9, {}) {{\n", params.join(", "));
+    raw += "block0:\n    br v9, block1, block2\nblock1:\n    jmp block3\nblock2:\n    jmp block3\nblock3:\n";
+    let num_phis = classes * copies;
+    for phi in 0..num_phis {
+        let class = phi % classes;
+        raw += &format!(
+            "    v{} = phi [v{}, block1], [v{}, block2]\n",
+            100_000 + phi,
+            10 + 2 * class,
+            11 + 2 * class
+        );
+    }
+    for phi in 0..num_phis {
+        raw += &format!("    v{} = iadd v{}, v9\n", 200_000 + phi, 100_000 + phi);
+    }
+    raw + "}\n"
+}
+
+/// The phis of a block with many phis that have the edges of an earlier one are removed by
+/// hash and not by comparing each with each other one (which took the square of their
+/// number: 51 s to compile a module that assigns 2048 variables in the statement of an
+/// event). What is left is what the comparison of each with each leaves: the first phi of
+/// every set of edges, used in the place of the others.
+#[test]
+pub fn duplicate_phis_of_a_large_block() {
+    for (classes, copies) in [(300, 1), (100, 3), (7, 150), (1, 400)] {
+        let raw = many_phis(classes, copies);
+        let simplify = |large: bool| {
+            let (mut func, _) = parse_function(&raw).unwrap();
+            let mut cfg = ControlFlowGraph::new();
+            cfg.compute(&func);
+            let bb = func.layout.blocks().last().unwrap();
+            let mut simplify = super::SimplifyCfg {
+                cfg: &mut cfg,
+                merge_phis: true,
+                vals_changed: bitset::BitSet::new_empty(func.layout.num_blocks()),
+                func: &mut func,
+                local_changed: false,
+            };
+            if large {
+                simplify.simplify_duplicates_phis_large(bb);
+            } else {
+                simplify.simplify_duplicates_phis_naive(bb);
+            }
+            assert_eq!(simplify.local_changed, copies > 1);
+            let num_phis = func
+                .layout
+                .block_insts(bb)
+                .filter(|&inst| matches!(func.dfg.insts[inst], mir::InstructionData::PhiNode(_)))
+                .count();
+            (func.to_debug_string(), num_phis)
+        };
+        let (naive, num_naive) = simplify(false);
+        let (large, num_large) = simplify(true);
+        assert_eq!(num_naive, classes);
+        assert_eq!(num_large, classes);
+        assert_eq!(naive, large, "{classes} sets of edges, {copies} phis of each");
+
+        // more than MAX_PHIS_NAIVE phis: the pass as a whole takes the same way
+        assert!(classes * copies > super::MAX_PHIS_NAIVE);
+        let (mut func, _) = parse_function(&raw).unwrap();
+        let mut cfg = ControlFlowGraph::new();
+        cfg.compute(&func);
+        simplify_cfg(&mut func, &mut cfg);
+        let num_phis = func
+            .layout
+            .blocks()
+            .flat_map(|bb| func.layout.block_insts(bb))
+            .filter(|&inst| matches!(func.dfg.insts[inst], mir::InstructionData::PhiNode(_)))
+            .count();
+        assert_eq!(num_phis, classes);
+    }
+}
