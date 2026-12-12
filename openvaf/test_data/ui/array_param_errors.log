@@ -1,0 +1,198 @@
+error: an array parameter is declared without a type
+   --> /array_param_errors.va:13:15
+   |
+13 |     parameter untyped[0:1] = '{1.0, 2.0}; // error: an array parameter is declared without a type
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `real`, `integer` or `string` in front of the name
+   |
+   = help: "A type of a parameter array shall be given in the declaration." (Verilog-AMS 2023, 3.4.4): `parameter real c[0:1] = '{1.0, 2.0};`
+
+error: an array of 2 elements is initialized with 1 values
+   --> /array_param_errors.va:14:20
+   |
+14 |     parameter real short[0:1] = '{1.0}; // error: an array of 2 elements is initialized with 1 values
+   |                    ^^^^^^^^^^^^^^^^^^^ expected 2 values
+   |
+   = help: an array parameter has one value per element, in the order of its range from left to right: `parameter real c[0:2] = '{1.0, 2.0, 3.0};`
+
+error: an array of 2 elements is initialized with 3 values
+   --> /array_param_errors.va:15:20
+   |
+15 |     parameter real long[0:1] = '{1.0, 2.0, 3.0}; // error: an array of 2 elements is initialized with 3 values
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values
+   |
+   = help: an array parameter has one value per element, in the order of its range from left to right: `parameter real c[0:2] = '{1.0, 2.0, 3.0};`
+
+error: the default of an array parameter is not an assignment pattern
+   --> /array_param_errors.va:16:20
+   |
+16 |     parameter real scalar[0:1] = 1.0; // error: the default of an array parameter is not an assignment pattern
+   |                    ^^^^^^^^^^^^^^^^^ expected '{...} with 2 values
+   |
+   = help: an array parameter has one value per element, in the order of its range from left to right: `parameter real c[0:2] = '{1.0, 2.0, 3.0};`
+
+error: an array parameter with more than one range is not supported
+   --> /array_param_errors.va:17:20
+   |
+17 |     parameter real two[0:1][0:1] = '{1.0, 2.0}; // error: an array parameter with more than one range is not supported
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this array has more than one dimension
+   |
+   = help: declare one array with one range, `parameter real c[0:5] = '{...};`, and compute the index; the first range was used
+
+error: the range of an array parameter is not a constant expression
+   --> /array_param_errors.va:20:20
+   |
+20 |     parameter real sized[0:n] = '{1.0, 2.0}; // error: the range of an array parameter is not a constant expression
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the range of an array parameter is made of integer literals and integer operators and fits in 32 bits: the parameters of a module and the number of their values are fixed when it is compiled. A macro can set the range (`define, or -D on the command line), another parameter cannot
+
+error: an array parameter with 100001 elements is not supported: the limit is 100000
+   --> /array_param_errors.va:21:20
+   |
+21 |     parameter real huge[0:100000] = '{1.0, 2.0}; // error: an array parameter with 100001 elements is not supported: the limit is 100000
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this array is too long
+   |
+   = help: every element of an array is a parameter of its own in the compiled module
+
+error: an assignment pattern is the default of a parameter that is no array
+   --> /array_param_errors.va:23:15
+   |
+23 |     parameter pattern = '{1.0, 2.0}; // error: an assignment pattern is the default of a parameter that is no array
+   |               ^^^^^^^^^^^^^^^^^^^^^ this parameter has no range
+   |
+   = help: an array parameter is declared with its type and its range: `parameter real c[0:1] = '{1.0, 2.0};`
+
+error: 'x' was already declared in this scope
+   --> /array_param_errors.va:68:10
+   |
+67 |     parameter real x[0:1] = '{1.0, 2.0};
+   |                    -------------------- help 'x' was first declared here
+68 |     real x; // error: 'x' was already declared in this scope
+   |          ^ already declared in this scope
+
+error: 'y' was already declared in this scope
+   --> /array_param_errors.va:70:20
+   |
+69 |     parameter real y = 1.0;
+   |                    ------- help 'y' was first declared here
+70 |     parameter real y[0:1] = '{1.0, 2.0}; // error: 'y' was already declared in this scope
+   |                    ^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'z' was already declared in this scope
+   --> /array_param_errors.va:72:20
+   |
+71 |     parameter real z[0:1] = '{1.0, 2.0};
+   |                    -------------------- help 'z' was first declared here
+72 |     parameter real z[1:3] = '{1.0, 2.0, 3.0}; // error: 'z' was already declared in this scope
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'w' was already declared in this scope
+   --> /array_param_errors.va:74:10
+   |
+73 |     parameter real w[0:1] = '{1.0, 2.0};
+   |                    -------------------- help 'w' was first declared here
+74 |     real w[0:1]; // error: 'w' was already declared in this scope
+   |          ^^^^^^ already declared in this scope
+
+error: type mismatch: expected real value but found real[0:2] value
+   --> /array_param_errors.va:24:28
+   |
+24 |     parameter real typed = '{1.0, 2.0}; // error: type mismatch: expected real value but found real[0:2] value
+   |                            ^^^^^^^^^^^ expected real value
+
+error: type mismatch: expected real value but found string literal
+   --> /array_param_errors.va:26:40
+   |
+26 |     parameter real mixed[0:1] = '{1.0, "x"}; // error: type mismatch: expected real value but found string literal
+   |                                        ^^^ expected real value
+
+error: array index out of range
+   --> /array_param_errors.va:42:13
+   |
+42 |         s = c[3]; // error: array index out of range
+   |             ^^^^ index 3 out of range
+   |
+   = help: this array was declared with the range [0:2]
+
+error: array index out of range
+   --> /array_param_errors.va:43:13
+   |
+43 |         s = c[-1]; // error: array index out of range
+   |             ^^^^^ index -1 out of range
+   |
+   = help: this array was declared with the range [0:2]
+
+error: array index out of range
+   --> /array_param_errors.va:44:13
+   |
+44 |         s = down[0]; // error: array index out of range
+   |             ^^^^^^^ index 0 out of range
+   |
+   = help: this array was declared with the range [3:1]
+
+error: type mismatch: expected integer value but found real parameter ref
+   --> /array_param_errors.va:46:15
+   |
+46 |         s = c[r]; // error: type mismatch: expected integer value but found real parameter ref
+   |               ^ expected integer value
+
+error: type mismatch: expected integer value but found real literal
+   --> /array_param_errors.va:47:15
+   |
+47 |         s = c[1.5]; // error: type mismatch: expected integer value but found real literal
+   |               ^^^ expected integer value
+
+error: 'c' requires a bit-select [i]
+   --> /array_param_errors.va:49:13
+   |
+49 |         s = c; // error: 'c' requires a bit-select [i]
+   |             ^ bus/array referenced without a bit-select
+   |
+   = help: use `c[i]` to select a single element
+
+error: 'down' requires a bit-select [i]
+   --> /array_param_errors.va:50:15
+   |
+50 |         s = 2*down; // error: 'down' requires a bit-select [i]
+   |               ^^^^ bus/array referenced without a bit-select
+   |
+   = help: use `down[i]` to select a single element
+
+error: invalid bus bit-select
+   --> /array_param_errors.va:52:13
+   |
+52 |         s = r[0]; // error: invalid bus bit-select
+   |             ^^^^ invalid bus reference
+   |
+   = help: a bit-select base must be a simple bus name, e.g. `bus[2]`
+
+error: invalid destination for assignment
+   --> /array_param_errors.va:54:9
+   |
+54 |         c[0] = 1.0; // error: invalid destination for assignment
+   |         ^^^^ invalid destination
+   |
+   = help: expected a variable
+
+error: invalid destination for assignment
+   --> /array_param_errors.va:56:9
+   |
+56 |         c[i] = 1.0; // error: invalid destination for assignment
+   |         ^^^^ invalid destination
+   |
+   = help: expected a variable
+
+error: type mismatch: expected parameter reference but found real value
+   --> /array_param_errors.va:58:26
+   |
+58 |         s = $param_given(c[k]) ? 1.0 : 2.0; // error: type mismatch: expected parameter reference but found real value
+   |                          ^^^^ expected parameter reference
+
+error: invalid destination for assignment
+   --> /array_param_errors.va:87:13
+   |
+87 |             c[n] = 1.0; // error: invalid destination for assignment
+   |             ^^^^ invalid destination
+   |
+   = help: expected a variable
+

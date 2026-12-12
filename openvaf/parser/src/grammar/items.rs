@@ -118,9 +118,14 @@ pub(super) fn parameter_decl(p: &mut Parser, m: Marker) {
 }
 
 const PARAM_RECOVER: TokenSet = MODULE_ITEM_OR_ATTR_RECOVERY.union(TokenSet::new(&[T![,], T![;]]));
+/// `name = default` with its ranges of values or, an array, `name[left:right] = '{...}`
+/// (Verilog-AMS 2023, Syntax 3-2). Every range behind the name is a dimension.
 fn parameter(p: &mut Parser) -> bool {
     let m = p.start();
     name_r(p, TokenSet::new(&[T![,], T![;]]));
+    while p.at(T!['[']) {
+        width_range(p);
+    }
     p.expect(T![=]);
     expr(p);
     while !p.at_ts(PARAM_RECOVER) {

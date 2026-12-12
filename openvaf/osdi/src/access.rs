@@ -23,7 +23,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
 
     pub fn access_function(&self) -> &'ll llvm_sys::LLVMValue {
         let llfunc = self.access_function_prototype();
-        let OsdiCompilationUnit { inst_data, model_data, cx, .. } = &self;
+        let OsdiCompilationUnit { inst_data, model_data, cx, param_ids, .. } = &self;
 
         unsafe {
             let entry = LLVMAppendBasicBlockInContext(
@@ -92,11 +92,13 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             // create switch statement, based on param_id, default block is opvar_bb
             // number of cases obtained from inst_data
             let switch_inst =
-                LLVMBuildSwitch(llbuilder, param_id, opvar_bb, inst_data.params.len() as u32);
+                LLVMBuildSwitch(llbuilder, param_id, opvar_bb, param_ids.num_instance_params());
 
-            // build cases, one for each instance parameter
-            // assumes osdi ids of instance parameters are 0..inst_data.params.len()
-            for param_idx in 0..inst_data.params.len() {
+            // build cases, one for each instance parameter of the descriptor: the osdi id
+            // of an instance parameter is its position among them. An array parameter is
+            // one of them; its elements are parameters of the module that follow each
+            // other in the instance structure, and the pointer is that to the first.
+            for (param_id, group) in param_ids.inst.iter().enumerate() {
                 // create building block bb
                 let bb = LLVMAppendBasicBlockInContext(
                     NonNull::from(cx.llcx).as_ptr(),
@@ -105,12 +107,12 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 );
                 LLVMPositionBuilderAtEnd(llbuilder, bb);
                 // construct case constant, add case with building block bb
-                let case = NonNull::from(cx.const_unsigned_int(param_idx as u32)).as_ptr();
+                let case = NonNull::from(cx.const_unsigned_int(param_id as u32)).as_ptr();
                 LLVMAddCase(switch_inst, case, bb);
 
                 // build code for retrieving pointer to parameter storage of
-                // param_idx-th instance parameter in instance structure
-                let (ptr, _) = inst_data.nth_param_ptr(param_idx as u32, &*inst, &*llbuilder);
+                // the instance parameter in instance structure
+                let (ptr, _) = inst_data.nth_param_ptr(group.start, &*inst, &*llbuilder);
 
                 // set the param_given flag if write flag is given
                 // create new block for writing
@@ -131,8 +133,11 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 // build true block
                 LLVMPositionBuilderAtEnd(llbuilder, write);
 
-                // build code for setting the param_given flag
-                inst_data.set_nth_param_given(cx, param_idx as u32, &*inst, &*llbuilder);
+                // build code for setting the param_given flag: of every element of an
+                // array, which is given as a whole
+                for param_idx in group.clone() {
+                    inst_data.set_nth_param_given(cx, param_idx, &*inst, &*llbuilder);
+                }
                 // build branch (jump) to false block
                 LLVMBuildBr(llbuilder, ret);
 
@@ -149,16 +154,11 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             // create switch statement, based on param_id, default block is opvar_bb
             // number of cases: is the number of cases ok?
             // should it be inst_data.params.len()+model_data.params.len()
-            let switch_model = LLVMBuildSwitch(
-                llbuilder,
-                param_id,
-                opvar_bb,
-                inst_data.params.len() as u32 + model_data.params.len() as u32,
-            );
+            let switch_model =
+                LLVMBuildSwitch(llbuilder, param_id, opvar_bb, param_ids.num_params());
 
-            // build cases, one for each instance parameter
-            // assumes osdi ids of instance parameters are 0..inst_data.params.len()
-            for param_idx in 0..inst_data.params.len() {
+            // build cases, one for each instance parameter of the descriptor (see above)
+            for (param_id, group) in param_ids.inst.iter().enumerate() {
                 // create building block bb
                 let bb = LLVMAppendBasicBlockInContext(
                     NonNull::from(cx.llcx).as_ptr(),
@@ -168,18 +168,14 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 LLVMPositionBuilderAtEnd(llbuilder, bb);
                 // construct case constant, add case with building block bb
                 // instance parameter IDs are 0..num_instance_params-1
-                let case = cx.const_unsigned_int(param_idx as u32);
+                let case = cx.const_unsigned_int(param_id as u32);
 
                 LLVMAddCase(switch_model, NonNull::from(case).as_ptr(), bb);
 
                 // build code for getting the pointer to
-                // param_idx-th instance parameter in model structure
-                let (ptr, _) = model_data.nth_inst_param_ptr(
-                    inst_data,
-                    param_idx as u32,
-                    &*model,
-                    &*llbuilder,
-                );
+                // the instance parameter in model structure
+                let (ptr, _) =
+                    model_data.nth_inst_param_ptr(inst_data, group.start, &*model, &*llbuilder);
 
                 // set the param_given flag if write flag is given
                 let write = LLVMAppendBasicBlockInContext(
@@ -195,7 +191,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 LLVMBuildCondBr(llbuilder, write_flag_set, write, ret);
                 LLVMPositionBuilderAtEnd(llbuilder, write);
                 // build code for setting the param_given flag of an instance parameter in model structure
-                model_data.set_nth_inst_param_given(cx, param_idx as u32, &*model, &*llbuilder);
+                for param_idx in group.clone() {
+                    model_data.set_nth_inst_param_given(cx, param_idx, &*model, &*llbuilder);
+                }
                 LLVMBuildBr(llbuilder, ret);
 
                 // return the pointer
@@ -203,9 +201,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 LLVMBuildRet(llbuilder, NonNull::from(ptr).as_ptr());
             }
 
-            // build cases, one for each model parameter
-            // assumes osdi ids of model parameters start with inst_data.params.len()
-            for param_idx in 0..model_data.params.len() {
+            // build cases, one for each model parameter of the descriptor: their osdi ids
+            // follow those of the instance parameters
+            for (param_id, group) in param_ids.model.iter().enumerate() {
                 // create building block bb
                 let bb = LLVMAppendBasicBlockInContext(
                     NonNull::from(cx.llcx).as_ptr(),
@@ -215,13 +213,12 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 LLVMPositionBuilderAtEnd(llbuilder, bb);
                 // construct case constant, add case with building block bb
                 // model parameter IDs are num_instance_params..num_instance_params+num_model_params-1
-                // num_model_params == model_data.params.len() counts only model parameters
-                let case = cx.const_unsigned_int((inst_data.params.len() + param_idx) as u32);
+                let case = cx.const_unsigned_int(param_ids.num_instance_params() + param_id as u32);
                 LLVMAddCase(switch_model, NonNull::from(case).as_ptr(), bb);
 
                 // build code for getting the pointer to
-                // param_idx-th model parameter in model structure
-                let (ptr, _) = model_data.nth_param_ptr(param_idx as u32, &*model, &*llbuilder);
+                // the model parameter in model structure
+                let (ptr, _) = model_data.nth_param_ptr(group.start, &*model, &*llbuilder);
 
                 // set the param_given flag if write flag is given
                 let write = LLVMAppendBasicBlockInContext(
@@ -237,7 +234,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 LLVMBuildCondBr(llbuilder, write_flag_set, write, ret);
                 LLVMPositionBuilderAtEnd(llbuilder, write);
                 // build code for setting the param_given flag of a model parameter in model structure
-                model_data.set_nth_param_given(cx, param_idx as u32, &*model, &*llbuilder);
+                for param_idx in group.clone() {
+                    model_data.set_nth_param_given(cx, param_idx, &*model, &*llbuilder);
+                }
                 LLVMBuildBr(llbuilder, ret);
 
                 // return the pointer
@@ -259,7 +258,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             // assumes osdi ids of opvars start with model_data.params.len() + inst_data.params.len()
             for opvar_idx in 0..inst_data.opvars.len() {
                 // get inst_data, model_data, and cx
-                let OsdiCompilationUnit { inst_data, model_data, cx, .. } = &self;
+                let OsdiCompilationUnit { cx, .. } = &self;
                 // create building block bb
                 let bb = LLVMAppendBasicBlockInContext(
                     NonNull::from(cx.llcx).as_ptr(),
@@ -268,9 +267,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 );
                 LLVMPositionBuilderAtEnd(llbuilder, bb);
                 // construct case constant, add case with building block bb
-                let case = cx.const_unsigned_int(
-                    (model_data.params.len() + inst_data.params.len() + opvar_idx) as u32,
-                );
+                let case = cx.const_unsigned_int(self.param_ids.opvar_id(opvar_idx as u32));
 
                 LLVMAddCase(switch_opvar, NonNull::from(case).as_ptr(), bb);
 
@@ -328,12 +325,18 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
 
             // create switch statement, based on param_id, default block is opvar_bb
             // number of cases obtained from inst_data
-            let switch_inst =
-                LLVMBuildSwitch(llbuilder, param_id, not_found, inst_data.params.len() as u32);
+            let switch_inst = LLVMBuildSwitch(
+                llbuilder,
+                param_id,
+                not_found,
+                self.param_ids.num_instance_params(),
+            );
 
-            // build cases, one for each instance parameter
-            // assumes osdi ids of instance parameters are 0..inst_data.params.len()
-            for param_idx in 0..inst_data.params.len() {
+            // build cases, one for each instance parameter of the descriptor: the osdi id
+            // of an instance parameter is its position among them. An array is given as
+            // a whole (`access` sets the flag of every element): its flag is that of its
+            // first element.
+            for (param_id, group) in self.param_ids.inst.iter().enumerate() {
                 // create building block bb
                 let bb = LLVMAppendBasicBlockInContext(
                     NonNull::from(cx.llcx).as_ptr(),
@@ -342,12 +345,11 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 );
                 LLVMPositionBuilderAtEnd(llbuilder, bb);
                 // construct case constant, add case with building block bb
-                let case = cx.const_unsigned_int(param_idx as u32);
+                let case = cx.const_unsigned_int(param_id as u32);
                 LLVMAddCase(switch_inst, NonNull::from(case).as_ptr(), bb);
 
                 // Build code for checking the parameter given flag
-                let is_given =
-                    inst_data.is_nth_param_given(cx, param_idx as u32, &*ptr, &*llbuilder);
+                let is_given = inst_data.is_nth_param_given(cx, group.start, &*ptr, &*llbuilder);
                 let is_given = LLVMBuildSelect(
                     llbuilder,
                     NonNull::from(is_given).as_ptr(),
@@ -374,7 +376,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
     }
 
     pub fn given_flag_model(&self) -> &'ll llvm_sys::LLVMValue {
-        let OsdiCompilationUnit { inst_data, model_data, cx, .. } = &self;
+        let OsdiCompilationUnit { model_data, cx, param_ids, .. } = &self;
         let args_ = [cx.ty_ptr(), cx.ty_int()];
         let fun_ty = cx.ty_func(&args_, cx.ty_int());
         let name = &format!("given_flag_model_{}", self.module.sym);
@@ -407,16 +409,12 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
 
             // create switch statement, based on param_id, default block is opvar_bb
             // number of cases obtained from inst_data
-            let switch_inst = LLVMBuildSwitch(
-                llbuilder,
-                param_id,
-                not_found,
-                (model_data.params.len() + inst_data.params.len()) as u32,
-            );
+            let switch_inst =
+                LLVMBuildSwitch(llbuilder, param_id, not_found, param_ids.num_params());
 
-            // build cases, one for each instance parameter
-            // assumes osdi ids of instance parameters are 0..inst_data.params.len()
-            for param_idx in 0..inst_data.params.len() {
+            // build cases, one for each instance parameter of the descriptor (see
+            // `given_flag_instance`)
+            for (param_id, group) in param_ids.inst.iter().enumerate() {
                 // create building block bb
                 let bb = LLVMAppendBasicBlockInContext(
                     NonNull::from(cx.llcx).as_ptr(),
@@ -425,12 +423,12 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 );
                 LLVMPositionBuilderAtEnd(llbuilder, bb);
                 // construct case constant, add case with building block bb
-                let case = cx.const_unsigned_int(param_idx as u32);
+                let case = cx.const_unsigned_int(param_id as u32);
                 LLVMAddCase(switch_inst, NonNull::from(case).as_ptr(), bb);
 
                 // Build code for checking the parameter given flag
                 let is_given =
-                    model_data.is_nth_inst_param_given(cx, param_idx as u32, &*ptr, &*llbuilder);
+                    model_data.is_nth_inst_param_given(cx, group.start, &*ptr, &*llbuilder);
                 let is_given = LLVMBuildSelect(
                     llbuilder,
                     NonNull::from(is_given).as_ptr(),
@@ -443,9 +441,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 LLVMBuildRet(llbuilder, is_given);
             }
 
-            // build cases, one for each model parameter
-            // assumes osdi ids of model parameters start with inst_data.params.len()
-            for param_idx in 0..model_data.params.len() {
+            // build cases, one for each model parameter of the descriptor: their osdi ids
+            // follow those of the instance parameters
+            for (param_id, group) in param_ids.model.iter().enumerate() {
                 // create building block bb
                 let bb = LLVMAppendBasicBlockInContext(
                     NonNull::from(cx.llcx).as_ptr(),
@@ -454,12 +452,11 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 );
                 LLVMPositionBuilderAtEnd(llbuilder, bb);
                 // construct case constant, add case with building block bb
-                let case = cx.const_unsigned_int((inst_data.params.len() + param_idx) as u32);
+                let case = cx.const_unsigned_int(param_ids.num_instance_params() + param_id as u32);
                 LLVMAddCase(switch_inst, NonNull::from(case).as_ptr(), bb);
 
                 // Build code for checking the parameter given flag
-                let is_given =
-                    model_data.is_nth_param_given(cx, param_idx as u32, &*ptr, &*llbuilder);
+                let is_given = model_data.is_nth_param_given(cx, group.start, &*ptr, &*llbuilder);
                 let is_given = LLVMBuildSelect(
                     llbuilder,
                     NonNull::from(is_given).as_ptr(),

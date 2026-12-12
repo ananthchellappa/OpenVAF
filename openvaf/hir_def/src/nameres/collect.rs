@@ -8,16 +8,18 @@ use syntax::name::{AsName, Name};
 use syntax::{ast, AstNode};
 
 use super::diagnostics::DefDiagnostic;
-use super::{DefMap, DefMapSource, LocalScopeId, Scope, ScopeDefItem, ScopeOrigin, VarArray};
+use super::{
+    ArrayDecl, ArrayElemId, DefMap, DefMapSource, LocalScopeId, Scope, ScopeDefItem, ScopeOrigin,
+};
 use crate::builtin::insert_module_builtin_scope;
 use crate::db::HirDefDB;
 use crate::item_tree::{
-    BlockScopeItem, Function, FunctionItem, Instantiation, ItemTree, ItemTreeId, ItemTreeNode,
-    Module, ModuleItem, RootItem, Var, VarElem,
+    ArrayElem, BlockScopeItem, Function, FunctionItem, Instantiation, ItemTree, ItemTreeId,
+    ItemTreeNode, Module, ModuleItem, Param, RootItem, Var,
 };
 use crate::{
     BlockId, BlockLoc, DisciplineLoc, FunctionArgLoc, FunctionId, FunctionLoc, Intern, ItemLoc,
-    Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc, NodeLoc, ScopeId, VarLoc,
+    Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc, NodeLoc, ParamLoc, ScopeId, VarLoc,
 };
 
 /// The public `.name` every built-in ngspice device (`SPICEdev::DEVpublic`)
@@ -191,9 +193,7 @@ impl DefCollector<'_> {
             match *item {
                 FunctionItem::Scope(ast) => self.collect_block_scope(scope, ast),
 
-                FunctionItem::Parameter(id) => {
-                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
-                }
+                FunctionItem::Parameter(id) => self.insert_param_decl(scope, id),
                 FunctionItem::Variable(id) => self.insert_var_decl(scope, id),
                 FunctionItem::FunctionArg(arg) => {
                     let id = FunctionArgLoc { fun: id, id: arg }.intern(self.db);
@@ -232,8 +232,14 @@ impl DefCollector<'_> {
                     parent: Some(root),
                     children: IndexMap::default(),
                     declarations,
-                    // a function does not see the variables of its module
-                    arrays: IndexMap::default(),
+                    // a function sees the parameters of its module, so their arrays, and
+                    // not its variables
+                    arrays: scope
+                        .arrays
+                        .iter()
+                        .filter(|(_, array)| matches!(array.first, ArrayElemId::Param(_)))
+                        .map(|(name, array)| (name.clone(), *array))
+                        .collect(),
                 };
 
                 debug_assert_eq!(scope.parent, Some(root));
@@ -273,9 +279,7 @@ impl DefCollector<'_> {
                         debug_assert!(false)
                     }
                 }
-                BlockScopeItem::Parameter(id) => {
-                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
-                }
+                BlockScopeItem::Parameter(id) => self.insert_param_decl(scope, id),
                 BlockScopeItem::Variable(id) => self.insert_var_decl(scope, id),
             }
         }
@@ -454,9 +458,7 @@ impl DefCollector<'_> {
                 ModuleItem::Branch(id) => {
                     self.insert_item_decl(scope, self.tree[id].name.clone(), id)
                 }
-                ModuleItem::Parameter(id) => {
-                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
-                }
+                ModuleItem::Parameter(id) => self.insert_param_decl(scope, id),
                 ModuleItem::Variable(id) => self.insert_var_decl(scope, id),
                 ModuleItem::Function(id) => {
                     self.insert_item_decl(scope, self.tree[id].name.clone(), id)
@@ -714,20 +716,48 @@ impl DefCollector<'_> {
         } else {
             self.insert_decl(dst, name, id);
         }
-        if let Some(VarElem { array, left, right, .. }) = array {
-            // the name of the array is declared twice if it names something else or
-            // another array of this scope; the array that comes second is the one that an
-            // index selects from
-            let scope = &mut self.map.scopes[dst];
-            let other = scope.declarations.get(&array).copied();
-            let old_array = scope.arrays.insert(array.clone(), VarArray { left, right, first: id });
-            if let Some(old) = other.or(old_array.map(|old| old.first.into())) {
-                self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
-                    new: id.into(),
-                    old,
-                    name: array,
-                })
-            }
+        if let Some(elem) = array {
+            self.insert_array_decl(dst, elem, ArrayElemId::Var(id));
+        }
+    }
+
+    /// Declares a parameter. The element at the left bound of an array (`parameter real
+    /// c[0:3] = '{...};`) declares the array as well, under the name of the array.
+    fn insert_param_decl(&mut self, dst: LocalScopeId, item_tree: ItemTreeId<Param>) {
+        let param = &self.tree[item_tree];
+        let name = param.name.clone();
+        let array = param.elem.as_ref().filter(|elem| elem.pos == 0).cloned();
+        let id = ParamLoc {
+            scope: ScopeId { root_file: self.root_file, local_scope: dst, src: self.map.src },
+            id: item_tree,
+        }
+        .intern(self.db);
+        if param.elem.is_some() {
+            // as for the element of an array variable
+            self.map.scopes[dst].declarations.insert(name, id.into());
+        } else {
+            self.insert_decl(dst, name, id);
+        }
+        if let Some(elem) = array {
+            self.insert_array_decl(dst, elem, ArrayElemId::Param(id));
+        }
+    }
+
+    /// Declares the array of the element `first`, which stands at its left bound.
+    fn insert_array_decl(&mut self, dst: LocalScopeId, elem: ArrayElem, first: ArrayElemId) {
+        let ArrayElem { array, left, right, .. } = elem;
+        // the name of the array is declared twice if it names something else or another
+        // array of this scope; the array that comes second is the one that an index
+        // selects from
+        let scope = &mut self.map.scopes[dst];
+        let other = scope.declarations.get(&array).copied();
+        let old_array = scope.arrays.insert(array.clone(), ArrayDecl { left, right, first });
+        if let Some(old) = other.or(old_array.map(|old| old.first.into())) {
+            self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                new: first.into(),
+                old,
+                name: array,
+            })
         }
     }
 

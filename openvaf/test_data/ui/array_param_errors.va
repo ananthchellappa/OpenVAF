@@ -1,0 +1,92 @@
+`include "disciplines.vams"
+
+// Arrays of parameters (Verilog-AMS 2023, 3.4.4, Syntax 3-2): what is refused.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+// the declaration
+module declaration(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer n = 3;
+    // "A type of a parameter array shall be given in the declaration." (3.4.4)
+    parameter untyped[0:1] = '{1.0, 2.0}; // error: an array parameter is declared without a type
+    parameter real short[0:1] = '{1.0}; // error: an array of 2 elements is initialized with 1 values
+    parameter real long[0:1] = '{1.0, 2.0, 3.0}; // error: an array of 2 elements is initialized with 3 values
+    parameter real scalar[0:1] = 1.0; // error: the default of an array parameter is not an assignment pattern
+    parameter real two[0:1][0:1] = '{1.0, 2.0}; // error: an array parameter with more than one range is not supported
+    // the number of values of a parameter is fixed when the module is compiled: a parameter
+    // is no bound
+    parameter real sized[0:n] = '{1.0, 2.0}; // error: the range of an array parameter is not a constant expression
+    parameter real huge[0:100000] = '{1.0, 2.0}; // error: an array parameter with 100001 elements is not supported: the limit is 100000
+    // an assignment pattern is the value of an array only
+    parameter pattern = '{1.0, 2.0}; // error: an assignment pattern is the default of a parameter that is no array
+    parameter real typed = '{1.0, 2.0}; // error: type mismatch: expected real value but found real[0:2] value
+    // every value is of the type of the array
+    parameter real mixed[0:1] = '{1.0, "x"}; // error: type mismatch: expected real value but found string literal
+    analog I(a, b) <+ (untyped[0] + short[0] + long[0] + scalar[0] + two[0] + sized[1]
+                       + huge[1] + mixed[0])*V(a, b);
+endmodule
+
+// an element
+module element(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:2] = '{1.0, 2.0, 3.0};
+    parameter real down[3:1] = '{1.0, 2.0, 3.0};
+    parameter real r = 1.0;
+    parameter integer k = 1;
+    real s;
+    integer i;
+    analog begin
+        s = c[3]; // error: array index out of range
+        s = c[-1]; // error: array index out of range
+        s = down[0]; // error: array index out of range
+        // an index that is not constant is an integer
+        s = c[r]; // error: type mismatch: expected integer value but found real parameter ref
+        s = c[1.5]; // error: type mismatch: expected integer value but found real literal
+        // the name of an array is no value
+        s = c; // error: 'c' requires a bit-select [i]
+        s = 2*down; // error: 'down' requires a bit-select [i]
+        // and a parameter is no array
+        s = r[0]; // error: invalid bus bit-select
+        // an element is a parameter: nothing is assigned to it
+        c[0] = 1.0; // error: invalid destination for assignment
+        i = 1;
+        c[i] = 1.0; // error: invalid destination for assignment
+        // an array is given as a whole or not at all
+        s = $param_given(c[k]) ? 1.0 : 2.0; // error: type mismatch: expected parameter reference but found real value
+        I(a, b) <+ (s + c[k] + down[k])*V(a, b);
+    end
+endmodule
+
+// a name that is an array parameter and something else
+module names(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real x[0:1] = '{1.0, 2.0};
+    real x; // error: 'x' was already declared in this scope
+    parameter real y = 1.0;
+    parameter real y[0:1] = '{1.0, 2.0}; // error: 'y' was already declared in this scope
+    parameter real z[0:1] = '{1.0, 2.0};
+    parameter real z[1:3] = '{1.0, 2.0, 3.0}; // error: 'z' was already declared in this scope
+    parameter real w[0:1] = '{1.0, 2.0};
+    real w[0:1]; // error: 'w' was already declared in this scope
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+// an analog function reads the array parameters of its module and has none of its own to
+// be assigned
+module functions(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:1] = '{1.0, 2.0};
+    analog function real f;
+        input n; integer n;
+        begin
+            c[n] = 1.0; // error: invalid destination for assignment
+            f = c[n];
+        end
+    endfunction
+    analog I(a, b) <+ f(1)*V(a, b);
+endmodule

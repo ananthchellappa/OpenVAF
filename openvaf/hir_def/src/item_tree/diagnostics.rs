@@ -3,7 +3,7 @@ use basedb::{AstIdMap, BaseDB, FileId};
 use syntax::sourcemap::SourceMap;
 use syntax::{Parse, SourceFile};
 
-use super::ItemTreeDiagnostic;
+use super::{ItemTreeDiagnostic, RangeOwner};
 
 pub struct ItemTreeDiagnosticWrapped<'a> {
     pub diag: &'a ItemTreeDiagnostic,
@@ -15,25 +15,40 @@ pub struct ItemTreeDiagnosticWrapped<'a> {
 impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
     fn build_report(&self, _root_file: FileId, _db: &dyn BaseDB) -> Report {
         match self.diag {
-            ItemTreeDiagnostic::NonConstantBusWidth { ast_id, bus } => {
+            ItemTreeDiagnostic::NonConstantBusWidth { ast_id, owner } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
-                let help = if *bus {
-                    "help: the range of a bus is made of integer literals and integer operators \
-                     and fits in 32 bits: the nodes of a module are fixed when it is compiled. \
-                     A macro can set the range (`define, or -D on the command line), a \
-                     parameter cannot; the declaration was treated as a single scalar net/port"
-                } else {
-                    "help: the range of an array variable is made of integer literals and \
-                     integer operators and fits in 32 bits: the variables of a module are fixed \
-                     when it is compiled. A macro can set the range (`define, or -D on the \
-                     command line), a parameter cannot; the declaration was treated as a single \
-                     variable"
+                let help = match owner {
+                    RangeOwner::Bus => {
+                        "help: the range of a bus is made of integer literals and integer \
+                         operators and fits in 32 bits: the nodes of a module are fixed when it \
+                         is compiled. A macro can set the range (`define, or -D on the command \
+                         line), a parameter cannot; the declaration was treated as a single \
+                         scalar net/port"
+                    }
+                    RangeOwner::ArrayVar => {
+                        "help: the range of an array variable is made of integer literals and \
+                         integer operators and fits in 32 bits: the variables of a module are \
+                         fixed when it is compiled. A macro can set the range (`define, or -D on \
+                         the command line), a parameter cannot; the declaration was treated as \
+                         a single variable"
+                    }
+                    RangeOwner::ArrayParam => {
+                        "help: the range of an array parameter is made of integer literals and \
+                         integer operators and fits in 32 bits: the parameters of a module and \
+                         the number of their values are fixed when it is compiled. A macro can \
+                         set the range (`define, or -D on the command line), another parameter \
+                         cannot"
+                    }
                 };
-                let message = if *bus {
-                    "bus width `[msb:lsb]` is not a constant expression"
-                } else {
-                    "the range of an array variable is not a constant expression"
+                let message = match owner {
+                    RangeOwner::Bus => "bus width `[msb:lsb]` is not a constant expression",
+                    RangeOwner::ArrayVar => {
+                        "the range of an array variable is not a constant expression"
+                    }
+                    RangeOwner::ArrayParam => {
+                        "the range of an array parameter is not a constant expression"
+                    }
                 };
                 Report::error()
                     .with_message(message)
@@ -117,29 +132,51 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                             .to_owned(),
                     ])
             }
-            ItemTreeDiagnostic::ArrayVarDimensions { ast_id } => {
+            ItemTreeDiagnostic::ArrayDimensions { ast_id, param } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
+                let (message, help) = if *param {
+                    (
+                        "an array parameter with more than one range is not supported",
+                        "help: declare one array with one range, `parameter real c[0:5] = \
+                         '{...};`, and compute the index; the first range was used",
+                    )
+                } else {
+                    (
+                        "an array variable with more than one range is not supported",
+                        "help: declare one array with one range, `real x[0:5];`, and compute \
+                         the index; the first range was used",
+                    )
+                };
                 Report::error()
-                    .with_message("an array variable with more than one range is not supported")
+                    .with_message(message)
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: span.file,
                         range: span.range.into(),
                         message: "this array has more than one dimension".to_owned(),
                     }])
-                    .with_notes(vec![
-                        "help: declare one array with one range, `real x[0:5];`, and compute \
-                         the index; the first range was used"
-                            .to_owned(),
-                    ])
+                    .with_notes(vec![help.to_owned()])
             }
-            ItemTreeDiagnostic::ArrayVarTooLong { ast_id, len } => {
+            ItemTreeDiagnostic::ArrayTooLong { ast_id, len, param } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
+                let (kind, help) = if *param {
+                    (
+                        "parameter",
+                        "help: every element of an array is a parameter of its own in the \
+                         compiled module",
+                    )
+                } else {
+                    (
+                        "variable",
+                        "help: every element of an array is a variable of its own in the \
+                         compiled module; the declaration was treated as a single variable",
+                    )
+                };
                 Report::error()
                     .with_message(format!(
-                        "an array variable with {len} elements is not supported: the limit is {}",
+                        "an array {kind} with {len} elements is not supported: the limit is {}",
                         super::MAX_ARRAY_LEN
                     ))
                     .with_labels(vec![Label {
@@ -148,13 +185,9 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         range: span.range.into(),
                         message: "this array is too long".to_owned(),
                     }])
-                    .with_notes(vec![
-                        "help: every element of an array is a variable of its own in the \
-                         compiled module; the declaration was treated as a single variable"
-                            .to_owned(),
-                    ])
+                    .with_notes(vec![help.to_owned()])
             }
-            ItemTreeDiagnostic::ArrayVarInit { ast_id, expected, found } => {
+            ItemTreeDiagnostic::ArrayInit { ast_id, expected, found, param } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
                 let (message, label) = match found {
@@ -165,9 +198,21 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         format!("expected {expected} values"),
                     ),
                     None => (
-                        "the initial value of an array is not an assignment pattern".to_owned(),
+                        if *param {
+                            "the default of an array parameter is not an assignment pattern"
+                                .to_owned()
+                        } else {
+                            "the initial value of an array is not an assignment pattern".to_owned()
+                        },
                         format!("expected '{{...}} with {expected} values"),
                     ),
+                };
+                let help = if *param {
+                    "help: an array parameter has one value per element, in the order of its \
+                     range from left to right: `parameter real c[0:2] = '{1.0, 2.0, 3.0};`"
+                } else {
+                    "help: an array is initialized with one value per element, in the order \
+                     of its range from left to right: `real x[0:2] = '{1.0, 2.0, 3.0};`"
                 };
                 Report::error()
                     .with_message(message)
@@ -177,9 +222,42 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         range: span.range.into(),
                         message: label,
                     }])
+                    .with_notes(vec![help.to_owned()])
+            }
+            ItemTreeDiagnostic::ArrayParamNoType { ast_id } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message("an array parameter is declared without a type")
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "expected `real`, `integer` or `string` in front of the name"
+                            .to_owned(),
+                    }])
                     .with_notes(vec![
-                        "help: an array is initialized with one value per element, in the order \
-                         of its range from left to right: `real x[0:2] = '{1.0, 2.0, 3.0};`"
+                        "help: \"A type of a parameter array shall be given in the declaration.\" \
+                         (Verilog-AMS 2023, 3.4.4): `parameter real c[0:1] = '{1.0, 2.0};`"
+                            .to_owned(),
+                    ])
+            }
+            ItemTreeDiagnostic::ParamPatternNoRange { ast_id } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(
+                        "an assignment pattern is the default of a parameter that is no array",
+                    )
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "this parameter has no range".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: an array parameter is declared with its type and its range: \
+                         `parameter real c[0:1] = '{1.0, 2.0};`"
                             .to_owned(),
                     ])
             }

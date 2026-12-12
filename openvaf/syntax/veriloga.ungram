@@ -250,7 +250,10 @@ AliasParam =
 ParamRef =
   Path | SysFun
 
-Param = Name '=' default:Expr Constraint*
+// `parameter real poles[0:3] = '{1.0, 3.198, 4.554, 2.00};` (Verilog-AMS 2023, Syntax 3-2:
+// "parameter_identifier range = constant_assignment_pattern { value_range }"): the ranges
+// behind the name of a parameter are its `dimensions`, it is an array.
+Param = Name dimensions:Range* '=' default:Expr Constraint*
 
 Constraint =
     ('from' | 'exclude') (Expr | Range)

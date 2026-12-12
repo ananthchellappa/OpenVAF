@@ -493,7 +493,7 @@ fn is_output_var(db: &dyn HirTyDB, var: VarId) -> bool {
 /// assignment may leave a variable of the list as it is (one element of them is assigned).
 fn as_dsts(body: &Body, infer: &InferenceResult, expr: ExprId) -> (Vec<VarId>, bool) {
     match infer.array_selects.get(&expr) {
-        Some(select) => (select.elems.clone(), true),
+        Some(select) => (select.elems.vars().to_vec(), true),
         None => (as_var(body, infer, expr).into_iter().collect(), false),
     }
 }
@@ -713,7 +713,7 @@ impl<'a> Flows<'a> {
     /// the result of a call can depend on each of its arguments. `taken`: something that
     /// the expression is an argument of takes its value up.
     fn expr(&mut self, expr: ExprId, taken: bool) {
-        if let Some(vars) = self.infer.array_var_refs.get(&expr) {
+        if let Some(vars) = self.infer.array_refs.get(&expr).map(|elems| elems.vars()) {
             for &var in vars {
                 self.read(var, taken);
             }
@@ -721,7 +721,7 @@ impl<'a> Flows<'a> {
         }
         // an element of an array that the index selects when the module runs: any of them
         if let Some(select) = self.infer.array_selects.get(&expr) {
-            for &var in &select.elems {
+            for &var in select.elems.vars() {
                 self.read(var, taken);
             }
             return self.expr(select.index, taken);
@@ -872,7 +872,7 @@ impl<'a> Flows<'a> {
                         let select = &self.infer.array_selects[&dst];
                         let mut on = on;
                         on.extend(self.reads(select.index));
-                        for &var in &select.elems {
+                        for &var in select.elems.vars() {
                             for from in on.iter().chain(&self.conditions) {
                                 self.goes_on.entry(*from).or_default().push(var);
                             }
@@ -1342,7 +1342,7 @@ impl Walk<'_> {
     /// under a condition of an expression
     fn expr(&mut self, expr: ExprId, state: &mut State, definite: bool) {
         // a bare array variable as the coefficients of a Laplace filter reads its elements
-        if let Some(vars) = self.infer.array_var_refs.get(&expr) {
+        if let Some(vars) = self.infer.array_refs.get(&expr).map(|elems| elems.vars()) {
             for &var in vars {
                 self.read(var, expr, state, definite);
             }
@@ -1351,7 +1351,7 @@ impl Walk<'_> {
         // an element of an array that the index selects when the module runs: any of
         // them, so each under a condition
         if let Some(select) = self.infer.array_selects.get(&expr) {
-            for &var in &select.elems {
+            for &var in select.elems.vars() {
                 self.read(var, expr, state, false);
             }
             return self.expr(select.index, state, definite);
@@ -1632,10 +1632,10 @@ impl Walk<'_> {
                     Some(&AssignDst::ArrayElem(select)) => {
                         let select = &self.infer.array_selects[&select];
                         self.rhs(stmt, select.index, Sink::None, state);
-                        for &var in &select.elems {
+                        for &var in select.elems.vars() {
                             self.rhs(stmt, val, Sink::Variable(var), state);
                         }
-                        for &var in &select.elems {
+                        for &var in select.elems.vars() {
                             self.assign(var, dst, state, false);
                         }
                     }

@@ -39,7 +39,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 let select = self.body.array_select(dst).unwrap();
                 let index = self.lower_expr(select.index);
                 let val_ = self.lower_expr(rhs);
-                self.ctx.write_array_element(index, &select.elements(), val_);
+                self.ctx.write_array_element(index, &select.var_elements(), val_);
             }
             Stmt::Assignment { lhs, rhs } => {
                 let val_ = self.lower_expr(rhs);

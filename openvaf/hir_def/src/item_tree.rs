@@ -52,10 +52,9 @@ pub struct ItemTree {
 pub enum ItemTreeDiagnostic {
     /// A `[msb:lsb]` width clause did not constant-fold to two integers; the
     /// declaration was treated as an ordinary (non-vectored) declaration
-    /// instead. The range of a bus (`bus`: a net or a port) is made of integer
-    /// literals and integer operators, that of an array variable of two
-    /// integer literals.
-    NonConstantBusWidth { ast_id: ErasedAstId, bus: bool },
+    /// instead. The range of a bus (a net or a port), of an array variable and of
+    /// an array parameter is made of integer literals and integer operators.
+    NonConstantBusWidth { ast_id: ErasedAstId, owner: RangeOwner },
     /// A `branch` declaration referenced a bus by its bare base name with no
     /// bit-select (e.g. `branch (bus, gnd) br;`).
     BareBusReferenceInBranch { ast_id: ErasedAstId, bus_name: Name },
@@ -71,17 +70,23 @@ pub enum ItemTreeDiagnostic {
         msb: i32,
         lsb: i32,
     },
-    /// An array variable with more than one range (`real x[0:1][0:2];`, or a range in
-    /// front of the names and one behind a name): arrays of arrays are not supported. The
-    /// first range was used.
-    ArrayVarDimensions { ast_id: ErasedAstId },
-    /// An array variable with more than `MAX_ARRAY_LEN` elements. It was declared as a
-    /// single variable.
-    ArrayVarTooLong { ast_id: ErasedAstId, len: u64 },
-    /// The initial value of an array variable is not an assignment pattern `'{...}`
-    /// (`found` is `None`) or the pattern has `found` values where the array has
-    /// `expected` elements.
-    ArrayVarInit { ast_id: ErasedAstId, expected: u32, found: Option<u32> },
+    /// An array variable (`param`: an array parameter) with more than one range (`real
+    /// x[0:1][0:2];`, or a range in front of the names and one behind a name): arrays of
+    /// arrays are not supported. The first range was used.
+    ArrayDimensions { ast_id: ErasedAstId, param: bool },
+    /// An array variable (`param`: an array parameter) with more than `MAX_ARRAY_LEN`
+    /// elements. It was declared as a single variable or parameter.
+    ArrayTooLong { ast_id: ErasedAstId, len: u64, param: bool },
+    /// The initial value of an array variable (`param`: the default of an array parameter)
+    /// is not an assignment pattern `'{...}` (`found` is `None`) or the pattern has `found`
+    /// values where the array has `expected` elements.
+    ArrayInit { ast_id: ErasedAstId, expected: u32, found: Option<u32>, param: bool },
+    /// An array parameter without a type: "A type of a parameter array shall be given in
+    /// the declaration." (Verilog-AMS 2023, 3.4.4)
+    ArrayParamNoType { ast_id: ErasedAstId },
+    /// A parameter without a type and without a range whose default is an assignment
+    /// pattern: `parameter c = '{1.0, 2.0};`. Only an array has such a value.
+    ParamPatternNoRange { ast_id: ErasedAstId },
     /// A `[msb:lsb]` instance-array range on a module instantiation
     /// (`resistor r[0:3](...)`) did not constant-fold to two integer
     /// literals; the instantiation was treated as a single (non-arrayed)
@@ -452,12 +457,21 @@ pub struct Var {
     /// `Some` for an element of an array (`real x[0:3];`, Verilog-AMS 2023, 3.2). An array
     /// is taken apart here: every element is a variable of its own with the name
     /// `bus_bit_name(array, index)`, and nothing behind the item tree sees an array.
-    pub elem: Option<VarElem>,
+    pub elem: Option<ArrayElem>,
 }
 
-/// What an element of an array variable knows of its array.
+/// What a range that is no constant belongs to ([`ItemTreeDiagnostic::NonConstantBusWidth`]).
+#[derive(Debug, Eq, PartialEq, Clone, Copy)]
+pub enum RangeOwner {
+    /// a net or a port
+    Bus,
+    ArrayVar,
+    ArrayParam,
+}
+
+/// What an element of an array variable or of an array parameter knows of its array.
 #[derive(Debug, Eq, PartialEq, Clone)]
-pub struct VarElem {
+pub struct ArrayElem {
     /// The name of the array.
     pub array: Name,
     /// The bounds of the array as declared: `real x[left:right];`.
@@ -488,6 +502,12 @@ pub struct Param {
     pub ty: Option<Type>,
     pub is_local: bool,
     pub ast_id: AstId<ast::Param>,
+    /// `Some` for an element of an array (`parameter real c[0:3] = '{...};`, Verilog-AMS
+    /// 2023, 3.4.4). An array is taken apart here like an array variable ([`Var::elem`]):
+    /// every element is a parameter of its own with the name `bus_bit_name(array, index)`.
+    /// The descriptor of the compiled module puts the elements together again: there the
+    /// array is one parameter with as many values as it has elements.
+    pub elem: Option<ArrayElem>,
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, Hash)]

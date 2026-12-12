@@ -12,7 +12,7 @@ use crate::compilation_unit::OsdiModule;
 use crate::inst_data::{OsdiInstanceData, OsdiInstanceParam};
 use crate::{bitfield, lltype};
 
-const NUM_CONST_FIELDS: u32 = 1;
+pub const NUM_CONST_FIELDS: u32 = 1;
 
 pub struct OsdiModelData<'ll> {
     pub param_given: &'ll llvm_sys::LLVMType,

@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use hir_def::db::HirDefDB;
 pub use hir_def::expr::{Event, GlobalEvent, MonitoredEvent};
+use hir_def::nameres::ArrayElems;
 use hir_def::DefWithBodyId;
 pub use hir_def::{/*expr::CaseCond,*/ BuiltIn, Case, ExprId, Literal, ParamSysFun, StmtId, Type,};
 use hir_ty::db::HirTyDB;
@@ -82,17 +83,24 @@ impl<'a> BodyRef<'a> {
         Some((src, dst))
     }
 
-    /// For a `laplace_*` `num`/`den` argument that is a bare reference to a module-body array
-    /// variable (rather than an array literal): the variable's expanded scalar elements, in
-    /// ascending declared-index order. See `hir_ty::inference::InferenceResult::array_var_refs`.
-    pub fn array_var_ref(&self, expr: ExprId) -> Option<Vec<Variable>> {
-        let ids = self.infere.array_var_refs.get(&expr)?;
-        Some(ids.iter().map(|&id| Variable { id }).collect())
+    /// For a `laplace_*` `num`/`den` argument that is the bare name of an array of
+    /// variables or of parameters (rather than an array literal): the elements of the
+    /// array from the left bound of its range to the right one. See
+    /// `hir_ty::inference::InferenceResult::array_refs`.
+    pub fn array_ref(&self, expr: ExprId) -> Option<ArrayElements> {
+        Some(match self.infere.array_refs.get(&expr)? {
+            ArrayElems::Vars(ids) => {
+                ArrayElements::Vars(ids.iter().map(|&id| Variable { id }).collect())
+            }
+            ArrayElems::Params(ids) => {
+                ArrayElements::Params(ids.iter().map(|&id| Parameter { id }).collect())
+            }
+        })
     }
 
     /// `array[index]` with an index that is not constant (Verilog-AMS 2023, Syntax 5-7), as
     /// `expr`: the elements that the index selects from. `None` for every other expression;
-    /// an element with a constant index is a variable.
+    /// an element with a constant index is a variable or a parameter.
     pub fn array_select(&self, expr: ExprId) -> Option<ArraySelect<'a>> {
         let select = self.infere.array_selects.get(&expr)?;
         Some(ArraySelect {
@@ -464,6 +472,13 @@ impl Expr<'_> {
     }
 }
 
+/// The elements of an array from the left bound of its range to the right one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArrayElements {
+    Vars(Vec<Variable>),
+    Params(Vec<Parameter>),
+}
+
 /// `array[index]` where the index is not constant: one of the elements, or none of them
 /// if the index is outside of the range of the array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,19 +486,48 @@ pub struct ArraySelect<'a> {
     /// The bounds of the array as declared: `real x[left:right];`.
     pub left: i32,
     pub right: i32,
-    elems: &'a [hir_def::VarId],
+    elems: &'a ArrayElems,
     pub index: ExprId,
+}
+
+/// The elements that an index selects from, with their indices, in ascending order of the
+/// index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArraySelectElements {
+    Vars(Vec<(i32, Variable)>),
+    Params(Vec<(i32, Parameter)>),
 }
 
 impl ArraySelect<'_> {
     /// The elements with their indices, in ascending order of the index.
-    pub fn elements(&self) -> Vec<(i32, Variable)> {
+    pub fn elements(&self) -> ArraySelectElements {
+        match self.elems {
+            ArrayElems::Vars(elems) => {
+                ArraySelectElements::Vars(self.with_indices(elems, |id| Variable { id }))
+            }
+            ArrayElems::Params(elems) => {
+                ArraySelectElements::Params(self.with_indices(elems, |id| Parameter { id }))
+            }
+        }
+    }
+
+    /// The elements of an array variable, as [`ArraySelect::elements`]. Only a variable is
+    /// assigned to: this is what a destination selects from.
+    pub fn var_elements(&self) -> Vec<(i32, Variable)> {
+        match self.elements() {
+            ArraySelectElements::Vars(elems) => elems,
+            ArraySelectElements::Params(_) => {
+                unreachable!("the element of an array parameter is no destination")
+            }
+        }
+    }
+
+    fn with_indices<I: Copy, T>(&self, elems: &[I], elem: impl Fn(I) -> T) -> Vec<(i32, T)> {
         let step = if self.left <= self.right { 1 } else { -1 };
-        let mut elems: Vec<_> = self
-            .elems
+        let mut elems: Vec<_> = elems
             .iter()
             .enumerate()
-            .map(|(pos, &id)| (self.left + step * pos as i32, Variable { id }))
+            .map(|(pos, &id)| (self.left + step * pos as i32, elem(id)))
             .collect();
         if step < 0 {
             elems.reverse();

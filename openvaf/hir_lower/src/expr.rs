@@ -10,7 +10,8 @@ use hir::signatures::{
     SIMPARAM_DEFAULT, SIMPARAM_NO_DEFAULT, STR_EQ,
 };
 use hir::{
-    Body, BuiltIn, Expr, ExprId, Literal, /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, Type,
+    ArrayElements, ArraySelectElements, Body, BuiltIn, Expr, ExprId, Literal,
+    /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, Type,
 };
 use mir::builder::InstBuilder;
 use mir::{Opcode, Value, FALSE, F_ONE, F_ZERO, GRAVESTONE, INFINITY, TRUE, ZERO};
@@ -34,7 +35,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
             Expr::Read(Ref::Variable(var)) => self.ctx.read_variable(var),
             Expr::ArraySelect(select) => {
                 let index = self.lower_expr(select.index);
-                self.ctx.read_array_element(index, &select.elements())
+                match select.elements() {
+                    ArraySelectElements::Vars(elems) => self.ctx.read_array_element(index, &elems),
+                    ArraySelectElements::Params(elems) => {
+                        self.ctx.read_param_array_element(index, &elems)
+                    }
+                }
             }
             Expr::Read(Ref::ParamSysFun(param)) => {
                 self.ctx.use_param(ParamKind::ParamSysFun(param))
@@ -218,7 +224,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
         match self.body.array_select(dst) {
             Some(select) => {
                 let index = index.unwrap_or_else(|| self.lower_expr(select.index));
-                self.ctx.write_array_element(index, &select.elements(), val)
+                self.ctx.write_array_element(index, &select.var_elements(), val)
             }
             None => {
                 let dst = self.body.get_expr(dst).as_assignment_lhs();
@@ -1091,17 +1097,32 @@ impl BodyLoweringCtx<'_, '_, '_> {
         // The coefficients are real numbers. An element is cast here if it is an integer:
         // a vector of integers only (`{0, 1}`) is of an integer type as a whole, and the
         // cast of the whole vector is not part of its elements.
-        if let Some(vars) = self.body.array_var_ref(expr) {
-            return vars
-                .iter()
-                .map(|&var| {
-                    let val = self.ctx.read_variable(var);
-                    match var.ty(self.ctx.db) {
-                        Type::Integer => self.ctx.insert_cast(val, &Type::Integer, &Type::Real),
-                        _ => val,
-                    }
-                })
-                .collect();
+        match self.body.array_ref(expr) {
+            Some(ArrayElements::Vars(vars)) => {
+                return vars
+                    .iter()
+                    .map(|&var| {
+                        let val = self.ctx.read_variable(var);
+                        match var.ty(self.ctx.db) {
+                            Type::Integer => self.ctx.insert_cast(val, &Type::Integer, &Type::Real),
+                            _ => val,
+                        }
+                    })
+                    .collect();
+            }
+            Some(ArrayElements::Params(params)) => {
+                return params
+                    .iter()
+                    .map(|&param| {
+                        let val = self.ctx.use_param(ParamKind::Param(param));
+                        match param.ty(self.ctx.db) {
+                            Type::Integer => self.ctx.insert_cast(val, &Type::Integer, &Type::Real),
+                            _ => val,
+                        }
+                    })
+                    .collect();
+            }
+            None => (),
         }
 
         let elem_ids: Vec<ExprId> = match self.body.get_expr(expr) {

@@ -2,13 +2,15 @@ use std::borrow::Cow;
 use std::mem;
 use std::sync::Arc;
 
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use arena::ArenaMap;
 use hir_def::body::Body;
 use hir_def::db::HirDefDB;
 use hir_def::expr::{CaseCond, Event, Literal};
 use hir_def::nameres::diagnostics::PathResolveError;
-use hir_def::nameres::{NatureAccess, ResolvedPath, ScopeDefItem, ScopeDefItemKind, VarArray};
+use hir_def::nameres::{
+    ArrayDecl, ArrayElemId, ArrayElems, NatureAccess, ResolvedPath, ScopeDefItem, ScopeDefItemKind,
+};
 use hir_def::{
     BranchId, BuiltIn, BusDecl, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId,
     LocalFunctionArgId, Lookup, NatureId, NodeId, ParamSysFun, Path, Stmt, StmtId, Type, VarId,
@@ -83,14 +85,15 @@ pub struct InferenceResult {
     /// decomposed `(lhs, rhs)` operands of the required `lhs == rhs` constraint expression.
     pub indirect_branch_constraints: AHashMap<StmtId, (ExprId, ExprId)>,
     pub casts: AHashMap<ExprId, Type>,
-    /// For a `laplace_*` `num`/`den` (or `zero`/`pole`) argument that is a bare reference to a
-    /// module-body array variable (`coeffs` for `real [0:n] coeffs;`) rather than an array
-    /// literal: the variable's expanded scalar `VarId`s, in ascending declared-index order
-    /// (`coeffs[0]`, `coeffs[1]`, ...). See `infere_laplace_array_arg`.
-    pub array_var_refs: AHashMap<ExprId, Vec<VarId>>,
-    /// The elements of array variables that an expression selects with an index that is
-    /// not constant (`x[i]`, Verilog-AMS 2023, Syntax 5-7), read or assigned. An element
-    /// with a constant index is the variable of that element like any other variable.
+    /// For a `laplace_*` `num`/`den` (or `zero`/`pole`) argument that is the bare name of an
+    /// array (`coeffs` for `real coeffs[0:n];` or `parameter real coeffs[0:n] = '{...};`)
+    /// rather than an array literal: the elements of the array from its left bound to its
+    /// right one. See `infere_laplace_array_arg`.
+    pub array_refs: AHashMap<ExprId, ArrayElems>,
+    /// The elements of arrays that an expression selects with an index that is not
+    /// constant (`x[i]`, Verilog-AMS 2023, Syntax 5-7), read or, for an array variable,
+    /// assigned. An element with a constant index is the variable or the parameter of
+    /// that element like any other.
     pub array_selects: AHashMap<ExprId, ArraySelect>,
     pub diagnostics: Vec<InferenceDiagnostic>,
 }
@@ -101,8 +104,9 @@ pub struct ArraySelect {
     /// The bounds of the array as declared.
     pub left: i32,
     pub right: i32,
-    /// The elements from the left bound to the right one.
-    pub elems: Vec<VarId>,
+    /// The elements from the left bound to the right one: variables, or parameters, which
+    /// are read only.
+    pub elems: ArrayElems,
     pub index: ExprId,
 }
 
@@ -120,7 +124,7 @@ impl InferenceResult {
         let mut assigned = |expr: ExprId| {
             // an element that an index selects when the module runs: any element
             if let Some(select) = self.array_selects.get(&expr) {
-                for &var in &select.elems {
+                for &var in select.elems.vars() {
                     if !vars.contains(&var) {
                         vars.push(var);
                     }
@@ -173,7 +177,14 @@ impl InferenceResult {
             ..Default::default()
         };
 
-        let mut ctx = Ctx { result, body: &body, db, expr_stmt_ty: None, owner: id };
+        let mut ctx = Ctx {
+            result,
+            body: &body,
+            db,
+            whole_array_params: AHashSet::new(),
+            expr_stmt_ty: None,
+            owner: id,
+        };
         ctx.expr_stmt_ty = match id {
             DefWithBodyId::ParamId(param) => match &db.param_data(param).ty {
                 Some(ty) => Some(ty.clone()),
@@ -198,6 +209,10 @@ struct Ctx<'a> {
     result: InferenceResult,
     body: &'a Body,
     db: &'a dyn HirTyDB,
+    /// The expressions where the name of an array parameter stands for the array as a
+    /// whole: the argument of `$param_given`. Everywhere else the name of an array needs
+    /// an index.
+    whole_array_params: AHashSet<ExprId>,
     /// A Body that only represent expressions have expr stmts as entry_stmts.
     /// These need to be type checked properly.
     /// For behavioural (anlog body and function) and untype (nature attr)
@@ -505,8 +520,17 @@ impl Ctx<'_> {
 
             Expr::Path { ref path, port: false } => {
                 if let Some(name) = path.as_ident() {
-                    if self.find_bus(&name).is_some() || self.find_var_array(stmt, &name).is_some()
-                    {
+                    let array = self.find_array(stmt, &name);
+                    if let Some(ArrayDecl { first: ArrayElemId::Param(first), .. }) = array {
+                        // an array parameter is given or not as a whole: for `$param_given`
+                        // it is its first element, all of them are set at once
+                        if self.whole_array_params.contains(&expr) {
+                            let ty = Ty::Param(self.db.param_ty(first), first);
+                            self.result.expr_types[expr] = ty.clone();
+                            return Some(ty);
+                        }
+                    }
+                    if self.find_bus(&name).is_some() || array.is_some() {
                         self.result
                             .diagnostics
                             .push(InferenceDiagnostic::BareBusReference { expr, name });
@@ -856,6 +880,11 @@ impl Ctx<'_> {
                 if args.len() >= 2 {
                     infere_args = &args[0..2];
                 }
+                Cow::Borrowed(TiSlice::from_ref(info.signatures))
+            }
+
+            BuiltIn::param_given => {
+                self.whole_array_params.insert(args[0]);
                 Cow::Borrowed(TiSlice::from_ref(info.signatures))
             }
 
@@ -1230,12 +1259,12 @@ impl Ctx<'_> {
     /// Accepts two shapes:
     /// - an array-literal expression (`'{...}'`/`{...}`), handled exactly as before via
     ///   `infere_array`;
-    /// - a bare reference to a module-body array variable (`coeffs` for `real [0:n] coeffs;`,
-    ///   declared via Enhancement-4's array-variable support) — equivalent to writing out
-    ///   `'{coeffs[0], coeffs[1], ..., coeffs[n]}'` by hand. The expanded `VarId`s (ascending
-    ///   declared-index order) are recorded in `InferenceResult::array_var_refs` for
-    ///   `hir_lower` to read directly via `coeffs[i]`-equivalent variable reads, with no MIR
-    ///   array-value representation needed (mirroring how literal-array elements are lowered).
+    /// - the bare name of an array of variables or of parameters (`coeffs` for `real
+    ///   coeffs[0:n];` or `parameter real coeffs[0:n] = '{...};`) — equivalent to writing out
+    ///   `'{coeffs[0], coeffs[1], ..., coeffs[n]}'` by hand. The elements (from the left
+    ///   bound of the range to the right one) are recorded in `InferenceResult::array_refs`
+    ///   for `hir_lower` to read directly, with no MIR array-value representation needed
+    ///   (mirroring how literal-array elements are lowered).
     ///
     /// Anything else falls back to ordinary `infere_expr`, preserving the normal
     /// "expected array" diagnostic from signature mismatch (e.g. a plain scalar argument, or a
@@ -1255,12 +1284,12 @@ impl Ctx<'_> {
 
         if let Expr::Path { ref path, port: false } = self.body.exprs[arg] {
             if let Some(name) = path.as_ident() {
-                if let Some(array) = self.find_var_array(stmt, &name) {
+                if let Some(array) = self.find_array(stmt, &name) {
                     // from the left bound to the right one: `d` stands for the assignment
                     // pattern of its elements, '{d[left], ..., d[right]}
-                    let vars = array.elements(self.db.upcast());
-                    let len = vars.len() as u32;
-                    self.result.array_var_refs.insert(arg, vars);
+                    let elems = array.elements(self.db.upcast());
+                    let len = elems.len() as u32;
+                    self.result.array_refs.insert(arg, elems);
                     let ty = Ty::Val(Type::Array { ty: Box::new(Type::Real), len });
                     self.result.expr_types[arg] = ty.clone();
                     return Some(ty);
@@ -1563,8 +1592,9 @@ impl Ctx<'_> {
         tree[loc.id].buses.iter().find(|bus| &bus.base_name == name).cloned()
     }
 
-    /// The array variable `name` (`real name[0:3];`) as seen from the scope of `stmt`.
-    fn find_var_array(&self, stmt: StmtId, name: &Name) -> Option<VarArray> {
+    /// The array `name` (`real name[0:3];`, `parameter real name[0:3] = '{...};`) as seen
+    /// from the scope of `stmt`.
+    fn find_array(&self, stmt: StmtId, name: &Name) -> Option<ArrayDecl> {
         self.body.stmt_scopes[stmt].resolve_array(self.db.upcast(), name)
     }
 
@@ -1580,11 +1610,11 @@ impl Ctx<'_> {
             return None;
         };
 
-        // a bus (the bits are nodes) or an array variable (the elements are variables)
+        // a bus (the bits are nodes) or an array (the elements are variables or parameters)
         let bus = self.find_bus(&base_name);
         let array = match bus {
             Some(_) => None,
-            None => self.find_var_array(stmt, &base_name),
+            None => self.find_array(stmt, &base_name),
         };
         if bus.is_none() && array.is_none() {
             // Not a known bus/array: resolve normally so an ordinary "unresolved identifier"
@@ -1622,11 +1652,18 @@ impl Ctx<'_> {
                 index_ty?,
                 Cow::Borrowed(&[TyRequirement::Val(Type::Integer)]),
             )?;
-            let ty = self.db.var_data(array.first).ty.clone();
             let elems = array.elements(self.db.upcast());
             let select = ArraySelect { left: array.left, right: array.right, elems, index };
             self.result.array_selects.insert(expr, select);
-            return Some(Ty::VarElem(ty));
+            return Some(match array.first {
+                ArrayElemId::Var(first) => Ty::VarElem(self.db.var_data(first).ty.clone()),
+                // the value of one of the parameters: nothing that can be assigned. The
+                // type of an array parameter is declared (an array without one was
+                // reported with its declaration).
+                ArrayElemId::Param(first) => {
+                    Ty::Val(self.db.param_data(first).ty.clone().unwrap_or(Type::Err))
+                }
+            });
         };
 
         let (in_range, left, right) = match (&bus, &array) {
@@ -1649,6 +1686,7 @@ impl Ctx<'_> {
         match self.resolve_path(stmt, expr, &synth_path)? {
             ScopeDefItem::NodeId(node) => Some(Ty::Node(node)),
             ScopeDefItem::VarId(var) => Some(Ty::Var(self.db.var_data(var).ty.clone(), var)),
+            ScopeDefItem::ParamId(param) => Some(Ty::Param(self.db.param_ty(param), param)),
             _ => None,
         }
     }

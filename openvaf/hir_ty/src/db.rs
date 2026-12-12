@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use hir_def::db::HirDefDB;
-use hir_def::nameres::{ResolvedPath, ScopeDefItem};
+use hir_def::nameres::{ArrayElemId, ResolvedPath, ScopeDefItem};
 use hir_def::{
     AliasParamId, BranchId, DefWithBodyId, DisciplineId, Lookup, NatureAttrId, NodeId, ParamId,
     ParamSysFun, Type,
 };
 use stdx::Upcast;
+use syntax::name::AsIdent;
 
 use crate::inference::InferenceResult;
 use crate::lower::{BranchTy, DisciplineTy, NatureKey, NatureTy};
@@ -91,7 +92,17 @@ pub enum Alias {
 fn resolve_alias(db: &dyn HirTyDB, id: AliasParamId) -> Option<Alias> {
     let loc = id.lookup(db.upcast());
     let data = db.alias_data(id);
-    match loc.scope.resolve_path(db.upcast(), data.src.as_ref()?).ok()? {
+    let src = data.src.as_ref()?;
+    // an alias of an array parameter is another name for the array: for its first
+    // element here, where the name of a parameter of the descriptor comes from
+    if let Some(name) = src.as_ident() {
+        if let Some(array) = loc.scope.resolve_array(db.upcast(), &name) {
+            if let ArrayElemId::Param(first) = array.first {
+                return Some(Alias::Param(first));
+            }
+        }
+    }
+    match loc.scope.resolve_path(db.upcast(), src).ok()? {
         ResolvedPath::ScopeDefItem(ScopeDefItem::ParamId(param)) => Some(Alias::Param(param)),
         ResolvedPath::ScopeDefItem(ScopeDefItem::ParamSysFun(param)) => {
             Some(Alias::ParamSysFun(param))

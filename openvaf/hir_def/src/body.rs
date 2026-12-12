@@ -255,7 +255,18 @@ impl Body {
             genvars: Genvars::new(&tree),
         };
 
-        let default = ctx.collect_opt_expr(ast.default());
+        // the default of an element of an array is its value in the assignment pattern of
+        // the declaration (`parameter real c[0:1] = '{1.0, 2.0};`); a pattern of another
+        // length and anything else were reported with the declaration
+        let default = match (ast.default(), &tree[item_tree].elem) {
+            (Some(ast::Expr::ArrayExpr(pattern)), Some(elem)) => {
+                pattern.exprs().nth(elem.pos as usize)
+            }
+            (Some(_), Some(_)) => None,
+            (default, None) => default,
+            (None, Some(_)) => None,
+        };
+        let default = ctx.collect_opt_expr(default);
         let mut entry_stmts = vec![ctx.alloc_stmt_desugared(Stmt::Expr(default))];
 
         // A list of values, `from '{"a", "b"}`, is one constraint for every value of it.

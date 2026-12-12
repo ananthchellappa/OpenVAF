@@ -333,22 +333,67 @@ pub struct Scope {
     parent: Option<LocalScopeId>,
     pub children: IndexMap<Name, LocalScopeId, BuildHasherDefault<FxHasher>>,
     pub declarations: IndexMap<Name, ScopeDefItem, BuildHasherDefault<FxHasher>>,
-    /// The array variables declared in this scope by the name of the array. Their elements
-    /// are among the `declarations`, each a variable with the name
-    /// `bus_bit_name(array, index)`; the name of the array itself is not.
-    pub arrays: IndexMap<Name, VarArray, BuildHasherDefault<FxHasher>>,
+    /// The array variables and array parameters declared in this scope by the name of the
+    /// array. Their elements are among the `declarations`, each a variable or a parameter
+    /// with the name `bus_bit_name(array, index)`; the name of the array itself is not.
+    pub arrays: IndexMap<Name, ArrayDecl, BuildHasherDefault<FxHasher>>,
 }
 
-/// An array variable (`real x[left:right];`, Verilog-AMS 2023, 3.2) of a scope.
+/// An array variable (`real x[left:right];`, Verilog-AMS 2023, 3.2) or an array parameter
+/// (`parameter real c[left:right] = '{...};`, 3.4.4) of a scope.
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
-pub struct VarArray {
+pub struct ArrayDecl {
     pub left: i32,
     pub right: i32,
     /// The element at the left bound.
-    pub first: VarId,
+    pub first: ArrayElemId,
 }
 
-impl VarArray {
+/// An element of an array: a variable or a parameter.
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub enum ArrayElemId {
+    Var(VarId),
+    Param(ParamId),
+}
+
+impl From<ArrayElemId> for ScopeDefItem {
+    fn from(elem: ArrayElemId) -> ScopeDefItem {
+        match elem {
+            ArrayElemId::Var(var) => var.into(),
+            ArrayElemId::Param(param) => param.into(),
+        }
+    }
+}
+
+/// The elements of an array from its left bound to its right one.
+#[derive(PartialEq, Eq, Clone, Debug)]
+pub enum ArrayElems {
+    Vars(Vec<VarId>),
+    Params(Vec<ParamId>),
+}
+
+impl ArrayElems {
+    pub fn len(&self) -> usize {
+        match self {
+            ArrayElems::Vars(elems) => elems.len(),
+            ArrayElems::Params(elems) => elems.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The variables of an array variable; none for an array parameter.
+    pub fn vars(&self) -> &[VarId] {
+        match self {
+            ArrayElems::Vars(elems) => elems,
+            ArrayElems::Params(_) => &[],
+        }
+    }
+}
+
+impl ArrayDecl {
     pub fn len(&self) -> u32 {
         self.left.abs_diff(self.right) + 1
     }
@@ -364,14 +409,33 @@ impl VarArray {
 
     /// The elements from the left bound to the right one: the order of the values of an
     /// assignment pattern.
-    pub fn elements(&self, db: &dyn HirDefDB) -> Vec<VarId> {
-        let first = self.first.lookup(db);
-        let first_idx = u32::from(first.id);
-        (0..self.len())
-            .map(|pos| {
-                crate::VarLoc { scope: first.scope, id: (first_idx + pos).into() }.intern(db)
-            })
-            .collect()
+    pub fn elements(&self, db: &dyn HirDefDB) -> ArrayElems {
+        match self.first {
+            ArrayElemId::Var(first) => {
+                let first = first.lookup(db);
+                let first_idx = u32::from(first.id);
+                ArrayElems::Vars(
+                    (0..self.len())
+                        .map(|pos| {
+                            crate::VarLoc { scope: first.scope, id: (first_idx + pos).into() }
+                                .intern(db)
+                        })
+                        .collect(),
+                )
+            }
+            ArrayElemId::Param(first) => {
+                let first = first.lookup(db);
+                let first_idx = u32::from(first.id);
+                ArrayElems::Params(
+                    (0..self.len())
+                        .map(|pos| {
+                            crate::ParamLoc { scope: first.scope, id: (first_idx + pos).into() }
+                                .intern(db)
+                        })
+                        .collect(),
+                )
+            }
+        }
     }
 }
 
@@ -405,14 +469,16 @@ impl DefMap {
         }
     }
 
-    /// The array variable `name` as seen from `scope`: that of the innermost scope that
-    /// declares one, unless a scope further in declares something else with that name.
+    /// The array `name` (of variables or of parameters) as seen from `scope`: that of the
+    /// innermost scope that declares one, unless a scope further in declares something
+    /// else with that name. An analog function sees the array parameters of its module
+    /// as it sees the parameters (`collect_function_map` copies them).
     pub fn resolve_array_in_scope(
         &self,
         mut scope: LocalScopeId,
         name: &Name,
         db: &dyn HirDefDB,
-    ) -> Option<VarArray> {
+    ) -> Option<ArrayDecl> {
         let mut arc;
         let mut current_map = self;
         loop {

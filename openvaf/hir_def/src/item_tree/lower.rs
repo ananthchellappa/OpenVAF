@@ -10,10 +10,10 @@ use syntax::{match_ast, AstNode, ConstExprValue, WalkEvent};
 use typed_index_collections::TiVec;
 
 use super::{
-    Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineAttrKind, Domain,
-    Function, FunctionArg, FunctionItem, Genvar, Instantiation, ItemTree, ItemTreeDiagnostic,
-    ItemTreeId, Module, ModuleItem, NamedEvent, Nature, NatureAttr, NatureRef, NatureRefKind, Net,
-    Node, Param, Port, RootItem, Var, VarElem, MAX_ARRAY_LEN,
+    ArrayElem, Block, Branch, BranchKind, BusDecl, Discipline, DisciplineAttr, DisciplineAttrKind,
+    Domain, Function, FunctionArg, FunctionItem, Genvar, Instantiation, ItemTree,
+    ItemTreeDiagnostic, ItemTreeId, Module, ModuleItem, NamedEvent, Nature, NatureAttr, NatureRef,
+    NatureRefKind, Net, Node, Param, Port, RangeOwner, RootItem, Var, MAX_ARRAY_LEN,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
@@ -700,9 +700,10 @@ impl Ctx {
                     }
                 }
                 None => {
-                    self.tree
-                        .diagnostics
-                        .push(ItemTreeDiagnostic::NonConstantBusWidth { ast_id, bus: true });
+                    self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth {
+                        ast_id,
+                        owner: RangeOwner::Bus,
+                    });
                     // fall back to a scalar declaration so compilation proceeds
                     res.push((base_name, name_idx, None));
                 }
@@ -901,16 +902,18 @@ impl Ctx {
                 (None, None) => None,
                 (Some(range), None) | (None, Some(range)) => Some(range),
                 (Some(range), Some(_)) => {
-                    self.tree
-                        .diagnostics
-                        .push(ItemTreeDiagnostic::ArrayVarDimensions { ast_id: ast_id.into() });
+                    self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayDimensions {
+                        ast_id: ast_id.into(),
+                        param: false,
+                    });
                     Some(range)
                 }
             };
             if dimensions.next().is_some() {
-                self.tree
-                    .diagnostics
-                    .push(ItemTreeDiagnostic::ArrayVarDimensions { ast_id: ast_id.into() });
+                self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayDimensions {
+                    ast_id: ast_id.into(),
+                    param: false,
+                });
             }
 
             let mut scalar = |this: &mut Self| {
@@ -928,7 +931,7 @@ impl Ctx {
             let Some((left, right)) = fold_bus_range(&range) else {
                 self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth {
                     ast_id: ast_id.into(),
-                    bus: false,
+                    owner: RangeOwner::ArrayVar,
                 });
                 // fall back to a scalar declaration so compilation proceeds
                 scalar(self);
@@ -937,9 +940,11 @@ impl Ctx {
 
             let len = (i64::from(left) - i64::from(right)).unsigned_abs() + 1;
             if len > u64::from(MAX_ARRAY_LEN) {
-                self.tree
-                    .diagnostics
-                    .push(ItemTreeDiagnostic::ArrayVarTooLong { ast_id: ast_id.into(), len });
+                self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayTooLong {
+                    ast_id: ast_id.into(),
+                    len,
+                    param: false,
+                });
                 scalar(self);
                 continue;
             }
@@ -952,17 +957,19 @@ impl Ctx {
                 Some(ast::Expr::ArrayExpr(pattern)) => {
                     let found = pattern.exprs().count() as u32;
                     if found != len {
-                        self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayVarInit {
+                        self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
                             ast_id: ast_id.into(),
                             expected: len,
                             found: Some(found),
+                            param: false,
                         });
                     }
                 }
-                Some(_) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayVarInit {
+                Some(_) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
                     ast_id: ast_id.into(),
                     expected: len,
                     found: None,
+                    param: false,
                 }),
             }
 
@@ -979,7 +986,7 @@ impl Ctx {
                     name: super::bus_bit_name(&base_name, super::array_index(left, right, pos)),
                     ast_id,
                     ty: ty.clone(),
-                    elem: Some(VarElem { array: base_name.clone(), left, right, pos }),
+                    elem: Some(ArrayElem { array: base_name.clone(), left, right, pos }),
                 };
                 let id = self.tree.data.variables.push_and_get_key(var);
                 dst.push(id.into());
@@ -987,19 +994,125 @@ impl Ctx {
         }
     }
 
+    /// Lowers the parameters of one declaration. An array (`parameter real c[0:3] = '{1.0,
+    /// 2.0, 3.0, 4.0};`, Verilog-AMS 2023, 3.4.4) is taken apart like an array variable
+    /// (`lower_var`): one parameter per element, declared from the left bound of the range
+    /// to the right one, which is the order of the values in the assignment pattern.
     fn lower_param<T: From<ItemTreeId<Param>>>(&mut self, decl: ast::ParamDecl, dst: &mut Vec<T>) {
         let ty = decl.ty().map(|ty| ty.as_type());
+        let is_local = decl.localparam_token().is_some();
         for param in decl.paras() {
-            if let Some(name) = param.name() {
-                let ast_id = self.source_ast_id_map.ast_id(&param);
+            let Some(name) = param.name() else { continue };
+            let base_name = name.as_name();
+            let ast_id = self.source_ast_id_map.ast_id(&param);
+
+            let mut scalar = |this: &mut Self| {
+                let param =
+                    Param { name: base_name.clone(), is_local, ty: ty.clone(), ast_id, elem: None };
+                let id = this.tree.data.parameters.push_and_get_key(param);
+                dst.push(id.into());
+            };
+
+            let mut dimensions = param.dimensions();
+            let Some(range) = dimensions.next() else {
+                // ordinary (non-array) parameter. A pattern is no value of it: with a type
+                // that is a type mismatch, without one there is no type to hold it against
+                if ty.is_none() && matches!(param.default(), Some(ast::Expr::ArrayExpr(_))) {
+                    self.tree
+                        .diagnostics
+                        .push(ItemTreeDiagnostic::ParamPatternNoRange { ast_id: ast_id.into() });
+                }
+                scalar(self);
+                continue;
+            };
+            if dimensions.next().is_some() {
+                self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayDimensions {
+                    ast_id: ast_id.into(),
+                    param: true,
+                });
+            }
+            // "A type of a parameter array shall be given in the declaration." (3.4.4)
+            if ty.is_none() {
+                self.tree
+                    .diagnostics
+                    .push(ItemTreeDiagnostic::ArrayParamNoType { ast_id: ast_id.into() });
+            }
+
+            // A range that cannot be used is reported; so that the rest of the module is
+            // checked without errors that follow from it, the array then has as many
+            // elements as its default has values.
+            let values = match param.default() {
+                Some(ast::Expr::ArrayExpr(pattern)) => pattern.exprs().count() as u64,
+                _ => 0,
+            };
+            let recover = (1..=u64::from(MAX_ARRAY_LEN)).contains(&values);
+            let (left, right) = match fold_bus_range(&range) {
+                Some((left, right)) => {
+                    let len = (i64::from(left) - i64::from(right)).unsigned_abs() + 1;
+                    if len <= u64::from(MAX_ARRAY_LEN) {
+                        (left, right)
+                    } else {
+                        self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayTooLong {
+                            ast_id: ast_id.into(),
+                            len,
+                            param: true,
+                        });
+                        if !recover {
+                            scalar(self);
+                            continue;
+                        }
+                        (0, values as i32 - 1)
+                    }
+                }
+                None => {
+                    self.tree.diagnostics.push(ItemTreeDiagnostic::NonConstantBusWidth {
+                        ast_id: ast_id.into(),
+                        owner: RangeOwner::ArrayParam,
+                    });
+                    if !recover {
+                        // fall back to a scalar declaration so compilation proceeds
+                        scalar(self);
+                        continue;
+                    }
+                    (0, values as i32 - 1)
+                }
+            };
+            let len = left.abs_diff(right) + 1;
+
+            // "parameter_identifier range = constant_assignment_pattern { value_range }"
+            // (Syntax 3-2): one value per element
+            match param.default() {
+                // a parameter without a default is a syntax error
+                None => (),
+                Some(ast::Expr::ArrayExpr(pattern)) => {
+                    let found = pattern.exprs().count() as u32;
+                    if found != len {
+                        self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
+                            ast_id: ast_id.into(),
+                            expected: len,
+                            found: Some(found),
+                            param: true,
+                        });
+                    }
+                }
+                Some(_) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
+                    ast_id: ast_id.into(),
+                    expected: len,
+                    found: None,
+                    param: true,
+                }),
+            }
+
+            for pos in 0..len {
                 let param = Param {
-                    name: name.as_name(),
-                    is_local: decl.localparam_token().is_some(),
+                    name: super::bus_bit_name(&base_name, super::array_index(left, right, pos)),
+                    is_local,
                     ty: ty.clone(),
                     ast_id,
+                    elem: Some(ArrayElem { array: base_name.clone(), left, right, pos }),
                 };
                 let id = self.tree.data.parameters.push_and_get_key(param);
-                dst.push(id.into())
+                dst.push(id.into());
             }
         }
     }

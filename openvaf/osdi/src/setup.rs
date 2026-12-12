@@ -242,9 +242,10 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             if let CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) = call {
                 if !self.module.info.params[param].is_instance {
-                    let id =
-                        model_data.params.get_index_of(param).unwrap() + inst_data.params.len();
-                    let err_param = cx.const_unsigned_int(id as u32);
+                    // the id in the descriptor: that of the array for one of its elements
+                    let pos = model_data.params.get_index_of(param).unwrap();
+                    let id = self.param_ids.model_id(pos as u32);
+                    let err_param = cx.const_unsigned_int(id);
                     let cb = CallbackFun::Prebuilt(BuiltCallbackFun {
                         fun_ty: invalid_param_err.0,
                         fun: invalid_param_err.1,
@@ -576,10 +577,13 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             let cb = match call {
                 CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) => {
-                    if let Some(id) =
+                    if let Some(pos) =
                         inst_data.params.get_index_of(&OsdiInstanceParam::User(*param))
                     {
-                        let err_param = cx.const_unsigned_int(id as u32);
+                        // the id in the descriptor: that of the array for one of its
+                        // elements
+                        let id = self.param_ids.inst_id(pos as u32);
+                        let err_param = cx.const_unsigned_int(id);
                         CallbackFun::Prebuilt(BuiltCallbackFun {
                             fun_ty: invalid_param_err.0,
                             fun: invalid_param_err.1,

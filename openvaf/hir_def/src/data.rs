@@ -6,7 +6,9 @@ use syntax::name::Name;
 use typed_index_collections::TiSlice;
 
 use crate::db::HirDefDB;
-use crate::item_tree::{self, BranchKind, DisciplineAttrKind, DisciplineSlot, Domain, NatureRef};
+use crate::item_tree::{
+    self, ArrayElem, BranchKind, DisciplineAttrKind, DisciplineSlot, Domain, NatureRef,
+};
 use crate::{
     AliasParamId, BranchId, DisciplineId, FunctionId, Intern, ItemTree, LocalFunctionArgId,
     LocalNatureAttrId, Lookup, ModuleId, NatureId, NodeId, NodeLoc, ParamId, Path, Type, VarId,
@@ -176,13 +178,27 @@ impl VarData {
 pub struct ParamData {
     pub name: Name,
     pub ty: Option<Type>,
+    /// `Some` for an element of an array parameter (`parameter real c[0:3] = '{...};`):
+    /// the name of the array, its range and the position of the element in it. `name` is
+    /// then that of the element, `c[2]`.
+    pub elem: Option<ArrayElem>,
 }
 
 impl ParamData {
     pub fn param_data_query(db: &dyn HirDefDB, id: ParamId) -> Arc<ParamData> {
         let loc = id.lookup(db);
         let param = &loc.item_tree(db)[loc.id];
-        Arc::new(ParamData { name: param.name.clone(), ty: param.ty.clone() })
+        Arc::new(ParamData {
+            name: param.name.clone(),
+            ty: param.ty.clone(),
+            elem: param.elem.clone(),
+        })
+    }
+
+    /// The name as written in the declaration: that of the array for an element of an
+    /// array
+    pub fn declared_name(&self) -> &Name {
+        self.elem.as_ref().map_or(&self.name, |elem| &elem.array)
     }
 }
 

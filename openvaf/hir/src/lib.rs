@@ -39,8 +39,8 @@ use syntax::sourcemap::FileSpan;
 
 pub use crate::attributes::AstCache;
 pub use crate::body::{
-    ArraySelect, AssignmentLhs, Body, BodyRef, ContributeKind, Event, Expr, ExprId, GlobalEvent,
-    MonitoredEvent, Ref, ResolvedFun, Stmt, StmtId,
+    ArrayElements, ArraySelect, ArraySelectElements, AssignmentLhs, Body, BodyRef, ContributeKind,
+    Event, Expr, ExprId, GlobalEvent, MonitoredEvent, Ref, ResolvedFun, Stmt, StmtId,
 };
 pub use crate::db::CompilationDB;
 
@@ -510,9 +510,35 @@ pub struct Parameter {
     id: ParamId,
 }
 
+/// What an element of an array parameter (`parameter real c[0:3] = '{...};`) knows of its
+/// array.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParameterArray {
+    /// The name of the array.
+    pub name: String,
+    /// The position of the element in the array, counted from the left bound of its range.
+    pub pos: u32,
+    /// The number of elements of the array.
+    pub len: u32,
+}
+
 impl Parameter {
+    /// The name of the parameter: for an element of an array that of the element, `c[2]`.
     pub fn name(self, db: &CompilationDB) -> String {
         db.param_data(self.id).name.to_string()
+    }
+
+    /// `Some` for an element of an array parameter. In the module every element is a
+    /// parameter of its own; the elements of an array follow each other in the order of
+    /// its range, from the left bound to the right one.
+    pub fn array(self, db: &CompilationDB) -> Option<ParameterArray> {
+        let data = db.param_data(self.id);
+        let elem = data.elem.as_ref()?;
+        Some(ParameterArray {
+            name: elem.array.to_string(),
+            pos: elem.pos,
+            len: elem.left.abs_diff(elem.right) + 1,
+        })
     }
 
     pub fn default(self, db: &CompilationDB) -> ExprId {

@@ -1,7 +1,7 @@
 use core::ptr::NonNull;
 use std::iter::once;
 
-use hir::{CompilationDB, GlobalEvent, MonitoredEvent, ParamSysFun, Type};
+use hir::{CompilationDB, GlobalEvent, MonitoredEvent, ParamSysFun, Parameter, Type};
 use hir_def::db::HirDefDB;
 use hir_def::ndatable::NDATable;
 use hir_def::DisciplineSlot;
@@ -40,6 +40,7 @@ use crate::metadata::osdi_0_5::{
     MODULEFLAG_REACT_REF, NOISE_TYPE_FLICKER, NOISE_TYPE_TABLE, NOISE_TYPE_WHITE, PARA_KIND_INST,
     PARA_KIND_MODEL, PARA_KIND_OPVAR, PARA_TY_INT, PARA_TY_REAL, PARA_TY_STR,
 };
+use crate::param_ids::array_name_and_len;
 use crate::ty_len;
 
 #[allow(unused_parens, dead_code)]
@@ -180,8 +181,17 @@ pub fn osdi_attribute_c_align(
 }
 
 impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
+    /// The parameters of the instance, those of the model and the output variables, in
+    /// the order of their ids. An array parameter is one entry with the number of its
+    /// elements as `len` (`param_ids`); its name is that of the array.
     pub fn param_opvar(&self) -> Vec<OsdiParamOpvar> {
-        let OsdiCompilationUnit { inst_data, model_data, module, .. } = self;
+        let OsdiCompilationUnit { inst_data, model_data, module, param_ids, .. } = self;
+        // the name and the number of values of the parameter of the descriptor that
+        // starts with `param`: those of its array if it is an element of one
+        let name_and_len = |param: &Parameter, name: &SmolStr, ty: &Type| {
+            array_name_and_len(self.db, *param, name)
+                .unwrap_or_else(|| (name.to_string(), ty_len(ty).unwrap_or(0)))
+        };
         fn para_ty_flags(ty: &Type) -> u32 {
             match ty.base_type() {
                 Type::Real => PARA_TY_REAL,
@@ -191,66 +201,67 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         }
 
-        let inst_params = inst_data.params.keys().map(|param| match param {
-            OsdiInstanceParam::Builtin(builtin) => {
-                let mut name = vec![format!("${builtin:?}")];
-                if let Some(alias) = self.module.info.sys_fun_alias.get(builtin) {
-                    name.extend(alias.iter().map(SmolStr::to_string))
+        let inst_params = param_ids.inst.iter().map(|group| {
+            let (param, _) = inst_data.params.get_index(group.start as usize).unwrap();
+            match param {
+                OsdiInstanceParam::Builtin(builtin) => {
+                    let mut name = vec![format!("${builtin:?}")];
+                    if let Some(alias) = self.module.info.sys_fun_alias.get(builtin) {
+                        name.extend(alias.iter().map(SmolStr::to_string))
+                    }
+                    OsdiParamOpvar {
+                        num_alias: name.len() as u32 - 1,
+                        name,
+                        description: match builtin {
+                            ParamSysFun::mfactor => "Multiplier (Verilog-A $mfactor)".to_owned(),
+                            _ => "".to_owned(),
+                        },
+                        units: match builtin {
+                            ParamSysFun::yposition | ParamSysFun::xposition => "m".to_owned(),
+                            ParamSysFun::angle => "deg".to_owned(),
+                            _ => "".to_owned(),
+                        },
+                        flags: PARA_TY_REAL | PARA_KIND_INST,
+                        len: 0,
+                    }
                 }
-                OsdiParamOpvar {
-                    num_alias: name.len() as u32 - 1,
-                    name,
-                    description: match builtin {
-                        ParamSysFun::mfactor => "Multiplier (Verilog-A $mfactor)".to_owned(),
-                        _ => "".to_owned(),
-                    },
-                    units: match builtin {
-                        ParamSysFun::yposition | ParamSysFun::xposition => "m".to_owned(),
-                        ParamSysFun::angle => "deg".to_owned(),
-                        _ => "".to_owned(),
-                    },
-                    flags: PARA_TY_REAL | PARA_KIND_INST,
-                    len: 0,
-                }
-            }
-            OsdiInstanceParam::User(param) => {
-                let param_info = &module.info.params[param];
-                let ty = param.ty(self.db);
+                OsdiInstanceParam::User(param) => {
+                    let param_info = &module.info.params[param];
+                    let ty = param.ty(self.db);
+                    let (name, len) = name_and_len(param, &param_info.name, &ty);
 
-                let flags = para_ty_flags(&ty) | PARA_KIND_INST;
-                OsdiParamOpvar {
-                    name: once(&param_info.name)
-                        .chain(&*param_info.alias)
-                        .map(SmolStr::to_string)
-                        .collect(),
-                    num_alias: param_info.alias.len() as u32,
-                    description: param_info.description.clone(),
-                    units: param_info.unit.clone(),
-                    flags,
-                    len: ty_len(&ty).unwrap_or(0),
+                    let flags = para_ty_flags(&ty) | PARA_KIND_INST;
+                    OsdiParamOpvar {
+                        name: once(name)
+                            .chain(param_info.alias.iter().map(SmolStr::to_string))
+                            .collect(),
+                        num_alias: param_info.alias.len() as u32,
+                        description: param_info.description.clone(),
+                        units: param_info.unit.clone(),
+                        flags,
+                        len,
+                    }
                 }
             }
         });
 
-        let model_params = model_data.params.keys().filter_map(|param| {
+        // every parameter of `model_data.params` is one of the model: those of the
+        // instance are not among them
+        let model_params = param_ids.model.iter().map(|group| {
+            let (param, _) = model_data.params.get_index(group.start as usize).unwrap();
             let param_info = &module.info.params[param];
-            if param_info.is_instance {
-                return None;
-            }
+            debug_assert!(!param_info.is_instance);
             let ty = param.ty(self.db);
+            let (name, len) = name_and_len(param, &param_info.name, &ty);
             let flags = para_ty_flags(&ty) | PARA_KIND_MODEL;
-            let param_opvar = OsdiParamOpvar {
-                name: once(&param_info.name)
-                    .chain(&*param_info.alias)
-                    .map(SmolStr::to_string)
-                    .collect(),
+            OsdiParamOpvar {
+                name: once(name).chain(param_info.alias.iter().map(SmolStr::to_string)).collect(),
                 num_alias: param_info.alias.len() as u32,
                 description: param_info.description.clone(),
                 units: param_info.unit.clone(),
                 flags,
-                len: ty_len(&ty).unwrap_or(0),
-            };
-            Some(param_opvar)
+                len,
+            }
         });
 
         let opvars = inst_data.opvars.keys().map(|opvar| {
@@ -269,6 +280,43 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         });
 
         inst_params.chain(model_params).chain(opvars).collect()
+    }
+
+    /// The elements of an array parameter follow each other without a gap in the data of
+    /// the model and of the instance: the simulator reads and writes the `len` values of
+    /// the array at the address that `access` returns for it, that of its first element.
+    /// Each element is a field of its own there, all of one type.
+    fn assert_array_params_contiguous(&self, target_data: &LLVMTargetDataRef) {
+        let OsdiCompilationUnit { inst_data, model_data, param_ids, .. } = self;
+        let check = |data: &llvm_sys::LLVMType, field: u32, len: u32, ty: &llvm_sys::LLVMType| {
+            let data = NonNull::from(data).as_ptr();
+            // SAFETY: the types are those of this module and the fields exist
+            unsafe {
+                let size = LLVMABISizeOfType(*target_data, NonNull::from(ty).as_ptr());
+                let first = LLVMOffsetOfElement(*target_data, data, field);
+                for pos in 1..len {
+                    assert_eq!(
+                        LLVMOffsetOfElement(*target_data, data, field + pos),
+                        first + u64::from(pos) * size,
+                        "the elements of an array parameter follow each other"
+                    );
+                }
+            }
+        };
+        let num_model_params = model_data.params.len() as u32;
+        for group in param_ids.inst.iter().filter(|group| group.len() > 1) {
+            let len = group.len() as u32;
+            let ty = inst_data.params.get_index(group.start as usize).unwrap().1;
+            check(inst_data.ty, crate::inst_data::NUM_CONST_FIELDS + group.start, len, ty);
+            // the parameters of the instance stand behind those of the model there
+            let field = crate::model_data::NUM_CONST_FIELDS + num_model_params + group.start;
+            check(model_data.ty, field, len, ty);
+        }
+        for group in param_ids.model.iter().filter(|group| group.len() > 1) {
+            let len = group.len() as u32;
+            let ty = model_data.params.get_index(group.start as usize).unwrap().1;
+            check(model_data.ty, crate::model_data::NUM_CONST_FIELDS + group.start, len, ty);
+        }
     }
 
     pub fn nodes(&self, target_data: &LLVMTargetDataRef, db: &CompilationDB) -> Vec<OsdiNode> {
@@ -611,6 +659,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             // The references of the stored quantities: the flag and the array only if
             // some node has one. Without them the member is NULL.
             let react_ref_off = inst_data.react_ref_offsets(target_data);
+            self.assert_array_params_contiguous(target_data);
             if !react_ref_off.is_empty() {
                 module_flags |= MODULEFLAG_REACT_REF;
             }
@@ -631,8 +680,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 num_noise_src: noise_sources.len() as u32,
                 noise_sources,
 
-                num_params: model_data.params.len() as u32 + inst_data.params.len() as u32,
-                num_instance_params: inst_data.params.len() as u32,
+                num_params: self.param_ids.num_params(),
+                num_instance_params: self.param_ids.num_instance_params(),
                 num_opvars: inst_data.opvars.len() as u32,
                 param_opvar: self.param_opvar(),
 

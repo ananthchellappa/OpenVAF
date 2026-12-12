@@ -29,6 +29,7 @@ use crate::metadata::osdi_0_5::{
 };
 use crate::metadata::OsdiLimFunction;
 use crate::model_data::OsdiModelData;
+use crate::param_ids::OsdiParamIds;
 use crate::{lltype, OsdiLimId};
 
 fn function_iter(
@@ -85,6 +86,9 @@ pub struct OsdiCompilationUnit<'a, 'b, 'll> {
     pub cx: &'a CodegenCx<'b, 'll>,
     pub module: &'a OsdiModule<'b>,
     pub lim_dispatch_table: Option<&'ll llvm_sys::LLVMValue>,
+    /// Which parameters of the module make up a parameter of the descriptor: an array
+    /// parameter is one there
+    pub param_ids: OsdiParamIds,
 }
 
 impl<'a, 'b, 'll> OsdiCompilationUnit<'a, 'b, 'll> {
@@ -121,7 +125,17 @@ impl<'a, 'b, 'll> OsdiCompilationUnit<'a, 'b, 'll> {
             } else {
                 None
             };
-        OsdiCompilationUnit { db, inst_data, model_data, tys, cx, module, lim_dispatch_table }
+        let param_ids = OsdiParamIds::new(db, &inst_data, &model_data);
+        OsdiCompilationUnit {
+            db,
+            inst_data,
+            model_data,
+            tys,
+            cx,
+            module,
+            lim_dispatch_table,
+            param_ids,
+        }
     }
 
     pub fn lim_dispatch_table(&self) -> &'ll llvm_sys::LLVMValue {

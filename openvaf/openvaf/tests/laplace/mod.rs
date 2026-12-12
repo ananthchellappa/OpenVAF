@@ -206,6 +206,28 @@ pub fn nd_array_vars() -> Result<()> {
     )
 }
 
+// array parameters as coefficient vectors (Verilog-AMS 2023, 3.4.4): the name of the array
+// stands for its values from the left bound of its range to the right one
+pub fn nd_array_params() -> Result<()> {
+    check_stmt(
+        "lap_nd_par_arr",
+        "parameter real num[0:1] = '{2.0, 3.0}; parameter real den[0:2] = '{1.0, 1e-3, 1e-7};",
+        "V(out) <+ laplace_nd(V(in), num, den);",
+        |s| poly(&[2.0, 3.0], s) / poly(&[1.0, 1e-3, 1e-7], s),
+    )
+}
+
+// roots as array parameters, one with a descending range, and integers among them
+pub fn zp_array_params() -> Result<()> {
+    check_stmt(
+        "lap_zp_par_arr",
+        "parameter integer zeros[1:0] = '{-10000, 0};\n    \
+         parameter real poles[4:1] = '{-1e3, 0.0, -1e5, 0.0};",
+        "V(out) <+ laplace_zp(V(in), zeros, poles);",
+        |s| root_poly(&[-1e4, 0.0], s) / root_poly(&[-1e3, 0.0, -1e5, 0.0], s),
+    )
+}
+
 // integer coefficients are converted to real (LRM 9.19)
 pub fn nd_int_coeffs() -> Result<()> {
     check("lap_nd_int", "laplace_nd(V(in), '{1}, '{1, 1e-3})", |s| {

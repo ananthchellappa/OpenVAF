@@ -13,12 +13,23 @@
 //! computed before any element changes ([`evaluation_order`]). An array can be declared in
 //! a named block and in an analog function, can hold strings and can have an element as an
 //! output argument ([`scopes`]).
+//!
+//! Arrays of parameters (3.4.4): "It requires these arrays be initialized in their
+//! definitions and allows overriding their values, as with other parameter types.", with the
+//! example `parameter real poles[0:3] = '{ 1.0, 3.198, 4.554, 2.00 };`. In the module every
+//! element is a parameter of its own; to the simulator the array is one parameter with as
+//! many values as it has elements ([`parameters`]). An analog function reads the array
+//! parameters of its module, a named block can declare one, and an alias names the array
+//! ([`parameter_scopes`]).
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
 
 use crate::compile_and_load_modules;
-use crate::load::{osdi_str, EvalFlags, OsdiDescriptor};
+use crate::load::{
+    osdi_str, EvalFlags, OsdiDescriptor, PARA_KIND_INST, PARA_KIND_MASK, PARA_KIND_MODEL,
+    PARA_TY_INT, PARA_TY_MASK, PARA_TY_REAL,
+};
 
 fn module(libs: &'static [OsdiDescriptor], name: &str) -> &'static OsdiDescriptor {
     libs.iter()
@@ -318,6 +329,312 @@ endmodule
                 let i_exp: f64 = constant + slope * v;
                 assert!(close(i, i_exp), "{at}: {i:e} for {i_exp:e}");
                 assert!((g - slope).abs() <= 1e-15, "{at}: {g:e} for {slope:e}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What a test sets of the parameters of `arr_par`. The values of an array are in the order
+/// of its range, from the left bound to the right one.
+#[derive(Clone, Copy, Default)]
+struct ParValues {
+    g: Option<[f64; 4]>,
+    w: Option<[i32; 3]>,
+    k_model: Option<[f64; 2]>,
+    k_instance: Option<[f64; 2]>,
+    sel: i32,
+}
+
+impl ParValues {
+    /// The current of `arr_par` from `a` to `b` and its derivative by the voltage at `a`
+    fn expected(&self, v: f64) -> (f64, f64) {
+        let g = self.g.unwrap_or([1e-3, 2e-3, 3e-3, 4e-3]);
+        // w[2:0]: the first value is that of w[2]
+        let w = self.w.unwrap_or([4, 2, 1]);
+        let (w2, w1, w0) = (f64::from(w[0]), f64::from(w[1]), f64::from(w[2]));
+        let k = self.k_instance.or(self.k_model).unwrap_or([1.0, 0.5]);
+        let g_sel = if (0..=3).contains(&self.sel) { g[self.sel as usize] } else { 0.0 };
+        let w_sel =
+            if (0..=2).contains(&self.sel) { f64::from(w[2 - self.sel as usize]) } else { 0.0 };
+        let (twice, half1) = (2.0 * g[1], 0.25);
+        let slope = g[0]
+            + 10.0 * g_sel
+            + (w2 + 10.0 * w1 + 100.0 * w0 + 1000.0 * w_sel) * 1e-6
+            + (k[0] + 3.0 * k[1]) * 1e-9
+            + twice * half1;
+        let given_g = if self.g.is_some() { 1e-6 } else { 0.0 };
+        let given_k = if self.k_instance.is_some() || self.k_model.is_some() { 2e-6 } else { 0.0 };
+        (slope * v + g[3] * v * v + given_g + given_k, slope + 2.0 * g[3] * v)
+    }
+
+    /// What the module gives: the current and its derivative as [`ParValues::expected`]
+    fn current(&self, desc: &'static OsdiDescriptor, v: f64) -> Result<(f64, f64)> {
+        let model = desc.new_model();
+        if let Some(g) = self.g {
+            model.set_real_array_param(desc.param_id("g"), &g);
+        }
+        if let Some(w) = self.w {
+            model.set_int_array_param(desc.param_id("w"), &w);
+        }
+        if let Some(k) = self.k_model {
+            model.set_real_array_param(desc.param_id("k"), &k);
+        }
+        model.set_int_param(desc.param_id("sel"), self.sel);
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        if let Some(k) = self.k_instance {
+            instance.set_real_array_param(desc.param_id("k"), &k);
+        }
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        sim.set_voltage("a", v);
+        sim.set_voltage("b", 0.0);
+        instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+        instance.load_dae(&model, &mut sim);
+        Ok((sim.read_residual("a").0, sim.read_jacobian("a", "a").0))
+    }
+}
+
+// Arrays of parameters: real and integer, ascending and descending, of the model and of the
+// instance, with a range of values that holds for every element, read with a constant index
+// and with one that a parameter gives, in the default of another parameter, and as a
+// localparam. The simulator sees one parameter per array, with the number of its elements
+// (`len`); it sets all of them at once, in the order of the range, and the array is given
+// then. A value outside of the range of values in any element is the error of the array.
+pub fn parameters() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module arr_par(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g[0:3] = '{1m, 2m, 3m, 4m} from [0:1);
+    parameter integer w[2:0] = '{4, 2, 1} exclude 3;
+    (* type = "instance" *) parameter real k[1:2] = '{1.0, 0.5};
+    parameter integer sel = 0 from [-2:6];
+    parameter real twice = 2*g[1];
+    localparam real half[0:1] = '{0.5, 0.25};
+    real v;
+    analog begin
+        v = V(a, b);
+        I(a, b) <+ g[0]*v + g[3]*v*v + 10*g[sel]*v
+                 + (w[2] + 10*w[1] + 100*w[0] + 1000*w[sel])*1u*v
+                 + (k[1] + 3*k[2])*1n*v
+                 + twice*half[1]*v
+                 + ($param_given(g) ? 1u : 0) + ($param_given(k) ? 2u : 0);
+    end
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_arrays_par_compact_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc = module(libs, "arr_par");
+
+        // the descriptor: one parameter per array
+        let params = desc.params();
+        let names: Vec<_> = params.iter().map(|param| unsafe { osdi_str(*param.name) }).collect();
+        assert!(
+            names.iter().all(|name| !name.contains('[')),
+            "an element is a parameter: {names:?}"
+        );
+        for (name, len, ty, kind) in [
+            ("g", 4, PARA_TY_REAL, PARA_KIND_MODEL),
+            ("w", 3, PARA_TY_INT, PARA_KIND_MODEL),
+            ("k", 2, PARA_TY_REAL, PARA_KIND_INST),
+            ("half", 2, PARA_TY_REAL, PARA_KIND_MODEL),
+            ("sel", 0, PARA_TY_INT, PARA_KIND_MODEL),
+            ("twice", 0, PARA_TY_REAL, PARA_KIND_MODEL),
+        ] {
+            assert_eq!(names.iter().filter(|&&it| it == name).count(), 1, "{name} in {names:?}");
+            let param = &params[desc.param_id(name) as usize];
+            assert_eq!(param.len, len, "len of {name}");
+            assert_eq!(param.flags & PARA_TY_MASK, ty, "type of {name}");
+            assert_eq!(param.flags & PARA_KIND_MASK, kind, "kind of {name}");
+        }
+        // the parameters of the instance come first
+        let instance_params =
+            params.iter().filter(|param| param.flags & PARA_KIND_MASK == PARA_KIND_INST).count();
+        assert_eq!(desc.num_instance_params as usize, instance_params);
+        assert!(desc.param_id("k") < desc.num_instance_params);
+
+        // given flags and the values that the model holds
+        let (id_g, id_k) = (desc.param_id("g"), desc.param_id("k"));
+        let model = desc.new_model();
+        assert!(!model.param_given(id_g) && !model.param_given(id_k));
+        model.process_params()?;
+        assert_eq!(model.real_array_param(id_g), [1e-3, 2e-3, 3e-3, 4e-3], "defaults of g");
+        let instance = model.new_instance();
+        assert!(!instance.param_given(id_k));
+        instance.set_real_array_param(id_k, &[2.0, 3.0]);
+        assert!(instance.param_given(id_k) && !model.param_given(id_k));
+        model.set_real_array_param(id_g, &[0.5, 0.25, 0.125, 0.0625]);
+        assert!(model.param_given(id_g) && !model.param_given(id_k));
+        assert!(!model.param_given(desc.param_id("w")) && !model.param_given(desc.param_id("sel")));
+        model.process_params()?;
+        assert_eq!(model.real_array_param(id_g), [0.5, 0.25, 0.125, 0.0625], "g as set");
+
+        // the values
+        let sets = [
+            ParValues::default(),
+            ParValues { g: Some([5e-3, 6e-3, 7e-3, 8e-3]), ..Default::default() },
+            ParValues { w: Some([7, 5, 9]), ..Default::default() },
+            ParValues { k_model: Some([4.0, 2.0]), ..Default::default() },
+            ParValues { k_instance: Some([8.0, 16.0]), ..Default::default() },
+            ParValues {
+                k_model: Some([4.0, 2.0]),
+                k_instance: Some([8.0, 16.0]),
+                ..Default::default()
+            },
+            ParValues {
+                g: Some([0.0, 0.999, 0.5, 0.25]),
+                w: Some([-1, 0, 100]),
+                k_model: Some([1e3, -1e3]),
+                k_instance: None,
+                sel: 0,
+            },
+        ];
+        for (n, set) in sets.iter().enumerate() {
+            for sel in -2..=6 {
+                let set = ParValues { sel, ..*set };
+                for v in [0.5, -0.25, 3.0] {
+                    let (i, di) = set.current(desc, v)?;
+                    let (i_exp, di_exp) = set.expected(v);
+                    let at = format!("compact={compact} set {n} sel={sel} v={v}");
+                    assert!(close(i, i_exp), "{at}: {i:e} for {i_exp:e}");
+                    assert!(close(di, di_exp), "{at}: derivative {di:e} for {di_exp:e}");
+                }
+            }
+        }
+
+        // the range of values holds for every element
+        for (g, ok) in [
+            ([0.0, 0.0, 0.0, 0.0], true),
+            ([1.0, 0.0, 0.0, 0.0], false),
+            ([0.0, 0.0, 0.0, 1.0], false),
+            ([0.0, -1e-9, 0.0, 0.0], false),
+        ] {
+            let model = desc.new_model();
+            model.set_real_array_param(id_g, &g);
+            match model.process_params() {
+                Ok(()) => assert!(ok, "compact={compact}: g = {g:?} was accepted"),
+                Err(err) => {
+                    assert!(!ok, "compact={compact}: g = {g:?} was refused: {err}");
+                    let msg = err.to_string();
+                    assert_eq!(msg, "value supplied for parameter 'g' is out of bounds");
+                }
+            }
+        }
+        for (w, ok) in [([4, 2, 1], true), ([3, 2, 1], false), ([4, 2, 3], false)] {
+            let model = desc.new_model();
+            model.set_int_array_param(desc.param_id("w"), &w);
+            match model.process_params() {
+                Ok(()) => assert!(ok, "compact={compact}: w = {w:?} was accepted"),
+                Err(err) => {
+                    assert!(!ok, "compact={compact}: w = {w:?} was refused: {err}");
+                    let msg = err.to_string();
+                    assert_eq!(msg, "value supplied for parameter 'w' is out of bounds");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// An analog function reads an array parameter of its module with an index that it computes,
+// a named block declares an array parameter (the descriptor has it under its own name, as
+// it has a single parameter of a block), and an alias is a second name of the array for
+// the simulator.
+pub fn parameter_scopes() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module arr_par_use(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:2] = '{1m, 2m, 3m};
+    aliasparam coef = c;
+    parameter integer n = 3 from [0:5];
+    analog function real poly;
+        input x;
+        real x;
+        integer i;
+        begin
+            poly = 0;
+            for (i = n - 1; i >= 0; i = i - 1)
+                poly = poly*x + c[i];
+        end
+    endfunction
+    analog begin : blk
+        parameter real p[1:0] = '{0.5, 0.25};
+        I(a, b) <+ poly(V(a, b))*p[0] + p[1]*1u;
+    end
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_arrays_par_use_compact_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc = module(libs, "arr_par_use");
+
+        // the descriptor: the array, its alias, the array of the block
+        let params = desc.params();
+        let c = &params[desc.param_id("c") as usize];
+        assert_eq!((c.len, c.num_alias), (3, 1));
+        assert_eq!(unsafe { osdi_str(*c.name.add(1)) }, "coef");
+        let p = &params[desc.param_id("p") as usize];
+        assert_eq!((p.len, p.num_alias), (2, 0));
+        let names: Vec<_> = params.iter().map(|param| unsafe { osdi_str(*param.name) }).collect();
+        assert!(
+            names.iter().all(|name| !name.contains('[')),
+            "an element is a parameter: {names:?}"
+        );
+
+        // c and p as declared, then both set
+        for (c, p) in [([1e-3, 2e-3, 3e-3], [0.5, 0.25]), ([-2e-3, 0.5e-3, 7e-3], [3.0, 1.5])] {
+            let set = c != [1e-3, 2e-3, 3e-3];
+            // an index outside of the range reads 0: with n > 3 the sum has the same terms
+            for n in 0..=5 {
+                for v in [0.5, -0.25, 3.0] {
+                    let model = desc.new_model();
+                    if set {
+                        model.set_real_array_param(desc.param_id("c"), &c);
+                        model.set_real_array_param(desc.param_id("p"), &p);
+                    }
+                    model.set_int_param(desc.param_id("n"), n);
+                    model.process_params()?;
+                    let mut instance = model.new_instance();
+                    let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+                    sim.set_voltage("a", v);
+                    sim.set_voltage("b", 0.0);
+                    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+                    instance.load_dae(&model, &mut sim);
+                    let (i, di) = (sim.read_residual("a").0, sim.read_jacobian("a", "a").0);
+
+                    // p[1:0]: the first value is that of p[1]
+                    let (p1, p0) = (p[0], p[1]);
+                    let terms = (n as usize).min(3);
+                    let poly: f64 = (0..terms).map(|k| c[k] * v.powi(k as i32)).sum();
+                    let dpoly: f64 =
+                        (1..terms).map(|k| k as f64 * c[k] * v.powi(k as i32 - 1)).sum();
+                    let at = format!("compact={compact} set={set} n={n} v={v}");
+                    let i_exp = poly * p0 + p1 * 1e-6;
+                    assert!(
+                        (i - i_exp).abs() <= 1e-12 * i_exp.abs().max(1e-9),
+                        "{at}: {i:e} for {i_exp:e}"
+                    );
+                    let di_exp = dpoly * p0;
+                    assert!(
+                        (di - di_exp).abs() <= 1e-12 * di_exp.abs().max(1e-9),
+                        "{at}: derivative {di:e} for {di_exp:e}"
+                    );
+                }
             }
         }
     }

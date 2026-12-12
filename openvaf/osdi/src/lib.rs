@@ -46,6 +46,7 @@ mod compilation_unit;
 mod inst_data;
 mod metadata;
 mod model_data;
+mod param_ids;
 
 mod eval;
 mod load;
@@ -474,11 +475,15 @@ impl OsdiModule<'_> {
         literals.get_or_intern_static("m");
         literals.get_or_intern_static("");
 
-        for param in self.info.params.values() {
+        for (id, param) in self.info.params.iter() {
             for alias in &param.alias {
                 literals.get_or_intern(&**alias);
             }
 
+            // the descriptor names an array parameter, not its elements
+            if let Some((array, _)) = param_ids::array_name_and_len(db, *id, &param.name) {
+                literals.get_or_intern(array);
+            }
             literals.get_or_intern(&*param.name);
             literals.get_or_intern(&param.unit);
             literals.get_or_intern(&param.description);

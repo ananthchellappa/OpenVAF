@@ -30,6 +30,7 @@ Verilog-A constructs that do not introduce hidden state
   The range and the index of a bit are known when the module is compiled: they are made of integer literals and integer operators (``[0:`W-1]``, ``d[`W-1]``), and the index may name a genvar inside a loop on it (see [Analog for-loops with a genvar](#analog-for-loops-with-a-genvar))
 - analog for-loops with a genvar: `genvar i;`, `for (i = 0; i < 4; i = i + 1) I(n[i]) <+ ...;` (see [Analog for-loops with a genvar](#analog-for-loops-with-a-genvar))
 - arrays of variables: `real z[0:7];`, `integer n[1:4] = '{1, 2, 4, 8};`, `z[i] = z[i-1];` (see [Arrays of variables](#arrays-of-variables))
+- arrays of parameters: `parameter real c[0:3] = '{1.0, 2.0, 3.0, 4.0};`, set by the simulator as one parameter with four values (see [Arrays of parameters](#arrays-of-parameters))
 - the repeat statement: `repeat (6) x = x - (x*x - V(a))/(2*x);` (see [The repeat statement](#the-repeat-statement)). The statement keeps nothing between two evaluations. A variable that is assigned only in its statement is hidden state with `-s`, as with a `while` or a `for` loop: assign it in front of the loop
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - module instantiation (via flattening)
@@ -482,9 +483,47 @@ The language:
 - `real [0:7] x;`, with the range in front of the names, is not in the standard. It was accepted before and declares the same array.
 - A name that is an array and something else in its scope is declared twice (`'x' was already declared in this scope`). The name of an array without an index is no value (`'x' requires a bit-select [i]`).
 
-Not supported yet: arrays with more than one range (`real m[0:1][0:2];`), the assignment of a whole array (`x = '{a, b, c};`, `x = y;`), arrays as arguments of analog functions, the replication in an assignment pattern (`'{8{0.0}}`), and arrays of parameters.
+Not supported yet: arrays with more than one range (`real m[0:1][0:2];`), the assignment of a whole array (`x = '{a, b, c};`, `x = y;`), arrays as arguments of analog functions, and the replication in an assignment pattern (`'{8{0.0}}`).
 
 Tests: `arrays_declaration`, `arrays_runtime_index`, `arrays_evaluation_order` and `arrays_scopes` (each holds its module against a twin or against its formula, with `-s` and without), the errors in `test_data/ui/array_var_errors.va`. Checked in ngspice with three models and their twins (a sampled moving average with a delay line in an array, a 4 bit converter, a table with interpolation) at three time scales and two tolerances, with `-s` and without: the same time points and the same output as the twin, and the values of the definition.
+
+Arrays of parameters
+====================
+"Verilog-AMS HDL includes behavioral extensions which utilize arrays. It requires these arrays be initialized in their definitions and allows overriding their values, as with other parameter types." (Verilog-AMS 2023, 3.4.4), with the example `parameter real poles[0:3] = '{ 1.0, 3.198, 4.554, 2.00 };`. The weights of a filter, the coefficients of a transfer function and the entries of a table are parameters of this kind.
+```verilog
+module lowpass(in, out);
+    input in;
+    output out;
+    electrical in, out;
+    parameter real num[0:1] = '{1.0, 0.0};
+    parameter real den[0:2] = '{1.0, 2u, 1p} from [0:inf);
+    analog V(out) <+ laplace_nd(V(in), num, den);
+endmodule
+```
+In ngspice the values of an array parameter of the model stand in brackets on the model card:
+```
+.model lp lowpass num=[2 100n] den=[0.5 3u 4p]
+```
+An array parameter is taken apart when the module is compiled, like an array variable: in the module every element is a parameter of its own. The simulator sees the array: the descriptor of the compiled module has one parameter with the name of the array and the number of its elements (`len` of `OsdiParamOpvar`), the simulator sets all values at once, and `access` gives it the address of the first, behind which the others follow in the order of the range.
+
+The language:
+- `parameter real c[0:3] = '{1.0, 2.0, 3.0, 4.0};` is "parameter_identifier range = constant_assignment_pattern { value_range }" (Syntax 3-2). The type is `real`, `integer` or `string` and has to be written: "A type of a parameter array shall be given in the declaration." (3.4.4; `an array parameter is declared without a type`). `localparam` declares an array in the same way.
+- The range is `[left:right]`, ascending or descending, with negative bounds if wanted. The default is an assignment pattern with one value per element, in the order of the range from its left bound to its right one: `parameter integer w[2:0] = '{4, 2, 1};` gives `w[2]` the value 4. A value of the other numeric type is converted as for a single parameter.
+- A range of values holds for every element: with `from [0:inf)` no element may be negative, with `exclude 3` none may be 3. The simulator is told the array, not the element, that is out of bounds.
+- `c[i]` is read like an element of an array variable: with an index that is known when the module is compiled it is the parameter of that element, with any other integer index the element is selected when the module runs, and an index outside of the range then reads 0 (the empty string). An index that is constant and outside of the range is an error, and so is a real index.
+- An element stands wherever a parameter does: in the default of another parameter (`parameter real twice = 2*c[1];`), in an analog function of the module, in the statement of an event. Nothing is assigned to it (`invalid destination for assignment`).
+- The name of the array without an index stands for the whole array in three places: as the coefficients or the roots of a Laplace transform filter (`laplace_nd(V(in), num, den)`, the values from the left bound to the right one), in `$param_given(c)`, and in `aliasparam coef = c;`, which gives the array a second name for the simulator. Anywhere else it is an error (`'c' requires a bit-select [i]`).
+- An array is given as a whole or not at all: `$param_given(c)` is true when the simulator has set the array. The simulator sets as many values as the array has elements: "An array assigned to an instance of a module to override the default value of an array parameter shall be of the exact size of the parameter array, as determined by its declaration." (3.4.4)
+- An array parameter can be one of the instance (`(* type = "instance" *)`) like any other parameter, and can be declared in a named block.
+- The bounds are known when the module is compiled, as those of an array variable: integer literals, integer operators and macros. The standard goes further ("Since array range in the parameter array declaration may depend on previously-declared parameters, the array size may be changed by overriding the appropriate parameters."); here a parameter as a bound is an error (`the range of an array parameter is not a constant expression`), because the number of values of a parameter is part of the compiled module. An array has at most 100 000 elements.
+
+Not supported yet: array parameters with more than one range, the replication in an assignment pattern (`'{4{0.0}}`), and a range that depends on a parameter.
+
+In the simulators:
+- ngspice reads an array parameter of the model on a model card as `name=[v1 v2 ...]`, with blanks or commas between the values. For an array parameter of the instance its netlist reader wants other spellings: a bare list on the line of the instance (`n1 a 0 m1 k=0.5 4`) and a text in quotes on a model card (`.model m1 mod k="2 3"`); the brackets are not read there. A wrong number of values is refused (`parameter value out of range or the wrong type`), and so is an element outside of the range of values (`Parameter c is out of bounds!`). An array of strings can be declared and is read with its default values; ngspice has no spelling to set one.
+- VACASK (0.3.4) loads a module with array parameters and uses their default values. It does not set one: `OSDI parameter id=2 has unsupported type (real vector).`
+
+Tests: `arrays_parameters` (the descriptor, the values that the model holds, the given flags, every index from below the range to above it, the range of values for every element) and `arrays_parameter_scopes` (an analog function, a named block, an alias), `laplace_nd_array_params` and `laplace_zp_array_params`, each with `-s` and without; the errors in `test_data/ui/array_param_errors.va`. Checked in ngspice with four models and their twins with single parameters (a polynomial conductance, a second-order filter, a sampled FIR filter with its weights in an array parameter, a selection among strings), with `-s` and without: the same numbers as the twin and the values of the definition, for the default values and for values set on the model card and on the instance.
 
 The repeat statement
 ====================

@@ -1,5 +1,5 @@
 use ahash::AHashSet;
-use hir::{CompilationDB, Node, Type, Variable};
+use hir::{CompilationDB, Node, Parameter, Type, Variable};
 use mir::builder::{InsertBuilder, InstBuilder};
 use mir::{
     Block, DataFlowGraph, FuncRef, Inst, Opcode, SourceLoc, Value, FALSE, F_ZERO, INFINITY, TRUE,
@@ -322,9 +322,10 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         self.func.func.dfg.first_result(inst)
     }
 
-    /// Runs `lower_elem` where `index` is the index of an element of an array variable, with
-    /// that element, and `lower_miss` where it is the index of none. `elems` are the
-    /// elements of the array with their indices in ascending order (`hir::ArraySelect`).
+    /// Runs `lower_elem` where `index` is the index of an element of an array (of variables
+    /// or of parameters), with that element, and `lower_miss` where it is the index of none.
+    /// `elems` are the elements of the array with their indices in ascending order
+    /// (`hir::ArraySelect`).
     /// The values that the two return are joined. The module finds the element with a
     /// binary search for the index.
     ///
@@ -332,11 +333,11 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
     /// assigns nothing: Verilog-AMS 2023 says that its array assignments "are a subset of
     /// the requirements of IEEE Std 1800 SystemVerilog" (5.7), and that is what IEEE Std
     /// 1800 gives for a fixed-size array.
-    pub fn with_array_element(
+    pub fn with_array_element<T: Copy>(
         &mut self,
         index: Value,
-        elems: &[(i32, Variable)],
-        lower_elem: &mut dyn FnMut(&mut Self, Variable) -> Option<Value>,
+        elems: &[(i32, T)],
+        lower_elem: &mut dyn FnMut(&mut Self, T) -> Option<Value>,
         lower_miss: &mut dyn FnMut(&mut Self) -> Option<Value>,
     ) -> Option<Value> {
         let (first, last) = (elems[0].0, elems[elems.len() - 1].0);
@@ -363,11 +364,11 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
 
     /// The binary search of `with_array_element` among `elems`, of which `index` is known
     /// to select one.
-    fn search_array_element(
+    fn search_array_element<T: Copy>(
         &mut self,
         index: Value,
-        elems: &[(i32, Variable)],
-        lower_elem: &mut dyn FnMut(&mut Self, Variable) -> Option<Value>,
+        elems: &[(i32, T)],
+        lower_elem: &mut dyn FnMut(&mut Self, T) -> Option<Value>,
     ) -> Option<Value> {
         if let [(_, elem)] = *elems {
             return lower_elem(self, elem);
@@ -398,16 +399,32 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             index,
             elems,
             &mut |ctx, elem| Some(ctx.read_variable(elem)),
-            &mut |ctx| {
-                Some(match ty {
-                    Type::Real => ctx.fconst(0.0),
-                    Type::Integer => ctx.iconst(0),
-                    Type::String => ctx.sconst(""),
-                    ref ty => unreachable!("an array of {ty:?}"),
-                })
-            },
+            &mut |ctx| Some(ctx.array_miss(&ty)),
         )
         .unwrap()
+    }
+
+    /// The value of the element of an array parameter that `index` selects when the
+    /// module runs: 0, or the empty string, if there is none.
+    pub fn read_param_array_element(&mut self, index: Value, elems: &[(i32, Parameter)]) -> Value {
+        let ty = elems[0].1.ty(self.db);
+        self.with_array_element(
+            index,
+            elems,
+            &mut |ctx, elem| Some(ctx.use_param(ParamKind::Param(elem))),
+            &mut |ctx| Some(ctx.array_miss(&ty)),
+        )
+        .unwrap()
+    }
+
+    /// What an index outside of the range of an array of `ty` reads.
+    fn array_miss(&mut self, ty: &Type) -> Value {
+        match ty {
+            Type::Real => self.fconst(0.0),
+            Type::Integer => self.iconst(0),
+            Type::String => self.sconst(""),
+            ty => unreachable!("an array of {ty:?}"),
+        }
     }
 
     /// Assigns `val` to the element of an array variable that `index` selects when the

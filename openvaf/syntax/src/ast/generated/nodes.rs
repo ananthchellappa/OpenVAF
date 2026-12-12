@@ -921,6 +921,9 @@ impl Param {
     pub fn name(&self) -> Option<Name> {
         support::child(&self.syntax)
     }
+    pub fn dimensions(&self) -> AstChildren<Range> {
+        support::children(&self.syntax)
+    }
     pub fn eq_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![=])
     }

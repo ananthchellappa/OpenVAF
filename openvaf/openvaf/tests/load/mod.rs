@@ -229,6 +229,44 @@ impl OsdiModel {
         unsafe { ptr.write(val) };
     }
 
+    /// Sets the array parameter `param` of the model: `vals` holds its elements from the
+    /// left bound of its range to the right one, as many as the descriptor says (`len`)
+    pub fn set_real_array_param(&self, param: u32, vals: &[f64]) {
+        assert_eq!(self.descriptor.params()[param as usize].len as usize, vals.len());
+        let ptr = self.descriptor.access(ptr::null_mut(), self.data, param, ACCESS_FLAG_SET);
+        let ptr = ptr as *mut f64;
+        if ptr.is_null() {
+            unreachable!("invalid parameter access")
+        }
+        unsafe { ptr::copy_nonoverlapping(vals.as_ptr(), ptr, vals.len()) };
+    }
+
+    /// As [`OsdiModel::set_real_array_param`], for an array of integers
+    pub fn set_int_array_param(&self, param: u32, vals: &[i32]) {
+        assert_eq!(self.descriptor.params()[param as usize].len as usize, vals.len());
+        let ptr = self.descriptor.access(ptr::null_mut(), self.data, param, ACCESS_FLAG_SET);
+        let ptr = ptr as *mut i32;
+        if ptr.is_null() {
+            unreachable!("invalid parameter access")
+        }
+        unsafe { ptr::copy_nonoverlapping(vals.as_ptr(), ptr, vals.len()) };
+    }
+
+    /// The values of the array parameter `param` as the model holds them
+    pub fn real_array_param(&self, param: u32) -> Vec<f64> {
+        let len = self.descriptor.params()[param as usize].len as usize;
+        let ptr = self.descriptor.access(ptr::null_mut(), self.data, param, 0);
+        if ptr.is_null() {
+            unreachable!("invalid parameter access")
+        }
+        unsafe { slice::from_raw_parts(ptr as *const f64, len) }.to_vec()
+    }
+
+    /// Whether the simulator has set the parameter `param` of the model
+    pub fn param_given(&self, param: u32) -> bool {
+        self.descriptor.given_flag_model(self.data, param) != 0
+    }
+
     pub fn set_str_param(&self, param: u32, val: &'static CStr) {
         let ptr = self.descriptor.access(ptr::null_mut(), self.data, param, ACCESS_FLAG_SET);
         let ptr = ptr as *mut *const c_char;
@@ -378,6 +416,24 @@ impl OsdiInstance {
         self.descriptor.check_init_result(res)?;
         let internal_nodes = self.collapse_nodes(connected_terminals);
         Ok(internal_nodes)
+    }
+
+    /// Sets the array parameter `param` of the instance: `vals` holds its elements from the
+    /// left bound of its range to the right one, as many as the descriptor says (`len`)
+    pub fn set_real_array_param(&self, param: u32, vals: &[f64]) {
+        assert_eq!(self.descriptor.params()[param as usize].len as usize, vals.len());
+        let flags = ACCESS_FLAG_SET | ACCESS_FLAG_INSTANCE;
+        let ptr = self.descriptor.access(self.data, ptr::null_mut(), param, flags);
+        let ptr = ptr as *mut f64;
+        if ptr.is_null() {
+            unreachable!("invalid parameter access")
+        }
+        unsafe { ptr::copy_nonoverlapping(vals.as_ptr(), ptr, vals.len()) };
+    }
+
+    /// Whether the simulator has set the parameter `param` of the instance
+    pub fn param_given(&self, param: u32) -> bool {
+        self.descriptor.given_flag_instance(self.data, param) != 0
     }
 
     // pub fn set_real_param(&mut self, param: u32, val: f64) {
