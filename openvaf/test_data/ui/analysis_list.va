@@ -1,0 +1,21 @@
+`include "disciplines.vams"
+// analysis() takes one or more names, each a string (Verilog-AMS 2023, 4.6.1)
+module analysis_list(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string name = "ac";
+    real x;
+    analog begin
+        x = 1.0;
+        // accepted
+        if (analysis("ac", "noise")) x = 2.0;
+        if (analysis("dc", "tran", "ac", "noise", "static", "ic", "nodeset")) x = 3.0;
+        if (analysis(name, "tran")) x = 4.0;
+        // refused
+        if (analysis()) x = 5.0; // error: invalid argument count: expected at least 1 arguments but found 0
+        if (analysis("ac", 1)) x = 6.0; // error: type mismatch: expected string value but found integer literal
+        if (analysis(1.0)) x = 7.0; // error: type mismatch: expected string value but found real literal
+        if (analysis("ac", x, "dc")) x = 8.0; // error: type mismatch: expected string value but found real variable reference
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

@@ -1319,6 +1319,68 @@ fn integer_edges_test() -> Result<()> {
     Ok(())
 }
 
+/// `analysis()` with a list of names: "The analysis() function takes one or more string
+/// arguments and returns one (1) if any argument matches the current analysis type."
+/// (Verilog-AMS 2023, 4.6.1). Before, a second name was "invalid argument count: expected 1
+/// arguments but found 2".
+fn analysis_list_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module analysis_list(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string name = "noise";
+    analog begin
+        $strobe("%d %d %d %d %d %d", analysis("ac"), analysis("ac", "noise"), analysis("dc", "tran"),
+                analysis("tran", "ac", "static"), analysis("ic", "nodeset", name, "dc"),
+                analysis("xy", "ac", "zz"));
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+"#;
+    let root_file: Utf8PathBuf =
+        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_analysis_list_test.va");
+    std::fs::write(&root_file, SRC)?;
+    // what the simulator tells and the six values
+    let cases = [
+        (EvalFlags::empty(), "0 0 0 0 0 0\n"),
+        (EvalFlags::ANALYSIS_AC, "1 1 0 1 0 1\n"),
+        (EvalFlags::ANALYSIS_NOISE, "0 1 0 0 1 0\n"),
+        (EvalFlags::ANALYSIS_DC, "0 0 1 0 1 0\n"),
+        (EvalFlags::ANALYSIS_TRAN, "0 0 1 1 0 0\n"),
+        (EvalFlags::ANALYSIS_STATIC, "0 0 0 1 0 0\n"),
+        (EvalFlags::ANALYSIS_IC, "0 0 0 0 1 0\n"),
+        (EvalFlags::ANALYSIS_NODESET, "0 0 0 0 1 0\n"),
+        (EvalFlags::ANALYSIS_AC | EvalFlags::ANALYSIS_STATIC, "1 1 0 1 0 1\n"),
+        (EvalFlags::ANALYSIS_TRAN | EvalFlags::ANALYSIS_NOISE, "0 1 1 1 1 0\n"),
+    ];
+    // with and without -s
+    for compact in [true, false] {
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 1);
+        let desc = &libs[0];
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        sim.set_voltage("a", 1.0);
+        sim.set_voltage("b", 0.0);
+        for (flags, expected) in cases {
+            record_log();
+            sim.clear();
+            let ret = instance.eval(&model, &mut sim, flags);
+            assert!(ret.is_empty(), "compact = {compact}, {flags:?}: eval returned {ret:?}");
+            let log = take_log();
+            let texts: Vec<&str> = log.iter().map(|logged| logged.msg.as_str()).collect();
+            assert_eq!(texts, [expected], "compact = {compact}, {flags:?}");
+        }
+    }
+    Ok(())
+}
+
 // ceil() and hypot() of a value that is known only when the module is evaluated. With
 // constant arguments the compiler works the value out itself and makes no call.
 fn ceil_hypot_test() -> Result<()> {
@@ -2691,6 +2753,7 @@ harness! {
         Test::new("bitwise_negation", &bitwise_negation_test),
         Test::new("shift_right_constant", &shift_right_constant_test),
         Test::new("integer_edges", &integer_edges_test),
+        Test::new("analysis_list", &analysis_list_test),
         Test::new("ceil_hypot", &ceil_hypot_test),
         Test::new("atan2_derivative", &atan2_derivative_test),
         Test::new("real_modulus_derivative", &real_modulus_derivative_test),

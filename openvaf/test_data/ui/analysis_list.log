@@ -1,0 +1,24 @@
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /analysis_list.va:15:13
+   |
+15 |         if (analysis()) x = 5.0; // error: invalid argument count: expected at least 1 arguments but found 0
+   |             ^^^^^^^^^^ expected at least 1 arguments
+
+error: type mismatch: expected string value but found integer literal
+   --> /analysis_list.va:16:28
+   |
+16 |         if (analysis("ac", 1)) x = 6.0; // error: type mismatch: expected string value but found integer literal
+   |                            ^ expected string value
+
+error: type mismatch: expected string value but found real literal
+   --> /analysis_list.va:17:22
+   |
+17 |         if (analysis(1.0)) x = 7.0; // error: type mismatch: expected string value but found real literal
+   |                      ^^^ expected string value
+
+error: type mismatch: expected string value but found real variable reference
+   --> /analysis_list.va:18:28
+   |
+18 |         if (analysis("ac", x, "dc")) x = 8.0; // error: type mismatch: expected string value but found real variable reference
+   |                            ^ expected string value
+

@@ -644,9 +644,19 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
                 GRAVESTONE
             }
+            // "returns one (1) if any argument matches the current analysis type"
+            // (Verilog-AMS 2023, 4.6.1)
             BuiltIn::analysis => {
-                let arg = self.lower_expr(args[0]);
-                self.ctx.call1(CallBackKind::Analysis, &[arg])
+                let mut any = None;
+                for &arg in args {
+                    let name = self.lower_expr(arg);
+                    let matches = self.ctx.call1(CallBackKind::Analysis, &[name]);
+                    any = Some(match any {
+                        Some(any) => self.ctx.ins().ior(any, matches),
+                        None => matches,
+                    });
+                }
+                any.unwrap()
             }
 
             BuiltIn::noise_table

@@ -173,10 +173,6 @@ bultins! {
         fn ABS_REAL(Val(Real)) -> Real;
     }
 
-    ANALYSIS = const {
-        fn ANALYSIS_SIG(Val(String)) -> Integer;
-    }
-
     AC_STIM = const {
         fn AC_STIM_UNIT() -> Real;
         fn AC_STIMT_NAME(Val(String)) -> Real;
@@ -403,6 +399,14 @@ pub const DDX_TEMP: Signature = Signature(0);
 pub const DDX_POT_DIFF: Signature = Signature(1);
 pub const DDX_POT: Signature = Signature(2);
 pub const DDX_FLOW: Signature = Signature(3);
+
+// "The analysis() function takes one or more string arguments and returns one (1) if any
+// argument matches the current analysis type." (Verilog-AMS 2023, 4.6.1) Every argument
+// is a string: see `infere_builtin`.
+const ANALYSIS: BuiltinInfo = BuiltinInfo::varargs(
+    &[SignatureData { args: Cow::Borrowed(&[Val(String)]), return_ty: Type::Integer }],
+    true,
+);
 
 const DISPLAY_FUN: BuiltinInfo = BuiltinInfo::varargs(
     &[SignatureData { args: Cow::Borrowed(&[]), return_ty: Type::Void }],

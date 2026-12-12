@@ -1329,6 +1329,15 @@ impl Ctx<'_> {
                 Cow::Borrowed(TiSlice::from_ref(info.signatures))
             }
 
+            // every name of the list of analysis() is a string
+            BuiltIn::analysis => {
+                let mut signatures = Vec::from(info.signatures);
+                for sig in &mut signatures {
+                    sig.args.to_mut().resize(args.len(), TyRequirement::Val(Type::String))
+                }
+                Cow::Owned(TiVec::from(signatures))
+            }
+
             _ if info.max_args.is_none() => {
                 let mut signatures = Vec::from(info.signatures);
                 for sig in &mut signatures {

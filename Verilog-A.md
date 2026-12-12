@@ -33,6 +33,7 @@ Verilog-A constructs that do not introduce hidden state
 - arrays of parameters: `parameter real c[0:3] = '{1.0, 2.0, 3.0, 4.0};`, set by the simulator as one parameter with four values (see [Arrays of parameters](#arrays-of-parameters))
 - the repeat statement: `repeat (6) x = x - (x*x - V(a))/(2*x);` (see [The repeat statement](#the-repeat-statement)). The statement keeps nothing between two evaluations. A variable that is assigned only in its statement is hidden state with `-s`, as with a `while` or a `for` loop: assign it in front of the loop
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
+- `analysis()` with one name or with a list: `analysis("ac", "noise")` is 1 if one of the names is the analysis that runs (Verilog-AMS 2023, 4.6.1). Which names are true in which evaluation is the simulator's side
 - module instantiation (via flattening)
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
