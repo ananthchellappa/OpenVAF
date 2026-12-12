@@ -1,11 +1,14 @@
 use ahash::{AHashMap, AHashSet};
 use bitset::{BitSet, SparseBitMatrix};
 use hir::{CompilationDB, Variable};
-use hir_lower::{HiddenStateKey, HirInterner, LoweredBlocks, MirBuilder, ParamKind, PlaceKind};
+use hir_lower::{
+    EventKind, EventSite, HiddenStateKey, HirInterner, LoweredBlocks, MirBuilder, ParamKind,
+    PlaceKind,
+};
 use lasso::Rodeo;
 use mir::{
     strip_optbarrier, Block, ControlFlowGraph, DominatorTree, Function, Inst, InstructionData,
-    Value,
+    Value, FALSE,
 };
 use mir_opt::{
     aggressive_dead_code_elimination, aggressive_dead_code_elimination_with_param_edges,
@@ -67,6 +70,8 @@ impl<'a> Context<'a> {
                 | PlaceKind::Transition(..)
                 | PlaceKind::EventArg(..)
                 | PlaceKind::EventRaised(_)
+                // until `remove_unreached_events`
+                | PlaceKind::EventReached { .. }
                 | PlaceKind::RandomOutput(_)
                 | PlaceKind::IdtOffsetOutput(_)
                 | PlaceKind::ReactRef(_) => true,
@@ -269,6 +274,77 @@ impl<'a> Context<'a> {
             .collect()
     }
 
+    /// Removes the entries of the events table that no event control that can be
+    /// reached waits for, as in `if (0) begin @(cross(V(in))) x = 1; end`. The
+    /// simulator would monitor an event whose statement never runs.
+    ///
+    /// The table that is left is that of the module without the statements that are
+    /// never reached: a named event stands where the first event control that can be
+    /// reached waits for it.
+    ///
+    /// Must be called after the first optimization, which finds the blocks that are
+    /// never reached: [`PlaceKind::EventReached`] of an event control is the constant
+    /// false at the end exactly when no path leads to it. These flags are no output
+    /// of the module: whatever they say, they are none after this call.
+    ///
+    /// A place that is no output any more keeps its entry in the list of the outputs,
+    /// without a value: the tag of a value is the index of its place in that list.
+    pub fn remove_unreached_events(&mut self) {
+        // (site, wait, flag) of every event of an event control
+        let waits: Vec<(u32, u32, Value)> = self
+            .intern
+            .outputs
+            .iter_mut()
+            .filter_map(|(kind, flag)| match *kind {
+                PlaceKind::EventReached { site, wait } => Some((site, wait, flag.take()?)),
+                _ => None,
+            })
+            .collect();
+        if waits.is_empty() {
+            return;
+        }
+        // by site: the first event control that waits for the event and can be reached
+        let mut first_wait: Vec<Option<u32>> = vec![None; self.intern.events.len()];
+        for &(site, wait, flag) in &waits {
+            if strip_optbarrier(&self.func, flag) != FALSE {
+                let first = &mut first_wait[site as usize];
+                *first = Some(first.map_or(wait, |first| first.min(wait)));
+            }
+        }
+        let mut removed: Vec<Value> = waits.iter().map(|&(.., flag)| flag).collect();
+
+        // Nothing stores the arguments of an entry that is not in the table, as if no
+        // statement had waited for the event
+        let events = std::mem::take(&mut self.intern.events);
+        for event in events.iter().filter(|event| first_wait[event.site as usize].is_none()) {
+            for arg in 0..event.kind.num_args() as u32 {
+                let arg = match event.kind {
+                    EventKind::Monitored(_) => PlaceKind::EventArg(event.site, arg),
+                    EventKind::Named(name) => PlaceKind::EventRaised(name),
+                };
+                if let Some(val) = self.intern.outputs.get_mut(&arg) {
+                    removed.extend(val.take());
+                }
+            }
+        }
+        let mut reached: Vec<(u32, EventSite)> = events
+            .into_iter()
+            .filter_map(|event| Some((first_wait[event.site as usize]?, event)))
+            .collect();
+        reached.sort_by_key(|&(wait, _)| wait);
+        self.intern.events = reached.into_iter().map(|(_, event)| event).collect();
+
+        for val in removed {
+            if let Some(inst) = self.func.dfg.value_def(val).inst() {
+                self.output_values.remove(val);
+                if self.func.dfg.instr_safe_to_remove(inst) {
+                    self.func.dfg.zap_inst(inst);
+                    self.func.layout.remove_inst(inst);
+                }
+            }
+        }
+    }
+
     pub fn optimize(&mut self, stage: OptimiziationStage) -> GVN {
         if stage == OptimiziationStage::Initial {
             dead_code_elimination(&mut self.func, &self.output_values);
@@ -330,7 +406,6 @@ impl<'a> Context<'a> {
                             | PlaceKind::SlewOutput(_)
                             | PlaceKind::LastCrossingOutput(..)
                             | PlaceKind::Transition(..)
-                            | PlaceKind::EventArg(..)
                             | PlaceKind::RandomOutput(_)
                             | PlaceKind::RandomInit(_)
                             | PlaceKind::IdtOffsetOutput(_)
@@ -339,8 +414,11 @@ impl<'a> Context<'a> {
                 {
                     self.output_values.insert(val.unwrap_unchecked());
                 }
-                // `raised` of a named event is no output if no statement waits for it
-                if let (PlaceKind::EventRaised(_), Some(val)) = (kind, val.expand()) {
+                // No output: `raised` of a named event that no statement waits for, and
+                // what belongs to an event that is not in the events table
+                if let (PlaceKind::EventArg(..) | PlaceKind::EventRaised(_), Some(val)) =
+                    (kind, val.expand())
+                {
                     self.output_values.insert(val);
                 }
             }

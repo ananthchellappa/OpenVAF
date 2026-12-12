@@ -282,8 +282,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                             return inst_data.transition_output_loc(cx, i, instance).into()
                         }
                         // Written by the simulator, which schedules the event
-                        ParamKind::EventTrigger(i) => {
-                            return inst_data.event_trigger_loc(cx, i, instance).into()
+                        ParamKind::EventTrigger(site) => {
+                            return inst_data.event_trigger_loc(cx, site, instance).into()
                         }
                         ParamKind::EnableIntegration => {
                             let flags = flags.read(builder.llbuilder);

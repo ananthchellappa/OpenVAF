@@ -175,7 +175,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// (`None`) is an argument that is not given. The compiled module neither detects
     /// the event nor controls the time step.
     fn lower_monitored_event(&mut self, kind: MonitoredEvent, args: &[Option<ExprId>]) -> Value {
-        let idx = self.ctx.intern.events.len() as u32;
+        let site = self.ctx.intern.events.len() as u32;
         let mut args_given = 0;
         for arg in 0..kind.num_args() {
             let val = match args.get(arg) {
@@ -185,35 +185,47 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 }
                 _ => F_ZERO,
             };
-            self.ctx.def_place(PlaceKind::EventArg(idx, arg as u32), val);
+            self.ctx.def_place(PlaceKind::EventArg(site, arg as u32), val);
         }
         let kind = EventKind::Monitored(kind);
-        self.ctx.intern.events.push(EventSite { kind, args_given });
-        let trigger = self.ctx.use_param(ParamKind::EventTrigger(idx));
+        self.ctx.intern.events.push(EventSite { kind, args_given, site });
+        self.event_reached(site);
+        let trigger = self.ctx.use_param(ParamKind::EventTrigger(site));
         self.ctx.ins().ine(trigger, ZERO)
+    }
+
+    /// Marks that an event control that waits for the event `site` stands here, see
+    /// [`PlaceKind::EventReached`].
+    fn event_reached(&mut self, site: u32) {
+        let wait = self.ctx.num_event_waits;
+        self.ctx.num_event_waits += 1;
+        self.ctx.def_place(PlaceKind::EventReached { site, wait }, TRUE);
     }
 
     /// Describes the named event `event` for the simulator and returns whether it
     /// occurs in this evaluation.
     ///
     /// A named event that is waited for has one entry in the events table, where its
-    /// first `@` stands. All statements that wait for it read the trigger of that
-    /// entry, which only the simulator writes. Its argument is `raised`, which eval
-    /// stores in every evaluation: 1 if a statement that triggers the event ran, 0
-    /// otherwise. The compiled module does not decide when a named event occurs.
+    /// first `@` that can be reached stands. All statements that wait for it read the
+    /// trigger of that entry, which only the simulator writes. Its argument is
+    /// `raised`, which eval stores in every evaluation: 1 if a statement that triggers
+    /// the event ran, 0 otherwise. The compiled module does not decide when a named
+    /// event occurs.
     fn lower_named_event(&mut self, event: NamedEvent) -> Value {
         let kind = EventKind::Named(event);
         let events = &mut self.ctx.intern.events;
-        let idx = match events.iter().position(|site| site.kind == kind) {
-            Some(idx) => idx,
+        let site = match events.iter().position(|site| site.kind == kind) {
+            Some(site) => site as u32,
             None => {
-                events.push(EventSite { kind, args_given: 1 });
-                events.len() - 1
+                let site = events.len() as u32;
+                events.push(EventSite { kind, args_given: 1, site });
+                site
             }
         };
+        self.event_reached(site);
         // stored also if no statement triggers the event
         self.ctx.dec_place(PlaceKind::EventRaised(event));
-        let trigger = self.ctx.use_param(ParamKind::EventTrigger(idx as u32));
+        let trigger = self.ctx.use_param(ParamKind::EventTrigger(site));
         self.ctx.ins().ine(trigger, ZERO)
     }
 

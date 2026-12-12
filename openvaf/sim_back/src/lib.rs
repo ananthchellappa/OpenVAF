@@ -238,6 +238,9 @@ impl<'a> CompiledModule<'a> {
         cx.compute_cfg();
         cx.optimize(OptimiziationStage::Initial);
         debug_assert!(cx.func.validate());
+        // The blocks that are never reached are known now
+        cx.remove_unreached_events();
+        debug_assert!(cx.func.validate());
 
         // Add extra stuff needed for evaluating the DAE system
         let topology = Topology::new(&mut cx);

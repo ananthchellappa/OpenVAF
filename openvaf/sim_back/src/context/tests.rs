@@ -2,6 +2,7 @@ use std::fs;
 
 use hir::diagnostics::ConsoleSink;
 use hir::CompilationDB;
+use hir_lower::{EventKind, PlaceKind};
 use lasso::Rodeo;
 use stdx::openvaf_test_data;
 
@@ -183,6 +184,89 @@ endmodule
 /// order of the call sites (one for each pass of a loop on a genvar), also in a
 /// compact model, which has no other hidden state. The list is the text of
 /// `--dump-hs`.
+/// An event control that is never reached has no entry in the events table, and the
+/// module stores nothing for it. The table is that of the module without the statement:
+/// `second` is first waited for in such a statement, so its entry stands where the event
+/// control that can be reached waits for it. `lost` is triggered and never waited for.
+#[test]
+fn unreached_events() {
+    let src = r#"`include "disciplines.vams"
+module unreached(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real on = 1.0;
+    event first, second, lost;
+    real x;
+    analog begin
+        x = 0.0;
+        if (0) begin
+            @(timer(1e-9)) x = 1.0;
+            @(second) x = 2.0;
+        end
+        @(cross(V(a, b) - 0.5, +1)) begin
+            x = 3.0;
+            -> first;
+            -> second;
+            -> lost;
+        end
+        if (1)
+            x = x;
+        else begin
+            @(above(V(a, b) - 1.0) or absdelta(V(a, b), 0.1)) x = 4.0;
+        end
+        if (on > 0.5) begin
+            @(first) x = 5.0;
+        end
+        case (2)
+            1: begin @(lost or first) x = 6.0; end
+            default: x = x;
+        endcase
+        @(second) x = 7.0;
+        @(timer(2e-9, 1e-9)) x = 8.0;
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule
+"#;
+    for compact in [true, false] {
+        let mut db = CompilationDB::new_virtual(src).unwrap();
+        db.set_full_semantics_flag(!compact);
+        let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+        let mut literals = Rodeo::new();
+        let module =
+            CompiledModule::new(&db, &modules[0], &mut literals, false, false, compact, false);
+        let table: Vec<String> = module
+            .intern
+            .events
+            .iter()
+            .map(|event| match event.kind {
+                EventKind::Monitored(kind) => format!("{kind:?}"),
+                EventKind::Named(event) => event.name(&db).to_string(),
+            })
+            .collect();
+        assert_eq!(table, ["Cross", "first", "second", "Timer"], "compact={compact}");
+        // what eval stores for the simulator: the arguments of the two event functions and
+        // `raised` of the two named events
+        let stored = |is_kind: &dyn Fn(&PlaceKind) -> bool| {
+            module
+                .intern
+                .outputs
+                .iter()
+                .filter(|(kind, val)| is_kind(kind) && val.is_some())
+                .count()
+        };
+        assert_eq!(stored(&|kind| matches!(kind, PlaceKind::EventArg(..))), 5 + 4);
+        assert_eq!(stored(&|kind| matches!(kind, PlaceKind::EventRaised(_))), 2);
+        // the flags that told which event controls are reached are no output
+        let flags = module
+            .intern
+            .outputs
+            .iter()
+            .filter(|(kind, val)| format!("{kind:?}").starts_with("EventReached") && val.is_some())
+            .count();
+        assert_eq!(flags, 0, "compact={compact}");
+    }
+}
+
 #[test]
 fn hidden_state_idt_reset() {
     let every_form = fs::read_to_string(openvaf_test_data("osdi").join("idt_reset.va")).unwrap();

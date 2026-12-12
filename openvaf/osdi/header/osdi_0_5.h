@@ -197,7 +197,9 @@ typedef struct OsdiTransition {
  * An entry of the events table. It is a monitored event: one call of an
  * event function (cross, above, timer, absdelta) in an event expression
  * @(...), or a named event (EVENT_NAMED, see below). The module describes
- * the event, the simulator schedules it.
+ * the event, the simulator schedules it. An event control that is never
+ * reached (`if (0) begin @(cross(...)) ...; end`) has no entry: the table
+ * is that of the module without the statement.
  *
  * The module hides what is monitored and what the event does. Every eval()
  * stores the arguments of the event function as doubles at args_offset, in
@@ -250,7 +252,8 @@ typedef struct OsdiTransition {
  *   EVENT_NAMED     raised
  * Each named event that some statement waits for is one entry of the
  * events table: kind EVENT_NAMED, num_args 1, args_given 1, and the usual
- * trigger. All `@(a)` of the module share the one entry and its trigger.
+ * trigger. All `@(a)` of the module share the one entry and its trigger
+ * (an `@(a)` that is never reached is none of them).
  * Argument 0 is raised, a double like every argument: the module writes it
  * in every eval(), nonzero if a `-> a` statement ran in that evaluation,
  * zero otherwise. A named event that is triggered but that nothing waits

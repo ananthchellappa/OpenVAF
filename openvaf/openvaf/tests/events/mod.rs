@@ -17,6 +17,9 @@
 //! [`named_scheduling`] runs it on the small simulator, which applies the rule for named
 //! events from the table alone. [`named_time_step`] checks the time step that the evaluation
 //! behind an accept of the same time point is told.
+//!
+//! An event control that is never reached (`if (0) begin @(cross(...)) ...; end`) has no entry:
+//! [`never_reached`] checks that the module is the one without the statement.
 
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2044,5 +2047,169 @@ pub fn kept_arguments() -> Result<()> {
     assert_eq!(eval(&mut sim, EvalFlags::empty(), false), (0.25, 2.0, 1.0));
     assert_eq!(eval(&mut sim, EvalFlags::empty(), true), (0.25, 4.0, 2.0));
     assert_eq!(eval(&mut sim, EvalFlags::empty(), false), (-0.25, 4.0, 2.0));
+    Ok(())
+}
+
+// A line of this module that ends with `// never` holds an event control that is never
+// reached, or a trigger that is. `tock` is first waited for in such a line: its entry stands
+// where the event control that can be reached waits for it.
+const NEVER_REACHED_SRC: &str = r#"`include "disciplines.vams"
+module unreached_events(in, clk, out);
+    inout in, clk, out;
+    electrical in, clk, out;
+    parameter real on = 1.0;
+    event tick, tock, lost;
+    real a, b, c, d, e;
+    analog begin
+        a = 0.0;
+        b = 0.0;
+        c = 0.0;
+        d = 0.0;
+        e = 0.0;
+        if (0) begin @(timer(1e-9, 2e-9)) a = 0.5; end // never
+        if (0) begin @(tock) e = 0.5; end // never
+        @(cross(V(clk) - 0.5, +1)) begin
+            a = 1.0;
+            -> tick;
+        end
+        if (0) begin @(cross(V(in) - 0.25, -1) or above(V(in) - 3.0)) b = 0.5; end // never
+        if (1) b = 0.0; else begin @(absdelta(V(in), 0.25)) b = 0.25; end // never
+        @(above(V(in) - 0.75, 1e-9)) begin
+            b = 2.0;
+            if (0) -> tock; // never
+        end
+        @(tick) c = 4.0;
+        case (2) 1: begin @(lost or tick) c = 0.25; end default: c = c; endcase // never
+        // reached or not by the value of a parameter: the entry stays
+        if (on > 0.5) begin
+            @(timer(5e-9)) begin
+                d = 8.0;
+                -> tock;
+                -> lost;
+            end
+        end
+        @(tock) e = 16.0;
+        I(out) <+ a + b + c + d + e;
+    end
+endmodule
+"#;
+
+// An event control that is never reached leaves nothing: the events table, the size of the
+// instance and the flags are those of the module without the lines `// never`, and for every
+// set of triggers the two store the same arguments and run the same statements. The simulator
+// is not told to monitor an event whose statement cannot run.
+pub fn never_reached() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const CROSS: usize = 0;
+    const ABOVE: usize = 1;
+    const TICK: usize = 2;
+    const TIMER: usize = 3;
+    const TOCK: usize = 4;
+    // (kind, number of arguments, arguments given)
+    let expected_events: [(u32, u32, u32); 5] = [
+        (EVENT_CROSS, 5, 0b00011),
+        (EVENT_ABOVE, 4, 0b0011),
+        (EVENT_NAMED, 1, 1),
+        (EVENT_TIMER, 4, 0b0001),
+        (EVENT_NAMED, 1, 1),
+    ];
+    let without: String = NEVER_REACHED_SRC
+        .lines()
+        .filter(|line| !line.ends_with("// never"))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    assert_eq!(NEVER_REACHED_SRC.lines().count() - without.lines().count(), 6);
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let (clk, vin) = (0.75, 1.25);
+
+    for compact in [false, true] {
+        let load = |name: &str, src: &str| -> Result<&'static OsdiDescriptor> {
+            let root_file =
+                tmp_dir.join(format!("openvaf_never_reached_{name}_compact_{compact}_test.va"));
+            std::fs::write(&root_file, src)?;
+            let libs = compile_and_load_modules(&root_file, compact);
+            assert_eq!(libs.len(), 1);
+            Ok(&libs[0])
+        };
+        let descs = [load("with", NEVER_REACHED_SRC)?, load("without", &without)?];
+        // the table with the place of every slot, and the storage of the module
+        let facts = |desc: &OsdiDescriptor| {
+            let table: Vec<_> = desc
+                .events()
+                .iter()
+                .map(|e| (e.kind, e.num_args, e.args_given, e.args_offset, e.trigger_offset))
+                .collect();
+            (table, desc.instance_size, desc.model_size, desc.module_flags, desc.num_states)
+        };
+        assert_eq!(facts(descs[0]), facts(descs[1]), "compact={compact}");
+        let table: Vec<_> =
+            descs[0].events().iter().map(|e| (e.kind, e.num_args, e.args_given)).collect();
+        assert_eq!(table, expected_events, "compact={compact}");
+
+        for on in [1.0, 0.0] {
+            // residual of `out`, the named events that were raised and the stored arguments
+            // of the monitored events, for the triggers of `set`
+            let run = |desc: &'static OsdiDescriptor, set: u32| -> Result<_> {
+                let events = desc.events();
+                let model = desc.new_model();
+                model.set_real_param(desc.param_id("on"), on);
+                model.process_params()?;
+                let mut instance = model.new_instance();
+                let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+                let instance = instance;
+                sim.set_voltage("clk", clk);
+                sim.set_voltage("in", vin);
+                for i in 0..events.len() {
+                    instance.set_event_trigger(i, i32::from(set & (1 << i) != 0));
+                }
+                sim.clear();
+                let flags = EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS;
+                instance.eval(&model, &mut sim, flags);
+                instance.load_dae(&model, &mut sim);
+                let named: Vec<bool> =
+                    [TICK, TOCK].iter().map(|&i| raised(&instance, &events[i])).collect();
+                let args: Vec<f64> = [CROSS, ABOVE, TIMER]
+                    .iter()
+                    .flat_map(|&i| {
+                        let event = &events[i];
+                        (0..event.num_args)
+                            .filter(move |arg| event.args_given & (1 << arg) != 0)
+                            .map(|arg| instance.read_f64(event.args_offset + 8 * arg))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                // eval reads the triggers, it never writes one
+                for (i, event) in events.iter().enumerate() {
+                    let trigger = instance.read_i32(event.trigger_offset);
+                    assert_eq!(trigger, i32::from(set & (1 << i) != 0), "event {i}");
+                }
+                Ok((sim.read_residual("out").0, named, args))
+            };
+            let reached = on > 0.5;
+            for set in 0..1u32 << expected_events.len() {
+                let is_set = |i: usize| set & (1 << i) != 0;
+                let timer = reached && is_set(TIMER);
+                let residual = f64::from(u8::from(is_set(CROSS)))
+                    + 2.0 * f64::from(u8::from(is_set(ABOVE)))
+                    + 4.0 * f64::from(u8::from(is_set(TICK)))
+                    + 8.0 * f64::from(u8::from(timer))
+                    + 16.0 * f64::from(u8::from(is_set(TOCK)));
+                // an event control that does not run stores no arguments
+                let start = if reached { 5e-9 } else { 0.0 };
+                let expected =
+                    (residual, vec![is_set(CROSS), timer], vec![0.25, 1.0, 0.5, 1e-9, start]);
+                for (desc, name) in descs.iter().zip(["with", "without"]) {
+                    assert_eq!(
+                        run(desc, set)?,
+                        expected,
+                        "compact={compact} on={on} triggers {set:05b} {name}"
+                    );
+                }
+            }
+        }
+    }
     Ok(())
 }

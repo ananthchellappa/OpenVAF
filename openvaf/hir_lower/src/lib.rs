@@ -130,6 +130,11 @@ pub struct EventSite {
     pub kind: EventKind,
     /// Bit `i` is set if argument `i` was given
     pub args_given: u32,
+    /// Number of the entry when the module was lowered: what [`PlaceKind::EventArg`],
+    /// [`PlaceKind::EventReached`] and [`ParamKind::EventTrigger`] name the event by.
+    /// It is the index of the entry unless the entry of an event control that is
+    /// never reached was removed from the table.
+    pub site: u32,
 }
 
 /// Slot of a `transition()` call site written by eval
@@ -235,8 +240,8 @@ pub enum ParamKind {
     HiddenState(HiddenStateKey),
     /// Output of the `i`-th `transition()` call site, written by the simulator
     TransitionOutput(u32),
-    /// Trigger (integer) of the `i`-th entry of the events table, written by the
-    /// simulator: nonzero in an evaluation in which the event occurs
+    /// Trigger (integer) of the event with the number `site` ([`EventSite::site`]),
+    /// written by the simulator: nonzero in an evaluation in which the event occurs
     EventTrigger(u32),
     ImplicitUnknown(ImplicitEquation),
 }
@@ -341,9 +346,20 @@ pub enum PlaceKind {
     LastCrossingOutput(u32, CrossingSlot),
     /// Slot of the `i`-th `transition()` call site written by eval
     Transition(u32, TransitionSlot),
-    /// Argument `arg` of the monitored event that is the `i`-th entry of the events
-    /// table `(i, arg)`, stored by eval for the simulator
+    /// Argument `arg` of the monitored event with the number `site`
+    /// ([`EventSite::site`]) `(site, arg)`, stored by eval for the simulator
     EventArg(u32, u32),
+    /// Whether the `wait`-th event of the event controls of the module, in the order
+    /// of the source, is reached: false at the start, set where the event control
+    /// stands. `site` is the number of the event that it waits for
+    /// ([`EventSite::site`]); several event controls can wait for one named event.
+    /// It is the constant false at the end exactly when no path leads to the event
+    /// control, as in `if (0) begin @(cross(V(in))) x = 1; end`. Nothing stores it:
+    /// it tells the compiler which entries the events table needs.
+    EventReached {
+        site: u32,
+        wait: u32,
+    },
     /// `raised` of a named event: 1 if a statement that triggers it (`-> name;`) ran
     /// in this evaluation, 0 otherwise. Eval stores it for the simulator as the
     /// argument of the event's entry of the events table. It is no output if no
@@ -390,7 +406,9 @@ impl PlaceKind {
             PlaceKind::ParamMin(param) | PlaceKind::ParamMax(param) | PlaceKind::Param(param) => {
                 param.ty(db)
             }
-            PlaceKind::IsVoltageSrc(_) | PlaceKind::CollapseImplicitEquation(_) => Type::Bool,
+            PlaceKind::IsVoltageSrc(_)
+            | PlaceKind::CollapseImplicitEquation(_)
+            | PlaceKind::EventReached { .. } => Type::Bool,
             PlaceKind::RandomOutput(_) | PlaceKind::RandomInit(_) => Type::Integer,
         }
     }

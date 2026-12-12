@@ -42,6 +42,8 @@ pub struct LoweringCtx<'a, 'c> {
     pub pure_random: bool,
     /// Site id, body and seed of each `$arandom(constant)` with hidden state
     pub random_seeds: Vec<(u32, hir::Body, hir::ExprId)>,
+    /// Number of monitored and named events of event controls lowered so far
+    pub num_event_waits: u32,
 }
 
 impl<'a, 'c> LoweringCtx<'a, 'c> {
@@ -68,6 +70,7 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             num_randoms: 0,
             pure_random: false,
             random_seeds: Vec::new(),
+            num_event_waits: 0,
         }
     }
 
@@ -134,6 +137,8 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 PlaceKind::EventArg(..) => F_ZERO,
                 // not raised unless a statement that triggers the event runs
                 PlaceKind::EventRaised(_) => F_ZERO,
+                // not reached unless the event control runs
+                PlaceKind::EventReached { .. } => FALSE,
                 PlaceKind::HiddenStateInit(_) | PlaceKind::RandomInit(_) => {
                     unreachable!("{kind:?} is not a place")
                 }

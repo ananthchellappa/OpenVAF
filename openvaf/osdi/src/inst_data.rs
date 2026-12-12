@@ -252,7 +252,8 @@ pub struct OsdiInstanceData<'ll> {
     /// An integer slot after the transition slots holding the smallest nonnegative
     /// `$discontinuity` degree of the last eval (-1 if none)
     pub discontinuity: bool,
-    /// The events table: monitored events and the named events that are waited for.
+    /// The events table: monitored events and the named events that are waited for,
+    /// without those of event controls that are never reached.
     /// After the discontinuity slot follow the argument slots (reals, written by
     /// eval) of all events and then one trigger slot (integer, written by the
     /// simulator) per event.
@@ -1479,14 +1480,21 @@ impl<'ll> OsdiInstanceData<'ll> {
         self.event_args_elem(self.events.len() as u32) + i
     }
 
-    /// Location of the trigger (written by the simulator) of the `i`-th event
+    /// Location of the trigger (written by the simulator) of the event with the
+    /// number `site` ([`EventSite::site`])
     pub fn event_trigger_loc(
         &self,
         cx: &CodegenCx<'_, 'll>,
-        i: u32,
+        site: u32,
         ptr: &'ll llvm_sys::LLVMValue,
     ) -> MemLoc<'ll> {
-        MemLoc::struct_gep(ptr, self.ty, cx.ty_int(), self.event_trigger_elem(i), cx)
+        // only the statement of an event control that can be reached reads a trigger
+        let i = self
+            .events
+            .iter()
+            .position(|event| event.site == site)
+            .expect("the trigger of an event that is not in the events table is read");
+        MemLoc::struct_gep(ptr, self.ty, cx.ty_int(), self.event_trigger_elem(i as u32), cx)
     }
 
     /// Pointers to the two slots that tell whether the simulator calls `accept()`:
@@ -1524,7 +1532,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             let first = self.event_args_elem(i as u32);
             for arg in 0..event.kind.num_args() as u32 {
                 let place = match event.kind {
-                    EventKind::Monitored(_) => PlaceKind::EventArg(i as u32, arg),
+                    EventKind::Monitored(_) => PlaceKind::EventArg(event.site, arg),
                     EventKind::Named(event) => PlaceKind::EventRaised(event),
                 };
                 let val = module.intern.outputs[&place].unwrap_unchecked();

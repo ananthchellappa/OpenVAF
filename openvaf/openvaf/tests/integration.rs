@@ -2307,8 +2307,9 @@ fn dead_code_test() -> Result<()> {
         return Ok(());
     }
 
-    // What a statement that is never reached may still leave: nothing of the equations,
-    // only storage and flags, which the description of the module takes from the source
+    // What a statement that is never reached may still leave: nothing of the equations and
+    // of the events, only storage and flags, which the description of the module takes from
+    // the source
     #[derive(Clone, Copy, PartialEq, Debug)]
     enum Left {
         Nothing,
@@ -2320,14 +2321,11 @@ fn dead_code_test() -> Result<()> {
         StorageAndFlag,
         /// a state of `$limit`
         State,
-        /// the entry of an event in the table of events, with its storage: the simulator
-        /// monitors an event whose arguments are 0 and whose statement never runs
-        Event,
     }
     use Left::*;
 
     // the statements that run, the statement that never runs, and what it leaves
-    const CASES: [(&str, &str, Left); 34] = [
+    const CASES: [(&str, &str, Left); 46] = [
         ("", "if (0) y = idt(V(a, b), 0);", Nothing),
         ("", "if (0) y = idt(V(a, b));", Nothing),
         ("", "if (0) y = idt(1.0);", Nothing),
@@ -2365,15 +2363,46 @@ fn dead_code_test() -> Result<()> {
             Storage,
         ),
         ("x = absdelay(V(a, b), 1e-9);", "if (0) y = idt(absdelay(V(a, b), 2e-9), 0);", Storage),
-        ("", "if (0) begin @(cross(V(a, b) - 0.5, +1)) y = 1; end", Event),
+        // an event control: no entry of the events table, no slot of the instance
+        ("", "if (0) begin @(cross(V(a, b) - 0.5, +1)) y = 1; end", Nothing),
         (
             "@(cross(V(a, b) - 0.5, +1)) x = 1;",
             "if (0) begin @(cross(V(a, b) - 0.3, -1)) y = 1; end",
-            Event,
+            Nothing,
         ),
-        ("", "if (0) begin @(timer(1e-9)) y = 1; end", Event),
-        ("", "if (0) begin @(above(V(a, b) - 0.5)) y = 1; end", Event),
-        ("", "if (0) begin @(absdelta(V(a, b), 0.1)) y = 1; end", Event),
+        ("", "if (0) begin @(timer(1e-9)) y = 1; end", Nothing),
+        ("", "if (0) begin @(above(V(a, b) - 0.5)) y = 1; end", Nothing),
+        ("", "if (0) begin @(absdelta(V(a, b), 0.1)) y = 1; end", Nothing),
+        ("@(timer(1e-9, 2e-9)) x = 1;", "if (0) begin @(above(V(a, b) - 0.5)) y = 1; end", Nothing),
+        (
+            "@(cross(V(a, b) - 0.5, +1) or above(V(a, b) - 0.7)) x = 1;",
+            "if (0) begin @(timer(1e-9) or absdelta(V(a, b), 0.1)) y = 1; end",
+            Nothing,
+        ),
+        ("x = 1;", "if (1) x = 1; else begin @(cross(V(a, b) - 0.5, +1)) y = 1; end", Nothing),
+        ("x = 1;", "case (1) 0: begin @(timer(1e-9)) y = 1; end default: x = 1; endcase", Nothing),
+        (
+            "if (p > 0.5) begin @(cross(V(a, b) - 0.5, +1)) x = 1; end",
+            "if (0) begin @(cross(V(a, b) - 0.5, +1)) y = 1; end",
+            Nothing,
+        ),
+        // the global event of the list leaves its flag, the monitored one nothing
+        ("", "if (0) begin @(initial_step or cross(V(a, b) - 0.5, +1)) y = 1; end", Flag),
+        // a named event: nothing waits for it, whether a statement triggers it or not
+        ("", "if (0) begin @(ev) y = 1; end", Nothing),
+        ("@(timer(1e-9)) -> ev;", "if (0) begin @(ev) y = 1; end", Nothing),
+        ("@(ev) x = 1;", "if (0) begin @(ev) y = 1; end", Nothing),
+        ("@(ev) x = 1;", "if (0) begin @(timer(1e-9)) -> ev; end", Nothing),
+        (
+            "@(ev) x = 1; @(timer(1e-9)) -> ev;",
+            "if (0) begin @(ev2 or ev) begin y = 1; -> ev2; end end",
+            Nothing,
+        ),
+        (
+            "@(cross(V(a, b) - 0.5, +1)) -> ev; @(ev) x = 1;",
+            "if (0) begin @(ev) y = 1; end",
+            Nothing,
+        ),
         ("", "if (0) y = transition(V(a, b) > 0.5 ? 1.0 : 0.0, 0, 1e-9);", Nothing),
         ("", "if (0) y = slew(V(a, b), 1e6);", Nothing),
         ("", "if (0) y = last_crossing(V(a, b) - 0.5, +1);", Nothing),
@@ -2390,18 +2419,18 @@ fn dead_code_test() -> Result<()> {
             .enumerate()
         {
             for compact in [true, false] {
-                // the equations of the module, and its storage, flags and events
-                let facts = |name: &str, body: &str| -> Result<(Vec<u32>, [u32; 4])> {
+                // the equations and the events of the module, and its storage and flags
+                let facts = |name: &str, body: &str| -> Result<(Vec<u32>, [u32; 3])> {
                     let src = format!(
                         "`include \"disciplines.vams\"\nmodule test(a, b);\n    inout a, b;\n    \
-                         electrical a, b;\n    real x, y;\n    analog begin\n        x = 0.0;\n        \
-                         y = 0.0;\n        {body}\n        I(a, b) <+ (1e-3 + x + y) * V(a, b);\n    \
-                         end\nendmodule\n"
+                         electrical a, b;\n    parameter real p = 1.0;\n    event ev, ev2;\n    \
+                         real x, y;\n    analog begin\n        x = 0.0;\n        y = 0.0;\n        \
+                         {body}\n        I(a, b) <+ (1e-3 + x + y) * V(a, b);\n    end\nendmodule\n"
                     );
                     let root_file = dir.join(format!("openvaf_dead_code_test_{k}_{name}.va"));
                     std::fs::write(&root_file, src)?;
                     let desc = &compile_and_load_modules(&root_file, compact)[0];
-                    let equations = vec![
+                    let mut equations = vec![
                         desc.num_nodes,
                         desc.num_terminals,
                         desc.num_jacobian_entries,
@@ -2414,29 +2443,32 @@ fn dead_code_test() -> Result<()> {
                         desc.model_size,
                         desc.absdelay_count,
                     ];
-                    let events = desc.events().len() as u32;
-                    Ok((
-                        equations,
-                        [desc.instance_size, desc.module_flags, desc.num_states, events],
-                    ))
+                    // the events table, with the place of the slots of every entry
+                    for event in desc.events() {
+                        equations.extend([
+                            event.kind,
+                            event.num_args,
+                            event.args_given,
+                            event.args_offset,
+                            event.trigger_offset,
+                        ]);
+                    }
+                    Ok((equations, [desc.instance_size, desc.module_flags, desc.num_states]))
                 };
                 let (with, rest) = facts(&format!("with_{order}"), body)?;
                 let (without, rest0) = facts("without", live)?;
-                let [size, flags, states, events] = rest;
-                let [size0, flags0, states0, events0] = rest0;
+                let [size, flags, states] = rest;
+                let [size0, flags0, states0] = rest0;
                 let storage = size > size0;
                 let flag = flags != flags0 && flags & flags0 == flags0;
                 let state = states > states0;
-                let event = events == events0 + 1;
-                let found = match (storage, flag, state, event) {
+                let found = match (storage, flag, state) {
                     _ if size < size0 || states < states0 || flags & flags0 != flags0 => None,
-                    _ if events != events0 && !event => None,
-                    (false, false, false, false) => Some(Nothing),
-                    (true, false, false, false) => Some(Storage),
-                    (false, true, false, false) => Some(Flag),
-                    (true, true, false, false) => Some(StorageAndFlag),
-                    (false, false, true, false) => Some(State),
-                    (true, false, false, true) => Some(Event),
+                    (false, false, false) => Some(Nothing),
+                    (true, false, false) => Some(Storage),
+                    (false, true, false) => Some(Flag),
+                    (true, true, false) => Some(StorageAndFlag),
+                    (false, false, true) => Some(State),
                     _ => None,
                 };
                 if with != without || found != Some(*left) {
@@ -2547,6 +2579,7 @@ harness! {
         Test::new("events_kept_arguments", &events::kept_arguments),
         Test::new("events_not_scheduled", &events::not_scheduled),
         Test::new("events_not_scheduled_threads", &events::not_scheduled_threads),
+        Test::new("events_never_reached", &events::never_reached),
         Test::new("genvar_analog_operator", &genvar::analog_operator),
         Test::new("genvar_event_functions", &genvar::event_functions),
         Test::new("genvar_macro_width", &genvar::macro_width),
