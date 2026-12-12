@@ -40,6 +40,7 @@ Verilog-A constructs that do not introduce hidden state
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
 - module instantiation (via flattening)
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
+- the escape sequences of a string literal: `\n`, `\t`, `\\`, `\"` and `\ddd` (see [Special characters in strings](#special-characters-in-strings))
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
 - named events: `event a;`, `-> a;`, `@(a)` (see [Named events](#named-events))
@@ -846,6 +847,17 @@ Before, `%0d` and every field width in front of an integer or string format were
 When a module prints is the simulator's side: the module passes the text to the simulator in the evaluation that reaches the statement. The ngspice fork prints it in every evaluation, also in an iteration that is not accepted, where the standard asks for accepted iterations only (9.4.6).
 
 Tests: `display_widths` (every width form of every format, comparisons with and without a format, null arguments, with `-s` and without), `display_formats`, the ui test `display_args.va` (21 errors, each on its line), `null_arguments.va`. In ngspice: `local-probes/ngspice-ver_55/display/run.py`, 42 checks.
+
+Special characters in strings
+=============================
+"Certain characters can only be used in a string literal when preceded by an introductory character called an escape character. Table 2-2 lists these characters in the right-hand column, with the escape sequence that represents the character in the left-hand column." (Verilog-AMS 2023, 2.7) The table has `\n` ("New line character"), `\t` ("Tab character"), `\\`, `\"` and `\ddd`, "A character specified in 1–3 octal digits".
+
+- A literal is read once, from its left end. `"C:\\new"` is `C:\new`: the two backslashes are one backslash, and the `n` behind them is a letter. Before, the sequences were replaced one kind after the other, `\n` first: the same literal was `C:\`, a new line and `ew`. `"a\\nb"` printed `a`, a new line and `b`, and `"c\\td"` a tab between `c` and `d`.
+- `"\101\102"` is `AB`. With fewer than three digits the sequence ends at the first character that is no octal digit ("If less than three characters are used, the following character shall not be an octal digit"): `"\7x"`. Before, such a sequence stayed as it was written, backslash and digits.
+- "Implementations may issue an error if the character represented is greater than \377." The compiler issues none: the value, which has nine bits at most, is the character.
+- A backslash in front of any other character stays, with that character (`"50\%"`), as before. A backslash at the end of a line leaves the end of the line, as before.
+
+Tests: `escape_sequences_are_read_from_the_left` in `openvaf/syntax/src/ast/expr_ext.rs` (18 literals). In ngspice and VACASK: the line `string|a\nb|AB|c\td` of `local-probes/ngspice-ver_55/file-line/run.py`.
 
 Integer arithmetic at the edges
 ===============================

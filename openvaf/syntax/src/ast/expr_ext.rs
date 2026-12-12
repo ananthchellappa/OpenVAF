@@ -392,13 +392,92 @@ impl ast::StrLit {
         &src[1..src.len() - 1]
     }
     pub fn unescaped_value(&self) -> String {
-        self.value()
-            .replace(r"\n", "\n")
-            .replace(r"\\", "\\")
-            .replace(r"\t", "\t")
-            .replace(r#"\""#, "\"")
-            .replace("\\\n", "\n")
-            .replace("\\\r\n", "\r\n")
+        unescape(self.value())
+    }
+}
+
+/// The characters of a string literal without its quotes: "Table 2-2 lists these characters
+/// in the right-hand column, with the escape sequence that represents the character in the
+/// left-hand column" (Verilog-AMS 2023, 2.7): `\n`, `\t`, `\\`, `\"` and `\ddd`, "A character
+/// specified in 1–3 octal digits". A backslash at the end of a line leaves the end of the
+/// line. Any other backslash stays as it is, with the character that follows it.
+///
+/// The text is read once from the left: the `\\` of `"C:\\new"` is a backslash, and the `n`
+/// behind it a letter.
+pub fn unescape(src: &str) -> String {
+    let mut res = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            res.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some('n') => res.push('\n'),
+            Some('t') => res.push('\t'),
+            Some(c @ ('\\' | '"' | '\n')) => res.push(c),
+            Some('\r') => res.push('\r'),
+            Some(digit @ '0'..='7') => {
+                let mut code = digit.to_digit(8).unwrap();
+                chars.next();
+                for _ in 0..2 {
+                    match chars.peek().and_then(|digit| digit.to_digit(8)) {
+                        Some(digit) => code = 8 * code + digit,
+                        None => break,
+                    }
+                    chars.next();
+                }
+                // "Implementations may issue an error if the character represented is
+                // greater than \377": the value has 9 bits at most and is taken as it is
+                res.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+                continue;
+            }
+            // not an escape sequence of the table
+            _ => {
+                res.push('\\');
+                continue;
+            }
+        }
+        chars.next();
+    }
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unescape;
+
+    // Before, the sequences were replaced one kind after the other: the `\n` in `\\n` was
+    // taken for a new line before `\\` was looked at.
+    #[test]
+    fn escape_sequences_are_read_from_the_left() {
+        let cases = [
+            (r"plain", "plain"),
+            (r"a\nb\tc", "a\nb\tc"),
+            (r#"say \"hi\""#, "say \"hi\""),
+            (r"one \\ two", "one \\ two"),
+            // a backslash, and the letter that follows it
+            (r"C:\\new\\table", "C:\\new\\table"),
+            (r"\\\\n", "\\\\n"),
+            (r"\\\n", "\\\n"),
+            (r#"\\""#, "\\\""),
+            // 1 to 3 octal digits
+            (r"\101\102c", "ABc"),
+            (r"\7x", "\u{7}x"),
+            (r"\1012", "A2"),
+            (r"\60\061", "01"),
+            (r"\0", "\0"),
+            // no escape sequence of the table: as it is written
+            (r"50\% \x41 \8", "50\\% \\x41 \\8"),
+            (r"end\", "end\\"),
+            // a backslash at the end of a line
+            ("a\\\nb", "a\nb"),
+            ("a\\\r\nb", "a\r\nb"),
+            ("", ""),
+        ];
+        for (literal, value) in cases {
+            assert_eq!(unescape(literal), value, "{literal:?}");
+        }
     }
 }
 impl ast::BitSelectExpr {
