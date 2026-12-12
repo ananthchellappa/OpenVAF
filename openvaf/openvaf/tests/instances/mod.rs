@@ -28,6 +28,12 @@
 //! identifier", "a scalar member of a vector net or port declared within the module", "a
 //! sub-range of a vector net or port declared within the module" or a concatenation (6.5.5).
 //! Anything else is refused once, at the connection ([`not_a_net`]).
+//!
+//! "A scalar port can be connected to a scalar net and a vector port can be connected to a
+//! vector net or concatenated net expression of the matching width. In other words, the
+//! sizes of the ports and net need to match." (6.5.7.1): a net at a bus port and a bus at a
+//! scalar port are refused. At the scalar port of an array of instances a bus has one bit
+//! for each instance ([`sizes`]).
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -276,19 +282,67 @@ pub fn concatenations() -> Result<()> {
         // a concatenation is not split over the instances of an array
         ("leaf x[0:1]({a, c}, b);", "not split over the instances of an array"),
     ];
+    refuses("concatenation", &wrong)
+}
+
+/// Compiles `top` with each instantiation, with `-s` and without: the port connection is
+/// refused with the message, once, at the line of the instantiation in the file as it was
+/// written, and no library is written
+fn refuses(name: &str, wrong: &[(&str, &str)]) -> Result<()> {
     for compact in [true, false] {
         for (k, (inst, message)) in wrong.iter().enumerate() {
             let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
-                .join(format!("openvaf_instances_concatenation_errors_{compact}_{k}.va"));
-            std::fs::write(&root_file, src(inst))?;
-            let said = refusal(&root_file, compact);
-            assert!(
-                said.as_ref().map_or(false, |said| said.contains(message)),
-                "compact={compact}: {inst}: {said:?}"
-            );
+                .join(format!("openvaf_instances_{name}_errors_{compact}_{k}.va"));
+            let source = src(inst);
+            std::fs::write(&root_file, &source)?;
+            let said = refusal(&root_file, compact)
+                .unwrap_or_else(|| panic!("compact={compact}: {inst} is not refused"));
+            let what = format!("compact={compact}: {inst}: {said}");
+            assert!(said.contains(message), "{what}");
+            assert_eq!(said.matches("-->").count(), 1, "{what}");
+            let line = 1 + source.lines().position(|line| line.trim() == *inst).unwrap();
+            assert!(said.contains(&format!("--> {root_file}:{line}:")), "{what}");
+            assert!(!root_file.with_extension("osdi").exists(), "{what}");
         }
     }
     Ok(())
+}
+
+/// The sizes of a port and of what it is connected to match. Before, `bus2 x1(a, b);` tied
+/// the net `a` to both bits of the port without a word.
+pub fn sizes() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // an array of instances: a bus at a scalar port has one bit for each instance, the
+    // lowest bit for the lowest index
+    let cases: [(&str, &[Branch]); 5] = [
+        ("leaf x[1:0](a, w);", &[(1e-3, "a", "w[0]"), (1e-3, "a", "w[1]")]),
+        ("leaf x[4:5](.n(b), .p(w));", &[(1e-3, "w[0]", "b"), (1e-3, "w[1]", "b")]),
+        ("leaf x[-1:0](w, c);", &[(1e-3, "w[0]", "c"), (1e-3, "w[1]", "c")]),
+        // an array of one instance, and a net at the port of both instances
+        ("leaf x[7:7](a, c);", &[(1e-3, "a", "c")]),
+        ("leaf x[0:1](a, w[1]);", &[(1e-3, "a", "w[1]"), (1e-3, "a", "w[1]")]),
+    ];
+    connects("sizes", &cases)?;
+
+    let wrong = [
+        ("bus2 x1(a, b);", "width mismatch connecting 'a' (1 net) to bus port 'd' (2 bits)"),
+        ("bus2 x1(.c(b), .d(c));", "connecting 'c' (1 net) to bus port 'd' (2 bits)"),
+        ("bus2 x1(w[0:0], b);", "connecting 'w[0:0]' (1 net) to bus port 'd' (2 bits)"),
+        ("leaf x1(w, b);", "the bus 'w' has 2 bits and cannot connect to scalar port 'p'"),
+        ("leaf x1(a, w);", "the bus 'w' has 2 bits and cannot connect to scalar port 'n'"),
+        (
+            "leaf x[0:2](w, b);",
+            "the bus 'w' has 2 bits and cannot connect to scalar port 'p' of 3 instances",
+        ),
+        (
+            "leaf x[3:3](a, w);",
+            "the bus 'w' has 2 bits and cannot connect to scalar port 'n' of 1 instance",
+        ),
+    ];
+    refuses("sizes", &wrong)
 }
 
 /// A port on what is no net of the module: refused with one message for the connection, at

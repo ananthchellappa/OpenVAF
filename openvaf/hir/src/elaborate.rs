@@ -29,10 +29,10 @@
 //! ("a vector net formed as a result of the concatenation operator", Verilog-AMS
 //! 2023, 6.5.5). Bindings are built in declaration order, retaining the direction
 //! of both ranges; the leftmost net of a concatenation is the leftmost bit of the
-//! port. Explicit slices and concatenations are width/bounds checked rather than
-//! broadcast as text ("the sizes of the ports and net need to match", 6.5.7.1), and
-//! what cannot be connected is said at the place of the connection in the file.
-//! Scalar instance-array ports retain the matching-width bus heuristic.
+//! port. "The sizes of the ports and net need to match" (6.5.7.1): a net, a bus, a
+//! slice and a concatenation are width/bounds checked, none is broadcast as text,
+//! and what cannot be connected is said at the place of the connection in the file.
+//! At the scalar port of an array of instances a bus has one bit for each instance.
 //!
 //! A bus *port* needs a different substitution mechanism than everything
 //! else in this pass: an ordinary rename (`p` -> `prefix__p`) is a single
@@ -620,10 +620,9 @@ fn rel_range(base: TextSize, range: TextRange) -> Range<usize> {
 /// Finds a bus (net or variable array) declared in `scope` named exactly
 /// `text` (trimmed) with exactly `width` bits -- the "is this port/array
 /// actual meant to be sliced" check described in this module's doc
-/// comment. Requiring an exact width match (rather than "wide enough")
-/// keeps the heuristic conservative: a plain scalar net, or a bus of the
-/// wrong width, is left alone (bound/broadcast verbatim) rather than
-/// guessed at.
+/// comment. A plain scalar net is left alone, the same net for every
+/// instance of the array; a bus of another width does not get here, as
+/// `bind_port` refuses it.
 fn find_matching_caller_bus<'a>(
     scope: &'a TreeModule,
     text: &str,
@@ -949,7 +948,13 @@ fn bind_concatenation(
 
 /// Bind bus ports to scalar identities before applying the caller's scope.
 /// In particular `bus[2:3]` is two nodes, never a scalar string to broadcast.
-/// `array`: the instance is one of an array of instances.
+/// `array`: the number of instances of the array of instances that the instance is one of.
+///
+/// "A scalar port can be connected to a scalar net and a vector port can be connected to a
+/// vector net or concatenated net expression of the matching width. In other words, the
+/// sizes of the ports and net need to match." (Verilog-AMS 2023, 6.5.7.1). A bus of one
+/// bit is of the size of a net. At the scalar port of an array of instances a bus has one
+/// bit for each instance (see [`ElabCtx::expand_instantiation`]).
 fn bind_port(
     result: &mut HashMap<Name, PortBinding>,
     tree: &ItemTree,
@@ -957,13 +962,14 @@ fn bind_port(
     caller: &TreeModule,
     port_name: &Name,
     net: &ast::Expr,
-    array: bool,
+    array: Option<usize>,
 ) -> anyhow::Result<()> {
     let mut text = net.syntax().text().to_string();
     let target_bus = target.buses.iter().find(|b| &b.base_name == port_name);
     let selected = match net {
         ast::Expr::ArrayExpr(_) => {
-            let binding = bind_concatenation(tree, target, caller, port_name, net, array)?;
+            let binding =
+                bind_concatenation(tree, target, caller, port_name, net, array.is_some())?;
             result.insert(port_name.clone(), binding);
             return Ok(());
         }
@@ -989,35 +995,62 @@ fn bind_port(
             text.trim()
         ),
     };
+    let text = text.trim().to_owned();
     let Some(bus) = target_bus else {
-        if selected.is_some() {
-            // Whole-bus scalar actuals are handled per instance-array element
-            // by expand_instantiation. An explicit multi-bit slice is not scalar.
+        if let Some((base, first, last)) = selected {
+            let bits = i64::from(first).abs_diff(i64::from(last)) + 1;
+            // An explicit multi-bit slice is not scalar.
             if let ast::Expr::PartSelectExpr(_) = net {
-                let (base, first, last) = selected.unwrap();
-                if first != last {
+                if bits != 1 {
                     anyhow::bail!("bus slice '{text}' cannot connect to scalar port '{port_name}'");
                 }
                 result.insert(port_name.clone(), PortBinding::Scalar(format!("{base}[{first}]")));
                 return Ok(());
             }
+            match array {
+                // one bit for each instance: expand_instantiation takes the bit of each
+                Some(instances) if instances as u64 == bits => (),
+                Some(instances) => anyhow::bail!(
+                    "the bus '{text}' has {bits} bit{} and cannot connect to scalar port \
+                     '{port_name}' of {instances} instance{}: a bus at a scalar port of an \
+                     array of instances has one bit for each instance",
+                    if bits == 1 { "" } else { "s" },
+                    if instances == 1 { "" } else { "s" },
+                ),
+                None if bits == 1 => {
+                    let bit = PortBinding::Scalar(format!("{base}[{first}]"));
+                    result.insert(port_name.clone(), bit);
+                    return Ok(());
+                }
+                None => anyhow::bail!(
+                    "the bus '{text}' has {bits} bits and cannot connect to scalar port \
+                     '{port_name}'"
+                ),
+            }
         }
         result.insert(port_name.clone(), PortBinding::Scalar(text));
         return Ok(());
     };
+    let width = i64::from(bus.msb).abs_diff(i64::from(bus.lsb)) + 1;
     let Some((base, first, last)) = selected else {
-        // Preserve the existing scalar-to-bus broadcast behavior.
-        result.insert(
-            port_name.clone(),
-            PortBinding::Bus(
-                ordered_bits(bus.msb, bus.lsb).map(|bit| (bit, text.clone())).collect(),
-            ),
-        );
+        // A net is not tied to every bit of a bus port: the sizes need to match.
+        if width != 1 {
+            anyhow::bail!(
+                "width mismatch connecting '{text}' (1 net) to bus port '{port_name}' ({width} \
+                 bits)"
+            );
+        }
+        result.insert(port_name.clone(), PortBinding::Bus(BTreeMap::from([(bus.msb, text)])));
         return Ok(());
     };
-    if i64::from(bus.msb).abs_diff(i64::from(bus.lsb)) != i64::from(first).abs_diff(i64::from(last))
-    {
-        anyhow::bail!("width mismatch connecting '{text}' to bus port '{port_name}'");
+    let nets = i64::from(first).abs_diff(i64::from(last)) + 1;
+    if width != nets {
+        anyhow::bail!(
+            "width mismatch connecting '{text}' ({nets} net{}) to bus port '{port_name}' \
+             ({width} bit{})",
+            if nets == 1 { "" } else { "s" },
+            if width == 1 { "" } else { "s" },
+        );
     }
     let bits = ordered_bits(bus.msb, bus.lsb)
         .zip(ordered_bits(first, last))
@@ -1070,7 +1103,11 @@ impl ElabCtx<'_> {
         // in the order of the header: see `ast::ModuleDecl::header_port_names`
         let port_names = target_ast.header_port_names();
 
-        let array = unit.width().is_some();
+        // the number of instances of an array of instances
+        let array = unit.width().map(|range| {
+            fold_width_range(&range)
+                .map_or(1, |(msb, lsb)| i64::from(msb).abs_diff(i64::from(lsb)) as usize + 1)
+        });
         let mut bind = |name: &Name, net: &ast::Expr| {
             if let Err(error) = bind_port(&mut result, self.tree, target, caller, name, net, array)
             {
@@ -1079,6 +1116,16 @@ impl ElabCtx<'_> {
                 if !self.errors.contains(&error) {
                     self.errors.push(error);
                 }
+                // The port is not one that is left open: nothing more is said about it.
+                // The text that is made with this net is not compiled.
+                let refused = "refused".to_owned();
+                let binding = match target.buses.iter().find(|bus| &bus.base_name == name) {
+                    Some(bus) => PortBinding::Bus(
+                        ordered_bits(bus.msb, bus.lsb).map(|bit| (bit, refused.clone())).collect(),
+                    ),
+                    None => PortBinding::Scalar(refused),
+                };
+                result.insert(name.clone(), binding);
             }
         };
         if conns.iter().all(|c| c.name().is_none()) {
@@ -1280,7 +1327,7 @@ impl ElabCtx<'_> {
                 // `PortBinding::Bus`) are left as-is; combining a bus port
                 // with an instance array simultaneously is out of scope.
                 let mut port_raw_elem = port_raw.clone();
-                if indices.len() > 1 {
+                if unit.width().is_some() {
                     for (port_name, binding) in port_raw.iter() {
                         let PortBinding::Scalar(text) = binding else { continue };
                         if let Some(caller_bus) =
@@ -1298,6 +1345,9 @@ impl ElabCtx<'_> {
                 let port_binding = resolve_port_bindings(port_raw_elem, scope);
 
                 let child_prefix = match idx {
+                    // `x[-1:0]`: the names of the instance with the index -1 start with
+                    // `x_m1__`, as a minus sign is no part of a name
+                    Some(i) if *i < 0 => format!("{prefix}{base_name}_m{}__", i.unsigned_abs()),
                     Some(i) => format!("{prefix}{base_name}_{i}__"),
                     None => format!("{prefix}{base_name}__"),
                 };
@@ -1714,12 +1764,12 @@ endmodule
     #[test]
     fn invalid_slices_report_errors_instead_of_broadcasting() {
         for (actual, message) in [
-            ("a[0:2]", "width mismatch"),
+            ("a[0:2]", "width mismatch connecting 'a[0:2]' (3 nets) to bus port 'p' (2 bits)"),
             ("a[3:4]", "outside the declared range"),
             ("a[0:x]", "constant integer bounds"),
             ("a[0:1/0]", "constant integer bounds"),
             ("missing[0:1]", "does not name a bus"),
-            ("a", "width mismatch"),
+            ("a", "width mismatch connecting 'a' (4 nets) to bus port 'p' (2 bits)"),
         ] {
             let error = match CompilationDB::new_virtual(&source(actual, "0:1")) {
                 Ok(_) => panic!("accepted invalid slice {actual}"),
@@ -2082,6 +2132,156 @@ endmodule
         }
     }
 
+    // "A scalar port can be connected to a scalar net and a vector port can be connected to
+    // a vector net or concatenated net expression of the matching width. In other words,
+    // the sizes of the ports and net need to match." (Verilog-AMS 2023, 6.5.7.1). Before, a
+    // net at a bus port was tied to every bit of it without a word, and a bus at a scalar
+    // port was written into the text of the instance, whose errors named that text.
+    #[test]
+    fn the_sizes_of_a_port_and_of_its_connection_match() {
+        for (conn, message) in [
+            ("c, g", "width mismatch connecting 'c' (1 net) to bus port 'p' (4 bits)"),
+            ("b, g", "width mismatch connecting 'b' (2 nets) to bus port 'p' (4 bits)"),
+            ("a[1:1], g", "width mismatch connecting 'a[1:1]' (1 net) to bus port 'p' (4 bits)"),
+            ("a, b", "the bus 'b' has 2 bits and cannot connect to scalar port 's'"),
+            ("a, a", "the bus 'a' has 4 bits and cannot connect to scalar port 's'"),
+            (".s(b), .p(a)", "the bus 'b' has 2 bits and cannot connect to scalar port 's'"),
+        ] {
+            let error = match CompilationDB::new_virtual(&quad(conn, "0:3", "inout")) {
+                Ok(_) => panic!("accepted {conn}"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(message), "{conn}: {error}");
+            // once, at the connection
+            assert_eq!(error.matches("-->").count(), 1, "{conn}: {error}");
+            assert!(error.contains("quad child("), "{conn}: {error}");
+        }
+
+        // a bus of one bit is of the size of a net, at a scalar port and at a bus port
+        let one = r#"
+`include "disciplines.vams"
+module one(p, s);
+    inout [2:2] p;
+    inout s;
+    electrical [2:2] p;
+    electrical s;
+    analog I(p[2], s) <+ V(p[2], s);
+endmodule
+module top(c, d, v);
+    inout c, d;
+    inout [7:7] v;
+    electrical c, d;
+    electrical [7:7] v;
+    one x1(c, v), x2(v, c), x3(v[7:7], d);
+endmodule
+"#;
+        let out = flattened(one);
+        let top = &out[out.find("module top").unwrap()..];
+        for branch in
+            ["I(c, v[7]) <+ V(c, v[7]);", "I(v[7], c) <+ V(v[7], c);", "I(v[7], d) <+ V(v[7], d);"]
+        {
+            assert!(top.contains(branch), "{branch}: {top}");
+        }
+
+        // An array of instances: a bus at a scalar port has one bit for each instance, the
+        // lowest bit for the instance with the lowest index.
+        let rows = |inst: &str| {
+            format!(
+                r#"
+`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module top(a, b, c, v);
+    inout [0:2] a;
+    inout [1:0] b;
+    inout c;
+    inout [7:7] v;
+    electrical [0:2] a;
+    electrical [1:0] b;
+    electrical c;
+    electrical [7:7] v;
+    {inst}
+endmodule
+"#
+            )
+        };
+        for (inst, branches) in [
+            (
+                "leaf x[0:2](a, c);",
+                &[
+                    "I(a[0], c) <+ x_0__g * V(a[0], c);",
+                    "I(a[1], c) <+ x_1__g * V(a[1], c);",
+                    "I(a[2], c) <+ x_2__g * V(a[2], c);",
+                ][..],
+            ),
+            (
+                "leaf x[3:1](c, a);",
+                &["I(c, a[0]) <+ x_1__g *", "I(c, a[1]) <+ x_2__g *", "I(c, a[2]) <+ x_3__g *"],
+            ),
+            // an array of one instance, and a net at the port of every instance
+            ("leaf x[5:5](v, c);", &["I(v[7], c) <+ x_5__g * V(v[7], c);"]),
+            ("leaf x[0:1](c, v[7]);", &["I(c, v[7]) <+ x_0__g *", "I(c, v[7]) <+ x_1__g *"]),
+            // an index below zero: a minus sign is no part of a name
+            (
+                "leaf x[-1:0](b, c);",
+                &["I(b[0], c) <+ x_m1__g * V(b[0], c);", "I(b[1], c) <+ x_0__g * V(b[1], c);"],
+            ),
+            ("leaf x[-2:-2](v, c);", &["I(v[7], c) <+ x_m2__g * V(v[7], c);"]),
+        ] {
+            let out = flattened(&rows(inst));
+            let top = &out[out.find("module top").unwrap()..];
+            for branch in branches {
+                assert!(top.contains(branch), "{inst}: {branch}: {top}");
+            }
+        }
+        for (inst, message) in [
+            ("leaf x1(a, c);", "the bus 'a' has 3 bits and cannot connect to scalar port 'p'"),
+            (
+                "leaf x[0:1](a, c);",
+                "the bus 'a' has 3 bits and cannot connect to scalar port 'p' of 2 instances: a \
+                 bus at a scalar port of an array of instances has one bit for each instance",
+            ),
+            (
+                "leaf x[0:2](c, b);",
+                "the bus 'b' has 2 bits and cannot connect to scalar port 'n' of 3 instances",
+            ),
+            (
+                "leaf x[4:4](b, c);",
+                "the bus 'b' has 2 bits and cannot connect to scalar port 'p' of 1 instance:",
+            ),
+            (
+                "leaf x[0:1](v, c);",
+                "the bus 'v' has 1 bit and cannot connect to scalar port 'p' of 2 instances",
+            ),
+        ] {
+            let error = match CompilationDB::new_virtual(&rows(inst)) {
+                Ok(_) => panic!("accepted {inst}"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(message), "{inst}: {error}");
+            assert_eq!(error.matches("-->").count(), 1, "{inst}: {error}");
+            assert!(error.contains(inst), "{inst}: {error}");
+        }
+
+        // A connection that is refused is not a port that is left open: a module that
+        // selects the bits of its bus port in a loop has one message, not two.
+        for conn in ["p, p", "p, q", "p, q[0:1]", "p, {p, p}"] {
+            let error = match CompilationDB::new_virtual(&line_in(&format!("line x1({conn});"))) {
+                Ok(_) => panic!("accepted {conn}"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains("width mismatch connecting"), "{conn}: {error}");
+            assert!(
+                !error.contains("\nerror: ") && !error.contains("left open"),
+                "{conn}: {error}"
+            );
+        }
+    }
+
     // What cannot be connected is said with its place in the file as it was written, as
     // the other messages of the compiler are. The first one has no "error: " in front:
     // who prints it writes that.
@@ -2109,7 +2309,8 @@ endmodule
         // a part-select, on the second line of the list
         assert_eq!(
             refused(".s(g),\n        .p(a[0:2])"),
-            "width mismatch connecting 'a[0:2]' to bus port 'p'\n   --> /root.va:23:12\n   \
+            "width mismatch connecting 'a[0:2]' (3 nets) to bus port 'p' (4 bits)\n   --> \
+             /root.va:23:12\n   \
              |\n23 |         .p(a[0:2]));\n   |            ^^^^^^"
         );
     }
@@ -2259,7 +2460,7 @@ endmodule
             ("m", "m[(x1__i) - 2]", "m[(3-1) - 2]"),
             ("n", "n[x1__i]", "n[3-1]"),
             // one net for all bits
-            ("p", "p", "p"),
+            ("{p, p, p}", "p", "p"),
         ] {
             let out = flattened(&line_in(&format!("line x1(p, {actual});")));
             let top = &out[out.find("module top").unwrap()..];

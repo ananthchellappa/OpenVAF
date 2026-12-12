@@ -140,17 +140,17 @@ module parts_ref(p, q);
     analog I(q[3], q[4]) <+ 1n*V(q[3], q[4]);
 endmodule
 
-// The port is connected to one net: every bit of the port is that net.
+// The port is connected to one net at every bit.
 module one_net(p, g);
     inout p, g;
     electrical p, g;
-    line x1(p, g);
+    line x1(p, {g, g, g});
 endmodule
 
 module one_net_ref(p, g);
     inout p, g;
     electrical p, g;
-    line_ref x1(p, g);
+    line_ref x1(p, {g, g, g});
 endmodule
 
 // An instance in an instance. `mid` has a loop of its own on its bus port and on a bus
