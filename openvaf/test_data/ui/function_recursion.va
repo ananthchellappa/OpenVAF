@@ -1,0 +1,78 @@
+// "An analog user-defined function: shall not call itself directly or indirectly, i.e.,
+// recursive functions are not permitted" (Verilog-AMS 2023, 4.7.3). A call is compiled in
+// place, with the statements of the function, so a call that leads back to the function it
+// stands in is an error at that call. Inside a function its own name is the variable that
+// holds its value (4.7.2.1): a function that names itself as a function is refused as that.
+
+`include "disciplines.vams"
+
+module function_recursion(a, b);
+    inout a, b;
+    electrical a, b;
+
+    // two functions that call each other
+    analog function real ping;
+        input x;
+        real x;
+        ping = (x > 0) ? pong(x - 1) : 0; // error: the analog function 'ping' calls itself
+    endfunction
+    analog function real pong;
+        input x;
+        real x;
+        pong = (x > 0) ? ping(x - 1) : 1; // error: the analog function 'pong' calls itself
+    endfunction
+
+    // a ring of three: every call of the ring is reported in its function
+    analog function real one;
+        input x;
+        real x;
+        one = two(x) + 1; // error: the analog function 'one' calls itself
+    endfunction
+    analog function real two;
+        input x;
+        real x;
+        two = three(x) + 1; // error: the analog function 'two' calls itself
+    endfunction
+    analog function real three;
+        input x;
+        real x;
+        begin
+            three = x;
+            if (x > 3)
+                three = one(x - 1); // error: the analog function 'three' calls itself
+        end
+    endfunction
+
+    // a function that calls into a ring is not part of it
+    analog function real outside;
+        input x;
+        real x;
+        outside = one(x) + leaf(x);
+    endfunction
+
+    // calls that end: a function called twice, and through two others
+    analog function real leaf;
+        input x;
+        real x;
+        leaf = 2*x;
+    endfunction
+    analog function real left;
+        input x;
+        real x;
+        left = leaf(x) + leaf(leaf(x));
+    endfunction
+    analog function real top;
+        input x;
+        real x;
+        top = left(x) + leaf(left(x));
+    endfunction
+
+    // its own name is its value, not a function
+    analog function real self;
+        input x;
+        real x;
+        self = (x > 0) ? self(x - 1) : 0; // error: expected a function but found variable 'self'
+    endfunction
+
+    analog I(a, b) <+ ping(V(a, b)) + one(V(a, b)) + outside(V(a, b)) + top(V(a, b)) + self(V(a, b));
+endmodule

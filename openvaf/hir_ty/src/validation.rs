@@ -712,6 +712,29 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     .with_message(format!("'{name}' access of branch without {name}"))
                     .with_notes(vec![format!("help: this branches nodes have a discipline without the '{name}' attribute")])
             }
+            BodyValidationDiagnostic::RecursiveFunction { expr, fun, ref via } => {
+                let FileSpan { range, file } = self.expr_src(expr);
+                let name = self.db.function_data(fun).name.clone();
+                let names: Vec<_> =
+                    via.iter().map(|&fun| self.db.function_data(fun).name.clone()).collect();
+                // "f calls g, which calls h, which calls f"
+                let mut chain = format!("'{name}' calls '{}'", names[0]);
+                for called in names[1..].iter().chain([&name]) {
+                    chain.push_str(&format!(", which calls '{called}'"));
+                }
+                Report::error()
+                    .with_message(format!("the analog function '{name}' calls itself"))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: format!("this call leads back to '{name}'"),
+                    }])
+                    .with_notes(vec![
+                        format!("note: {chain}"),
+                        "help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it".to_owned(),
+                    ])
+            }
             BodyValidationDiagnostic::IllegalRandom { expr, kind, fun } => {
                 let FileSpan { range, file } = self.expr_src(expr);
                 let (message, note) = match kind {

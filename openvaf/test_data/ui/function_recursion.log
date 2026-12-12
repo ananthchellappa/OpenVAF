@@ -1,0 +1,51 @@
+error: the analog function 'ping' calls itself
+   --> /function_recursion.va:17:26
+   |
+17 |         ping = (x > 0) ? pong(x - 1) : 0; // error: the analog function 'ping' calls itself
+   |                          ^^^^^^^^^^^ this call leads back to 'ping'
+   |
+   = note: 'ping' calls 'pong', which calls 'ping'
+   = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'pong' calls itself
+   --> /function_recursion.va:22:26
+   |
+22 |         pong = (x > 0) ? ping(x - 1) : 1; // error: the analog function 'pong' calls itself
+   |                          ^^^^^^^^^^^ this call leads back to 'pong'
+   |
+   = note: 'pong' calls 'ping', which calls 'pong'
+   = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'one' calls itself
+   --> /function_recursion.va:29:15
+   |
+29 |         one = two(x) + 1; // error: the analog function 'one' calls itself
+   |               ^^^^^^ this call leads back to 'one'
+   |
+   = note: 'one' calls 'two', which calls 'three', which calls 'one'
+   = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'two' calls itself
+   --> /function_recursion.va:34:15
+   |
+34 |         two = three(x) + 1; // error: the analog function 'two' calls itself
+   |               ^^^^^^^^ this call leads back to 'two'
+   |
+   = note: 'two' calls 'three', which calls 'one', which calls 'two'
+   = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'three' calls itself
+   --> /function_recursion.va:42:25
+   |
+42 |                 three = one(x - 1); // error: the analog function 'three' calls itself
+   |                         ^^^^^^^^^^ this call leads back to 'three'
+   |
+   = note: 'three' calls 'one', which calls 'two', which calls 'three'
+   = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: expected a function but found variable 'self'
+   --> /function_recursion.va:74:26
+   |
+74 |         self = (x > 0) ? self(x - 1) : 0; // error: expected a function but found variable 'self'
+   |                          ^^^^^^^^^^^ expected a function
+

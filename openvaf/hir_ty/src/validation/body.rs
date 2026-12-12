@@ -131,6 +131,17 @@ pub enum BodyValidationDiagnostic {
         node2: NodeId,
     },
 
+    /// A call in the function `fun` that leads back to `fun`: `callee` is the function that
+    /// is called at `expr`, and `via` are the functions from `callee` on, each called by
+    /// the one before it, of which the last calls `fun` (`via` is `[callee]` if `callee`
+    /// calls `fun` itself). "shall not call itself directly or indirectly, i.e., recursive
+    /// functions are not permitted" (Verilog-AMS 2023, 4.7.3).
+    RecursiveFunction {
+        expr: ExprId,
+        fun: FunctionId,
+        via: Vec<FunctionId>,
+    },
+
     /// Illegal `$random`/`$arandom` call. If `fun` is set, `expr` is a call of
     /// that function, which (possibly indirectly) contains the illegal call.
     IllegalRandom {
@@ -917,6 +928,15 @@ impl ExprValidator<'_, '_> {
     /// Analog initial blocks and initializers must not call functions that contain
     /// untyped `$random`/`$arandom` calls (initializers allow a constant seed).
     fn validate_user_call(&mut self, expr: ExprId, fun: FunctionId) {
+        // A call is compiled in place, with the statements of the function: one that leads
+        // back to the function it stands in would never end.
+        if let DefWithBodyId::FunctionId(owner) = self.parent.owner {
+            let mut visited = HashSet::default();
+            if let Some(via) = call_path(self.parent.db, fun, owner, &mut visited) {
+                self.report(BodyValidationDiagnostic::RecursiveFunction { expr, fun: owner, via })
+            }
+        }
+
         let (kind, allow_const) = match self.parent.owner {
             DefWithBodyId::ModuleId { initial: true, .. } => {
                 (IllegalRandomKind::AnalogInitial, false)
@@ -1220,6 +1240,39 @@ impl ExprValidator<'_, '_> {
         self.cond_diagnostic_sink = sink;
         self.parent.ctx = old;
     }
+}
+
+/// The functions from `from` to one that calls `target`, each called by the one before it;
+/// `None` if no call that `from` makes, itself or through the functions it calls, reaches
+/// `target`.
+fn call_path(
+    db: &dyn HirTyDB,
+    from: FunctionId,
+    target: FunctionId,
+    visited: &mut HashSet<FunctionId>,
+) -> Option<Vec<FunctionId>> {
+    if from == target {
+        return Some(Vec::new());
+    }
+    if !visited.insert(from) {
+        return None;
+    }
+    let infer = db.inference_result(DefWithBodyId::FunctionId(from));
+    // in the order of the source, so that the same path is reported in every run
+    let mut callees: Vec<_> = infer
+        .resolved_calls
+        .iter()
+        .filter_map(|(&expr, call)| match *call {
+            ResolvedFun::User { func, .. } => Some((expr, func)),
+            _ => None,
+        })
+        .collect();
+    callees.sort_unstable_by_key(|&(expr, _)| expr);
+    callees.into_iter().find_map(|(_, callee)| {
+        let mut path = call_path(db, callee, target, visited)?;
+        path.insert(0, from);
+        Some(path)
+    })
 }
 
 /// Whether `fun` or a function it calls contains an untyped `$random`/`$arandom`/
