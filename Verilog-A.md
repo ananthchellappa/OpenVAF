@@ -32,6 +32,7 @@ Verilog-A constructs that do not introduce hidden state
 - arrays of variables: `real z[0:7] = '{8{0.0}};`, `integer n[1:4] = '{1, 2, 4, 8};`, `z[i] = z[i-1];`, `z = '{V(in), z[0], z[1]};` (see [Arrays of variables](#arrays-of-variables))
 - arrays of parameters: `parameter real c[0:3] = '{1.0, 2.0, 3.0, 4.0};`, set by the simulator as one parameter with four values (see [Arrays of parameters](#arrays-of-parameters))
 - local parameters: `localparam real area = w * l;` and the parameters of a named block have the value of their expression and cannot be set, not by the simulator and not by an instantiation (see [Local parameters](#local-parameters))
+- parameter dependence: with `(* type = "instance" *) parameter real w = 1.0;` the parameter of the model `parameter real area = w * l;` has a value for each instance, and a range `from [0:w)` is that of the instance (see [Parameter dependence](#parameter-dependence-a-parameter-that-reads-one-of-the-instance))
 - the repeat statement: `repeat (6) x = x - (x*x - V(a))/(2*x);` (see [The repeat statement](#the-repeat-statement)). The statement keeps nothing between two evaluations. A variable that is assigned only in its statement is hidden state with `-s`, as with a `while` or a `for` loop: assign it in front of the loop
 - jump statements: `break;` and `continue;` in a `while`, a `repeat` and a `for` loop on a variable, `return expr;` in an analog function (see [Jump statements](#jump-statements))
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
@@ -631,11 +632,51 @@ Local parameters
 - `aliasparam t = twice;` is an error for a local parameter, "'twice' is a local parameter and cannot have the alias 't'": an alias "allows an alternate name to be used when overriding module parameter values" (3.4.7).
 - The errors of the parameters of an instantiation are reported in every file now: `resistor #(.rr(1e3)) r1(in, out);` for a module without a parameter `rr`, and one value too many in an assignment by order. They were reported only in a file that also had an unknown module or a module that instantiates itself; in any other file the value was dropped and the file compiled.
 
-Not changed: a parameter that is not local and whose default is made of a parameter of the instance (`(* type = "instance" *) parameter real w = 1.0; parameter real area = 3 * w;`) is one of the model, and its default is worked out for the model. ngspice gives a parameter of the instance to the instances only, so that `area` is 3 there whatever `w` is. As a `localparam` it follows `w`.
+A parameter that is not local and whose default is made of a parameter of the instance (`(* type = "instance" *) parameter real w = 1.0; parameter real area = 3 * w;`) follows the instance as well: see [Parameter dependence](#parameter-dependence-a-parameter-that-reads-one-of-the-instance). (Until that change it had the value that the default of `w` gives it, for every instance.)
 
 Tests: `local_params_hidden` (the descriptor, eight sets of parameters of the model and of the instance, two instances of one model, the name of a parameter of the instance that is out of its range), `local_params_out_of_range` (the message and its level for a `localparam` and for the parameter of a block, and no message inside of the range), `local_params_by_order`, `arrays_parameters` and `arrays_parameter_scopes` (a local array), the ui tests `local_params.va` and `instantiation_overrides.va`, and the snapshot of HiSIMSOTB, which loses its one `localparam` (`TN`). Each with `-s` and without.
 
 Checked in ngspice with `-s` and without: 58 checks in `local-probes/ngspice-ver_55/localparam` (seven models, of which the compiler refuses two, 13 netlists that work and three that ngspice has to refuse).
+
+Parameter dependence: a parameter that reads one of the instance
+================================================================
+"A parameter (for example, gate_cap) can be defined with an expression containing another parameter (for example, gate_width or gate_length). Since gate_cap depends on the value of gate_width and gate_length, a modification of gate_width or gate_length changes the value of gate_cap." And: "In the following parameter declaration, an update of gate_width, whether by a defparam statement or in an instantiation statement for the module which defined these parameters, automatically updates gate_cap." (Verilog-AMS 2023, 6.3.4)
+
+OSDI has parameters of the model and parameters of the instance (`(* type = "instance" *)`); the simulator sets those of the instance for each instance. A parameter of the model whose default value reads one of them has a value for each instance too:
+
+```
+(* type = "instance" *) parameter real w = 1.0;
+(* type = "instance" *) parameter real l = 2.0;
+parameter real area = w * l;      // follows w and l of the instance
+parameter real cap = 3 * area;    // and so does what reads it
+```
+
+Before, the value of `area` was worked out once, for the model: an instance with `w=3` had `area = 2` in ngspice and in VACASK, and the current that the module makes of it was wrong by that factor.
+
+- Where such a parameter is not given, it has the value of its expression with the parameters as the instance has them. Given on the model line it has that value, for every instance.
+- For the simulator it is what it was, a parameter of the model: the descriptor lists it with the parameters of the model, at the place of its declaration, and it is set on the model line and not on the instance line. The descriptor of no module changes. Inside of the library its value is kept with the instance.
+- It follows through other parameters (`cap` above) and through a local parameter: `localparam real half = w / 2; parameter real quarter = half / 2;`. A local parameter that reads parameters of the model only (`localparam real twice = 2 * g;`) does not make what reads it follow.
+- A hierarchical system parameter has a value for each instance: `parameter real mult = 2 * $mfactor;` follows the instance (6.3.6). So does `parameter real seen = $param_given(w) ? 1.0 : 2.0;`.
+- The range counts as the default value does: `parameter real lim = 0.5 from [0:w);` is checked for each instance, with its `w`, and the error is that of the instance. Before it was checked once, for the model: an instance with `w=0.25` ran, and a netlist with `lim=2.5` on the model line and `w=3` on every instance was refused.
+- An array parameter follows as a whole if one of its elements does.
+- `(* type = "model" *)` on such a parameter says what its declaration says without it.
+- A parameter that reads parameters of the model only is worked out once for the model, as before.
+
+Models of the compiler's integration tests with such parameters (their declarations are made by macros):
+
+| model | parameter | what reads a parameter of the instance |
+|---|---|---|
+| BSIM-CMG | `LSP` | the default value, `0.2 * (L + XL)` |
+| BSIM-CMG | `DELTAPRSD` | the range, `(-FPITCH:inf)` |
+| BSIM6, BSIM-BULK, BSIM-IMG | `XGL` | the range, `(-inf:L*LMLT+XL)` |
+| BSIM-BULK | `LH` | the range, `(0.0:L)` |
+| HiSIM2, HiSIM-HV | `PARL2`, `LP` | the ranges, `(-inf:L)` and `[0:L]` |
+| HiSIM-HV | `RDRDL1`, `RDRDL2` | the ranges, `(-(LDRIFT1+LDRIFT2):inf)` and `[0:(LDRIFT1+LDRIFT2))` |
+| HiSIM-SOTB | `PARL1`, `PARL2` | the ranges, `(-L/2:inf)` and `(-inf:L)` |
+
+For these, `LSP` of BSIM-CMG that is not given is `0.2 * (L + XL)` with `L` of the instance where it was that of the default `L`, and the ranges are those of the instance.
+
+Tests: `param_dependence_follows` (the descriptor; 19 sets of parameters on the model line and on the instance line; an array given as a whole; three instances of one model), `param_dependence_range` (inside and outside of the range for `w` of the instance line and of the model line) and `params_follow_the_instance` in `sim_back` (which parameters follow). The descriptors of the models of the integration tests are the ones that were recorded before. Checked in ngspice and in VACASK with `-s` and without: 86 checks in `local-probes/ngspice-ver_55/param-dependence` (every one of 11 model lines with every one of 7 instance lines, `w` and `l` from 1e-9 to 1e9, 2000 instances of one model, `w` of an instance altered ten times between analyses, the value of the model changed with `altermod`, 13 netlists for the range).
 
 The repeat statement
 ====================

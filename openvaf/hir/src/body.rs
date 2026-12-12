@@ -45,6 +45,41 @@ impl Body {
             })
     }
 
+    /// What the expressions of this body read of the parameters: the parameters, by their
+    /// name, as an element of an array (all of them, where the index is not constant) and
+    /// as the argument of `$param_given`, and whether one of the hierarchical system
+    /// parameters is read (`$mfactor` and the like, Verilog-AMS 2023, 6.3.6).
+    ///
+    /// For the body of a parameter that is what its default value and its range are made
+    /// of ("Parameter dependence", 6.3.4).
+    pub fn params_read(&self) -> (Vec<Parameter>, bool) {
+        let mut params: Vec<Parameter> = Vec::new();
+        let mut sys_fun = false;
+        let mut read = |id| {
+            let param = Parameter { id };
+            if !params.contains(&param) {
+                params.push(param)
+            }
+        };
+        for (expr, _) in self.body.exprs.iter_enumerated() {
+            if let Some(&Ty::Param(_, id)) = self.infere.expr_types.get(expr) {
+                read(id)
+            }
+            if let Some(ArrayElems::Params(ids)) = self.infere.array_refs.get(&expr) {
+                ids.iter().copied().for_each(&mut read)
+            }
+            if let Some(select) = self.infere.array_selects.get(&expr) {
+                if let ArrayElems::Params(ids) = &select.elems {
+                    ids.iter().copied().for_each(&mut read)
+                }
+            }
+            if let Some(inference::ResolvedFun::Param(_)) = self.infere.resolved_calls.get(&expr) {
+                sys_fun = true
+            }
+        }
+        (params, sys_fun)
+    }
+
     /// The variables that the statement of an event assigns (`@(...) statement`), see
     /// [`InferenceResult::event_assigned_vars`](inference::InferenceResult::event_assigned_vars)
     pub fn event_assigned_vars(&self, db: &CompilationDB) -> Vec<Variable> {

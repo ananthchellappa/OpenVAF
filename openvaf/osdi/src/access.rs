@@ -10,6 +10,7 @@ use mir_llvm::UNNAMED;
 
 use crate::compilation_unit::OsdiCompilationUnit;
 use crate::metadata::osdi_0_5::{ACCESS_FLAG_INSTANCE, ACCESS_FLAG_SET};
+use crate::param_ids::OsdiModelParam;
 
 impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
     pub fn access_function_prototype(&self) -> &'ll llvm_sys::LLVMValue {
@@ -202,8 +203,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
 
             // build cases, one for each model parameter of the descriptor: their osdi ids
-            // follow those of the instance parameters
-            for (param_id, group) in param_ids.model.iter().enumerate() {
+            // follow those of the instance parameters. One that follows the instance is
+            // kept where the model has its values of the parameters of the instance.
+            for (param_id, model_param) in param_ids.model.iter().enumerate() {
                 // create building block bb
                 let bb = LLVMAppendBasicBlockInContext(
                     NonNull::from(cx.llcx).as_ptr(),
@@ -218,7 +220,14 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
 
                 // build code for getting the pointer to
                 // the model parameter in model structure
-                let (ptr, _) = model_data.nth_param_ptr(group.start, &*model, &*llbuilder);
+                let (ptr, _) = match model_param {
+                    OsdiModelParam::Model(group) => {
+                        model_data.nth_param_ptr(group.start, &*model, &*llbuilder)
+                    }
+                    OsdiModelParam::Instance(group) => {
+                        model_data.nth_inst_param_ptr(inst_data, group.start, &*model, &*llbuilder)
+                    }
+                };
 
                 // set the param_given flag if write flag is given
                 let write = LLVMAppendBasicBlockInContext(
@@ -234,8 +243,22 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 LLVMBuildCondBr(llbuilder, write_flag_set, write, ret);
                 LLVMPositionBuilderAtEnd(llbuilder, write);
                 // build code for setting the param_given flag of a model parameter in model structure
-                for param_idx in group.clone() {
-                    model_data.set_nth_param_given(cx, param_idx, &*model, &*llbuilder);
+                match model_param {
+                    OsdiModelParam::Model(group) => {
+                        for param_idx in group.clone() {
+                            model_data.set_nth_param_given(cx, param_idx, &*model, &*llbuilder);
+                        }
+                    }
+                    OsdiModelParam::Instance(group) => {
+                        for param_idx in group.clone() {
+                            model_data.set_nth_inst_param_given(
+                                cx,
+                                param_idx,
+                                &*model,
+                                &*llbuilder,
+                            );
+                        }
+                    }
                 }
                 LLVMBuildBr(llbuilder, ret);
 
@@ -442,8 +465,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
 
             // build cases, one for each model parameter of the descriptor: their osdi ids
-            // follow those of the instance parameters
-            for (param_id, group) in param_ids.model.iter().enumerate() {
+            // follow those of the instance parameters. One that follows the instance is
+            // kept where the model has its values of the parameters of the instance.
+            for (param_id, model_param) in param_ids.model.iter().enumerate() {
                 // create building block bb
                 let bb = LLVMAppendBasicBlockInContext(
                     NonNull::from(cx.llcx).as_ptr(),
@@ -456,7 +480,15 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 LLVMAddCase(switch_inst, NonNull::from(case).as_ptr(), bb);
 
                 // Build code for checking the parameter given flag
-                let is_given = model_data.is_nth_param_given(cx, group.start, &*ptr, &*llbuilder);
+                let is_given = match model_param {
+                    OsdiModelParam::Model(group) => {
+                        model_data.is_nth_param_given(cx, group.start, &*ptr, &*llbuilder)
+                    }
+                    // one that follows the instance: given for the model
+                    OsdiModelParam::Instance(group) => {
+                        model_data.is_nth_inst_param_given(cx, group.start, &*ptr, &*llbuilder)
+                    }
+                };
                 let is_given = LLVMBuildSelect(
                     llbuilder,
                     NonNull::from(is_given).as_ptr(),

@@ -40,7 +40,7 @@ use crate::metadata::osdi_0_5::{
     MODULEFLAG_REACT_REF, NOISE_TYPE_FLICKER, NOISE_TYPE_TABLE, NOISE_TYPE_WHITE, PARA_KIND_INST,
     PARA_KIND_MODEL, PARA_KIND_OPVAR, PARA_TY_INT, PARA_TY_REAL, PARA_TY_STR,
 };
-use crate::param_ids::array_name_and_len;
+use crate::param_ids::{array_name_and_len, OsdiModelParam};
 use crate::ty_len;
 
 #[allow(unused_parens, dead_code)]
@@ -246,11 +246,23 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         });
 
         // every parameter of `model_data.params` is one of the model: those of the
-        // instance are not among them
-        let model_params = param_ids.model.iter().map(|group| {
-            let (param, _) = model_data.params.get_index(group.start as usize).unwrap();
+        // instance are not among them. One that follows the instance is one of the model
+        // here and stands in `inst_data.params`.
+        let model_params = param_ids.model.iter().map(|model_param| {
+            let param = match model_param {
+                OsdiModelParam::Model(group) => {
+                    let (param, _) = model_data.params.get_index(group.start as usize).unwrap();
+                    debug_assert!(!module.info.params[param].is_instance);
+                    param
+                }
+                OsdiModelParam::Instance(group) => {
+                    match inst_data.params.get_index(group.start as usize).unwrap().0 {
+                        OsdiInstanceParam::User(param) => param,
+                        OsdiInstanceParam::Builtin(_) => unreachable!(),
+                    }
+                }
+            };
             let param_info = &module.info.params[param];
-            debug_assert!(!param_info.is_instance);
             let ty = param.ty(self.db);
             let (name, len) = name_and_len(param, &param_info.name, &ty);
             let flags = para_ty_flags(&ty) | PARA_KIND_MODEL;
@@ -304,18 +316,26 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         };
         let num_model_params = model_data.params.len() as u32;
-        for group in param_ids.inst.iter().filter(|group| group.len() > 1) {
+        // in the data of the instance, and where the model has its values of them
+        let check_inst = |group: &std::ops::Range<u32>| {
             let len = group.len() as u32;
             let ty = inst_data.params.get_index(group.start as usize).unwrap().1;
             check(inst_data.ty, crate::inst_data::NUM_CONST_FIELDS + group.start, len, ty);
             // the parameters of the instance stand behind those of the model there
             let field = crate::model_data::NUM_CONST_FIELDS + num_model_params + group.start;
             check(model_data.ty, field, len, ty);
-        }
-        for group in param_ids.model.iter().filter(|group| group.len() > 1) {
-            let len = group.len() as u32;
-            let ty = model_data.params.get_index(group.start as usize).unwrap().1;
-            check(model_data.ty, crate::model_data::NUM_CONST_FIELDS + group.start, len, ty);
+        };
+        param_ids.inst.iter().filter(|group| group.len() > 1).for_each(check_inst);
+        for model_param in param_ids.model.iter().filter(|it| it.len() > 1) {
+            match model_param {
+                OsdiModelParam::Model(group) => {
+                    let len = group.len() as u32;
+                    let ty = model_data.params.get_index(group.start as usize).unwrap().1;
+                    let field = crate::model_data::NUM_CONST_FIELDS + group.start;
+                    check(model_data.ty, field, len, ty);
+                }
+                OsdiModelParam::Instance(group) => check_inst(group),
+            }
         }
     }
 

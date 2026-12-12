@@ -64,7 +64,6 @@ impl ModuleInfo {
             IndexMap::default();
         let mut op_vars: IndexMap<Variable, OpVar, BuildHasherDefault<FxHasher>> =
             IndexMap::default();
-
         let ast = cu.ast(db);
 
         let mut resolved_attrs = AHashSet::new();
@@ -191,6 +190,7 @@ impl ModuleInfo {
                             group,
                             is_instance: is_instance || is_local,
                             is_local,
+                            follows_instance: false,
                         },
                     );
                 }
@@ -208,6 +208,8 @@ impl ModuleInfo {
             }
         }
 
+        Self::follow_the_instance(db, &mut params);
+
         // Functions that pass the type check and that have no equations here. They are
         // refused at this point because the lowering has no way to report them.
         let no_equations = |function| {
@@ -218,6 +220,73 @@ impl ModuleInfo {
         }
 
         ModuleInfo { module, params, op_vars, sys_fun_alias }
+    }
+
+    /// "Since gate_cap depends on the value of gate_width and gate_length, a modification
+    /// of gate_width or gate_length changes the value of gate_cap." (Verilog-AMS 2023,
+    /// 6.3.4, Parameter dependence)
+    ///
+    /// The simulator sets a parameter of the instance for each instance. A parameter of
+    /// the model whose default value or range reads such a parameter, directly or through
+    /// other parameters, or one of the hierarchical system parameters (`$mfactor`, 6.3.6),
+    /// has a value for each instance too (`ParamInfo::follows_instance`): where it is not
+    /// given, the value of its expression with the parameters as the instance has them,
+    /// and its range is that of the instance. Worked out once for the model, it had the
+    /// value and the range that the model's values of those parameters give, for every
+    /// instance.
+    ///
+    /// It stays one of the model for the simulator: the kind of a parameter in the
+    /// descriptor is what its declaration says.
+    ///
+    /// A local parameter is one of the instance in any case, but does not make a parameter
+    /// that reads it follow: only what it reads itself does (`localparam real twice = 2 *
+    /// g;` with `g` of the model is the same for every instance).
+    fn follow_the_instance(
+        db: &CompilationDB,
+        params: &mut IndexMap<Parameter, ParamInfo, BuildHasherDefault<FxHasher>>,
+    ) {
+        let reads: Vec<_> = params.keys().map(|param| param.init(db).params_read()).collect();
+        // the parameters whose value the instance decides
+        let mut follows: Vec<bool> =
+            params.values().map(|info| info.is_instance && !info.is_local).collect();
+        loop {
+            let mut changed = false;
+            for (i, (read, sys_fun)) in reads.iter().enumerate() {
+                if follows[i] {
+                    continue;
+                }
+                let reads_instance = |param: &Parameter| {
+                    params.get_index_of(param).map_or(false, |pos| follows[pos])
+                };
+                if *sys_fun || read.iter().any(reads_instance) {
+                    follows[i] = true;
+                    changed = true;
+                }
+            }
+            // an array parameter is one parameter: all of its elements, or none
+            let arrays: Vec<_> = params
+                .keys()
+                .zip(&follows)
+                .filter(|(_, follows)| **follows)
+                .filter_map(|(param, _)| param.array(db).map(|array| array.name))
+                .collect();
+            for (i, param) in params.keys().enumerate() {
+                if !follows[i] && param.array(db).map_or(false, |it| arrays.contains(&it.name)) {
+                    follows[i] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for (info, follows) in params.values_mut().zip(follows) {
+            // a parameter of the instance and a local one are what they were
+            if follows && !info.is_instance {
+                info.is_instance = true;
+                info.follows_instance = true;
+            }
+        }
     }
 }
 
@@ -307,6 +376,12 @@ pub struct ParamInfo {
     /// (Verilog-AMS 2023, 3.4.5) or a parameter of a named block (5.3.2). It is none of the
     /// descriptor. `name` has the names of its blocks then, `block.p`.
     pub is_local: bool,
+    /// A parameter that the simulator sets for the model, and whose default value or
+    /// range reads a parameter that has a value for each instance ("Parameter
+    /// dependence", Verilog-AMS 2023, 6.3.4). Its value is worked out for each instance:
+    /// `is_instance` is set for it, and it has its place in the data of the instance. In
+    /// the descriptor it is one of the model, as its declaration says.
+    pub follows_instance: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

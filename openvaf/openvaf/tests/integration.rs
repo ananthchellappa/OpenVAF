@@ -33,6 +33,7 @@ mod loops;
 mod mock_sim;
 mod natures;
 mod output_vars;
+mod param_dependence;
 mod random;
 mod react_ref;
 mod repeat;
@@ -2888,6 +2889,8 @@ harness! {
         Test::new("output_vars_blocks", &output_vars::blocks),
         Test::new("instances_ports", &instances::ports),
         Test::new("instances_port_errors", &instances::port_errors),
+        Test::new("param_dependence_follows", &param_dependence::follows),
+        Test::new("param_dependence_range", &param_dependence::range),
         Test::new("local_params_hidden", &local_params::hidden),
         Test::new("local_params_out_of_range", &local_params::out_of_range),
         Test::new("local_params_by_order", &local_params::by_order),

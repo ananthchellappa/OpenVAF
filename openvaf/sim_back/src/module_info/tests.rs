@@ -96,6 +96,7 @@ fn parameters() {
                     group: "foo",
                     is_instance: true,
                     is_local: false,
+                    follows_instance: false,
                 },
             ),
             (
@@ -108,6 +109,7 @@ fn parameters() {
                     group: "foo",
                     is_instance: true,
                     is_local: false,
+                    follows_instance: false,
                 },
             ),
             (
@@ -120,11 +122,70 @@ fn parameters() {
                     group: "",
                     is_instance: false,
                     is_local: false,
+                    follows_instance: false,
                 },
             ),
         ]
     "#]]
     .assert_debug_eq(&params);
+}
+
+// "Since gate_cap depends on the value of gate_width and gate_length, a modification of
+// gate_width or gate_length changes the value of gate_cap." (6.3.4): a parameter of the
+// model that reads one of the instance follows the instance.
+#[test]
+fn params_follow_the_instance() {
+    let src = indoc! {r#"
+        module test;
+            (* type="instance" *) parameter real w=1.0;
+            parameter real g=1m;
+            parameter real area=2*w;
+            parameter real cap=3*area;
+            parameter real kept=5*g;
+            localparam real half=w/2;
+            parameter real quarter=half/2;
+            localparam real twice=2*g;
+            parameter real last=10*twice;
+            parameter real mult=2*$mfactor;
+            parameter real seen=$param_given(w) ? 1.0 : 2.0;
+            parameter real lim=0.5 from [0:w);
+            parameter real excl=0.5 exclude w;
+            parameter real c[0:1]='{7.0, w};
+            parameter real d[0:1]='{7.0, g};
+            parameter real pick=c[0];
+            parameter real same=d[1];
+            (* type="model" *) parameter real forced=2*w, plain=2*g;
+            parameter real next=3*forced;
+        endmodule
+    "#};
+    let db = CompilationDB::new_virtual(src).unwrap();
+    let mut buf = Buffer::no_color();
+    let modules = {
+        let mut sink = ConsoleSink::buffer(&db, &mut buf);
+        sink.annonymize_paths();
+        super::collect_modules(&db, false, &mut sink).unwrap()
+    };
+    assert_eq!(String::from_utf8(buf.into_inner()).unwrap(), "");
+    assert_eq!(modules.len(), 1);
+    let names = |select: &dyn Fn(&super::ParamInfo) -> bool| -> Vec<String> {
+        let params = modules[0].params.iter().filter(|(_, info)| select(info));
+        params.map(|(param, _)| param.name(&db).to_string()).collect()
+    };
+    // of the model for the simulator, with a value for each instance: in the order of
+    // their declarations, an array with all of its elements
+    let expected = [
+        "area", "cap", "quarter", "mult", "seen", "lim", "excl", "c[0]", "c[1]", "pick", "forced",
+        "next",
+    ];
+    assert_eq!(names(&|info| info.follows_instance), expected);
+    // each of them is in the data of the instance, as the parameters of the instance and
+    // the local ones are
+    assert!(modules[0].params.values().all(|info| !info.follows_instance || info.is_instance));
+    assert_eq!(names(&|info| info.is_instance && !info.follows_instance), ["w", "half", "twice"]);
+    assert_eq!(names(&|info| info.is_local), ["half", "twice"]);
+    // of the model, with one value: what reads the parameters of the model only
+    let expected = ["g", "kept", "last", "d[0]", "d[1]", "same", "plain"];
+    assert_eq!(names(&|info| !info.is_instance), expected);
 }
 
 // "Units and descriptions specified for block-level variables shall be ignored by the

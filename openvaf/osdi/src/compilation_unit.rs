@@ -125,7 +125,7 @@ impl<'a, 'b, 'll> OsdiCompilationUnit<'a, 'b, 'll> {
             } else {
                 None
             };
-        let param_ids = OsdiParamIds::new(db, &inst_data, &model_data);
+        let param_ids = OsdiParamIds::new(db, &module.info, &inst_data, &model_data);
         OsdiCompilationUnit {
             db,
             inst_data,
