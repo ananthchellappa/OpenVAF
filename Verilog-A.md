@@ -641,6 +641,23 @@ When a module prints is the simulator's side: the module passes the text to the 
 
 Tests: `display_widths` (every width form of every format, comparisons with and without a format, null arguments, with `-s` and without), `display_formats`, the ui test `display_args.va` (21 errors, each on its line), `null_arguments.va`. In ngspice: `local-probes/ngspice-ver_55/display/run.py`, 42 checks.
 
+Integer arithmetic at the edges
+===============================
+The standard says what an integer operator gives where the result fits in 32 bits. Where it does not, a compiled module did what the processor does, and the compiler, which works constant expressions out itself, did something else or stopped. Both are defined now and agree, whoever works the expression out: the compiler (constants), the set-up of the instance (parameters) or an evaluation (anything else).
+
+- `+`, `-`, `*`, the unary `-` and `abs` wrap around, as two's complement arithmetic does: `2147483647 + 1` is `-2147483648`. A module did that before. A debug build of the compiler stopped on such a constant (a panic in `mir_opt/src/const_eval.rs`).
+- `/` and `%` by zero are 0. The standard gives the integer division no value there. In Verilog the result is unknown, and an integer of an analog block has no unknown bits. Before, the compiler stopped on a constant `5 / 0`, also as the value of a parameter (`parameter integer p = 1/0;`), and a division by a parameter or a variable that is 0 stopped the simulator: the processor traps, and ngspice ended with "Floating point exception".
+- The smallest integer divided by -1 wraps around to itself, and its remainder is 0. Before, it did what the division by zero did.
+- `<<` and `>>` by 32 or more, or by a negative count, leave 0: "Both the << and >> shift operators fill the vacated bit positions with zeroes (0). The right operand is always treated as an unsigned number" (Verilog-AMS 2023, 4.2.11). Before, a module on x86 took the count modulo 32 (`1 << 40` was 256, `-8 >> 40` was 16777215), and a debug build of the compiler stopped on the constant.
+
+A division or a shift by a constant costs nothing more, the checks fold away. With a divisor or a count that the module computes, a division has three comparisons and two selections more and a shift one of each.
+
+Where the compiler needs the value of an expression to build the module (a range, a constant index, a genvar expression, a replication count), an overflow and a division by zero are errors, as they were: `division by zero in a constant expression: 1 / 0`.
+
+Not changed: a real that does not fit in an integer (`k = 1e20;`). The standard leaves the conversion open as well. As a constant it becomes the largest or the smallest integer, and 0 if it is not a number; in an evaluation it is what `lround` of the C library returns (0 for `1e20` on Linux x86-64).
+
+Tests: `integer_edges` (every case as a constant, with parameters and with a value of the evaluation, with `-s` and without; the three give the same text), the unit test of `mir::arith`. In ngspice: `local-probes/ngspice-ver_55/int-edges/run.py`, 74 checks in an operating point and a transient.
+
 Statements that are never reached
 =================================
 An analog operator may stand under a condition that does not change: "Analog operators shall not be used inside conditional (if, case, or ?:) statements unless the conditional expression controlling the statement consists of terms which can not change their value during the course of a simulation" (Verilog-AMS 2023, 4.5.15). A condition that the compiler can work out, as in `if (0) x = idt(y);`, the `else` of `if (1)` or the unused item of `case (1)`, leaves a statement that is never reached. Models have such statements where a macro switches a part of them off.

@@ -1195,6 +1195,130 @@ endmodule
     Ok(())
 }
 
+/// The text of the module of [`integer_edges_test`]
+const INTEGER_EDGES_SRC: &str = r#"`include "disciplines.vams"
+module int_edges(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer big = 2147483647;
+    parameter integer zero = 0;
+    parameter integer m1 = -1;
+    parameter integer two = 2;
+    parameter integer s31 = 31;
+    parameter integer s32 = 32;
+    parameter integer s40 = 40;
+    // constant expressions as the values of parameters and of a variable
+    parameter integer p_div = 5 / 0;
+    parameter integer p_add = 2147483647 + 1;
+    parameter integer p_shl = 1 << 40;
+    integer q = 1 << 32;
+    integer mn, z, v;
+    analog begin
+        mn = -big - 1;
+        // z is 0 and v is -1, which only the evaluation knows
+        z = V(a, b) > 10.0;
+        v = z - 1;
+        // constants: the compiler works them out
+        $strobe("c add: %d %d %d %d %d", 2147483647 + 1, -2147483647 - 2, 2147483647 * 2,
+                -(-2147483647 - 1), abs(-2147483647 - 1));
+        $strobe("c div: %d %d %d %d %d %d", 5 / 0, -5 / 0, 0 / 0, 5 % 0,
+                (-2147483647 - 1) / -1, (-2147483647 - 1) % -1);
+        $strobe("c trn: %d %d %d %d", 7 / 2, -7 / 2, -7 % 2, 7 % -2);
+        $strobe("c shl: %d %d %d %d %d %d", 1 << 0, 1 << 31, 3 << 31, 1 << 32, 1 << 40, 1 << -1);
+        $strobe("c shr: %d %d %d %d %d %d", -8 >> 0, -8 >> 1, -8 >> 31, -8 >> 32, -8 >> 40, -8 >> -1);
+        $strobe("c par: %d %d %d %d", p_div, p_add, p_shl, q);
+        // the same with parameters: the instance works them out when it is set up
+        $strobe("p add: %d %d %d %d %d", big + 1, -big - 2, big * two, -mn, abs(mn));
+        $strobe("p div: %d %d %d %d %d %d", 5 / zero, -5 / zero, zero / zero, 5 % zero,
+                mn / m1, mn % m1);
+        $strobe("p trn: %d %d %d %d", 7 / two, -7 / two, -7 % two, 7 % -two);
+        $strobe("p shl: %d %d %d %d %d %d", 1 << zero, 1 << s31, 3 << s31, 1 << s32, 1 << s40,
+                1 << m1);
+        $strobe("p shr: %d %d %d %d %d %d", -8 >> zero, -8 >> 1, -8 >> s31, -8 >> s32, -8 >> s40,
+                -8 >> m1);
+        // and with values of the evaluation
+        $strobe("v add: %d %d %d", big + (1 - z), (z - big) - 2, (big - z) * 2);
+        $strobe("v div: %d %d %d %d %d %d", 5 / z, -5 / z, z / z, 5 % z, mn / v, mn % v);
+        $strobe("v trn: %d %d %d %d", 7 / (z + 2), -7 / (z + 2), -7 % (z + 2), 7 % (v - 1));
+        $strobe("v shl: %d %d %d %d", 1 << (z + 32), 1 << v, (z + 3) << (31 - z), 1 << (z + 40));
+        $strobe("v shr: %d %d %d %d", -8 >> (z + 32), -8 >> v, (z - 8) >> (z + 1), -8 >> (z + 40));
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+"#;
+
+/// Integer arithmetic where C leaves the result open: an overflow, a division by zero and a
+/// shift by 32 bits or more. The values are the same whether the compiler works the
+/// expression out (constants), the set-up of the instance does (parameters) or the
+/// evaluation does (a value that depends on a voltage):
+///
+/// * `+`, `-`, `*`, unary `-` and `abs` wrap around, as two's complement does;
+/// * `/` and `%` by zero are 0, the smallest integer divided by -1 is itself (it wraps
+///   around) and its remainder is 0;
+/// * `<<` and `>>` shift zeros in ("fill the vacated bit positions with zeroes (0). The
+///   right operand is always treated as an unsigned number", Verilog-AMS 2023, 4.2.11): a
+///   shift by 32 or more, or by a negative count, leaves 0.
+///
+/// Before, a constant overflow, division by zero or shift by 32 or more stopped the
+/// compiler (a panic in mir_opt/src/const_eval.rs; the first and the last in a debug build
+/// only), and the division by zero of an evaluation stopped the simulator (SIGFPE).
+fn integer_edges_test() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let root_file: Utf8PathBuf =
+        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_integer_edges_test.va");
+    std::fs::write(&root_file, INTEGER_EDGES_SRC)?;
+    let add = "-2147483648 2147483647 -2";
+    let div = "0 0 0 0 -2147483648 0";
+    let trn = "3 -3 -1 1";
+    let expected = [
+        format!("c add: {add} -2147483648 -2147483648\n"),
+        format!("c div: {div}\n"),
+        format!("c trn: {trn}\n"),
+        "c shl: 1 -2147483648 -2147483648 0 0 0\n".to_owned(),
+        "c shr: -8 2147483644 1 0 0 0\n".to_owned(),
+        "c par: 0 -2147483648 0 0\n".to_owned(),
+        format!("p add: {add} -2147483648 -2147483648\n"),
+        format!("p div: {div}\n"),
+        format!("p trn: {trn}\n"),
+        "p shl: 1 -2147483648 -2147483648 0 0 0\n".to_owned(),
+        "p shr: -8 2147483644 1 0 0 0\n".to_owned(),
+        format!("v add: {add}\n"),
+        format!("v div: {div}\n"),
+        format!("v trn: {trn}\n"),
+        "v shl: 0 0 -2147483648 0\n".to_owned(),
+        "v shr: 0 0 2147483644 0\n".to_owned(),
+    ];
+    // with and without -s
+    for compact in [true, false] {
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 1);
+        let desc = &libs[0];
+        record_log();
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        sim.set_voltage("a", 1.0);
+        sim.set_voltage("b", 0.0);
+        let ret = instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+        assert!(ret.is_empty(), "compact = {compact}: eval returned {ret:?}");
+        let log = take_log();
+        for msg in &expected {
+            assert!(
+                log.iter().any(|logged| &logged.msg == msg),
+                "compact = {compact}: no message {msg:?} among {log:#?}"
+            );
+        }
+        for logged in &log {
+            assert!(expected.contains(&logged.msg), "compact = {compact}: unexpected {logged:?}");
+        }
+    }
+    Ok(())
+}
+
 // ceil() and hypot() of a value that is known only when the module is evaluated. With
 // constant arguments the compiler works the value out itself and makes no call.
 fn ceil_hypot_test() -> Result<()> {
@@ -2566,6 +2690,7 @@ harness! {
         Test::new("step_events", &step_events_test),
         Test::new("bitwise_negation", &bitwise_negation_test),
         Test::new("shift_right_constant", &shift_right_constant_test),
+        Test::new("integer_edges", &integer_edges_test),
         Test::new("ceil_hypot", &ceil_hypot_test),
         Test::new("atan2_derivative", &atan2_derivative_test),
         Test::new("real_modulus_derivative", &real_modulus_derivative_test),

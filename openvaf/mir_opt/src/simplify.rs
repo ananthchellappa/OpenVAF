@@ -505,12 +505,14 @@ impl<'a, FP: Arithmetic, M: Fn(Value, &Function) -> Value> SimplifyCtx<'a, FP, M
             return Some(lhs);
         }
 
-        if self.is_neg(A::NEG, A::SUB, lhs, rhs) {
-            return Some(A::N_ONE);
-        }
-
+        // The rest holds for real numbers only. X / -X and X / X of integers are 0 where X
+        // is 0 (mir::arith::idiv), and the first is 1 where X is the smallest integer.
         if !A::DIV_EXACT {
             return None;
+        }
+
+        if self.is_neg(A::NEG, A::SUB, lhs, rhs) {
+            return Some(A::N_ONE);
         }
 
         if lhs == rhs {

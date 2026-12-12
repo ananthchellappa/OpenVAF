@@ -1,19 +1,21 @@
 use std::mem::size_of_val;
 
-use mir::{Const, Function, Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
+use mir::{arith, Const, Function, Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
 
 pub fn eval_binary(func: &mut Function, op: Opcode, lhs: Const, rhs: Const) -> Value {
     match (lhs, rhs) {
         (Const::Int(lhs), Const::Int(rhs)) => match op {
-            Opcode::Iadd => func.dfg.iconst(lhs + rhs),
-            Opcode::Isub => func.dfg.iconst(lhs - rhs),
-            Opcode::Imul => func.dfg.iconst(lhs * rhs),
-            Opcode::Idiv => func.dfg.iconst(lhs / rhs),
-            Opcode::Irem => func.dfg.iconst(lhs % rhs),
+            // The value is the one that the instruction has when the module is evaluated:
+            // an overflow wraps around, and see mir::arith for a division by zero and a
+            // shift by 32 or more.
+            Opcode::Iadd => func.dfg.iconst(lhs.wrapping_add(rhs)),
+            Opcode::Isub => func.dfg.iconst(lhs.wrapping_sub(rhs)),
+            Opcode::Imul => func.dfg.iconst(lhs.wrapping_mul(rhs)),
+            Opcode::Idiv => func.dfg.iconst(arith::idiv(lhs, rhs)),
+            Opcode::Irem => func.dfg.iconst(arith::irem(lhs, rhs)),
 
-            Opcode::Ishl => func.dfg.iconst(lhs << rhs),
-            // zeroes are shifted in, as the instruction does when the module is evaluated
-            Opcode::Ishr => func.dfg.iconst(((lhs as u32) >> rhs) as i32),
+            Opcode::Ishl => func.dfg.iconst(arith::ishl(lhs, rhs)),
+            Opcode::Ishr => func.dfg.iconst(arith::ishr(lhs, rhs)),
             Opcode::Ixor => func.dfg.iconst(lhs ^ rhs),
             Opcode::Iand => func.dfg.iconst(lhs & rhs),
             Opcode::Ior => func.dfg.iconst(lhs | rhs),
@@ -93,7 +95,7 @@ pub fn eval_unary(func: &mut Function, op: Opcode, val: Const) -> Option<Value> 
         }
         mir::Const::Int(val) => match op {
             Opcode::Inot => func.dfg.iconst(!val),
-            Opcode::Ineg => func.dfg.iconst(-val),
+            Opcode::Ineg => func.dfg.iconst(val.wrapping_neg()),
             Opcode::IFcast => func.dfg.f64const(val as f64),
             Opcode::IBcast => (val != 0).into(),
             Opcode::Clog2 => {

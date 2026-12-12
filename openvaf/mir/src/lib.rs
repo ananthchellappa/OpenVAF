@@ -29,6 +29,7 @@ mod layout;
 mod serialize;
 mod validation;
 
+pub mod arith;
 pub mod builder;
 pub mod cursor;
 pub mod flowgraph;

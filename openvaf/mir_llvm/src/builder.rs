@@ -783,25 +783,71 @@ impl<'ll> Builder<'_, '_, 'll> {
                 let rhs = NonNull::from(self.values[args[1]].get(self)).as_ptr();
                 llvm_sys::core::LLVMBuildMul(self.llbuilder, lhs, rhs, UNNAMED)
             }
-            Opcode::Idiv => {
+            // The division of a processor traps for a divisor of 0 and for the smallest
+            // integer divided by -1, and sdiv and srem of LLVM have no value there. The
+            // module divides by 1 in these two cases, which gives the quotient and the
+            // remainder of the second one, and a division by zero is 0 (mir::arith::idiv
+            // and irem). With a constant divisor LLVM folds the checks away.
+            Opcode::Idiv | Opcode::Irem => {
                 let lhs = NonNull::from(self.values[args[0]].get(self)).as_ptr();
                 let rhs = NonNull::from(self.values[args[1]].get(self)).as_ptr();
-                llvm_sys::core::LLVMBuildSDiv(self.llbuilder, lhs, rhs, UNNAMED)
+                let zero = NonNull::from(self.cx.const_int(0)).as_ptr();
+                let one = NonNull::from(self.cx.const_int(1)).as_ptr();
+                let minus_one = NonNull::from(self.cx.const_int(-1)).as_ptr();
+                let smallest = NonNull::from(self.cx.const_int(i32::MIN)).as_ptr();
+                let eq = llvm_sys::LLVMIntPredicate::LLVMIntEQ;
+                let by_zero = llvm_sys::core::LLVMBuildICmp(self.llbuilder, eq, rhs, zero, UNNAMED);
+                let by_minus_one =
+                    llvm_sys::core::LLVMBuildICmp(self.llbuilder, eq, rhs, minus_one, UNNAMED);
+                let of_smallest =
+                    llvm_sys::core::LLVMBuildICmp(self.llbuilder, eq, lhs, smallest, UNNAMED);
+                let overflow = llvm_sys::core::LLVMBuildAnd(
+                    self.llbuilder,
+                    by_minus_one,
+                    of_smallest,
+                    UNNAMED,
+                );
+                let no_value =
+                    llvm_sys::core::LLVMBuildOr(self.llbuilder, by_zero, overflow, UNNAMED);
+                let divisor =
+                    llvm_sys::core::LLVMBuildSelect(self.llbuilder, no_value, one, rhs, UNNAMED);
+                if opcode == Opcode::Idiv {
+                    let quotient =
+                        llvm_sys::core::LLVMBuildSDiv(self.llbuilder, lhs, divisor, UNNAMED);
+                    llvm_sys::core::LLVMBuildSelect(
+                        self.llbuilder,
+                        by_zero,
+                        zero,
+                        quotient,
+                        UNNAMED,
+                    )
+                } else {
+                    llvm_sys::core::LLVMBuildSRem(self.llbuilder, lhs, divisor, UNNAMED)
+                }
             }
-            Opcode::Irem => {
+            // shl and lshr of LLVM have no value for a count of 32 or more (a processor may
+            // take the count modulo 32). Zeros are shifted in and the count is unsigned:
+            // such a shift leaves 0 (mir::arith::ishl and ishr).
+            Opcode::Ishl | Opcode::Ishr => {
                 let lhs = NonNull::from(self.values[args[0]].get(self)).as_ptr();
                 let rhs = NonNull::from(self.values[args[1]].get(self)).as_ptr();
-                llvm_sys::core::LLVMBuildSRem(self.llbuilder, lhs, rhs, UNNAMED)
-            }
-            Opcode::Ishl => {
-                let lhs = NonNull::from(self.values[args[0]].get(self)).as_ptr();
-                let rhs = NonNull::from(self.values[args[1]].get(self)).as_ptr();
-                llvm_sys::core::LLVMBuildShl(self.llbuilder, lhs, rhs, UNNAMED)
-            }
-            Opcode::Ishr => {
-                let lhs = NonNull::from(self.values[args[0]].get(self)).as_ptr();
-                let rhs = NonNull::from(self.values[args[1]].get(self)).as_ptr();
-                llvm_sys::core::LLVMBuildLShr(self.llbuilder, lhs, rhs, UNNAMED)
+                let zero = NonNull::from(self.cx.const_int(0)).as_ptr();
+                let width = NonNull::from(self.cx.const_int(32)).as_ptr();
+                let mask = NonNull::from(self.cx.const_int(31)).as_ptr();
+                let in_width = llvm_sys::core::LLVMBuildICmp(
+                    self.llbuilder,
+                    llvm_sys::LLVMIntPredicate::LLVMIntULT,
+                    rhs,
+                    width,
+                    UNNAMED,
+                );
+                let count = llvm_sys::core::LLVMBuildAnd(self.llbuilder, rhs, mask, UNNAMED);
+                let shifted = if opcode == Opcode::Ishl {
+                    llvm_sys::core::LLVMBuildShl(self.llbuilder, lhs, count, UNNAMED)
+                } else {
+                    llvm_sys::core::LLVMBuildLShr(self.llbuilder, lhs, count, UNNAMED)
+                };
+                llvm_sys::core::LLVMBuildSelect(self.llbuilder, in_width, shifted, zero, UNNAMED)
             }
             Opcode::Ixor => {
                 let lhs = NonNull::from(self.values[args[0]].get(self)).as_ptr();
