@@ -182,9 +182,10 @@ module m_named(in, out);
 endmodule
 
 // Not detected with -s: an event control with initial_step in its list is not a monitored statement. With -s the
-// 1 of a crossing is lost as in b_pulse. (Without -s the statement runs in every evaluation and the output is 1. With
-// -s ngspice does not run the statement at the first point either: it tells a module without hidden state no
-// initial_step.)
+// 1 of a crossing is lost as in b_pulse: the output is 1 at the first point, where initial_step runs the statement,
+// and 0 at every later one. (Without -s the statement runs in every evaluation and the output is 1. Until ngspice
+// commit 4f17332b0 of 2026-12-11 the statement did not run at the first point with -s either: ngspice told a module
+// without hidden state no initial_step, and the output was 0 at every point.)
 module m_or(in, out);
     inout in, out;
     electrical in, out;
