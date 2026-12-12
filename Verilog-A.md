@@ -38,7 +38,7 @@ Verilog-A constructs that do not introduce hidden state
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - `analysis()` with one name or with a list: `analysis("ac", "noise")` is 1 if one of the names is the analysis that runs (Verilog-AMS 2023, 4.6.1). Which names are true in which evaluation is the simulator's side
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
-- module instantiation (via flattening)
+- module instantiation (via flattening). A port is connected to a net, to a bit or a part of a bus, or to a concatenation of these: `bus4 x1({a, c, w[1:0]}, b);` (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
 - the escape sequences of a string literal: `\n`, `\t`, `\\`, `\"` and `\ddd` (see [Special characters in strings](#special-characters-in-strings))
@@ -612,12 +612,55 @@ What holds:
 - A list by order may be shorter than the list of ports, an empty place in it leaves a port out (`leaf x1(, b);`), and a list by name may name fewer ports. A port that is not connected is a node of the instance (`x1__open__n`), connected to nothing else. A list that is longer than the list of ports is an error.
 - The terminals of a bus port stand at the place of the port, from its lowest index up, for both directions of its range: `inout [1:0] w;` and `inout [0:1] w;` both give the terminals `w[0]`, `w[1]`.
 
+What a port is connected to. "The port expression shall be the name used by the instantiating module and can be one of the following: — a simple net identifier — a scalar member of a vector net or port declared within the module — a sub-range of a vector net or port declared within the module — a vector net formed as a result of the concatenation operator" (6.5.5), and "A scalar port can be connected to a scalar net and a vector port can be connected to a vector net or concatenated net expression of the matching width. In other words, the sizes of the ports and net need to match." (6.5.7.1). For `module bus4(d, c)` with `inout [3:0] d;`, `module in4(d, c)` with `input [0:3] d;`, the nets `a`, `b`, `c`, `e` and the bus `electrical [1:0] w;`:
+
+```verilog
+bus4 x1({a, c, w}, b);                // a bus is its bits: four nets
+bus4 x2(.c(b), .d({w[0], e, a, c}));  // bits of a bus, by name
+bus4 x3({w[0:1], {e, {a}}}, c);       // a part of a bus, concatenations inside
+in4  x4({2{a, c}}, b);                // a replication, at an input port
+in4  x5({{2{e}}, {0{a}}, w}, b);      // a replication of zero copies is left out
+leaf x6({a}, {w[1]});                 // one net for a scalar port
+```
+
+- The leftmost net of the concatenation is the leftmost bit of the port as it is declared, which is how a bus and a part of a bus are connected: `{a, c, w}` at `inout [3:0] d;` is `a` at `d[3]`, `c` at `d[2]`, `w[1]` at `d[1]`, `w[0]` at `d[0]`, and at `input [0:3] d;` it is `a` at `d[0]`. A bus between the braces is its bits in the order of its range, a part of a bus its bits in the order that is written (`w[0:1]` is `w[0]`, `w[1]`).
+- The concatenation has as many nets as the port has bits: `bus4 x1({a, c}, b);` is `width mismatch connecting '{a, c}' (2 nets) to bus port 'd' (4 bits)`. A concatenation of one net connects a scalar port.
+- A replication is "preceded by a non-negative, non-x and non-z constant expression, called a replication constant", and "Unlike regular concatenations, expressions containing replications shall not appear on the left-hand side of an assignment and shall not be connected to output or inout ports." (4.2.13): `bus4 x1({4{a}}, b);` is `'{4{a}}' has a replication and cannot be connected to the inout port 'd': a replication is connected to an input port only`. "A replication with a zero replication constant is considered to have a size of zero and is ignored. Such a replication shall appear only within a concatenation in which at least one of the operands of the concatenation has a positive size.": `in4 x1({0{a}}, b);` is `the concatenation '{0{a}}' has no net to connect to port 'd'`.
+- The replication constant is made of integer literals and integer operators (`{1+2{c}}`). A parameter is a constant too, and has its value when the simulation is set up, while the nets of a port are known when the module is compiled: `{K{a}}` is refused with a message that says so.
+- A concatenation "should not be confused with the assignment pattern '{ }" (4.2.13): `bus4 x1('{a, c, e, w[0]}, b);` is refused as one. What stands between the braces is a net, a bus, a bit or a part of a bus, a concatenation or a replication: a number, an expression and a probe are not (`'a + c' in the concatenation '{a, c, e, a + c}' is not a net`).
+
+Two limits:
+
+- A concatenation is not split over the instances of an array. `leaf x[0:1]({a, c}, b);` is refused; `bus4 x[0:1]({a, c, e, w[0]}, b);` connects the four nets to the bus port of each instance.
+- A module that selects a bit of its bus port with a genvar or a constant expression (`d[i]` in a loop) has the port connected to the bits of one bus, in its order or against it (`v`, `{v[3:2], v[1], v[0]}`, `{v[0], v[1], v[2], v[3]}`), or to one net at every bit (`{a, a, a, a}`). With another concatenation it is refused: `bus port 'd' of instance 'x1' (module 'loop4') is connected to nets that are not the bits of one bus in their order, here or further up, and 'd[i]' selects a bit of it with an index that is not an integer literal: connect the port to a bus or to a net`.
+
+Before, none of these connected: 19 instantiations with a concatenation and three with one of 8, 64 and 300 nets were errors (`type mismatch: expected value but found net reference`, `unexpected token ':'; expected ']'`, `'w' requires a bit-select [i]`).
+
+What is no net. A port is connected to a net of the module that has the instance, and anything else is refused once, at the connection:
+
+```
+error: 'K' is a parameter of module 'top', not a net
+   --> top.va:40:16
+   |
+40 |     leaf x1(a, K);
+   |                ^
+error: failed to compile top.va
+```
+
+and so for a variable, an array variable, a branch, a function, a genvar and a named event, for a number, an expression, a probe and a string (`'V(c)' is not a net: a port is connected to a net, to a bit or a part of a bus, or to a concatenation of these`), for a bit that the bus does not have (`'w[2]' is outside the declared range of 'w'`) and for a bit of what is no bus (`'c[0]' does not name a bit of a bus`). The index of a bit is made of integer literals and integer operators (`w[1-1]`); `w[K]` with a parameter is refused (`the index of 'w[K]' is not made of integer literals and integer operators: the bit that a port is connected to is known when the module is compiled`).
+
+A name that is not declared is refused as well: `'nosuch' is not declared in module 'top': a port is connected to a net of the module, and no net is made for a name that is not declared`. The standard has such nets ("Verilog-AMS HDL supports undeclared interconnects between module instances when describing hierarchical structures. That is, a signal appearing in the connection list of a module instantiation need not appear in any port declaration or discipline declaration (see 7.4).", 6.5.7.2); this compiler makes none, and the net is declared (`electrical mid;`, before the instantiation or behind it).
+
+Before, the name was written into the text of the instance, and the errors were those of that text: one for each place where the instance uses the port, at a line of `FILE__elaborated.va`. Measured with the compiler of this change before the check was in it: `leaf x1(nosuch, b);`, `leaf x1(K, b);` and `leaf x1(w[K], b);` gave two errors each at line 158 of that text; `bsim4va m1(drain, g, s, b);` behind the 12594 lines of `integration_tests/BSIM4/bsim4.va`, in a module with the nets `d`, `g`, `s` and `b`, gave nine lines (five `'drain' was not found in the current scope`, three `invalid destination for branch contribution` and the line that sums up), at lines such as 23287 of the flattened text. Now it is one message at line 12599 of the file, under `bsim4va m1(drain, g, s, b);`.
+
+What cannot be connected is said with its place in the file as it was written, as the diagnostics of the compiler are, once for each connection and once however many instances the module with the connection has. Such a file is an error of the source: the exit status is 65, as for a diagnostic (it was 1), and no library is written. The two refusals that are not about one connection have no place and name the instance or the modules: the bus port with a computed index above, and a module that follows another `` `default_transition `` than the module that has its instance.
+
 The messages of a file with an instantiation are those of the file as it was written:
 
 - A file with an error is not flattened, so that every error is reported once and at its place. Before, the place was one in the flattened text (`FILE__elaborated.va:162:25` for line 25 of the file; that text is not on disk), and an error in a module that is instantiated was reported once for the module and once more for each instance.
 - A warning is reported once and at its place too: the warnings are those of the file as it was written, and those of the flattened text are left out. The summary lines name the file, and no longer the flattened text.
 - What is an error can depend on `-s` (`$random` without a type string is one only without it), so the file is looked at again when that option is set.
-- An error that the file as written does not have and the flattened text has would still name that text.
+- An error that the file as written does not have and the flattened text has still names that text. One is known: a port on a net of a discipline that does not go with that of the port (`thermal t;` at an `electrical` port) is `nodes 'a' and 't' of branch '(a,t)' have incompatible disciplines!` at a line of `FILE__elaborated.va`.
 
 Macros in a file with an instantiation. The flattened text is the text of the modules after the preprocessor, read once more. The preprocessor dropped the blank behind the call of a macro and behind an argument in the text of a macro. The tokens were right, the text was not: with the parameter macro of the CMC models
 
@@ -638,7 +681,7 @@ Tokens that no blank separates. Where the tokens that a macro leaves stand again
 
 the comment of the macro took in the rest of the line, `*V(p, n);`. A `` `define `` with a text and a comment behind it is in 10 of the 26 model folders of the integration tests (counted in their text). Now the preprocessor makes a blank between two such tokens where they would read as something else, and a newline behind a comment to the end of the line that ends the text of a macro; see [Compiler directives](#compiler-directives).
 
-Tests: `instances_ports` (19 lists that keep the rules, with `-s` and without: the nodes of the descriptor and the currents at every node), `instances_port_errors` (15 that do not compile), the UI test `instance_port_errors.va`, and in `hir` `port_connection_errors_are_reported`, `syntax_errors_of_an_instantiation_are_reported`, `errors_are_reported_against_the_source`, `warnings_are_reported_against_the_source`, `the_options_decide_again` and `macros_of_a_flattened_file_keep_their_blanks`. Checked in ngspice with `-s` and without: 100 checks in `local-probes/ngspice-ver_55/instance-ports` (16 circuits by their currents, 15 lists that are refused with one error at their line, three errors elsewhere in the file).
+Tests: `instances_ports` (19 lists that keep the rules, with `-s` and without: the nodes of the descriptor and the currents at every node), `instances_port_errors` (15 that do not compile), the UI test `instance_port_errors.va`, and in `hir` `port_connection_errors_are_reported`, `syntax_errors_of_an_instantiation_are_reported`, `errors_are_reported_against_the_source`, `warnings_are_reported_against_the_source`, `the_options_decide_again` and `macros_of_a_flattened_file_keep_their_blanks`. Checked in ngspice with `-s` and without: 100 checks in `local-probes/ngspice-ver_55/instance-ports` (16 circuits by their currents, 15 lists that are refused with one error at their line, three errors elsewhere in the file). For what a port is connected to: `instances_concatenations` (17 concatenations by the currents at every node and 17 that are refused with their message, with `-s` and without), `instances_not_a_net` (15 connections to what is no net: the message, once, at the line of the connection in the file as it was written, no library), the exit status in `exit_status` of the driver, and in `hir` `concatenation_connects_a_bus_port`, `replication_connects_an_input_port`, `invalid_concatenations_are_refused`, `concatenations_resolve_through_parent_bindings`, `computed_index_of_a_concatenated_bus_port`, `concatenations_of_many_nets` (1 to 257 nets), `concatenation_and_an_array_of_instances`, `what_is_no_net_is_refused_at_the_connection` and `port_connection_refusals_have_their_place`. Checked in ngspice with `-s` and without: 194 checks in `local-probes/ngspice-ver_55/concat-ports` (19 circuits with a concatenation and three with one of 8, 64 and 300 nets by their currents, 19 concatenations and 24 connections to what is no net that are refused with their message at their line and status 65, five circuits with nets that the check lets through).
 
 Local parameters
 ================

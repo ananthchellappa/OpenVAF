@@ -111,6 +111,15 @@ fn compiles(root_file: &Utf8Path, compact: bool) -> bool {
     matches!(res, CompilationTermination::Compiled { .. })
 }
 
+/// What the compiler says when it refuses `root_file` before it reads the modules as one
+/// (a port connection that cannot be made), `None` if it does not refuse it that way
+fn refusal(root_file: &Utf8Path, compact: bool) -> Option<String> {
+    openvaf::compile(&compile_opts(root_file, compact))
+        .err()
+        .filter(|err| err.downcast_ref::<openvaf::InstantiationError>().is_some())
+        .map(|err| format!("{err:#}"))
+}
+
 fn compile_opts(root_file: &Utf8Path, compact: bool) -> openvaf::Opts {
     openvaf::Opts {
         defines: Vec::new(),
@@ -3020,6 +3029,8 @@ harness! {
         Test::new("output_vars_blocks", &output_vars::blocks),
         Test::new("instances_ports", &instances::ports),
         Test::new("instances_port_errors", &instances::port_errors),
+        Test::new("instances_concatenations", &instances::concatenations),
+        Test::new("instances_not_a_net", &instances::not_a_net),
         Test::new("param_dependence_follows", &param_dependence::follows),
         Test::new("param_dependence_range", &param_dependence::range),
         Test::new("local_params_hidden", &local_params::hidden),

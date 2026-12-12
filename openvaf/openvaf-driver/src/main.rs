@@ -52,13 +52,16 @@ pub fn main() {
             write!(&mut stderr, ":").unwrap();
             stderr.set_color(&ColorSpec::new()).unwrap();
             writeln!(&mut stderr, " failed to compile {input}").unwrap();
-            // no library was written: a caller (make, a simulator) must not take this for success
-            exit(FAILURE);
+            // no library was written: a caller (make, a simulator) must not take this for
+            // success. What is wrong with an instantiation is an error of the source.
+            let of_the_source = err.chain().any(|cause| cause.is::<openvaf::InstantiationError>());
+            exit(if of_the_source { DATA_ERROR } else { FAILURE });
         }
     }
 }
 
-/// Errors of the source that are reported as diagnostics (EX_DATAERR)
+/// Errors of the source (EX_DATAERR): those that are reported as diagnostics, and those of
+/// an instantiation
 pub const DATA_ERROR: i32 = 65;
 /// Any other error
 pub const FAILURE: i32 = 1;

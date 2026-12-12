@@ -14,16 +14,24 @@
 //! (`hir_def`, `hir_ty`, `hir_lower`, `mir*`, `sim_back`, `osdi`) then sees
 //! what looks like an ordinary flat file and requires zero changes.
 //!
-//! Known limitation: diagnostics for code that originated inside an
-//! inlined instance point at the synthesized flattened file, not the
-//! original module's source location (no cross-file span provenance is
-//! tracked, unlike the `` `include``/macro-expansion machinery in
-//! `preprocessor::sourcemap`, which this pass deliberately does not hook
-//! into -- see `Enhancement-5.md` for the rationale).
+//! No span provenance is tracked from the flattened text to the file (unlike
+//! the `` `include``/macro-expansion machinery in `preprocessor::sourcemap`,
+//! which this pass deliberately does not hook into -- see `Enhancement-5.md`
+//! for the rationale). A file with an error is therefore not flattened, so
+//! that its diagnostics are those of the file as it was written, and what is
+//! wrong with a port connection is said here, at the connection.
 //!
-//! Bus port actuals may be whole buses or constant part-selects. Bindings
-//! are built in declaration order, retaining the direction of both ranges.
-//! Explicit slices are width/bounds checked rather than broadcast as text.
+//! Known limitation: an error that only the flattened text has still points
+//! at the synthesized flattened file. A port on a net of a discipline that
+//! does not go with the discipline of the port is one.
+//!
+//! Bus port actuals may be whole buses, constant part-selects or concatenations
+//! ("a vector net formed as a result of the concatenation operator", Verilog-AMS
+//! 2023, 6.5.5). Bindings are built in declaration order, retaining the direction
+//! of both ranges; the leftmost net of a concatenation is the leftmost bit of the
+//! port. Explicit slices and concatenations are width/bounds checked rather than
+//! broadcast as text ("the sizes of the ports and net need to match", 6.5.7.1), and
+//! what cannot be connected is said at the place of the connection in the file.
 //! Scalar instance-array ports retain the matching-width bus heuristic.
 //!
 //! A bus *port* needs a different substitution mechanism than everything
@@ -46,16 +54,32 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use basedb::diagnostics::{DiagnosticSink, Report, Severity};
-use basedb::{AstId, AstIdMap, BaseDB, VfsStorage};
+use basedb::diagnostics::sink::Buffer;
+use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Label, LabelStyle, Report, Severity};
+use basedb::{AstId, AstIdMap, BaseDB, FileId, VfsStorage};
 use hir_def::db::HirDefDB;
 use hir_def::item_tree::{bus_bit_name, BusDecl, ItemTree, Module as TreeModule, ModuleItem, Node};
 use hir_def::ItemTreeId;
 use syntax::name::{AsName, Name};
-use syntax::{ast, AstNode, ConstExprValue, Parse, SourceFile, TextRange, TextSize};
+use syntax::{ast, AstNode, ConstExprValue, Parse, SourceFile, SyntaxKind, TextRange, TextSize};
 use tokens::lexer::{LiteralKind, TokenKind};
 
 use crate::db::CompilationDB;
+
+/// What is wrong with the instantiations of a file, as it is printed: found while the
+/// instances are flattened, and an error of the source as a diagnostic of it is. The error
+/// of [`CompilationDB::new`] holds it, so that a caller can tell it from an error of
+/// another kind: a file that cannot be read, for example.
+#[derive(Debug)]
+pub struct InstantiationError(String);
+
+impl std::fmt::Display for InstantiationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InstantiationError {}
 
 /// Counts the errors among the diagnostics of a file, and prints nothing
 struct ErrorCount(usize);
@@ -131,6 +155,7 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         errors: Vec::new(),
         transition_times,
         top: None,
+        open_nets: HashSet::new(),
     };
 
     let mut out = String::new();
@@ -157,7 +182,8 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
     }
 
     if !ctx.errors.is_empty() {
-        anyhow::bail!("{}", ctx.errors.join("\n"));
+        let errors = std::mem::take(&mut ctx.errors);
+        return Err(InstantiationError(rendered(db, root_file, &parse, errors)).into());
     }
 
     // Enhancement-58: name the synthetic file by BASENAME only. The VFS holds
@@ -182,17 +208,55 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
     Ok(())
 }
 
+/// The messages of this pass as one text. One that has the place of a port connection in
+/// the syntax tree is written as the compiler writes its other messages, with the line of
+/// the file below it. The first one has no "error: " in front of it: who prints the text
+/// writes that.
+fn rendered(
+    db: &CompilationDB,
+    root_file: FileId,
+    parse: &Parse<SourceFile>,
+    errors: Vec<(Option<TextRange>, String)>,
+) -> String {
+    let sm = db.sourcemap(root_file);
+    let mut text = String::new();
+    for (pos, (range, message)) in errors.into_iter().enumerate() {
+        if pos != 0 {
+            text.push_str("\nerror: ");
+        }
+        let Some(range) = range else {
+            text.push_str(&message);
+            continue;
+        };
+        let span = parse.to_file_span(range, &sm);
+        let report = Report::error().with_message(message).with_labels(vec![Label {
+            style: LabelStyle::Primary,
+            file_id: span.file,
+            range: span.range.into(),
+            message: String::new(),
+        }]);
+        let mut buffer = Buffer::no_color();
+        ConsoleSink::buffer(db, &mut buffer).add_report(report);
+        let report = String::from_utf8_lossy(buffer.as_slice()).into_owned();
+        text.push_str(report.trim_end().strip_prefix("error: ").unwrap_or(report.trim_end()));
+    }
+    text
+}
+
 struct ElabCtx<'a> {
     tree: &'a ItemTree,
     ast_id_map: &'a AstIdMap,
     parse: &'a Parse<SourceFile>,
     by_name: HashMap<Name, ItemTreeId<TreeModule>>,
-    errors: Vec<String>,
+    /// What cannot be flattened, and the place of the port connection that it is about
+    errors: Vec<(Option<TextRange>, String)>,
     /// The time of the `default_transition that each module of the file follows, `None`
     /// where the simulator decides (no directive, or a time of zero)
     transition_times: HashMap<ItemTreeId<TreeModule>, Option<f64>>,
     /// The module of the file that is being flattened
     top: Option<ItemTreeId<TreeModule>>,
+    /// The nets that this pass made for the ports that are left open
+    open_nets: HashSet<String>,
 }
 
 /// A binding for one syntactic port: either a single resolved net
@@ -211,6 +275,8 @@ struct BusPort {
     /// How a bit that is selected by an index which is no integer literal reaches
     /// these nets. `None` if it does not.
     by_index: Option<ByIndex>,
+    /// A bit has a net that was made for a port that is left open, here or further up
+    open: bool,
 }
 
 /// A bit of a bus port whose index is no integer literal (`p[i+1]` with a genvar,
@@ -230,7 +296,7 @@ impl ByIndex {
     /// The map for a port whose bits are bound to the nets `bits`: to the bits of one
     /// bus, in its order or against it, or all to the same net. A port that is left
     /// open, in this instance or in one around it, has a new net for every bit and so
-    /// no map.
+    /// no map, and neither has one that is connected to a concatenation of other nets.
     fn new(bits: &BTreeMap<i32, String>) -> Option<ByIndex> {
         let of_bus: Option<Vec<_>> = bits
             .iter()
@@ -613,45 +679,315 @@ fn ordered_bits(first: i32, last: i32) -> impl Iterator<Item = i32> {
         .map(move |offset| (i64::from(first) + offset as i64 * step) as i32)
 }
 
-/// Bind bus ports to scalar identities before applying the caller's scope.
-/// In particular `bus[2:3]` is two nodes, never a scalar string to broadcast.
-fn bind_port(
-    result: &mut HashMap<Name, PortBinding>,
+/// The bits that a part-select of a port connection names: its bus, and the first and
+/// the last bit in the order that they are written
+fn part_select_bits(
+    caller: &TreeModule,
+    slice: &ast::PartSelectExpr,
+) -> anyhow::Result<(String, i32, i32)> {
+    let text = slice.syntax().text().to_string();
+    let text = text.trim();
+    let base = slice
+        .base()
+        .map(|p| p.syntax().text().to_string().trim().to_owned())
+        .ok_or_else(|| anyhow::anyhow!("invalid bus slice '{text}'"))?;
+    let range = slice
+        .range()
+        .and_then(|r| Some((fold_slice_bound(&r.start()?)?, fold_slice_bound(&r.end()?)?)))
+        .ok_or_else(|| anyhow::anyhow!("bus slice '{text}' requires constant integer bounds"))?;
+    let bus = caller
+        .buses
+        .iter()
+        .find(|b| b.base_name == Name::resolve(&base))
+        .ok_or_else(|| anyhow::anyhow!("bus slice '{text}' does not name a bus"))?;
+    if !bus.contains_bit(range.0) || !bus.contains_bit(range.1) {
+        anyhow::bail!("bus slice '{text}' is outside the declared range of '{base}'");
+    }
+    Ok((base, range.0, range.1))
+}
+
+/// What `name` is in `module` if it is no net of it, as a message: a port is connected to
+/// "a simple net identifier" (Verilog-AMS 2023, 6.5.5). `None` for a net and for a bus.
+///
+/// A name that is not declared is none either. The standard has undeclared interconnects
+/// between instances (6.5.7.2); this compiler makes no net for such a name.
+fn not_a_net(tree: &ItemTree, module: &TreeModule, name: &str) -> Option<String> {
+    let name = Name::resolve(name);
+    let is = |other: &Name| *other == name;
+    if module.nodes.iter().any(|node| is(&node.name))
+        || module.buses.iter().any(|bus| is(&bus.base_name))
+    {
+        return None;
+    }
+    let kind = if module.var_arrays.iter().any(|array| is(&array.base_name)) {
+        Some("an array variable")
+    } else {
+        module.items.iter().find_map(|item| match *item {
+            ModuleItem::Parameter(id) if is(&tree[id].name) => Some("a parameter"),
+            ModuleItem::AliasParameter(id) if is(&tree[id].name) => Some("an alias parameter"),
+            ModuleItem::Variable(id) if is(&tree[id].name) => Some("a variable"),
+            ModuleItem::Branch(id) if is(&tree[id].name) => Some("a branch"),
+            ModuleItem::Function(id) if is(&tree[id].name) => Some("a function"),
+            ModuleItem::NamedEvent(id) if is(&tree[id].name) => Some("a named event"),
+            ModuleItem::Genvar(id) if is(&tree[id].name) => Some("a genvar"),
+            _ => None,
+        })
+    };
+    Some(match kind {
+        Some(kind) => format!("'{name}' is {kind} of module '{}', not a net", module.name),
+        None => format!(
+            "'{name}' is not declared in module '{}': a port is connected to a net of the \
+             module, and no net is made for a name that is not declared",
+            module.name
+        ),
+    })
+}
+
+/// The net that a bit-select of a port connection names: "a scalar member of a vector net
+/// or port declared within the module" (Verilog-AMS 2023, 6.5.5). It is written as
+/// `bus[bit]` where the index is known here, and as it stands where the index is made of
+/// operators that only the lowering of the body knows.
+fn bit_select_net(caller: &TreeModule, select: &ast::BitSelectExpr) -> anyhow::Result<String> {
+    let text = select.syntax().text().to_string();
+    let text = text.trim();
+    let base = select.base().map(|base| base.syntax().text().to_string());
+    let base = base.as_deref().unwrap_or_default().trim();
+    let mut indices = select.indices();
+    let (Some(index), None) = (indices.next(), indices.next()) else {
+        anyhow::bail!("'{text}' is not a net: a bit of a bus has one index");
+    };
+    let Some(bus) = caller.buses.iter().find(|bus| bus.base_name == Name::resolve(base)) else {
+        anyhow::bail!("'{text}' does not name a bit of a bus");
+    };
+    match fold_slice_bound(&index) {
+        Some(bit) if bus.contains_bit(bit) => Ok(format!("{base}[{bit}]")),
+        Some(_) => anyhow::bail!("'{text}' is outside the declared range of '{base}'"),
+        None => {
+            // a parameter, a variable: the net of the port would depend on its value
+            if has_a_name(&index) {
+                anyhow::bail!(
+                    "the index of '{text}' is not made of integer literals and integer \
+                     operators: the bit that a port is connected to is known when the module \
+                     is compiled"
+                );
+            }
+            Ok(text.to_owned())
+        }
+    }
+}
+
+/// Whether `expr` reads a name: a parameter, a variable, a genvar. A parameter is a constant
+/// and has its value when the simulation is set up; the nets of a port are known when the
+/// module is compiled.
+fn has_a_name(expr: &ast::Expr) -> bool {
+    expr.syntax()
+        .descendants_with_tokens()
+        .filter_map(|it| it.into_token())
+        .any(|token| token.kind() == SyntaxKind::IDENT)
+}
+
+/// More nets than any port has bits: a replication constant that was mistyped
+const MAX_CONCATENATED_NETS: usize = 1 << 16;
+
+/// The nets of the concatenation `whole` in a port connection, the leftmost first: "a
+/// vector net formed as a result of the concatenation operator" (Verilog-AMS 2023,
+/// 6.5.5). `expr` is the concatenation or one of its operands:
+///
+/// - a net, which is itself; a bus, which is its bits in the order of its range,
+/// - a bit of a bus, a part-select in the order that it is written,
+/// - a concatenation,
+/// - a replication `{count{a, b}}`, "a joining together of that many copies of the
+///   concatenation" (4.2.13). `replicated` is set then. "A replication with a zero
+///   replication constant is considered to have a size of zero and is ignored."
+///
+/// Each net is written as `bind_port` writes it: a name, or `bus[bit]`.
+fn concatenated_nets(
+    tree: &ItemTree,
+    caller: &TreeModule,
+    whole: &str,
+    expr: &ast::Expr,
+    nets: &mut Vec<String>,
+    replicated: &mut bool,
+) -> anyhow::Result<()> {
+    let text = expr.syntax().text().to_string();
+    let text = text.trim();
+    let bus = |name: &str| caller.buses.iter().find(|bus| bus.base_name == Name::resolve(name));
+    match expr {
+        ast::Expr::ArrayExpr(list) => {
+            // "It should not be confused with the assignment pattern '{ }" (4.2.13)
+            if list.l_curly_arr_token().is_some() {
+                // no quotes around it: it begins with one
+                anyhow::bail!(
+                    "{text} is an assignment pattern, not a concatenation: a port is \
+                     connected to nets"
+                );
+            }
+            let Some(replication) = list.replication() else {
+                for operand in list.exprs() {
+                    concatenated_nets(tree, caller, whole, &operand, nets, replicated)?;
+                }
+                return Ok(());
+            };
+            *replicated = true;
+            // "a non-negative, non-x and non-z constant expression, called a replication
+            // constant"
+            let constant = replication.count();
+            let count = constant
+                .as_ref()
+                .and_then(fold_slice_bound)
+                .and_then(|count| usize::try_from(count).ok())
+                .ok_or_else(|| {
+                    if constant.as_ref().map_or(false, has_a_name) {
+                        anyhow::anyhow!(
+                            "the replication constant of '{text}' is not made of integer \
+                             literals and integer operators: the nets that a port is connected \
+                             to are known when the module is compiled"
+                        )
+                    } else {
+                        anyhow::anyhow!(
+                            "the replication constant of '{text}' is not a constant integer of \
+                             zero or more"
+                        )
+                    }
+                })?;
+            let mut copy = Vec::new();
+            for operand in replication.values().iter().flat_map(|values| values.exprs()) {
+                concatenated_nets(tree, caller, whole, &operand, &mut copy, replicated)?;
+            }
+            if count.saturating_mul(copy.len()) > MAX_CONCATENATED_NETS {
+                anyhow::bail!("'{text}' has more than {MAX_CONCATENATED_NETS} nets");
+            }
+            for _ in 0..count {
+                nets.extend(copy.iter().cloned());
+            }
+        }
+        ast::Expr::PartSelectExpr(slice) => {
+            let (base, first, last) = part_select_bits(caller, slice)?;
+            nets.extend(ordered_bits(first, last).map(|bit| format!("{base}[{bit}]")));
+        }
+        ast::Expr::BitSelectExpr(select) => nets.push(bit_select_net(caller, select)?),
+        ast::Expr::PathExpr(_) => match bus(text) {
+            Some(bus) => {
+                nets.extend(ordered_bits(bus.msb, bus.lsb).map(|bit| format!("{text}[{bit}]")))
+            }
+            None => match not_a_net(tree, caller, text) {
+                Some(error) => anyhow::bail!(error),
+                None => nets.push(text.to_owned()),
+            },
+        },
+        _ => anyhow::bail!("'{text}' in the concatenation '{whole}' is not a net"),
+    }
+    if nets.len() > MAX_CONCATENATED_NETS {
+        anyhow::bail!("'{whole}' has more than {MAX_CONCATENATED_NETS} nets");
+    }
+    Ok(())
+}
+
+/// Connects the port `port_name` of an instance of `target` to the concatenation `net`:
+/// "a vector port can be connected to a vector net or concatenated net expression of the
+/// matching width. In other words, the sizes of the ports and net need to match."
+/// (Verilog-AMS 2023, 6.5.7.1). The leftmost net is the leftmost bit of the port.
+fn bind_concatenation(
+    tree: &ItemTree,
     target: &TreeModule,
     caller: &TreeModule,
     port_name: &Name,
     net: &ast::Expr,
-) -> anyhow::Result<()> {
+    array: bool,
+) -> anyhow::Result<PortBinding> {
     let text = net.syntax().text().to_string();
+    let text = text.trim();
+    let target_bus = target.buses.iter().find(|b| &b.base_name == port_name);
+    let mut nets = Vec::new();
+    let mut replicated = false;
+    concatenated_nets(tree, caller, text, net, &mut nets, &mut replicated)?;
+    // "Such a replication shall appear only within a concatenation in which at least one
+    // of the operands of the concatenation has a positive size."
+    if nets.is_empty() {
+        anyhow::bail!("the concatenation '{text}' has no net to connect to port '{port_name}'");
+    }
+    // "expressions containing replications shall not appear on the left-hand side of an
+    // assignment and shall not be connected to output or inout ports" (4.2.13)
+    if replicated {
+        let node = target_bus.map_or_else(|| port_name.clone(), |bus| bus.bit_name(bus.msb));
+        let node = target.nodes.iter().find(|it| it.is_port && it.name == node);
+        if let Some((is_input, true)) = node.map(|node| node.direction(tree)) {
+            anyhow::bail!(
+                "'{text}' has a replication and cannot be connected to the {} port \
+                 '{port_name}': a replication is connected to an input port only",
+                if is_input { "inout" } else { "output" }
+            );
+        }
+    }
+    let count = match nets.len() {
+        1 => "1 net".to_owned(),
+        count => format!("{count} nets"),
+    };
+    match target_bus {
+        Some(bus) => {
+            let width = i64::from(bus.msb).abs_diff(i64::from(bus.lsb)) + 1;
+            if width != nets.len() as u64 {
+                anyhow::bail!(
+                    "width mismatch connecting '{text}' ({count}) to bus port '{port_name}' \
+                     ({width} bits)"
+                );
+            }
+            Ok(PortBinding::Bus(ordered_bits(bus.msb, bus.lsb).zip(nets).collect()))
+        }
+        None if nets.len() == 1 => Ok(PortBinding::Scalar(nets.remove(0))),
+        None => anyhow::bail!(
+            "the concatenation '{text}' has {count} and cannot connect to scalar port \
+             '{port_name}'{}",
+            if array {
+                " (a concatenation is not split over the instances of an array)"
+            } else {
+                ""
+            }
+        ),
+    }
+}
+
+/// Bind bus ports to scalar identities before applying the caller's scope.
+/// In particular `bus[2:3]` is two nodes, never a scalar string to broadcast.
+/// `array`: the instance is one of an array of instances.
+fn bind_port(
+    result: &mut HashMap<Name, PortBinding>,
+    tree: &ItemTree,
+    target: &TreeModule,
+    caller: &TreeModule,
+    port_name: &Name,
+    net: &ast::Expr,
+    array: bool,
+) -> anyhow::Result<()> {
+    let mut text = net.syntax().text().to_string();
     let target_bus = target.buses.iter().find(|b| &b.base_name == port_name);
     let selected = match net {
-        ast::Expr::PartSelectExpr(slice) => {
-            let base = slice
-                .base()
-                .map(|p| p.syntax().text().to_string())
-                .ok_or_else(|| anyhow::anyhow!("invalid bus slice '{text}'"))?;
-            let range = slice
-                .range()
-                .and_then(|r| Some((fold_slice_bound(&r.start()?)?, fold_slice_bound(&r.end()?)?)))
-                .ok_or_else(|| {
-                    anyhow::anyhow!("bus slice '{text}' requires constant integer bounds")
-                })?;
-            let bus = caller
-                .buses
-                .iter()
-                .find(|b| b.base_name == Name::resolve(&base))
-                .ok_or_else(|| anyhow::anyhow!("bus slice '{text}' does not name a bus"))?;
-            if !bus.contains_bit(range.0) || !bus.contains_bit(range.1) {
-                anyhow::bail!("bus slice '{text}' is outside the declared range of '{base}'");
-            }
-            Some((base, range.0, range.1))
+        ast::Expr::ArrayExpr(_) => {
+            let binding = bind_concatenation(tree, target, caller, port_name, net, array)?;
+            result.insert(port_name.clone(), binding);
+            return Ok(());
         }
-        ast::Expr::PathExpr(_) => caller
-            .buses
-            .iter()
-            .find(|b| b.base_name == Name::resolve(text.trim()))
-            .map(|b| (text.clone(), b.msb, b.lsb)),
-        _ => None,
+        ast::Expr::PartSelectExpr(slice) => Some(part_select_bits(caller, slice)?),
+        ast::Expr::PathExpr(_) => {
+            match caller.buses.iter().find(|b| b.base_name == Name::resolve(text.trim())) {
+                Some(bus) => Some((text.clone(), bus.msb, bus.lsb)),
+                None => match not_a_net(tree, caller, text.trim()) {
+                    Some(error) => anyhow::bail!(error),
+                    None => None,
+                },
+            }
+        }
+        ast::Expr::BitSelectExpr(select) => {
+            text = bit_select_net(caller, select)?;
+            None
+        }
+        // "An expression can be used for supplying a value to a module input port if it
+        // is a digital port." (6.3)
+        _ => anyhow::bail!(
+            "'{}' is not a net: a port is connected to a net, to a bit or a part of a bus, \
+             or to a concatenation of these",
+            text.trim()
+        ),
     };
     let Some(bus) = target_bus else {
         if selected.is_some() {
@@ -734,22 +1070,27 @@ impl ElabCtx<'_> {
         // in the order of the header: see `ast::ModuleDecl::header_port_names`
         let port_names = target_ast.header_port_names();
 
+        let array = unit.width().is_some();
+        let mut bind = |name: &Name, net: &ast::Expr| {
+            if let Err(error) = bind_port(&mut result, self.tree, target, caller, name, net, array)
+            {
+                // once: a module is flattened for each of its instances, and by itself
+                let error = (Some(net.syntax().text_range()), error.to_string());
+                if !self.errors.contains(&error) {
+                    self.errors.push(error);
+                }
+            }
+        };
         if conns.iter().all(|c| c.name().is_none()) {
             for (name, conn) in port_names.iter().zip(conns.iter()) {
                 if let Some(net) = conn.net() {
-                    if let Err(error) = bind_port(&mut result, target, caller, name, &net) {
-                        self.errors.push(error.to_string());
-                    }
+                    bind(name, &net);
                 }
             }
         } else {
             for conn in &conns {
                 if let (Some(name), Some(net)) = (conn.name(), conn.net()) {
-                    if let Err(error) =
-                        bind_port(&mut result, target, caller, &name.as_name(), &net)
-                    {
-                        self.errors.push(error.to_string());
-                    }
+                    bind(&name.as_name(), &net);
                 }
             }
         }
@@ -1003,8 +1344,8 @@ impl ElabCtx<'_> {
             said(top_time),
             self.tree[target_id].name,
         );
-        if !self.errors.contains(&error) {
-            self.errors.push(error);
+        if !self.errors.iter().any(|(_, said)| *said == error) {
+            self.errors.push((None, error));
         }
     }
 
@@ -1071,6 +1412,7 @@ impl ElabCtx<'_> {
                         .map(|d| d.to_string())
                         .unwrap_or_else(|| "electrical".to_owned());
                     extra_decls.push(format!("{discipline} {fresh};"));
+                    self.open_nets.insert(fresh.clone());
                     fresh
                 }
             };
@@ -1105,33 +1447,44 @@ impl ElabCtx<'_> {
                         .map(|d| d.to_string())
                         .unwrap_or_else(|| "electrical".to_owned());
                     extra_decls.push(format!("{discipline} {fresh};"));
+                    self.open_nets.insert(fresh.clone());
                     fresh
                 });
                 bits.insert(bit, text);
             }
             let by_index = ByIndex::new(&bits);
-            scope.bus_ports.insert(bus.base_name.clone(), BusPort { bits, by_index });
+            let open = bits.values().any(|net| self.open_nets.contains(net));
+            scope.bus_ports.insert(bus.base_name.clone(), BusPort { bits, by_index, open });
         }
 
         // A bit of a bus port that an index selects which is no integer literal is a
         // bit of what the port is connected to. An open port is connected to nothing:
-        // it has a new net for every bit, and none that the index could select.
-        let is_open =
+        // it has a new net for every bit, and none that the index could select. Neither
+        // has a port that is connected to a concatenation of nets which are not the bits
+        // of one bus in their order.
+        let has_no_map =
             |port: &Name| scope.bus_ports.get(port).map_or(false, |port| port.by_index.is_none());
-        if scope.bus_ports.keys().any(is_open) {
+        if scope.bus_ports.keys().any(has_no_map) {
             let text = self.module_ast(target.ast_id).syntax().text().to_string();
             let mut reported = HashSet::new();
-            for select in bus_port_selects(&text, is_open) {
+            for select in bus_port_selects(&text, has_no_map) {
                 if select.literal.is_none() && reported.insert(select.port.clone()) {
-                    self.errors.push(format!(
-                        "bus port '{}' of instance '{}' (module '{}') is left open, here or \
-                         further up, and '{}' selects a bit of it with an index that is not an \
-                         integer literal: connect the port to a bus or to a net",
+                    let connected = if scope.bus_ports[&select.port].open {
+                        "left open, here or further up,"
+                    } else {
+                        "connected to nets that are not the bits of one bus in their order, \
+                         here or further up,"
+                    };
+                    let error = format!(
+                        "bus port '{}' of instance '{}' (module '{}') is {connected} and '{}' \
+                         selects a bit of it with an index that is not an integer literal: \
+                         connect the port to a bus or to a net",
                         select.port,
                         prefix.strip_suffix("__").unwrap_or(prefix),
                         target.name,
                         &text[select.range.clone()],
-                    ));
+                    );
+                    self.errors.push((None, error));
                 }
             }
         }
@@ -1374,6 +1727,493 @@ endmodule
             };
             assert!(error.contains(message), "{error}");
         }
+    }
+
+    /// A module with a bus port of four bits, each with a conductance of its own to the
+    /// scalar port, and a parent with the instance `child` of it that is connected as
+    /// `conn` says
+    fn quad(conn: &str, formal: &str, direction: &str) -> String {
+        format!(
+            r#"
+`include "disciplines.vams"
+module quad(p, s);
+    {direction} [{formal}] p;
+    inout s;
+    electrical [{formal}] p;
+    electrical s;
+    analog begin
+        I(p[0], s) <+ 1 * V(p[0], s);
+        I(p[1], s) <+ 2 * V(p[1], s);
+        I(p[2], s) <+ 3 * V(p[2], s);
+        I(p[3], s) <+ 4 * V(p[3], s);
+    end
+endmodule
+module top(a, b, c, d, g);
+    inout [0:3] a;
+    inout [5:4] b;
+    inout c, d, g;
+    electrical [0:3] a;
+    electrical [5:4] b;
+    electrical c, d, g;
+    quad child({conn});
+endmodule
+"#
+        )
+    }
+
+    /// The nets that the bits 0 to 3 of the port `p` of `quad` are connected to in the
+    /// flattened text, and the net of its scalar port
+    fn quad_nets(out: &str) -> String {
+        let top = &out[out.find("module top").unwrap()..];
+        let mut nets = Vec::new();
+        for factor in 1..=4 {
+            let at = top.find(&format!(") <+ {factor} * V(")).unwrap_or_else(|| panic!("{top}"));
+            let branch = &top[top[..at].rfind("I(").unwrap() + 2..at];
+            let (bit, scalar) = branch.rsplit_once(", ").unwrap();
+            if factor == 1 {
+                nets.push(scalar.to_owned());
+            }
+            nets.insert(nets.len() - 1, bit.to_owned());
+        }
+        nets.join(" ")
+    }
+
+    // "a vector net formed as a result of the concatenation operator" is one of the four
+    // port expressions (Verilog-AMS 2023, 6.5.5), and "a vector port can be connected to a
+    // vector net or concatenated net expression of the matching width" (6.5.7.1). The
+    // leftmost net of the concatenation is the leftmost bit of the port.
+    #[test]
+    fn concatenation_connects_a_bus_port() {
+        for (conn, formal, nets) in [
+            ("{c, d, a[0], a[1]}, g", "3:0", "a[1] a[0] d c g"),
+            ("{c, d, a[0], a[1]}, g", "0:3", "c d a[0] a[1] g"),
+            (".s(g), .p({c, d, a[0], a[1]})", "3:0", "a[1] a[0] d c g"),
+            (".p({ c ,d,a [0], a[ 1 ] }), .s(g)", "0:3", "c d a[0] a[1] g"),
+            // a part-select in the order that it is written, a bus in that of its range
+            ("{a[1:2], b}, g", "3:0", "b[4] b[5] a[2] a[1] g"),
+            ("{a[2:1], b[4:5]}, g", "0:3", "a[2] a[1] b[4] b[5] g"),
+            ("{a}, g", "3:0", "a[3] a[2] a[1] a[0] g"),
+            ("{a}, g", "0:3", "a[0] a[1] a[2] a[3] g"),
+            ("{b, b}, g", "0:3", "b[5] b[4] b[5] b[4] g"),
+            // an index that is a constant expression
+            ("{a[1+1], a[2-2], a[(3)], a[4/4]}, g", "0:3", "a[2] a[0] a[3] a[1] g"),
+            // concatenations in a concatenation
+            ("{c, {d, {a[0]}}, a[3]}, g", "0:3", "c d a[0] a[3] g"),
+            ("{{c, d}, {a[0:1]}}, g", "3:0", "a[1] a[0] d c g"),
+            ("{{{{c}}}, b, d}, g", "0:3", "c b[5] b[4] d g"),
+            // a concatenation of one net is that net
+            ("a, {g}", "0:3", "a[0] a[1] a[2] a[3] g"),
+            ("a, {b[4:4]}", "0:3", "a[0] a[1] a[2] a[3] b[4]"),
+            ("{a[3:0]}, {{a[2]}}", "0:3", "a[3] a[2] a[1] a[0] a[2]"),
+        ] {
+            let out = flattened(&quad(conn, formal, "inout"));
+            assert_eq!(quad_nets(&out), nets, "{conn} to [{formal}]");
+        }
+    }
+
+    // "A replication operation may have a replication constant with a value of zero. ... A
+    // replication with a zero replication constant is considered to have a size of zero and
+    // is ignored." "Unlike regular concatenations, expressions containing replications ...
+    // shall not be connected to output or inout ports." (Verilog-AMS 2023, 4.2.13)
+    #[test]
+    fn replication_connects_an_input_port() {
+        for (conn, formal, nets) in [
+            ("{4{c}}, g", "0:3", "c c c c g"),
+            ("{{2{c}}, a[0:1]}, g", "0:3", "c c a[0] a[1] g"),
+            ("{d, {3{c}}}, g", "3:0", "c c c d g"),
+            ("{{2{c, d}}}, g", "0:3", "c d c d g"),
+            ("{2{b}}, g", "0:3", "b[5] b[4] b[5] b[4] g"),
+            ("{{1+1{c}}, {4/2{d}}}, g", "0:3", "c c d d g"),
+            ("{{2{{2{c}}}}}, g", "0:3", "c c c c g"),
+            ("{{0{c}}, a}, g", "0:3", "a[0] a[1] a[2] a[3] g"),
+            ("{a, {2-2{c, d}}}, g", "0:3", "a[0] a[1] a[2] a[3] g"),
+        ] {
+            let out = flattened(&quad(conn, formal, "input"));
+            assert_eq!(quad_nets(&out), nets, "{conn} to [{formal}]");
+        }
+    }
+
+    #[test]
+    fn invalid_concatenations_are_refused() {
+        for (conn, direction, message) in [
+            // "the sizes of the ports and net need to match" (6.5.7.1)
+            (
+                "{c, d}, g",
+                "inout",
+                "width mismatch connecting '{c, d}' (2 nets) to bus port 'p' (4 bits)",
+            ),
+            (
+                "{a, c}, g",
+                "inout",
+                "width mismatch connecting '{a, c}' (5 nets) to bus port 'p' (4 bits)",
+            ),
+            ("{a[0:2]}, g", "inout", "(3 nets) to bus port 'p' (4 bits)"),
+            ("{4{a}}, g", "input", "(16 nets) to bus port 'p' (4 bits)"),
+            ("a, {c, d}", "inout", "'{c, d}' has 2 nets and cannot connect to scalar port 's'"),
+            ("a, {b}", "inout", "'{b}' has 2 nets and cannot connect to scalar port 's'"),
+            // what is no net
+            ("{c, d, 1, 0}, g", "inout", "'1' in the concatenation '{c, d, 1, 0}' is not a net"),
+            ("{c, d, c + d, a[0]}, g", "inout", "'c + d' in the concatenation"),
+            ("{c, d, (c), a[0]}, g", "inout", "'(c)' in the concatenation"),
+            ("{c, d, V(c), a[0]}, g", "inout", "'V(c)' in the concatenation"),
+            ("{c, d, \"c\", a[0]}, g", "inout", "in the concatenation"),
+            // "It should not be confused with the assignment pattern '{ }" (4.2.13)
+            ("'{c, d, a[0], a[1]}, g", "inout", "is an assignment pattern, not a concatenation"),
+            ("{c, d, '{a[0], a[1]}}, g", "inout", "is an assignment pattern, not a concatenation"),
+            // bits that the bus does not have
+            ("{a[3:4], c, d}, g", "inout", "outside the declared range"),
+            ("{a[4], c, d, g}, g", "inout", "'a[4]' is outside the declared range of 'a'"),
+            ("{a[-1], c, d, g}, g", "inout", "outside the declared range"),
+            ("{a[0:x], c, d}, g", "inout", "constant integer bounds"),
+            ("{missing[0:1], c, d}, g", "inout", "does not name a bus"),
+            ("{c[0], c, d, g}, g", "inout", "'c[0]' does not name a bit of a bus"),
+            // replications
+            (
+                "{4{c}}, g",
+                "inout",
+                "'{4{c}}' has a replication and cannot be connected to the inout port 'p'",
+            ),
+            (
+                "{{2{c}}, a[0:1]}, g",
+                "output",
+                "has a replication and cannot be connected to the output port 'p'",
+            ),
+            (
+                "a, {1{g}}",
+                "inout",
+                "has a replication and cannot be connected to the inout port 's'",
+            ),
+            (
+                "{{0-1{c}}, a}, g",
+                "input",
+                "the replication constant of '{0-1{c}}' is not a constant integer of zero or more",
+            ),
+            // a parameter is a constant, and has its value when the simulation is set up
+            (
+                "{{x{c}}, a}, g",
+                "input",
+                "the replication constant of '{x{c}}' is not made of integer literals and \
+                 integer operators: the nets that a port is connected to are known when the \
+                 module is compiled",
+            ),
+            ("{{2*x{c}}, a}, g", "input", "is not made of integer literals and integer operators"),
+            ("{{1.5{c}}, a}, g", "input", "the replication constant of '{1.5{c}}'"),
+            // "Such a replication shall appear only within a concatenation in which at
+            // least one of the operands of the concatenation has a positive size."
+            ("{0{c}}, g", "input", "'{0{c}}' has no net"),
+            ("{{0{c}}, {0{d}}}, g", "input", "has no net"),
+        ] {
+            let error = match CompilationDB::new_virtual(&quad(conn, "0:3", direction)) {
+                Ok(_) => panic!("accepted {conn}"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(message), "{conn}: {error}");
+        }
+    }
+
+    // The nets of a concatenation are named in the module that has the instance: where
+    // that module is an instance itself, they are what its ports are connected to.
+    #[test]
+    fn concatenations_resolve_through_parent_bindings() {
+        let source = quad("{c, d, a[0], a[1]}, g", "0:3", "inout")
+            .replace("quad child({c, d, a[0], a[1]}, g);", "wrapper child({c, d, a[0:1]}, {g});")
+            + r#"
+module wrapper(w, t);
+    inout [3:0] w;
+    inout t;
+    electrical [3:0] w;
+    electrical t, n;
+    quad inner({w[0], n, w[3:2]}, t);
+    quad second(.s(n), .p({w[2:1], t, w[0]}));
+endmodule
+"#;
+        let out = flattened(&source);
+        let top = &out[out.find("module top").unwrap()..];
+        // w[3] is c, w[2] is d, w[1] is a[0], w[0] is a[1]; n is a net of the instance
+        for line in [
+            "I(a[1], g) <+ 1 * V(a[1], g);",
+            "I(child__n, g) <+ 2 * V(child__n, g);",
+            "I(c, g) <+ 3 * V(c, g);",
+            "I(d, g) <+ 4 * V(d, g);",
+            "I(d, child__n) <+ 1 * V(d, child__n);",
+            "I(a[0], child__n) <+ 2 * V(a[0], child__n);",
+            "I(g, child__n) <+ 3 * V(g, child__n);",
+            "I(a[1], child__n) <+ 4 * V(a[1], child__n);",
+        ] {
+            assert!(top.contains(line), "{line}: {top}");
+        }
+    }
+
+    // A bit of a bus port that an index selects which is no integer literal is a bit of
+    // what the port is connected to: that is one bus in its order or against it, or one
+    // net. A concatenation of the bits of one bus in their order is that bus; any other is
+    // refused where such an index is used.
+    #[test]
+    fn computed_index_of_a_concatenated_bus_port() {
+        let looped = |conn: &str, direction: &str| {
+            quad(conn, "0:3", direction).replace(
+                "I(p[3], s) <+ 4 * V(p[3], s);",
+                "I(p[3], s) <+ 4 * V(p[3], s);\n        for (i = 0; i < 4; i = i + 1) I(p[i], s) <+ 5 * V(p[i], s);",
+            )
+            .replace("electrical s;", "electrical s;\n    genvar i;")
+        };
+        let out = flattened(&looped("{a[0], a[1], a[2:3]}, g", "inout"));
+        assert!(out.contains("I(a[child__i], g) <+ 5 * V(a[child__i], g);"), "{out}");
+        let out = flattened(&looped("{a[3:2], a[1], a[0]}, g", "inout"));
+        assert!(out.contains("I(a[3 - (child__i)], g) <+ 5 * V(a[3 - (child__i)], g);"), "{out}");
+        let out = flattened(&looped("{4{c}}, g", "input"));
+        assert!(out.contains("I(c, g) <+ 5 * V(c, g);"), "{out}");
+
+        let error = match CompilationDB::new_virtual(&looped("{c, d, a[0], a[1]}, g", "inout")) {
+            Ok(_) => panic!("accepted a computed index of a concatenation"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains(
+                "bus port 'p' of instance 'child' (module 'quad') is connected to nets that \
+                 are not the bits of one bus in their order, here or further up, and 'p[i]' \
+                 selects a bit of it with an index that is not an integer literal"
+            ),
+            "{error}"
+        );
+    }
+
+    // What a port is connected to is a net of the module that has the instance: "a simple
+    // net identifier", "a scalar member of a vector net or port declared within the
+    // module", "a sub-range of a vector net", a concatenation (Verilog-AMS 2023, 6.5.5).
+    // Before, a name that is no net was put into the text of the instance, and the errors
+    // came from that text: one for each place where the instance uses the port, in a file
+    // that nobody wrote.
+    #[test]
+    fn what_is_no_net_is_refused_at_the_connection() {
+        let source = |conn: &str| {
+            quad(conn, "0:3", "inout").replace(
+                "    electrical c, d, g;\n",
+                "    electrical c, d, g;\n    parameter integer K = 1;\n    real x;\n    real \
+                 y[0:3];\n    genvar i;\n    event ev;\n    branch (c, d) br;\n    analog \
+                 function real f;\n        input u;\n        real u;\n        f = \
+                 u;\n    endfunction\n",
+            )
+        };
+        for (conn, message) in [
+            ("a, K", "'K' is a parameter of module 'top', not a net"),
+            ("a, x", "'x' is a variable of module 'top', not a net"),
+            ("a, y", "'y' is an array variable of module 'top', not a net"),
+            ("a, br", "'br' is a branch of module 'top', not a net"),
+            ("a, f", "'f' is a function of module 'top', not a net"),
+            ("a, i", "'i' is a genvar of module 'top', not a net"),
+            ("a, ev", "'ev' is a named event of module 'top', not a net"),
+            ("a, nosuch", "'nosuch' is not declared in module 'top'"),
+            (".p(a), .s(nosuch)", "'nosuch' is not declared in module 'top'"),
+            ("a, 1", "'1' is not a net"),
+            ("a, c + d", "'c + d' is not a net"),
+            ("a, V(c)", "'V(c)' is not a net"),
+            ("a, (c)", "'(c)' is not a net"),
+            ("a, \"c\"", "is not a net"),
+            (
+                "a, a[K]",
+                "the index of 'a[K]' is not made of integer literals and integer operators",
+            ),
+            ("a, a[x + 1]", "the index of 'a[x + 1]' is not made of integer literals"),
+            ("a, a[4]", "'a[4]' is outside the declared range of 'a'"),
+            ("a, c[0]", "'c[0]' does not name a bit of a bus"),
+            ("a, K[0]", "'K[0]' does not name a bit of a bus"),
+            ("{c, d, K, g}, g", "'K' is a parameter of module 'top', not a net"),
+            ("{c, d, nosuch, g}, g", "'nosuch' is not declared in module 'top'"),
+            ("{a[0], a[K], c, d}, g", "the index of 'a[K]' is not made of integer literals"),
+            ("{4{x}}, g", "'x' is a variable of module 'top', not a net"),
+        ] {
+            let error = match CompilationDB::new_virtual(&source(conn)) {
+                Ok(_) => panic!("accepted {conn}"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(message), "{conn}: {error}");
+            // once, at the connection
+            assert_eq!(error.matches("-->").count(), 1, "{conn}: {error}");
+            assert!(error.contains("quad child("), "{conn}: {error}");
+        }
+
+        // once, however many instances the module with the connection has: it is flattened
+        // for each of them, and by itself
+        for instances in ["", "mid x1(c, d);", "mid x1(c, d), x2(c, d), x3(d, g);"] {
+            let source = format!(
+                r#"
+`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ V(p, n);
+endmodule
+module mid(p, n);
+    inout p, n;
+    electrical p, n, x;
+    leaf u1(p, x), u2(xx, n);
+endmodule
+module top(c, d, g);
+    inout c, d, g;
+    electrical c, d, g;
+    {instances}
+    analog I(c, d) <+ V(c, d);
+endmodule
+"#
+            );
+            let error = match CompilationDB::new_virtual(&source) {
+                Ok(_) => panic!("accepted {instances}"),
+                Err(error) => error.to_string(),
+            };
+            assert_eq!(
+                error.matches("'xx' is not declared in module 'mid'").count(),
+                1,
+                "{instances}: {error}"
+            );
+            assert_eq!(error.matches("-->").count(), 1, "{instances}: {error}");
+            assert!(error.contains("leaf u1(p, x), u2(xx, n);"), "{instances}: {error}");
+        }
+
+        // a bit with an index that is known here is that bit
+        for (conn, nets) in [
+            ("a, a[1+1]", "a[0] a[1] a[2] a[3] a[2]"),
+            ("a, a[3-3]", "a[0] a[1] a[2] a[3] a[0]"),
+            ("a, a[(1)]", "a[0] a[1] a[2] a[3] a[1]"),
+            ("a, b[5]", "a[0] a[1] a[2] a[3] b[5]"),
+        ] {
+            let out = flattened(&source(conn));
+            assert_eq!(quad_nets(&out), nets, "{conn}");
+        }
+    }
+
+    // What cannot be connected is said with its place in the file as it was written, as
+    // the other messages of the compiler are. The first one has no "error: " in front:
+    // who prints it writes that.
+    #[test]
+    fn port_connection_refusals_have_their_place() {
+        let refused = |conn: &str| match CompilationDB::new_virtual(&quad(conn, "0:3", "inout")) {
+            Ok(_) => panic!("accepted {conn}"),
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(
+            refused("{c, d}, g"),
+            "width mismatch connecting '{c, d}' (2 nets) to bus port 'p' (4 bits)\n   \
+             --> /root.va:22:16\n   |\n22 |     quad child({c, d}, g);\n   |                \
+             ^^^^^^"
+        );
+        // two connections that cannot be made: each at its place
+        assert_eq!(
+            refused("{c, d}, {a}"),
+            "width mismatch connecting '{c, d}' (2 nets) to bus port 'p' (4 bits)\n   \
+             --> /root.va:22:16\n   |\n22 |     quad child({c, d}, {a});\n   |                \
+             ^^^^^^\nerror: the concatenation '{a}' has 4 nets and cannot connect to scalar \
+             port 's'\n   --> /root.va:22:24\n   |\n22 |     quad child({c, d}, {a});\n   \
+             |                        ^^^"
+        );
+        // a part-select, on the second line of the list
+        assert_eq!(
+            refused(".s(g),\n        .p(a[0:2])"),
+            "width mismatch connecting 'a[0:2]' to bus port 'p'\n   --> /root.va:23:12\n   \
+             |\n23 |         .p(a[0:2]));\n   |            ^^^^^^"
+        );
+    }
+
+    // Concatenations of 1 to 257 nets in pieces of every kind: the leftmost net is the
+    // leftmost bit of the port, whatever the width.
+    #[test]
+    fn concatenations_of_many_nets() {
+        for width in [1usize, 2, 7, 33, 64, 257] {
+            // the bits of `a` in pieces of 1, 3, 2 and 5, the last piece first
+            let mut chunks: Vec<Vec<usize>> = Vec::new();
+            let mut next = 0;
+            while next < width {
+                let size = [1, 3, 2, 5][chunks.len() % 4].min(width - next);
+                chunks.push((next..next + size).collect());
+                next += size;
+            }
+            let mut pieces = Vec::new();
+            let mut nets: Vec<usize> = Vec::new();
+            for (pos, chunk) in chunks.iter().enumerate().rev() {
+                let (first, last) = (chunk[0], chunk[chunk.len() - 1]);
+                let bits = |bits: &[usize]| {
+                    bits.iter().map(|bit| format!("a[{bit}]")).collect::<Vec<_>>().join(", ")
+                };
+                match pos % 4 {
+                    0 => {
+                        pieces.push(format!("a[{first}:{last}]"));
+                        nets.extend(chunk);
+                    }
+                    1 => {
+                        pieces.push(format!("a[{last}:{first}]"));
+                        nets.extend(chunk.iter().rev());
+                    }
+                    2 => {
+                        pieces.push(format!("{{{}}}", bits(chunk)));
+                        nets.extend(chunk);
+                    }
+                    _ => {
+                        pieces.push(format!(
+                            "{{a[{last}], {{{}}}}}",
+                            bits(&chunk[..chunk.len() - 1])
+                        ));
+                        nets.push(last);
+                        nets.extend(&chunk[..chunk.len() - 1]);
+                    }
+                }
+            }
+            // a concatenation without a net is none: `{a[0], {}}`
+            let conn = pieces.join(", ").replace(", {}}", "}");
+            let contributions: String = (0..width)
+                .map(|bit| format!("        I(p[{bit}]) <+ {} * V(p[{bit}]);\n", bit + 1))
+                .collect();
+            let source = format!(
+                r#"
+`include "disciplines.vams"
+module child(p);
+    inout [{msb}:0] p;
+    electrical [{msb}:0] p;
+    analog begin
+{contributions}    end
+endmodule
+module top(a);
+    inout [0:{msb}] a;
+    electrical [0:{msb}] a;
+    child c({{{conn}}});
+endmodule
+"#,
+                msb = width - 1
+            );
+            let out = flattened(&source);
+            assert_eq!(nets.len(), width);
+            for (pos, net) in nets.iter().enumerate() {
+                // the leftmost net is p[width - 1]
+                let factor = width - pos;
+                let expected = format!("I(a[{net}]) <+ {factor} * V(a[{net}]);");
+                assert!(out.contains(&expected), "width {width}, {expected}: {conn}");
+            }
+        }
+    }
+
+    // An array of instances takes one bit of a bus of its width for each instance. A
+    // concatenation is not split over the instances.
+    #[test]
+    fn concatenation_and_an_array_of_instances() {
+        let source = quad("{c, d, a[0], a[1]}, g", "0:3", "inout").replace(
+            "quad child({c, d, a[0], a[1]}, g);",
+            "quad child[0:1]({c, d, a[0], a[1]}, {c, d});",
+        );
+        let error = match CompilationDB::new_virtual(&source) {
+            Ok(_) => panic!("accepted a concatenation for the instances of an array"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains(
+                "'{c, d}' has 2 nets and cannot connect to scalar port 's' (a concatenation is \
+                 not split over the instances of an array)"
+            ),
+            "{error}"
+        );
+        // a bus port of each instance is connected to the concatenation as a whole
+        let source = source.replace("{c, d});", "g);");
+        let out = flattened(&source);
+        assert!(out.contains("I(a[1], g) <+ 4 * V(a[1], g);"), "{out}");
+        assert_eq!(out.matches("I(c, g) <+ 1 * V(c, g);").count(), 2, "{out}");
     }
 
     /// A module that selects the bits of its bus port with a genvar and with a constant

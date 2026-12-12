@@ -45,9 +45,10 @@ fn link_diode() -> Result {
     Ok(())
 }
 
-/// The exit status says whether a library was written: 0 only if it was. An error that is
-/// reported with the diagnostics of the source is 65 (EX_DATAERR), any other error is 1:
-/// one that is found while instances are flattened, for example.
+/// The exit status says whether a library was written: 0 only if it was. An error of the
+/// source is 65 (EX_DATAERR), whether it is reported with the diagnostics of the source or
+/// while the instances are flattened. Any other error has another status that is not 0: a
+/// file that is not there, for example.
 fn exit_status() -> Result {
     const OK: &str = r#"`include "disciplines.vams"
 module res(a, b);
@@ -81,13 +82,36 @@ module top(a);
     child x1(a);
 endmodule
 "#;
+    // reported while the instance is flattened: a port on a name that the module does not
+    // declare. The same mistake in the body of a module is reported with the diagnostics.
+    const NOT_DECLARED: &str = r#"`include "disciplines.vams"
+module child(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ V(p, n);
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    child x1(a, K);
+endmodule
+"#;
+    const NOT_DECLARED_IN_THE_BODY: &str = r#"`include "disciplines.vams"
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    analog I(a, K) <+ V(a, b);
+endmodule
+"#;
     let openvaf = cargo_bin("openvaf-r");
     let dir = target_dir().join("cli_exit_status");
     std::fs::create_dir_all(&dir)?;
     for (name, src, status, written) in [
         ("ok", OK, 0, true),
         ("type_error", TYPE_ERROR, 65, false),
-        ("width_mismatch", WIDTH_MISMATCH, 1, false),
+        ("width_mismatch", WIDTH_MISMATCH, 65, false),
+        ("not_declared", NOT_DECLARED, 65, false),
+        ("not_declared_in_the_body", NOT_DECLARED_IN_THE_BODY, 65, false),
     ] {
         let source = dir.join(format!("{name}.va"));
         let lib = dir.join(format!("{name}.osdi"));
@@ -105,6 +129,16 @@ endmodule
             assert!(stderr.contains("error"), "{name}: {stderr}");
         }
     }
+    // no source to find an error in
+    let lib = dir.join("not_there.osdi");
+    let out = std::process::Command::new(&openvaf)
+        .args(["-O", "0", "-o"])
+        .arg(&lib)
+        .arg(dir.join("not_there.va"))
+        .output()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!matches!(out.status.code(), Some(0 | 65)), "not_there: {stderr}");
+    assert!(!lib.exists() && stderr.contains("error"), "not_there: {stderr}");
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

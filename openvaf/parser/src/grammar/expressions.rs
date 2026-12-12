@@ -106,7 +106,7 @@ fn atom_expr(p: &mut Parser, port_actual: bool) -> Option<CompletedMarker> {
 
     let done = match p.current() {
         T!['('] => paren_expr(p),
-        T!["'{"] | T!['{'] => array_expr(p),
+        T!["'{"] | T!['{'] => array_expr_(p, true, port_actual),
         T![~] | T![!] | T![-] | T![+] => {
             let m = p.start();
             p.bump_ts(TokenSet::new(&[T![~], T![!], T![-], T![+]]));
@@ -185,24 +185,25 @@ fn paren_expr(p: &mut Parser) -> CompletedMarker {
     m.complete(p, PAREN_EXPR)
 }
 
-fn array_expr(p: &mut Parser) -> CompletedMarker {
-    array_expr_(p, true)
-}
-
 /// An assignment pattern: `'{a, b, c}`, or `'{count{a, b}}` where the list in the inner
 /// braces stands `count` times (Verilog-AMS 2023, Syntax 4-2:
 /// "'{ constant_expression { expression { , expression } } }"). The count and its list
 /// are a REPLICATION, the only thing in the pattern; the list is an ARRAY_EXPR that
 /// cannot hold a replication itself.
-fn array_expr_(p: &mut Parser, replication: bool) -> CompletedMarker {
+///
+/// Without the apostrophe the braces are a concatenation, and with a count in front of
+/// inner braces a replication (4.2.13). In a port connection its operands are nets: "a
+/// vector net formed as a result of the concatenation operator" (6.5.5), so that a
+/// part-select is one of them there, as it is a port connection by itself.
+fn array_expr_(p: &mut Parser, replication: bool, port_actual: bool) -> CompletedMarker {
     let m = p.start();
     p.bump_ts(TokenSet::new(&[T!["'{"], T!['{']]));
     let mut first = true;
     while !p.at(EOF) && !p.at(T!['}']) {
-        let Some(val) = expr(p) else { break };
+        let Some(val) = expr_bp(p, 1, port_actual) else { break };
         if first && replication && p.at(T!['{']) {
             let replication = val.precede(p);
-            array_expr_(p, false);
+            array_expr_(p, false, port_actual);
             replication.complete(p, REPLICATION);
             break;
         }

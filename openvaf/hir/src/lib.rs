@@ -44,6 +44,7 @@ pub use crate::body::{
     GlobalEvent, MonitoredEvent, Ref, ResolvedFun, Stmt, StmtId,
 };
 pub use crate::db::CompilationDB;
+pub use crate::elaborate::InstantiationError;
 
 mod attributes;
 mod body;
