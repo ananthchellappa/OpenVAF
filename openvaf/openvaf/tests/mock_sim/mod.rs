@@ -98,6 +98,15 @@ impl MockSimulation {
         unsafe { (self.jacobian_resist[i].get().read(), self.jacobian_react[i].get().read()) }
     }
 
+    /// The entry of the Jacobian, or `None` if the module has none for these nodes (the
+    /// derivative is zero whatever the voltages are).
+    pub fn read_jacobian_entry(&self, hi: &str, lo: &str) -> Option<(f64, f64)> {
+        let hi = self.nodes.get_index_of(hi).unwrap() as u32;
+        let lo = self.nodes.get_index_of(lo).unwrap() as u32;
+        let i = self.jacobian_info.get_index_of(&(hi, lo))?;
+        unsafe { Some((self.jacobian_resist[i].get().read(), self.jacobian_react[i].get().read())) }
+    }
+
     fn build_jacobian(&mut self) {
         self.jacobian_resist =
             (0..self.jacobian_info.len()).map(|_| UnsafeCell::new(0.0)).collect::<Vec<_>>().leak();

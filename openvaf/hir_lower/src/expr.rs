@@ -203,17 +203,13 @@ impl BodyLoweringCtx<'_, '_, '_> {
             let enable_lim = self.ctx.use_param(ParamKind::EnableLim);
             let res = self.lower_select_with(
                 enable_lim,
-                |mut cx| {
-                    cx.ctx.def_place(PlaceKind::FunctionArg(fun.arg(0, self.ctx.db)), new_val);
-                    cx.ctx.def_place(PlaceKind::FunctionArg(fun.arg(1, self.ctx.db)), old_val);
-                    cx.lower_user_fun_impl(fun, args, true)
-                },
+                |mut cx| cx.lower_user_fun_impl(fun, args, Some([new_val, old_val])),
                 |_| new_val,
             );
 
             self.ctx.finish_limit(state, res)
         } else {
-            self.lower_user_fun_impl(fun, args, false)
+            self.lower_user_fun_impl(fun, args, None)
         }
     }
 
@@ -233,22 +229,37 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
     }
 
+    /// The call of an analog function, compiled in place: the arguments get their values,
+    /// the statements of the function follow, and the `output` and `inout` arguments are
+    /// written back. `lim` has the values of the first two arguments of a function that
+    /// `$limit` calls (the new and the old value of what is limited); `args` are then the
+    /// arguments of `$limit`, of which the first two are not arguments of the function.
+    ///
+    /// The arguments of a function are the same places for every call of it. A call can
+    /// stand in an argument of a call of the same function (`f(a, f(b, c))`, Verilog-AMS
+    /// 2023, 4.7.3: "An analog user-defined function call is an operand within an
+    /// expression."), so the values of all arguments are computed before the first is put
+    /// in its place: the inner call would otherwise leave its own `b` where the outer one
+    /// reads `a`.
     fn lower_user_fun_impl(
         &mut self,
         fun: hir::Function,
         args: &[ExprId],
-        inside_lim: bool,
+        lim: Option<[Value; 2]>,
     ) -> Value {
         // FIXME proper path for functions
         let mut path = self.path.to_owned();
         path.push_str(&fun.name(self.ctx.db));
 
         let mut args = zip(fun.args(self.ctx.db), args);
-        // skip the first two arguments
-        if inside_lim {
-            args.next();
-            args.next();
-        }
+        let lim_args: Vec<_> = lim
+            .into_iter()
+            .flatten()
+            .map(|val| {
+                let (arg, _) = args.next().expect("a function of $limit has two arguments");
+                (arg, val)
+            })
+            .collect();
         // the element of an array as an output: its index is that of the call
         let output_index: Vec<_> = args
             .clone()
@@ -257,17 +268,22 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 select.map(|select| self.lower_expr(select.index))
             })
             .collect();
-        for (arg, expr) in args.clone() {
-            let init = if arg.is_input(self.ctx.db) {
-                self.lower_expr(*expr)
-            } else {
-                match &arg.ty(self.ctx.db) {
-                    Type::Real => F_ZERO,
-                    Type::Integer => ZERO,
-                    ty => unreachable!("invalid function arg type {:?}", ty),
-                }
-            };
-
+        let inits: Vec<_> = args
+            .clone()
+            .map(|(arg, expr)| {
+                let init = if arg.is_input(self.ctx.db) {
+                    self.lower_expr(*expr)
+                } else {
+                    match &arg.ty(self.ctx.db) {
+                        Type::Real => F_ZERO,
+                        Type::Integer => ZERO,
+                        ty => unreachable!("invalid function arg type {:?}", ty),
+                    }
+                };
+                (arg, init)
+            })
+            .collect();
+        for (arg, init) in lim_args.into_iter().chain(inits) {
             self.ctx.def_place(PlaceKind::FunctionArg(arg), init);
         }
 

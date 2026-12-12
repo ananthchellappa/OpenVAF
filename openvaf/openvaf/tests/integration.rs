@@ -21,6 +21,7 @@ mod arrays;
 mod ddt;
 mod display;
 mod events;
+mod functions;
 mod genvar;
 mod jacobian_const;
 mod laplace;
@@ -2583,6 +2584,7 @@ harness! {
         Test::new("events_not_scheduled_threads", &events::not_scheduled_threads),
         Test::new("events_never_reached", &events::never_reached),
         Test::new("ddt_value_used_twice", &ddt::value_used_twice),
+        Test::new("functions_nested_calls", &functions::nested_calls),
         Test::new("arrays_declaration", &arrays::declaration),
         Test::new("arrays_runtime_index", &arrays::runtime_index),
         Test::new("arrays_evaluation_order", &arrays::evaluation_order),

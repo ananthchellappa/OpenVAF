@@ -577,6 +577,15 @@ The limits:
 
 Checked in ngspice and in VACASK, with and without `-s`, against modules without a repeat statement (the passes written out, a `while` loop with a counter of its own, the closed form) and against numbers worked out by hand: operating point, small signal, DC sweeps of a voltage and of the voltage that is the count (with every half from -0.5 V to 3.5 V), a sweep of the parameter that is the count, transients with `ddt()` and `idt()` behind the loop, a `timer()` event in ngspice with a trigger of a named event in the loop, the lines of a `$strobe` in the statement. The derivative of every output is also held against a finite difference of the operating points, and a count that does not fit an integer against an integer variable that is assigned the same value.
 
+Analog functions
+================
+"An analog user-defined function call is an operand within an expression." (Verilog-AMS 2023, 4.7.3). A call is compiled in place: the arguments get their values, the statements of the function follow, and the `output` and `inout` arguments are written back to the variables of the call.
+
+- A call can stand in an argument of another call, of the same function too: `sub(10, sub(3, 1))`. The arguments of a function are the same places for every call of it, so the values of all arguments of a call are computed before the first of them is put in its place. Before, they were put in their places one by one, and a call of the function in a later argument left its own arguments where the outer call reads those in front of it: with `sub = x - y` the call above gave 3 - 2 = 1 instead of 8, without a message. The same held when the call in the argument reached the function through another function. A call in the first argument only (`sub(sub(a, b), c)`) was not affected.
+- "The order of evaluation of the arguments to an analog user-defined function call is undefined." (4.7.3). Here it is the order in which they are written.
+
+Tests: `functions_nested_calls` (13 forms: a call in the second argument, in both, four deep, in three arguments, of an integer function, with output arguments, inside a function, through another function, in a condition, in a loop; each a module and its twin with every such call assigned to a variable first: the same current and derivative, those of the definition), with `-s` and without. Checked in ngspice with the same modules over a DC sweep.
+
 Statements that are never reached
 =================================
 An analog operator may stand under a condition that does not change: "Analog operators shall not be used inside conditional (if, case, or ?:) statements unless the conditional expression controlling the statement consists of terms which can not change their value during the course of a simulation" (Verilog-AMS 2023, 4.5.15). A condition that the compiler can work out, as in `if (0) x = idt(y);`, the `else` of `if (1)` or the unused item of `case (1)`, leaves a statement that is never reached. Models have such statements where a macro switches a part of them off.
