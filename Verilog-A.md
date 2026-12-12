@@ -636,7 +636,7 @@ Tokens that no blank separates. Where the tokens that a macro leaves stand again
     y = `G*V(p, n);
 ```
 
-the comment of the macro took in the rest of the line, `*V(p, n);`. The second case is how constants are written in most models. Now the preprocessor makes a blank between two such tokens where they would read as something else, and a newline behind a comment to the end of the line that ends the text of a macro; see [Compiler directives](#compiler-directives).
+the comment of the macro took in the rest of the line, `*V(p, n);`. A `` `define `` with a text and a comment behind it is in 10 of the 26 model folders of the integration tests (counted in their text). Now the preprocessor makes a blank between two such tokens where they would read as something else, and a newline behind a comment to the end of the line that ends the text of a macro; see [Compiler directives](#compiler-directives).
 
 Tests: `instances_ports` (19 lists that keep the rules, with `-s` and without: the nodes of the descriptor and the currents at every node), `instances_port_errors` (15 that do not compile), the UI test `instance_port_errors.va`, and in `hir` `port_connection_errors_are_reported`, `syntax_errors_of_an_instantiation_are_reported`, `errors_are_reported_against_the_source`, `warnings_are_reported_against_the_source`, `the_options_decide_again` and `macros_of_a_flattened_file_keep_their_blanks`. Checked in ngspice with `-s` and without: 100 checks in `local-probes/ngspice-ver_55/instance-ports` (16 circuits by their currents, 15 lists that are refused with one error at their line, three errors elsewhere in the file).
 
