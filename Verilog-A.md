@@ -500,7 +500,7 @@ What a never-reached statement still leaves is storage and flags, which the desc
 - a state for a `$limit` on a branch that no live `$limit` uses;
 - the flag that the module waits for `@(initial_step)` or `@(final_step)`: the simulator signals the step, and no statement runs.
 
-Checked in ngspice with and without `-s`, at two time scales (a ramp of 1 s and of 1 µs) and two tolerances (`reltol` 1e-3 and 1e-6), with the statement in front of and behind the live ones: 31 cases. Before the change 26 of them failed in one of their forms: the compiler stopped on 17, ngspice reported a singular matrix for 6 and returned wrong values for 7 (some cases fail in one way with the statement in front and in another with it behind). The other 5 are a never-reached filter alone and the four that a parameter switches.
+Checked in ngspice with and without `-s`, at two time scales (a ramp of 1 s and of 1 µs) and two tolerances (`reltol` 1e-3 and 1e-6), with the statement in front of and behind the live ones: 31 cases. Before the change 26 of them failed in one of their forms: the compiler stopped on 17, ngspice reported a singular matrix for 6 and returned wrong values for 7 (some cases fail in one way with the statement in front and in another with it behind). The other 5 are a never-reached filter alone and the four that a parameter switches. With the event controls there are 52 cases, 18 of them a never-reached event control (alone, in a list, beside live operators and live event controls, a named event that such a statement waits for or triggers): all pass, and for each of the 18 the library is byte for byte that of the module without the statement.
 
 Random generators
 =================
