@@ -216,11 +216,14 @@ fn parse_macro_token<'a>(
             let (call, range) = parse_macro_call(p, err, args, sm, end);
             dst.push(ParsedToken { range, kind: ParsedTokenKind::MacroCall(call) });
         } else {
-            // TODO nicer error?
-            err.push(PreprocessorDiagnostic::UnexpectedToken(CtxSpan {
-                ctx: p.ctx,
-                range: p.current_range(),
-            }))
+            // `ifdef, `else, `elsif, `endif, `include, `undef, `resetall: the text of a macro
+            // is not read for them. The directive is skipped. Left where it is, the loop of
+            // the caller came back to it for ever and filled the memory with its message.
+            err.push(PreprocessorDiagnostic::DirectiveInMacro {
+                name: p.current_text().to_owned(),
+                span: CtxSpan { ctx: p.ctx, range: p.current_range() },
+            });
+            p.bump();
         }
         return;
     }
