@@ -19,6 +19,7 @@ use super::{
 use crate::db::HirDefDB;
 use crate::genvar_expr::{self, NoValue};
 use crate::item_tree::AliasParam;
+use crate::pattern;
 use crate::types::AsType;
 use crate::{LocalFunctionArgId, LocalNodeId, Path, Type};
 
@@ -954,17 +955,19 @@ impl Ctx {
             // one value per element
             match var.default() {
                 None => (),
-                Some(ast::Expr::ArrayExpr(pattern)) => {
-                    let found = pattern.exprs().count() as u32;
-                    if found != len {
-                        self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
-                            ast_id: ast_id.into(),
-                            expected: len,
-                            found: Some(found),
-                            param: false,
-                        });
-                    }
-                }
+                Some(ast::Expr::ArrayExpr(pattern)) => match pattern::len(&pattern) {
+                    Some(found) if found == u64::from(len) => (),
+                    Some(found) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
+                        ast_id: ast_id.into(),
+                        expected: len,
+                        found: Some(found),
+                        param: false,
+                    }),
+                    None => self
+                        .tree
+                        .diagnostics
+                        .push(ItemTreeDiagnostic::ReplicationCount { ast_id: ast_id.into() }),
+                },
                 Some(_) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
                     ast_id: ast_id.into(),
                     expected: len,
@@ -981,12 +984,17 @@ impl Ctx {
                     ast_id: ast_id.into(),
                 });
             }
+            let repeats_from = match var.default() {
+                Some(ast::Expr::ArrayExpr(pattern)) => pattern::repeats_from(&pattern),
+                _ => None,
+            };
             for pos in 0..len {
+                let repeated = repeats_from.map_or(false, |from| pos as usize >= from);
                 let var = Var {
                     name: super::bus_bit_name(&base_name, super::array_index(left, right, pos)),
                     ast_id,
                     ty: ty.clone(),
-                    elem: Some(ArrayElem { array: base_name.clone(), left, right, pos }),
+                    elem: Some(ArrayElem { array: base_name.clone(), left, right, pos, repeated }),
                 };
                 let id = self.tree.data.variables.push_and_get_key(var);
                 dst.push(id.into());
@@ -1042,7 +1050,7 @@ impl Ctx {
             // checked without errors that follow from it, the array then has as many
             // elements as its default has values.
             let values = match param.default() {
-                Some(ast::Expr::ArrayExpr(pattern)) => pattern.exprs().count() as u64,
+                Some(ast::Expr::ArrayExpr(pattern)) => pattern::len(&pattern).unwrap_or(0),
                 _ => 0,
             };
             let recover = (1..=u64::from(MAX_ARRAY_LEN)).contains(&values);
@@ -1084,17 +1092,19 @@ impl Ctx {
             match param.default() {
                 // a parameter without a default is a syntax error
                 None => (),
-                Some(ast::Expr::ArrayExpr(pattern)) => {
-                    let found = pattern.exprs().count() as u32;
-                    if found != len {
-                        self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
-                            ast_id: ast_id.into(),
-                            expected: len,
-                            found: Some(found),
-                            param: true,
-                        });
-                    }
-                }
+                Some(ast::Expr::ArrayExpr(pattern)) => match pattern::len(&pattern) {
+                    Some(found) if found == u64::from(len) => (),
+                    Some(found) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
+                        ast_id: ast_id.into(),
+                        expected: len,
+                        found: Some(found),
+                        param: true,
+                    }),
+                    None => self
+                        .tree
+                        .diagnostics
+                        .push(ItemTreeDiagnostic::ReplicationCount { ast_id: ast_id.into() }),
+                },
                 Some(_) => self.tree.diagnostics.push(ItemTreeDiagnostic::ArrayInit {
                     ast_id: ast_id.into(),
                     expected: len,
@@ -1103,13 +1113,18 @@ impl Ctx {
                 }),
             }
 
+            let repeats_from = match param.default() {
+                Some(ast::Expr::ArrayExpr(pattern)) => pattern::repeats_from(&pattern),
+                _ => None,
+            };
             for pos in 0..len {
+                let repeated = repeats_from.map_or(false, |from| pos as usize >= from);
                 let param = Param {
                     name: super::bus_bit_name(&base_name, super::array_index(left, right, pos)),
                     is_local,
                     ty: ty.clone(),
                     ast_id,
-                    elem: Some(ArrayElem { array: base_name.clone(), left, right, pos }),
+                    elem: Some(ArrayElem { array: base_name.clone(), left, right, pos, repeated }),
                 };
                 let id = self.tree.data.parameters.push_and_get_key(param);
                 dst.push(id.into());

@@ -57,10 +57,24 @@ impl LowerCtx<'_> {
 
             ast::Expr::ParenExpr(e) => return self.collect_opt_expr(e.expr()),
 
-            ast::Expr::ArrayExpr(e) => {
-                let vals = e.exprs().map(|expr| self.collect_expr(expr)).collect();
-                Expr::Array(vals)
-            }
+            ast::Expr::ArrayExpr(e) => match e.replication() {
+                None => {
+                    let vals = e.exprs().map(|expr| self.collect_expr(expr)).collect();
+                    Expr::Array { vals, repeat: 1 }
+                }
+                // '{count{a, b}}: the list stands `count` times
+                Some(replication) => {
+                    let vals = match replication.values() {
+                        Some(list) => list.exprs().map(|expr| self.collect_expr(expr)).collect(),
+                        None => Vec::new(),
+                    };
+                    match replication.count().and_then(|count| self.replication_count(&count)) {
+                        Some(repeat) => Expr::Array { vals, repeat },
+                        // no count: that was reported
+                        None => return self.missing_expr(),
+                    }
+                }
+            },
 
             // The zeros of a Laplace transform filter may be a null argument (Verilog-AMS
             // 2023, 4.5.11). The filter has no zero then: its numerator is 1, and it is
@@ -68,7 +82,8 @@ impl LowerCtx<'_> {
             ast::Expr::Call(call) if laplace_without_zeros(call).is_some() => {
                 let fun = laplace_without_zeros(call).map(Path::new_ident);
                 let one = self.alloc_expr_desugared(Expr::Literal(Literal::Float(1.0.into())));
-                let numerator = self.alloc_expr_desugared(Expr::Array(vec![one]));
+                let numerator =
+                    self.alloc_expr_desugared(Expr::Array { vals: vec![one], repeat: 1 });
                 let args = call
                     .arg_list()
                     .into_iter()

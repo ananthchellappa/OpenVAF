@@ -24,7 +24,8 @@
 //!
 //! An array variable is assigned as a whole from an assignment pattern or from another
 //! array of the same size (4.2.14, 5.7): `measurements = '{a,b,c};`, `A = B;`
-//! ([`whole_assignment`]).
+//! ([`whole_assignment`]). In an assignment pattern a list of values can stand several
+//! times: `'{ 5{0.0} }` ([`replication`]).
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -844,6 +845,140 @@ endmodule
         assert_eq!(eval(&mut sim, EvalFlags::empty(), false), 30.125, "-s, kept");
         // once more: w = (0.25, 0.125, 0.5)
         assert_eq!(eval(&mut sim, EvalFlags::empty(), true), 51.5, "-s, second event");
+    }
+    Ok(())
+}
+
+// The replication in an assignment pattern (Verilog-AMS 2023, 4.2.14):
+// "'{ constant_expression { expression { , expression } } }" (Syntax 4-2), with the example
+// `parameter real data2[0:4] = '{ 5{0.0} };` "so that every element of data2 is assigned to
+// 0.0". The list in the inner braces stands as many times as the count says; the module is
+// its twin with every value written out. "When a replication expression is evaluated, the
+// operands shall be evaluated exactly once" (4.2.13): an analog operator in a replicated
+// value is one operator.
+pub fn replication() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+`define N 3
+module arr_rep(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g0 = 1m;
+    parameter real c[0:3] = '{4{0.5}};
+    parameter integer k[0:5] = '{3{1, 2}};
+    real x[0:3] = '{4{2.0}};
+    integer n[5:0] = '{2{1, 2, 3}};
+    real y[0:3], z[0:5], one[0:0];
+    analog begin
+        y = '{2{V(a, b), 3}};
+        z = '{`N{1.0, 2}};
+        one = '{(2 - 1){7.0}};
+        I(a, b) <+ g0*(c[0] + c[1] + c[2] + c[3])*V(a, b);
+        I(a, b) <+ g0*(k[0] + 10*k[1] + 100*k[4] + 1000*k[5])*V(a, b);
+        I(a, b) <+ g0*(x[0] + x[3])*V(a, b);
+        I(a, b) <+ g0*(n[5] + 10*n[4] + 100*n[3] + 1000*n[2] + 10000*n[0])*V(a, b);
+        I(a, b) <+ g0*(y[0] + y[1] + y[2] + y[3] + one[0])*V(a, b);
+        I(a, b) <+ g0*(z[0] + 10*z[1] + 100*z[4] + 1000*z[5])*V(a, b)*V(a, b);
+    end
+endmodule
+
+module arr_rep_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g0 = 1m;
+    parameter real c[0:3] = '{0.5, 0.5, 0.5, 0.5};
+    parameter integer k[0:5] = '{1, 2, 1, 2, 1, 2};
+    real x[0:3] = '{2.0, 2.0, 2.0, 2.0};
+    integer n[5:0] = '{1, 2, 3, 1, 2, 3};
+    real y[0:3], z[0:5], one[0:0];
+    analog begin
+        y = '{V(a, b), 3, V(a, b), 3};
+        z = '{1.0, 2, 1.0, 2, 1.0, 2};
+        one = '{7.0};
+        I(a, b) <+ g0*(c[0] + c[1] + c[2] + c[3])*V(a, b);
+        I(a, b) <+ g0*(k[0] + 10*k[1] + 100*k[4] + 1000*k[5])*V(a, b);
+        I(a, b) <+ g0*(x[0] + x[3])*V(a, b);
+        I(a, b) <+ g0*(n[5] + 10*n[4] + 100*n[3] + 1000*n[2] + 10000*n[0])*V(a, b);
+        I(a, b) <+ g0*(y[0] + y[1] + y[2] + y[3] + one[0])*V(a, b);
+        I(a, b) <+ g0*(z[0] + 10*z[1] + 100*z[4] + 1000*z[5])*V(a, b)*V(a, b);
+    end
+endmodule
+
+// a replicated value is evaluated once: one ddt, and the coefficients of a filter
+module arr_rep_op(a, b);
+    inout a, b;
+    electrical a, b;
+    real w[0:2];
+    analog begin
+        w = '{3{ddt(1n*V(a, b))}};
+        I(a, b) <+ w[2];
+        I(a, b) <+ 1m*laplace_nd(V(a, b), '{2{1.0}}, '{3{1.0}});
+    end
+endmodule
+
+module arr_rep_op_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    real w[0:2], t;
+    analog begin
+        t = ddt(1n*V(a, b));
+        w = '{t, t, t};
+        I(a, b) <+ w[2];
+        I(a, b) <+ 1m*laplace_nd(V(a, b), '{1.0, 1.0}, '{1.0, 1.0, 1.0});
+    end
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_arrays_rep_compact_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 4);
+
+        let (rep, twin) = (module(libs, "arr_rep"), module(libs, "arr_rep_ref"));
+        assert_eq!(format!("{rep:?}"), format!("{twin:?}"), "compact={compact}");
+        assert_eq!(rep.instance_size, twin.instance_size, "compact={compact}");
+        assert_eq!(rep.model_size, twin.model_size, "compact={compact}");
+        for v in [0.5, -0.25, 3.0] {
+            let (i, g) = current(rep, &[], v)?;
+            // c: 2, k: 2121, x: 4, n: 31321, y and one: 2 v + 6 + 7, z: 2121 v
+            let i_exp = 1e-3 * ((2.0 + 2121.0 + 4.0 + 31321.0 + 13.0) * v + 2123.0 * v * v);
+            let g_exp = 1e-3 * (33461.0 + 4246.0 * v);
+            assert!(close(i, i_exp), "compact={compact} v={v}: {i:e} for {i_exp:e}");
+            assert!(close(g, g_exp), "compact={compact} v={v}: {g:e} for {g_exp:e}");
+            let (i_twin, g_twin) = current(twin, &[], v)?;
+            assert_eq!(i.to_bits(), i_twin.to_bits(), "compact={compact} v={v}");
+            assert_eq!(g.to_bits(), g_twin.to_bits(), "compact={compact} v={v}");
+        }
+
+        // one operator for the three values: the module is its twin with a single ddt
+        let (op, twin) = (module(libs, "arr_rep_op"), module(libs, "arr_rep_op_ref"));
+        assert_eq!(format!("{op:?}"), format!("{twin:?}"), "compact={compact}");
+        assert_eq!(op.instance_size, twin.instance_size, "compact={compact}");
+        let charge = |desc: &'static OsdiDescriptor, v: f64| -> Result<(f64, f64, f64)> {
+            let model = desc.new_model();
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            sim.set_voltage("a", v);
+            sim.set_voltage("b", 0.0);
+            instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+            instance.load_dae(&model, &mut sim);
+            let (resist, react) = sim.read_residual("a");
+            Ok((resist, react, sim.read_jacobian("a", "a").1))
+        };
+        for v in [0.5, -0.25] {
+            let (i, q, c) = charge(op, v)?;
+            assert!(close(q, 1e-9 * v), "compact={compact} v={v}: charge {q:e}");
+            assert!(close(c, 1e-9), "compact={compact} v={v}: capacitance {c:e}");
+            let (i_twin, q_twin, c_twin) = charge(twin, v)?;
+            assert_eq!(i.to_bits(), i_twin.to_bits(), "compact={compact} v={v}");
+            assert_eq!(q.to_bits(), q_twin.to_bits(), "compact={compact} v={v}");
+            assert_eq!(c.to_bits(), c_twin.to_bits(), "compact={compact} v={v}");
+        }
     }
     Ok(())
 }

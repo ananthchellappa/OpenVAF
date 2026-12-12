@@ -443,6 +443,9 @@ impl ArrayExpr {
     pub fn exprs(&self) -> AstChildren<Expr> {
         support::children(&self.syntax)
     }
+    pub fn replication(&self) -> Option<Replication> {
+        support::child(&self.syntax)
+    }
     pub fn r_curly_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['}'])
     }
@@ -536,6 +539,18 @@ impl Range {
     }
     pub fn r_brack_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![']'])
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Replication {
+    pub(crate) syntax: SyntaxNode,
+}
+impl Replication {
+    pub fn count(&self) -> Option<Expr> {
+        support::child(&self.syntax)
+    }
+    pub fn array_expr(&self) -> Option<ArrayExpr> {
+        support::child(&self.syntax)
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1666,6 +1681,21 @@ impl AstNode for PortFlow {
 impl AstNode for Range {
     fn can_cast(kind: SyntaxKind) -> bool {
         kind == RANGE
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+impl AstNode for Replication {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == REPLICATION
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         if Self::can_cast(syntax.kind()) {
@@ -2849,6 +2879,11 @@ impl std::fmt::Display for PortFlow {
     }
 }
 impl std::fmt::Display for Range {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self.syntax(), f)
+    }
+}
+impl std::fmt::Display for Replication {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(self.syntax(), f)
     }

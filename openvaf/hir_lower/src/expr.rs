@@ -66,7 +66,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 ResolvedFun::User { func, limit } => self.lower_user_fun(func, limit, args),
                 ResolvedFun::BuiltIn(builtin) => self.lower_builtin(expr, builtin, args),
             },
-            Expr::Array(vals) => self.lower_array(expr, vals),
+            Expr::Array { vals, .. } => self.lower_array(expr, vals),
             Expr::Literal(lit) => match *lit {
                 Literal::String(ref str) => self.ctx.sconst(str),
                 Literal::Int(val) => self.ctx.iconst(val),
@@ -1125,11 +1125,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
             None => (),
         }
 
-        let elem_ids: Vec<ExprId> = match self.body.get_expr(expr) {
-            Expr::Array(elems) => elems.to_vec(),
-            _ => vec![expr],
+        // a list that stands several times ('{n{a, b}}): each value is computed once
+        let (elem_ids, repeat): (Vec<ExprId>, u32) = match self.body.get_expr(expr) {
+            Expr::Array { vals, repeat } => (vals.to_vec(), repeat),
+            _ => (vec![expr], 1),
         };
-        elem_ids
+        let vals: Vec<Value> = elem_ids
             .iter()
             .map(|&e| {
                 let val = self.lower_expr(e);
@@ -1138,7 +1139,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     _ => val,
                 }
             })
-            .collect()
+            .collect();
+        (0..repeat).flat_map(|_| vals.iter().copied()).collect()
     }
 
     /// Expands roots into the coefficients of their polynomial, `poly[i]` being the

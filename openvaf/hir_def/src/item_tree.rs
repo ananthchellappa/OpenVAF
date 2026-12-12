@@ -80,7 +80,11 @@ pub enum ItemTreeDiagnostic {
     /// The initial value of an array variable (`param`: the default of an array parameter)
     /// is not an assignment pattern `'{...}` (`found` is `None`) or the pattern has `found`
     /// values where the array has `expected` elements.
-    ArrayInit { ast_id: ErasedAstId, expected: u32, found: Option<u32>, param: bool },
+    ArrayInit { ast_id: ErasedAstId, expected: u32, found: Option<u64>, param: bool },
+    /// The count of a replication in the assignment pattern of a declaration
+    /// (`'{count{...}}`, Verilog-AMS 2023, Syntax 4-2) is no positive integer that is known
+    /// when the module is compiled.
+    ReplicationCount { ast_id: ErasedAstId },
     /// An array parameter without a type: "A type of a parameter array shall be given in
     /// the declaration." (Verilog-AMS 2023, 3.4.4)
     ArrayParamNoType { ast_id: ErasedAstId },
@@ -480,6 +484,10 @@ pub struct ArrayElem {
     /// The position of the element counted from the left bound: that of its initial
     /// value in the assignment pattern `'{...}` of the declaration.
     pub pos: u32,
+    /// The value of the element in the assignment pattern is one that an element before
+    /// it has: the list of a replication `'{count{...}}` that starts over. It is lowered
+    /// from the same piece of syntax, and what is wrong with it was reported there.
+    pub repeated: bool,
 }
 
 /// The index of the element at position `pos` (counted from the left bound) of an array

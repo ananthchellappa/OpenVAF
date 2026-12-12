@@ -7,6 +7,7 @@ pub mod genvar_expr;
 pub mod item_tree;
 pub mod nameres;
 mod path;
+mod pattern;
 mod types;
 
 pub use crate::item_tree::ndatable;

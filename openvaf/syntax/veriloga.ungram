@@ -141,8 +141,15 @@ PortFlow = '<' port: Path '>'
 SelectExpr =
   condition: Expr '?' then_val: Expr ':' else_val: Expr
 
+// An assignment pattern (Verilog-AMS 2023, Syntax 4-2): a list of values '{a, b, c}, or a
+// list that stands `count` times, '{count{a, b}}. The list of a replication is the
+// ArrayExpr in the Replication (its braces have no apostrophe); the ArrayExpr around it
+// has no Expr of its own then.
 ArrayExpr =
-  '\'{' (Expr (',' Expr)*)? '}'
+  '\'{' (Expr (',' Expr)*)? Replication? '}'
+
+Replication =
+  count:Expr ArrayExpr
 
 Literal =
    'int_number' | 'str_lit' | 'std_real_number' | 'si_real_number' | 'inf'

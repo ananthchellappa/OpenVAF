@@ -87,8 +87,21 @@ pub enum Expr {
         fun: Option<Path>,
         args: Vec<ExprId>,
     },
-    Array(Vec<ExprId>),
+    /// An assignment pattern (Verilog-AMS 2023, 4.2.14): the list `vals`, `repeat` times.
+    /// `'{a, b, c}` stands once; `'{n{a, b}}` is `a, b` taken `n` times, where each of
+    /// `vals` is evaluated once ("the operands shall be evaluated exactly once", 4.2.13).
+    /// [`pattern_values`] has the values in their order.
+    Array {
+        vals: Vec<ExprId>,
+        repeat: u32,
+    },
     Literal(Literal),
+}
+
+/// The values of an assignment pattern in their order: the list `vals`, `repeat` times
+/// (`Expr::Array`).
+pub fn pattern_values(vals: &[ExprId], repeat: u32) -> impl Iterator<Item = ExprId> + '_ {
+    (0..repeat).flat_map(move |_| vals.iter().copied())
 }
 
 impl Expr {
@@ -107,7 +120,8 @@ impl Expr {
                 f(then_val);
                 f(else_val);
             }
-            Expr::Call { args: ref exprs, .. } | Expr::Array(ref exprs) => {
+            // the values of a pattern as they are written: each once, whatever `repeat` is
+            Expr::Call { args: ref exprs, .. } | Expr::Array { vals: ref exprs, .. } => {
                 for e in exprs {
                     f(*e)
                 }

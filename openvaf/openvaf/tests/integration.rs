@@ -2588,6 +2588,7 @@ harness! {
         Test::new("arrays_parameters", &arrays::parameters),
         Test::new("arrays_parameter_scopes", &arrays::parameter_scopes),
         Test::new("arrays_whole_assignment", &arrays::whole_assignment),
+        Test::new("arrays_replication", &arrays::replication),
         Test::new("genvar_analog_operator", &genvar::analog_operator),
         Test::new("genvar_event_functions", &genvar::event_functions),
         Test::new("genvar_macro_width", &genvar::macro_width),

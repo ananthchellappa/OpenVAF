@@ -23,6 +23,7 @@ use super::lower::LowerCtx;
 use crate::genvar_expr::{self, NoValue};
 use crate::item_tree::ItemTree;
 use crate::nameres::{ResolvedPath, ScopeDefItem};
+use crate::pattern;
 use crate::{Expr, ExprId, GenvarId, Literal, Path, StmtId};
 
 /// The most passes that one loop makes. The passes of a loop that stands in another loop
@@ -437,6 +438,23 @@ impl LowerCtx<'_> {
         }
     }
 
+    /// The count of a replication in an assignment pattern (`'{count{a, b}}`, Verilog-AMS
+    /// 2023, Syntax 4-2: "'{ constant_expression { expression { , expression } } }"): a
+    /// positive integer that is known when the module is compiled, so a genvar expression,
+    /// with or without a genvar. `None` is anything else, which is reported.
+    pub(super) fn replication_count(&mut self, count: &ast::Expr) -> Option<u32> {
+        let res = genvar_expr::eval(count, &mut |path| {
+            let genvar =
+                self.resolve_genvar(path).and_then(|(genvar, _)| self.genvars.value(genvar));
+            genvar.ok_or(NoValue::Other)
+        });
+        let repeat = res.ok().and_then(|(val, _)| pattern::positive(val));
+        if repeat.is_none() {
+            self.report_genvar(GenvarDiagnostic::ReplicationCount { expr: ptr(count) })
+        }
+        repeat
+    }
+
     /// "The genvar variable i can only be assigned within the for-loop control." (3.5)
     /// Reports the assignment `assign` if its destination is a genvar: it is not the
     /// initialization or the step of a loop on that genvar, which are never lowered.
@@ -474,6 +492,10 @@ pub enum GenvarDiagnostic {
     /// A genvar expression whose calculation fails: an overflow, a division by zero.
     /// Without `names_genvar` it is the index of a bus that names no genvar.
     Arithmetic { why: NoValue, names_genvar: bool, expr: SyntaxNodePtr },
+    /// The count of a replication in an assignment pattern (`'{count{...}}`) that is no
+    /// positive integer known when the module is compiled. It is no genvar matter, but
+    /// like one it is about a piece of syntax that has to have a value here.
+    ReplicationCount { expr: SyntaxNodePtr },
 }
 
 impl GenvarDiagnostic {
@@ -490,7 +512,8 @@ impl GenvarDiagnostic {
             | GenvarDiagnostic::ValueRepeated { step: src, .. }
             | GenvarDiagnostic::TooManyPasses { cond: src, .. }
             | GenvarDiagnostic::Head { expr: src, .. }
-            | GenvarDiagnostic::Arithmetic { expr: src, .. } => src.clone(),
+            | GenvarDiagnostic::Arithmetic { expr: src, .. }
+            | GenvarDiagnostic::ReplicationCount { expr: src } => src.clone(),
         }
     }
 
@@ -573,6 +596,7 @@ impl GenvarDiagnostic {
                     _ => format!("a {expr} expression without a value"),
                 }
             }
+            GenvarDiagnostic::ReplicationCount { .. } => pattern::REPLICATION_COUNT.to_owned(),
         }
     }
 
@@ -597,6 +621,7 @@ impl GenvarDiagnostic {
             }
             GenvarDiagnostic::Head { .. } => "no genvar expression".to_owned(),
             GenvarDiagnostic::Arithmetic { .. } => "has no value".to_owned(),
+            GenvarDiagnostic::ReplicationCount { .. } => "the count".to_owned(),
         }
     }
 
@@ -643,6 +668,7 @@ impl GenvarDiagnostic {
                 "help: it is calculated when the module is compiled, in 32-bit integer arithmetic"
                     .to_owned()
             }
+            GenvarDiagnostic::ReplicationCount { .. } => pattern::REPLICATION_COUNT_HELP.to_owned(),
         };
         vec![help]
     }

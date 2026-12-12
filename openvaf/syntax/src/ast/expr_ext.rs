@@ -256,6 +256,17 @@ pub enum ArrayExprKind {
     ElementList(AstChildren<ast::Expr>),
 }
 
+impl ast::Replication {
+    /// The list that stands `count` times: the values in the inner braces of
+    /// `'{count{a, b}}`. It is the expression behind the count.
+    pub fn values(&self) -> Option<ast::ArrayExpr> {
+        match support::children::<ast::Expr>(self.syntax()).nth(1)? {
+            ast::Expr::ArrayExpr(list) => Some(list),
+            _ => None,
+        }
+    }
+}
+
 impl ast::ArrayExpr {
     pub fn kind(&self) -> ArrayExprKind {
         if self.is_repeat() {

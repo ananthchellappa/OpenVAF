@@ -216,10 +216,16 @@ impl Printer<'_> {
                 }
                 w!(self, ")");
             }
-            Expr::Array(ref vals) => {
+            Expr::Array { ref vals, repeat } => {
                 w!(self, "'{{");
+                if repeat != 1 {
+                    w!(self, "{}{{", repeat);
+                }
                 for val in vals {
                     self.pretty_print_expr(*val)
+                }
+                if repeat != 1 {
+                    w!(self, "}}");
                 }
                 w!(self, "}}");
             }

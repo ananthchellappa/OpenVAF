@@ -50,8 +50,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
             // then the elements change: `x = '{x[1], x[0]};` exchanges the two.
             Stmt::ArrayAssignment(assign) => {
                 let vals: Vec<Value> = match assign.rhs() {
-                    ArrayAssignmentRhs::Pattern(vals) => {
-                        vals.iter().map(|&val| self.lower_expr(val)).collect()
+                    // a list that stands several times ('{n{a, b}}): each value is
+                    // computed once ("the operands shall be evaluated exactly once", 4.2.13)
+                    ArrayAssignmentRhs::Pattern { vals, repeat } => {
+                        let vals: Vec<Value> =
+                            vals.iter().map(|&val| self.lower_expr(val)).collect();
+                        (0..repeat).flat_map(|_| vals.iter().copied()).collect()
                     }
                     ArrayAssignmentRhs::Vars(vars) => {
                         vars.into_iter().map(|var| self.ctx.read_variable(var)).collect()

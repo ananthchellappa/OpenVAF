@@ -113,9 +113,10 @@ pub struct ArrayAssign {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArrayAssignSrc {
-    /// An assignment pattern with one expression for each element. An expression is
+    /// An assignment pattern: the list `vals`, `repeat` times (`'{repeat{...}}`; 1 without
+    /// a replication), which is one value for each element. A value is evaluated once and
     /// converted like one that is assigned to the element (`InferenceResult::casts`).
-    Pattern(Vec<ExprId>),
+    Pattern { vals: Vec<ExprId>, repeat: u32 },
     /// Another array with as many elements of the same type, from its left bound to its
     /// right one. The expression that names it is in `InferenceResult::array_refs` too.
     Array(ArrayElems),
@@ -125,7 +126,7 @@ pub enum ArrayAssignSrc {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArrayAssignError {
     /// An assignment pattern with another number of values.
-    Values { expected: usize, found: usize },
+    Values { expected: usize, found: u64 },
     /// An array with another number of elements.
     Len { expected: usize, found: usize },
     /// An array with elements of another type.
@@ -457,17 +458,20 @@ impl Ctx<'_> {
         let mismatch = |err| InferenceDiagnostic::ArrayAssignMismatch { dst, val, err };
 
         let src = match self.body.exprs[val] {
-            Expr::Array(ref vals) => {
+            Expr::Array { ref vals, repeat } => {
                 for &val in vals {
                     self.infere_assignment(stmt, val, Some(elem_ty.clone()));
                 }
-                if vals.len() != len {
-                    let err = ArrayAssignError::Values { expected: len, found: vals.len() };
+                let found = vals.len() as u64 * u64::from(repeat);
+                if found != len as u64 {
+                    let err = ArrayAssignError::Values { expected: len, found };
                     self.result.diagnostics.push(mismatch(err));
                     return;
                 }
-                ArrayAssignSrc::Pattern(vals.clone())
+                ArrayAssignSrc::Pattern { vals: vals.clone(), repeat }
             }
+            // a pattern without a value, which was reported
+            Expr::Missing => return,
             _ => {
                 let src = match self.body.exprs[val] {
                     Expr::Path { ref path, port: false } => {
@@ -814,8 +818,10 @@ impl Ctx<'_> {
             Expr::Call { ref fun, ref args } => {
                 self.infere_fun_call(stmt, expr, fun.as_ref()?, args)?
             }
-            Expr::Array(ref args) if args.is_empty() => Ty::Val(Type::EmptyArray),
-            Expr::Array(ref args) => self.infere_array(stmt, args)?,
+            Expr::Array { ref vals, repeat } if vals.is_empty() || repeat == 0 => {
+                Ty::Val(Type::EmptyArray)
+            }
+            Expr::Array { ref vals, repeat } => self.infere_array(stmt, vals, repeat)?,
             Expr::Literal(Literal::Float(_)) => Ty::Literal(Type::Real),
             Expr::Literal(Literal::Int(_)) => Ty::Literal(Type::Integer),
             // +/- inf can only appear in param bounds.
@@ -1421,12 +1427,12 @@ impl Ctx<'_> {
     /// genuine typo that doesn't name a known array variable). A name that is not a value (a
     /// named event, a net) is rejected here: nothing else would.
     fn infere_laplace_array_arg(&mut self, stmt: StmtId, arg: ExprId) -> Option<Ty> {
-        if let Expr::Array(ref elems) = self.body.exprs[arg] {
+        if let Expr::Array { vals: ref elems, repeat } = self.body.exprs[arg] {
             let elems = elems.clone();
-            let ty = if elems.is_empty() {
+            let ty = if elems.is_empty() || repeat == 0 {
                 Ty::Val(Type::EmptyArray)
             } else {
-                self.infere_array(stmt, &elems)?
+                self.infere_array(stmt, &elems, repeat)?
             };
             self.result.expr_types[arg] = ty.clone();
             return Some(ty);
@@ -1456,7 +1462,9 @@ impl Ctx<'_> {
         Some(ty)
     }
 
-    fn infere_array(&mut self, stmt: StmtId, args: &[ExprId]) -> Option<Ty> {
+    /// The type of the assignment pattern with the list `args`, which stands `repeat`
+    /// times (`'{repeat{...}}`): each value of the list is looked at once.
+    fn infere_array(&mut self, stmt: StmtId, args: &[ExprId], repeat: u32) -> Option<Ty> {
         let infere_value_ty = |sel: &mut Self, arg| -> Option<Type> {
             sel.infere_expr(stmt, arg).and_then(|ty| {
                 let res = ty.to_value();
@@ -1516,7 +1524,8 @@ impl Ctx<'_> {
             }
         }
 
-        Some(Ty::Val(Type::Array { ty: Box::new(ty), len: args.len() as u32 }))
+        let len = (args.len() as u32).saturating_mul(repeat);
+        Some(Ty::Val(Type::Array { ty: Box::new(ty), len }))
     }
 
     fn infere_bin_op(

@@ -741,7 +741,7 @@ impl<'a> Flows<'a> {
                 self.expr(then_val, taken);
                 self.expr(else_val, taken);
             }
-            Expr::Array(ref vals) => {
+            Expr::Array { ref vals, .. } => {
                 for &val in vals {
                     self.expr(val, taken)
                 }
@@ -860,7 +860,9 @@ impl<'a> Flows<'a> {
                 let assign = &self.infer.array_assigns[&stmt];
                 for (place, &var) in assign.dst.iter().enumerate() {
                     let on = match assign.src {
-                        ArrayAssignSrc::Pattern(ref vals) => self.reads(vals[place]),
+                        ArrayAssignSrc::Pattern { ref vals, .. } => {
+                            self.reads(vals[place % vals.len()])
+                        }
                         ArrayAssignSrc::Array(ref elems) => {
                             elems.vars().get(place).copied().into_iter().collect()
                         }
@@ -1391,7 +1393,7 @@ impl Walk<'_> {
                 self.expr(then_val, state, false);
                 self.expr(else_val, state, false);
             }
-            Expr::Array(ref vals) => {
+            Expr::Array { ref vals, .. } => {
                 for &val in vals {
                     self.expr(val, state, definite)
                 }
@@ -1642,8 +1644,8 @@ impl Walk<'_> {
                 let assign = &self.infer.array_assigns[&stmt];
                 for (place, &var) in assign.dst.iter().enumerate() {
                     match assign.src {
-                        ArrayAssignSrc::Pattern(ref vals) => {
-                            self.rhs(stmt, vals[place], Sink::Variable(var), state)
+                        ArrayAssignSrc::Pattern { ref vals, .. } => {
+                            self.rhs(stmt, vals[place % vals.len()], Sink::Variable(var), state)
                         }
                         ArrayAssignSrc::Array(ref elems) => {
                             if let Some(&from) = elems.vars().get(place) {
@@ -1658,8 +1660,8 @@ impl Walk<'_> {
                     }
                 }
                 for (place, &var) in assign.dst.iter().enumerate() {
-                    if let ArrayAssignSrc::Pattern(ref vals) = assign.src {
-                        self.assigned_value = Some(vals[place]);
+                    if let ArrayAssignSrc::Pattern { ref vals, .. } = assign.src {
+                        self.assigned_value = Some(vals[place % vals.len()]);
                     }
                     self.assign(var, dst, state, true);
                     self.assigned_value = None;

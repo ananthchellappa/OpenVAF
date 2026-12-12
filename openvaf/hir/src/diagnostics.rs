@@ -91,7 +91,19 @@ fn collect_scope(
 ) {
     for def in def_map[scope].declarations.values() {
         if let Ok(def) = (*def).try_into() {
-            collect_body_diagnostcs(db, dst, def, parse, sm, root_file, ast_id_map);
+            // The value of an element that a replication repeats ('{4{0.0}}) is lowered
+            // from the syntax of the value of an element before it: what is wrong with it
+            // was reported there.
+            let repeated = match def {
+                DefWithBodyId::VarId(var) => db.var_data(var).repeated,
+                DefWithBodyId::ParamId(param) => {
+                    db.param_data(param).elem.as_ref().map_or(false, |elem| elem.repeated)
+                }
+                _ => false,
+            };
+            if !repeated {
+                collect_body_diagnostcs(db, dst, def, parse, sm, root_file, ast_id_map);
+            }
         }
 
         let def_map = match def {

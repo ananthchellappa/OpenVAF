@@ -157,6 +157,9 @@ pub struct VarData {
     pub ty: Type,
     /// The name of the array that the variable is an element of (`x` for `x[2]`).
     pub array: Option<Name>,
+    /// The initial value of the element is one that a replication repeats
+    /// (`ArrayElem::repeated`).
+    pub repeated: bool,
 }
 
 impl VarData {
@@ -164,7 +167,8 @@ impl VarData {
         let loc = id.lookup(db);
         let var = &loc.item_tree(db)[loc.id];
         let array = var.elem.as_ref().map(|elem| elem.array.clone());
-        Arc::new(VarData { name: var.name.clone(), ty: var.ty.clone(), array })
+        let repeated = var.elem.as_ref().map_or(false, |elem| elem.repeated);
+        Arc::new(VarData { name: var.name.clone(), ty: var.ty.clone(), array, repeated })
     }
 
     /// The name that the source has for the variable: its own, or that of its array for

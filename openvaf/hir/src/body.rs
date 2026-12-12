@@ -255,7 +255,7 @@ impl<'a> BodyRef<'a> {
                 };
                 Expr::Call { fun, args }
             }
-            hir_def::Expr::Array(ref args) => Expr::Array(args),
+            hir_def::Expr::Array { ref vals, repeat } => Expr::Array { vals, repeat },
             hir_def::Expr::Literal(ref literal) => Expr::Literal(literal),
             _ => panic!("invalid HIR: {:?}", self.body.exprs[expr]),
         }
@@ -455,7 +455,12 @@ pub enum Expr<'a> {
         fun: ResolvedFun,
         args: &'a [ExprId],
     },
-    Array(&'a [ExprId]),
+    /// An assignment pattern: the list `vals`, `repeat` times (`'{repeat{...}}`; 1 without
+    /// a replication). Each of `vals` is evaluated once.
+    Array {
+        vals: &'a [ExprId],
+        repeat: u32,
+    },
     Literal(&'a Literal),
 }
 impl Expr<'_> {
@@ -495,9 +500,10 @@ pub struct ArrayAssignment<'a> {
 /// What an array is assigned: as many values as it has elements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArrayAssignmentRhs<'a> {
-    /// The expressions of an assignment pattern. Each is converted to the type of the
+    /// An assignment pattern: the list `vals`, `repeat` times, which is one value for
+    /// each element. Each expression is evaluated once and converted to the type of the
     /// elements where it has another one (`BodyRef::needs_cast`).
-    Pattern(&'a [ExprId]),
+    Pattern { vals: &'a [ExprId], repeat: u32 },
     /// The elements of another array variable, of the same type.
     Vars(Vec<Variable>),
     /// The elements of an array parameter, of the same type.
@@ -513,7 +519,9 @@ impl<'a> ArrayAssignment<'a> {
     /// The values, in the order of [`ArrayAssignment::dst`].
     pub fn rhs(&self) -> ArrayAssignmentRhs<'a> {
         match self.assign.src {
-            inference::ArrayAssignSrc::Pattern(ref vals) => ArrayAssignmentRhs::Pattern(vals),
+            inference::ArrayAssignSrc::Pattern { ref vals, repeat } => {
+                ArrayAssignmentRhs::Pattern { vals, repeat }
+            }
             inference::ArrayAssignSrc::Array(ArrayElems::Vars(ref ids)) => {
                 ArrayAssignmentRhs::Vars(ids.iter().map(|&id| Variable { id }).collect())
             }

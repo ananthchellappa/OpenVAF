@@ -4,6 +4,7 @@ use syntax::sourcemap::SourceMap;
 use syntax::{Parse, SourceFile};
 
 use super::{ItemTreeDiagnostic, RangeOwner};
+use crate::pattern::{REPLICATION_COUNT, REPLICATION_COUNT_HELP};
 
 pub struct ItemTreeDiagnosticWrapped<'a> {
     pub diag: &'a ItemTreeDiagnostic,
@@ -186,6 +187,19 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         message: "this array is too long".to_owned(),
                     }])
                     .with_notes(vec![help.to_owned()])
+            }
+            ItemTreeDiagnostic::ReplicationCount { ast_id } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(REPLICATION_COUNT.to_owned())
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "'{count{...}} with such a count".to_owned(),
+                    }])
+                    .with_notes(vec![REPLICATION_COUNT_HELP.to_owned()])
             }
             ItemTreeDiagnostic::ArrayInit { ast_id, expected, found, param } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();

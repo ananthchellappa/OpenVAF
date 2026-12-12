@@ -14,6 +14,7 @@ use syntax::{ast, AstNode, AstPtr};
 use crate::db::HirDefDB;
 use crate::item_tree::{DisciplineAttr, ItemTreeId, ItemTreeNode, NatureAttr};
 use crate::nameres::{DefMapSource, LocalScopeId};
+use crate::pattern;
 use crate::{
     DefWithBodyId, DisciplineAttrLoc, DisciplineLoc, Expr, ExprId, FunctionLoc, Literal, Lookup,
     ModuleLoc, NatureAttrLoc, NatureLoc, ParamId, ParamLoc, ScopeId, Stmt, StmtId, Type, VarLoc,
@@ -155,7 +156,7 @@ impl Body {
                 // declaration
                 let default = match (ast.default(), &tree[item_tree].elem) {
                     (Some(ast::Expr::ArrayExpr(pattern)), Some(elem)) => {
-                        Some(pattern.exprs().nth(elem.pos as usize))
+                        Some(pattern::value(&pattern, elem.pos as usize))
                     }
                     (Some(_), Some(_)) => Some(None),
                     (Some(default), None) => Some(Some(default)),
@@ -260,7 +261,7 @@ impl Body {
         // length and anything else were reported with the declaration
         let default = match (ast.default(), &tree[item_tree].elem) {
             (Some(ast::Expr::ArrayExpr(pattern)), Some(elem)) => {
-                pattern.exprs().nth(elem.pos as usize)
+                pattern::value(&pattern, elem.pos as usize)
             }
             (Some(_), Some(_)) => None,
             (default, None) => default,

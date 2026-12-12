@@ -180,12 +180,27 @@ fn paren_expr(p: &mut Parser) -> CompletedMarker {
 }
 
 fn array_expr(p: &mut Parser) -> CompletedMarker {
+    array_expr_(p, true)
+}
+
+/// An assignment pattern: `'{a, b, c}`, or `'{count{a, b}}` where the list in the inner
+/// braces stands `count` times (Verilog-AMS 2023, Syntax 4-2:
+/// "'{ constant_expression { expression { , expression } } }"). The count and its list
+/// are a REPLICATION, the only thing in the pattern; the list is an ARRAY_EXPR that
+/// cannot hold a replication itself.
+fn array_expr_(p: &mut Parser, replication: bool) -> CompletedMarker {
     let m = p.start();
     p.bump_ts(TokenSet::new(&[T!["'{"], T!['{']]));
+    let mut first = true;
     while !p.at(EOF) && !p.at(T!['}']) {
-        if expr(p).is_none() {
+        let Some(val) = expr(p) else { break };
+        if first && replication && p.at(T!['{']) {
+            let replication = val.precede(p);
+            array_expr_(p, false);
+            replication.complete(p, REPLICATION);
             break;
         }
+        first = false;
 
         if !p.at(T!['}']) && !p.expect(T![,]) {
             break;

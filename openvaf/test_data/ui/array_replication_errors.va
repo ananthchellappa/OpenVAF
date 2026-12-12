@@ -1,0 +1,57 @@
+`include "disciplines.vams"
+
+// The replication in an assignment pattern, '{count{a, b}} (Verilog-AMS 2023, 4.2.14): what
+// is refused. A line that ends in a comment `error: <message>` gets exactly one error with
+// that message, and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+// the count: the number of values of a pattern is fixed when the module is compiled
+module count(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer n = 2;
+    parameter real pc[0:1] = '{n{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+    parameter real pz[0:1] = '{0{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+    real vc[0:1] = '{n{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+    real vn[0:1] = '{-2{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+    real vr[0:1] = '{2.0{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+    real vd[0:1] = '{(2/0){1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+    real x[0:1];
+    analog begin
+        x = '{n{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+        x = '{0{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+        x = '{(1 - 3){1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+        x = '{2.0{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+        I(a, b) <+ (pc[0] + pz[0] + vc[0] + vn[0] + vr[0] + vd[0] + x[0])*V(a, b);
+    end
+endmodule
+
+// the number of values: the count times the length of the list
+module values(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real ps[0:3] = '{3{1.0}}; // error: an array of 4 elements is initialized with 3 values
+    parameter real pl[0:3] = '{3{1.0, 2.0}}; // error: an array of 4 elements is initialized with 6 values
+    real vs[0:3] = '{2{1.0}}; // error: an array of 4 elements is initialized with 2 values
+    real vl[0:3] = '{5{1.0}}; // error: an array of 4 elements is initialized with 5 values
+    real ve[0:3] = '{4{}}; // error: an array of 4 elements is initialized with 0 values
+    real x[0:3];
+    analog begin
+        x = '{3{1.0}}; // error: an array of 4 elements is assigned 3 values
+        x = '{2{1.0, 2.0, 3.0}}; // error: an array of 4 elements is assigned 6 values
+        I(a, b) <+ (ps[0] + pl[0] + vs[0] + vl[0] + ve[0] + x[0])*V(a, b);
+    end
+endmodule
+
+// a value that stands several times is wrong once
+module once(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real p[0:3] = '{4{"a"}}; // error: type mismatch: expected real value but found string literal
+    real v[0:3] = '{2{1.0, "b"}}; // error: type mismatch: expected real value but found string literal
+    real x[0:3];
+    analog begin
+        x = '{4{"c"}}; // error: type mismatch: expected real value but found string literal
+        x = '{2{1.0, undeclared}}; // error: 'undeclared' was not found in the current scope
+        I(a, b) <+ (p[0] + v[0] + x[0])*V(a, b);
+    end
+endmodule

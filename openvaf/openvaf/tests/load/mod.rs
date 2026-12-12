@@ -612,7 +612,6 @@ impl Debug for OsdiDescriptor {
 
         unsafe {
             for param in self.params() {
-                assert_eq!(param.len, 0);
                 w!("param ");
                 for i in 0..=param.num_alias {
                     if i != 0 {
@@ -625,6 +624,10 @@ impl Debug for OsdiDescriptor {
                 let units = osdi_str(param.units);
                 let ty = ParameterFlags::from_bits(param.flags).unwrap();
                 wn!("units = {units:?}, desc = {desc:?}, flags = {ty:?}");
+                // an array parameter: the number of its values
+                if param.len != 0 {
+                    wn!("len = {}", param.len);
+                }
             }
 
             wn!();

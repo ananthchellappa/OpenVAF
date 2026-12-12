@@ -1,0 +1,164 @@
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:12:20
+   |
+12 |     parameter real pc[0:1] = '{n{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |                    ^^^^^^^^^^^^^^^^^^^ '{count{...}} with such a count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:13:20
+   |
+13 |     parameter real pz[0:1] = '{0{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |                    ^^^^^^^^^^^^^^^^^^^ '{count{...}} with such a count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:14:10
+   |
+14 |     real vc[0:1] = '{n{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |          ^^^^^^^^^^^^^^^^^^^ '{count{...}} with such a count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:15:10
+   |
+15 |     real vn[0:1] = '{-2{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |          ^^^^^^^^^^^^^^^^^^^^ '{count{...}} with such a count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:16:10
+   |
+16 |     real vr[0:1] = '{2.0{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |          ^^^^^^^^^^^^^^^^^^^^^ '{count{...}} with such a count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:17:10
+   |
+17 |     real vd[0:1] = '{(2/0){1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |          ^^^^^^^^^^^^^^^^^^^^^^^ '{count{...}} with such a count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: an array of 4 elements is initialized with 3 values
+   --> /array_replication_errors.va:32:20
+   |
+32 |     parameter real ps[0:3] = '{3{1.0}}; // error: an array of 4 elements is initialized with 3 values
+   |                    ^^^^^^^^^^^^^^^^^^^ expected 4 values
+   |
+   = help: an array parameter has one value per element, in the order of its range from left to right: `parameter real c[0:2] = '{1.0, 2.0, 3.0};`
+
+error: an array of 4 elements is initialized with 6 values
+   --> /array_replication_errors.va:33:20
+   |
+33 |     parameter real pl[0:3] = '{3{1.0, 2.0}}; // error: an array of 4 elements is initialized with 6 values
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^ expected 4 values
+   |
+   = help: an array parameter has one value per element, in the order of its range from left to right: `parameter real c[0:2] = '{1.0, 2.0, 3.0};`
+
+error: an array of 4 elements is initialized with 2 values
+   --> /array_replication_errors.va:34:10
+   |
+34 |     real vs[0:3] = '{2{1.0}}; // error: an array of 4 elements is initialized with 2 values
+   |          ^^^^^^^^^^^^^^^^^^^ expected 4 values
+   |
+   = help: an array is initialized with one value per element, in the order of its range from left to right: `real x[0:2] = '{1.0, 2.0, 3.0};`
+
+error: an array of 4 elements is initialized with 5 values
+   --> /array_replication_errors.va:35:10
+   |
+35 |     real vl[0:3] = '{5{1.0}}; // error: an array of 4 elements is initialized with 5 values
+   |          ^^^^^^^^^^^^^^^^^^^ expected 4 values
+   |
+   = help: an array is initialized with one value per element, in the order of its range from left to right: `real x[0:2] = '{1.0, 2.0, 3.0};`
+
+error: an array of 4 elements is initialized with 0 values
+   --> /array_replication_errors.va:36:10
+   |
+36 |     real ve[0:3] = '{4{}}; // error: an array of 4 elements is initialized with 0 values
+   |          ^^^^^^^^^^^^^^^^ expected 4 values
+   |
+   = help: an array is initialized with one value per element, in the order of its range from left to right: `real x[0:2] = '{1.0, 2.0, 3.0};`
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:20:15
+   |
+20 |         x = '{n{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |               ^ the count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:21:15
+   |
+21 |         x = '{0{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |               ^ the count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:22:15
+   |
+22 |         x = '{(1 - 3){1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |               ^^^^^^^ the count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: the replication count of an assignment pattern is not a positive integer constant
+   --> /array_replication_errors.va:23:15
+   |
+23 |         x = '{2.0{1.0}}; // error: the replication count of an assignment pattern is not a positive integer constant
+   |               ^^^ the count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: an array of 4 elements is assigned 3 values
+   --> /array_replication_errors.va:39:13
+   |
+39 |         x = '{3{1.0}}; // error: an array of 4 elements is assigned 3 values
+   |         -   ^^^^^^^^^ 3 values
+   |         |    
+   |         an array of 4 elements
+   |
+   = help: an assignment pattern has one value for each element of the array, from its left bound to its right one
+
+error: an array of 4 elements is assigned 6 values
+   --> /array_replication_errors.va:40:13
+   |
+40 |         x = '{2{1.0, 2.0, 3.0}}; // error: an array of 4 elements is assigned 6 values
+   |         -   ^^^^^^^^^^^^^^^^^^^ 6 values
+   |         |    
+   |         an array of 4 elements
+   |
+   = help: an assignment pattern has one value for each element of the array, from its left bound to its right one
+
+error: type mismatch: expected real value but found string literal
+   --> /array_replication_errors.va:53:17
+   |
+53 |         x = '{4{"c"}}; // error: type mismatch: expected real value but found string literal
+   |                 ^^^ expected real value
+
+error: 'undeclared' was not found in the current scope
+   --> /array_replication_errors.va:54:22
+   |
+54 |         x = '{2{1.0, undeclared}}; // error: 'undeclared' was not found in the current scope
+   |                      ^^^^^^^^^^ not found
+
+error: type mismatch: expected real value but found string literal
+   --> /array_replication_errors.va:49:33
+   |
+49 |     parameter real p[0:3] = '{4{"a"}}; // error: type mismatch: expected real value but found string literal
+   |                                 ^^^ expected real value
+
+error: type mismatch: expected real value but found string literal
+   --> /array_replication_errors.va:50:28
+   |
+50 |     real v[0:3] = '{2{1.0, "b"}}; // error: type mismatch: expected real value but found string literal
+   |                            ^^^ expected real value
+
