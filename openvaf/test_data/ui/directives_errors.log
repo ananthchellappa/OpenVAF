@@ -1,0 +1,63 @@
+error: invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps
+  --> /directives_errors.va:4:12
+  |
+4 | `timescale 2ns / 1ps // error: invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps
+  |            ^^^^^^^^^ expected a time unit and a time precision, as in `timescale 1ns / 1ps
+
+error: invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps
+  --> /directives_errors.va:5:1
+  |
+5 | `timescale // error: invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps
+  | ^^^^^^^^^^ expected a time unit and a time precision, as in `timescale 1ns / 1ps
+
+error: invalid arguments of `default_nettype: expected a net type or none
+  --> /directives_errors.va:6:18
+  |
+6 | `default_nettype logic // error: invalid arguments of `default_nettype: expected a net type or none
+  |                  ^^^^^ expected a net type or none
+
+error: invalid arguments of `unconnected_drive: expected pull0 or pull1
+  --> /directives_errors.va:7:1
+  |
+7 | `unconnected_drive // error: invalid arguments of `unconnected_drive: expected pull0 or pull1
+  | ^^^^^^^^^^^^^^^^^^ expected pull0 or pull1
+
+error: invalid arguments of `line: expected a line number, a file name and a level, as in `line 3 "file.va" 1
+  --> /directives_errors.va:8:7
+  |
+8 | `line 3 "file.va" // error: invalid arguments of `line: expected a line number, a file name and a level, as in `line 3 "file.va" 1
+  |       ^^^^^^^^^^^ expected a line number, a file name and a level, as in `line 3 "file.va" 1
+
+error: invalid arguments of `begin_keywords: expected a version specifier, as in `begin_keywords "VAMS-2023"
+  --> /directives_errors.va:9:17
+  |
+9 | `begin_keywords VAMS-2023 // error: invalid arguments of `begin_keywords: expected a version specifier, as in `begin_keywords "VAMS-2023"
+  |                 ^^^^^^^^^ expected a version specifier, as in `begin_keywords "VAMS-2023"
+
+error: the compiler directive `endif cannot be part of the text of a macro
+   --> /directives_errors.va:10:13
+   |
+10 | `define FIN `endif // error: the compiler directive `endif cannot be part of the text of a macro
+   |             ^^^^^^ not allowed in the text of a macro
+
+error: `line is a compiler directive: it cannot be the name of a macro
+   --> /directives_errors.va:11:1
+   |
+11 | `define line(x) x // error: `line is a compiler directive: it cannot be the name of a macro
+   | ^^^^^^^^^^^^^^^ the name is taken
+
+warning: unknown version specifier "1800-2017" of `begin_keywords
+   --> /directives_errors.va:13:17
+   |
+13 | `begin_keywords "1800-2017"
+   |                 ^^^^^^^^^^^ not a version of Verilog or Verilog-AMS
+   |
+   = the reserved words are those of Verilog-AMS, whatever the version
+   = help: the versions are "1364-1995", "1364-2001", "1364-2005", "VAMS-2.3" and "VAMS-2023"
+
+warning: unsupported compiler directive `default_transition
+   --> /directives_errors.va:14:1
+   |
+14 | `default_transition 1n
+   | ^^^^^^^^^^^^^^^^^^^ directive ignored
+

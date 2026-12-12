@@ -226,8 +226,136 @@ fn diagnostics(src: &str) -> Vec<String> {
     preprocess(&sources, file).diagnostics.iter().map(|diagnostic| diagnostic.to_string()).collect()
 }
 
-/// The text of a macro is not read for directives. `ifdef, `else, `elsif, `endif, `include,
-/// `undef and `resetall are an error where the macro is defined, once for each.
+/// The directives of Verilog-AMS 2023, 10.1 that change nothing of an analog block are read
+/// with their arguments and leave nothing in the text: the time unit of digital delays,
+/// cells, the type of implicit nets, the discipline of discrete signals, the drive of
+/// unconnected ports, pragmas, `line, the set of reserved words and `resetall.
+///
+/// Before, `resetall was a warning and each of the others was "macro '`timescale' has not
+/// been declared".
+#[test]
+fn ignored_directives() {
+    check_prepocessor_single_file(
+        r#"
+`timescale 1ns / 1ps
+`celldefine
+`default_nettype none
+`default_discipline electrical
+`default_discipline
+`begin_keywords "VAMS-2023"
+`pragma protect begin
+`pragma reset protect, level = 2
+`line 12 "other.va" 1
+`unconnected_drive pull1
+`nounconnected_drive
+`resetall
+module m; // kept
+`endcelldefine first `celldefine second
+`end_keywords
+`timescale 10 us/100 ns // a comment after the arguments
+`timescale 100s/1fs
+`define TS 1ms/1us
+`timescale `TS
+`ifdef TS `timescale 1ns/1ns `endif third
+`ifdef NOT_DEFINED `timescale nonsense `endif fourth
+`define HEADER `timescale 1ns/1ps
+`define CELL(x) `celldefine x `endcelldefine
+`define TWO_LINES `timescale 1ns/1ps \
+    `default_nettype none \
+    sixth
+`HEADER fifth
+`CELL(`TWO_LINES)
+endmodule
+"#,
+        "ignored_directives",
+    )
+}
+
+/// The arguments of such a directive are those of its line and are checked: a line that
+/// is not the directive is not dropped without a word.
+#[test]
+fn directive_arguments() {
+    let invalid = [
+        ("`timescale", "a time unit and a time precision, as in `timescale 1ns / 1ps"),
+        ("`timescale 1ns", "a time unit and a time precision, as in `timescale 1ns / 1ps"),
+        ("`timescale 2ns/1ps", "a time unit and a time precision, as in `timescale 1ns / 1ps"),
+        ("`timescale 1ns/1xs", "a time unit and a time precision, as in `timescale 1ns / 1ps"),
+        (
+            "`timescale 1ns/1ps module m;",
+            "a time unit and a time precision, as in `timescale 1ns / 1ps",
+        ),
+        ("`default_nettype", "a net type or none"),
+        ("`default_nettype logic", "a net type or none"),
+        ("`default_nettype wire wire", "a net type or none"),
+        (
+            "`default_discipline electrical foo",
+            "nothing, a discipline, or a discipline and a qualifier",
+        ),
+        ("`default_discipline 1", "nothing, a discipline, or a discipline and a qualifier"),
+        ("`unconnected_drive", "pull0 or pull1"),
+        ("`unconnected_drive pull2", "pull0 or pull1"),
+        ("`pragma", "the name of the pragma"),
+        ("`pragma 1", "the name of the pragma"),
+        ("`line 3 \"a.va\"", "a line number, a file name and a level, as in `line 3 \"file.va\" 1"),
+        (
+            "`line x \"a.va\" 1",
+            "a line number, a file name and a level, as in `line 3 \"file.va\" 1",
+        ),
+        (
+            "`line 3 \"a.va\" 3",
+            "a line number, a file name and a level, as in `line 3 \"file.va\" 1",
+        ),
+        ("`begin_keywords", "a version specifier, as in `begin_keywords \"VAMS-2023\""),
+        ("`begin_keywords VAMS-2023", "a version specifier, as in `begin_keywords \"VAMS-2023\""),
+        ("`default_transition", "a transition time"),
+    ];
+    for (line, expected) in invalid {
+        let name = line.split(' ').next().unwrap();
+        // the line that follows is not part of the arguments
+        let src = format!("first\n{line}\nlast\n");
+        assert_eq!(
+            diagnostics(&src),
+            [format!("invalid arguments of {name}: expected {expected}")],
+            "{line}"
+        );
+    }
+
+    let valid = [
+        "`timescale 1s/1s",
+        "`timescale 100 ms / 10 us",
+        "`timescale 10ns/1fs /* a comment */",
+        "`default_nettype wire",
+        "`default_nettype uwire",
+        "`default_discipline logic wire",
+        "`default_discipline \\escaped.name supply0",
+        "`unconnected_drive pull0",
+        "`pragma once",
+        "`line 1 \"\" 0",
+        "`line 4000 \"/a path/file.va\" 2",
+        "`begin_keywords \"1364-1995\"",
+        "`begin_keywords \"1364-2001\"",
+        "`begin_keywords \"1364-2005\"",
+        "`begin_keywords \"VAMS-2.3\"",
+        "`begin_keywords \"VAMS-2023\"",
+    ];
+    for line in valid {
+        let src = format!("first\n{line}\nlast\n");
+        assert_eq!(diagnostics(&src), [] as [String; 0], "{line}");
+    }
+
+    // the two that are read and reported
+    assert_eq!(
+        diagnostics("`begin_keywords \"1800-2017\"\n"),
+        ["unknown version specifier \"1800-2017\" of `begin_keywords"]
+    );
+    assert_eq!(
+        diagnostics("`default_transition 1n\nmodule m; endmodule\n"),
+        ["unsupported compiler directive `default_transition"]
+    );
+}
+
+/// The text of a macro is not read for directives. `ifdef, `else, `elsif, `endif, `include
+/// and `undef are an error where the macro is defined, once for each.
 ///
 /// Before, the compiler did not come back from such a line: it filled the memory with
 /// copies of the message "encountered unexpected token!" until the system stopped it.
@@ -251,6 +379,20 @@ fn directive_in_macro() {
     assert_eq!(
         diagnostics("`define ID(x) x\n`define USE `ID(`endif)\nlast\n"),
         ["the compiler directive `endif cannot be part of the text of a macro"]
+    );
+
+    // A directive that is read and has no effect has none in the text of a macro either
+    // (ignored_directives has what is left of such a macro: nothing). Its arguments may be
+    // those of the macro.
+    assert_eq!(
+        diagnostics(
+            "`define TS(unit) `timescale unit/1ps\n`define RST `resetall\n`TS(1ns)\n`RST\nlast\n"
+        ),
+        [] as [String; 0]
+    );
+    assert_eq!(
+        diagnostics("`define DT `default_transition 1n\nlast\n"),
+        ["unsupported compiler directive `default_transition"]
     );
 }
 
@@ -311,4 +453,80 @@ fn include_depth() {
     // the file itself and 100 times as an included file: "first" and "last" of each
     let identifiers = ts.iter().filter(|token| format!("{:?}", token.kind) == "IDENT").count();
     assert_eq!(identifiers, 202);
+}
+
+/// The name of a compiler directive cannot be the name of a macro: with `` `define line(x) x ``,
+/// `` `line(1) `` would be the directive and not the macro.
+#[test]
+fn macro_named_like_directive() {
+    let directives = [
+        "define",
+        "undef",
+        "include",
+        "ifdef",
+        "ifndef",
+        "else",
+        "elsif",
+        "endif",
+        "resetall",
+        "timescale",
+        "celldefine",
+        "endcelldefine",
+        "default_nettype",
+        "default_discipline",
+        "default_transition",
+        "unconnected_drive",
+        "nounconnected_drive",
+        "pragma",
+        "line",
+        "begin_keywords",
+        "end_keywords",
+    ];
+    for name in directives {
+        assert_eq!(
+            diagnostics(&format!("`define {name} 1\nlast\n")),
+            [format!("`{name} is a compiler directive: it cannot be the name of a macro")],
+            "{name}"
+        );
+    }
+    // with arguments as well, and the macro is not defined then
+    assert_eq!(
+        diagnostics("`define line(x) x\n`ifdef line\n`undefined_macro\n`endif\n"),
+        ["`line is a compiler directive: it cannot be the name of a macro"]
+    );
+    // other names
+    assert_eq!(
+        diagnostics(
+            "`define LINE 1\n`define timescales 2\n`define __FILE__ \"f\"\n`LINE `timescales `__FILE__\n"
+        ),
+        [] as [String; 0]
+    );
+}
+
+/// "The `undef compiler directive shall have no effect on predefined Verilog-AMS macros"
+/// (Verilog-AMS 2023, 10.4): those whose name begins with `__VAMS_`.
+#[test]
+fn undef_of_predefined_macro() {
+    const SRC: &str = r#"
+`undef __VAMS_ENABLE__
+`undef __VAMS_COMPACT_MODELING__
+`undef OTHER
+`ifdef __VAMS_ENABLE__
+enabled
+`endif
+`ifdef __VAMS_COMPACT_MODELING__
+compact
+`endif
+`ifdef OTHER
+other
+`endif
+"#;
+    let sources = TestSourceProvider::new(vec![]).with_macro_flags(&[
+        "__VAMS_ENABLE__",
+        "__VAMS_COMPACT_MODELING__",
+        "OTHER",
+    ]);
+    let file =
+        sources.vfs.borrow_mut().add_virt_file("/macro_expansion_test.va", SRC.to_owned().into());
+    check_prepocessor(sources, file, "undef_of_predefined_macro")
 }

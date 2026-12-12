@@ -1,0 +1,28 @@
+// The compiler directives of Verilog-AMS 2023, 10.1 that change nothing of an analog block are read, and
+// `__VAMS_ENABLE__ is defined (10.5) and stays defined (10.4).
+`timescale 1ns / 1ps
+`default_nettype none
+`begin_keywords "VAMS-2023"
+`celldefine
+`include "disciplines.vams"
+`ifdef __VAMS_ENABLE__
+`define GAIN 2.0
+`endif
+`undef __VAMS_ENABLE__
+`ifndef __VAMS_ENABLE__
+`define GAIN not_a_gain
+`endif
+`pragma protect
+`line 100 "elsewhere.va" 1
+`resetall
+module directives(a, b);
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ `GAIN * V(a, b);
+endmodule
+`endcelldefine
+`end_keywords
+`unconnected_drive pull1
+`nounconnected_drive
+`default_discipline
+`timescale 10 us / 100 ns // the unit of a digital delay

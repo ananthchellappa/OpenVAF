@@ -15,8 +15,9 @@ use vfs::{FileId, VfsPath};
 use crate::diagnostics::PreprocessorDiagnostic::{
     self, MacroArgumentCountMismatch, MacroNotFound, UnexpectedToken,
 };
+use crate::directives::{expected_arguments, KEYWORD_VERSIONS};
 use crate::grammar::{parse_condition, parse_define, parse_include, parse_macro_call};
-use crate::parser::{CompilerDirective, Parser, PreprocessorToken};
+use crate::parser::{CompilerDirective, LineDirective, Parser, PreprocessorToken};
 use crate::sourcemap::{CtxSpan, FileSpan, SourceContext, SourceMap};
 use crate::{Diagnostics, FileReadError, ScopedTextArea, SourceProvider, Token};
 
@@ -268,7 +269,16 @@ impl<'a> Processor<'a> {
         match p.current() {
             PreprocessorToken::Define { end } => {
                 if let Some((name, def)) = parse_define(p, err, &mut self.source_map, end) {
-                    self.define_macro(name, def, err)
+                    if name == "define" || CompilerDirective::of(name) != CompilerDirective::Macro {
+                        // The names of the directives are taken: such a macro could not be
+                        // called, `line is the directive (IEEE Std 1364-2005, 19.3.1)
+                        err.push(PreprocessorDiagnostic::MacroNamedLikeDirective {
+                            name: name.to_owned(),
+                            span: def.head_span(),
+                        })
+                    } else {
+                        self.define_macro(name, def, err)
+                    }
                 }
             }
             PreprocessorToken::CompilerDirective => match p.compiler_directive() {
@@ -312,7 +322,10 @@ impl<'a> Processor<'a> {
                 CompilerDirective::Undef => {
                     p.bump();
                     let name = p.current_text();
-                    if self.macros.contains_key(name) {
+                    if name.starts_with("__VAMS_") {
+                        // "The `undef compiler directive shall have no effect on predefined
+                        // Verilog-AMS macros" (Verilog-AMS 2023, 10.4)
+                    } else if self.macros.contains_key(name) {
                         self.macros.remove(name);
                     } else {
                         err.push(PreprocessorDiagnostic::MacroNotDefined {
@@ -322,13 +335,39 @@ impl<'a> Processor<'a> {
                     }
                     p.bump();
                 }
-                CompilerDirective::ResetAll => {
+                // read and without an effect: see directives.rs
+                CompilerDirective::Ignored => p.bump(),
+                CompilerDirective::IgnoredLine(directive) => {
                     let name = p.current_text();
-                    err.push(PreprocessorDiagnostic::UnsupportedCompDir {
-                        name: name.to_owned(),
-                        span: p.current_span(),
-                    });
+                    let name_span = p.current_span();
                     p.bump();
+                    let (args, range, calls_macro) = p.bump_rest_of_line();
+                    let span =
+                        if args.is_empty() { name_span } else { CtxSpan { range, ctx: p.ctx() } };
+                    // the text of a macro among the arguments is not known here
+                    let expected =
+                        if calls_macro { None } else { expected_arguments(directive, &args) };
+                    if let Some(expected) = expected {
+                        err.push(PreprocessorDiagnostic::InvalidDirectiveArguments {
+                            name: name.to_owned(),
+                            expected,
+                            span,
+                        });
+                    } else if directive == LineDirective::DefaultTransition {
+                        // the one of these directives that changes an analog block
+                        err.push(PreprocessorDiagnostic::UnsupportedCompDir {
+                            name: name.to_owned(),
+                            span: name_span,
+                        });
+                    } else if directive == LineDirective::BeginKeywords
+                        && !calls_macro
+                        && !KEYWORD_VERSIONS.contains(&args[0])
+                    {
+                        err.push(PreprocessorDiagnostic::UnknownKeywordsVersion {
+                            name: args[0].to_owned(),
+                            span,
+                        });
+                    }
                 }
                 CompilerDirective::Macro => {
                     let (call, range) =

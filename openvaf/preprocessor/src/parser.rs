@@ -296,16 +296,73 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.do_bump(true, err)
     }
 
+    /// Consumes the tokens that follow on the line of the token that was consumed last: the
+    /// arguments of a compiler directive. It stops in front of a directive that is not the
+    /// call of a macro (an `endif on the same line is not an argument).
+    ///
+    /// Returns the texts of the tokens, the range from the first to the last (empty and at
+    /// the end of the directive if there is none) and whether a macro is called among them:
+    /// its text is not known here.
+    pub(crate) fn bump_rest_of_line(&mut self) -> (Vec<&'a str>, TextRange, bool) {
+        let mut texts = Vec::new();
+        let mut range = TextRange::empty(self.previous_range().end());
+        let mut calls_macro = false;
+        while !self.at(PreprocessorToken::Eof) {
+            let gap = TextRange::new(self.previous_range().end(), self.offset);
+            if self.src[gap].contains('\n') {
+                break;
+            }
+            if self.at(PreprocessorToken::CompilerDirective) {
+                if self.compiler_directive() != CompilerDirective::Macro {
+                    break;
+                }
+                calls_macro = true;
+            } else if matches!(self.current(), PreprocessorToken::Define { .. }) {
+                break;
+            }
+            let token = self.current_range();
+            range = if texts.is_empty() { token } else { range.cover(token) };
+            texts.push(self.current_text());
+            self.bump();
+        }
+        (texts, range, calls_macro)
+    }
+
     pub(crate) fn compiler_directive(&self) -> CompilerDirective {
-        match self.current_text() {
-            "`include" => CompilerDirective::Include,
-            "`ifdef" => CompilerDirective::IfDef,
-            "`ifndef" => CompilerDirective::IfNotDef,
-            "`else" => CompilerDirective::Else,
-            "`elsif" => CompilerDirective::ElseIf,
-            "`endif" => CompilerDirective::EndIf,
-            "`undef" => CompilerDirective::Undef,
-            "`resetall" => CompilerDirective::ResetAll,
+        // the text of the token begins with the accent grave
+        CompilerDirective::of(&self.current_text()[1..])
+    }
+}
+
+impl CompilerDirective {
+    /// `name` is the directive without its accent grave. `` `define `` is a token of its own
+    /// and is not among them.
+    pub(crate) fn of(name: &str) -> CompilerDirective {
+        match name {
+            "include" => CompilerDirective::Include,
+            "ifdef" => CompilerDirective::IfDef,
+            "ifndef" => CompilerDirective::IfNotDef,
+            "else" => CompilerDirective::Else,
+            "elsif" => CompilerDirective::ElseIf,
+            "endif" => CompilerDirective::EndIf,
+            "undef" => CompilerDirective::Undef,
+            "resetall"
+            | "celldefine"
+            | "endcelldefine"
+            | "nounconnected_drive"
+            | "end_keywords" => CompilerDirective::Ignored,
+            "timescale" => CompilerDirective::IgnoredLine(LineDirective::Timescale),
+            "default_nettype" => CompilerDirective::IgnoredLine(LineDirective::DefaultNettype),
+            "default_discipline" => {
+                CompilerDirective::IgnoredLine(LineDirective::DefaultDiscipline)
+            }
+            "unconnected_drive" => CompilerDirective::IgnoredLine(LineDirective::UnconnectedDrive),
+            "pragma" => CompilerDirective::IgnoredLine(LineDirective::Pragma),
+            "line" => CompilerDirective::IgnoredLine(LineDirective::Line),
+            "begin_keywords" => CompilerDirective::IgnoredLine(LineDirective::BeginKeywords),
+            "default_transition" => {
+                CompilerDirective::IgnoredLine(LineDirective::DefaultTransition)
+            }
             _ => CompilerDirective::Macro,
         }
     }
@@ -333,6 +390,26 @@ pub enum CompilerDirective {
     ElseIf,
     EndIf,
     Undef,
-    ResetAll,
+    /// A directive without arguments that changes nothing of what this compiler reads:
+    /// `resetall, `celldefine, `endcelldefine, `nounconnected_drive, `end_keywords
+    Ignored,
+    /// A directive whose arguments are the rest of its line
+    IgnoredLine(LineDirective),
     Macro,
+}
+
+/// The directives with arguments that are read and have no effect on an analog block
+/// (Verilog-AMS 2023, 10.1 lists them)
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub enum LineDirective {
+    Timescale,
+    DefaultNettype,
+    DefaultDiscipline,
+    UnconnectedDrive,
+    Pragma,
+    Line,
+    BeginKeywords,
+    /// The one with an effect on an analog block (the times of a `transition()` without
+    /// them): it is reported as not supported
+    DefaultTransition,
 }

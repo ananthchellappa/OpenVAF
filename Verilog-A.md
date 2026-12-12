@@ -36,6 +36,7 @@ Verilog-A constructs that do not introduce hidden state
 - `analysis()` with one name or with a list: `analysis("ac", "noise")` is 1 if one of the names is the analysis that runs (Verilog-AMS 2023, 4.6.1). Which names are true in which evaluation is the simulator's side
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
 - module instantiation (via flattening)
+- the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
 - named events: `event a;`, `-> a;`, `@(a)` (see [Named events](#named-events))
@@ -706,6 +707,26 @@ What a never-reached statement still leaves is storage and flags, which the desc
 - the flag that the module waits for `@(initial_step)` or `@(final_step)`: the simulator signals the step, and no statement runs.
 
 Checked in ngspice with and without `-s`, at two time scales (a ramp of 1 s and of 1 µs) and two tolerances (`reltol` 1e-3 and 1e-6), with the statement in front of and behind the live ones: 31 cases. Before the change 26 of them failed in one of their forms: the compiler stopped on 17, ngspice reported a singular matrix for 6 and returned wrong values for 7 (some cases fail in one way with the statement in front and in another with it behind). The other 5 are a never-reached filter alone and the four that a parameter switches. With the event controls there are 52 cases, 18 of them a never-reached event control (alone, in a list, beside live operators and live event controls, a named event that such a statement waits for or triggers): all pass, and for each of the 18 the library is byte for byte that of the module without the statement.
+
+Compiler directives
+===================
+"The following compiler directives are supported" (Verilog-AMS 2023, 10.1) lists 23 of them. The directives of macros, conditions and files work as they did: `` `define ``, `` `undef ``, `` `ifdef ``, `` `ifndef ``, `` `else ``, `` `elsif ``, `` `endif ``, `` `include ``. Of the others, each was "macro '`timescale' has not been declared" before, and `` `resetall `` a warning. A file that is written for more than one tool has them, and no longer has to be edited:
+
+- `` `timescale 1ns / 1ps ``, `` `celldefine `` and `` `endcelldefine ``, `` `default_nettype none ``, `` `default_discipline [discipline [qualifier]] ``, `` `unconnected_drive pull1 `` and `` `nounconnected_drive ``, `` `pragma name ... ``, `` `line 3 "file.va" 1 ``, `` `begin_keywords "VAMS-2023" `` and `` `end_keywords ``, `` `resetall `` are read and change nothing. The time unit of digital delays, cells, the type of implicit nets, the discipline of discrete signals ("applied by discipline resolution ... to all discrete signals without a discipline declaration", 10.2) and the drive of unconnected ports have no meaning for a module that has an analog block only. A message names the real file and line whatever `` `line `` says, and the reserved words are those of this compiler whatever the version of `` `begin_keywords `` is.
+- The arguments of such a directive are what follows on its line, and they are checked: `` `timescale 2ns / 1ps `` is "invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps". So is anything else on the line (`` `timescale 1ns / 1ps module m; ``): a line that is not the directive is not dropped without a word. A macro among the arguments is taken as it is. A version of `` `begin_keywords `` that the standard does not list (it lists "1364-1995", "1364-2001", "1364-2005", "VAMS-2.3" and "VAMS-2023") is a warning.
+- In the text of a macro such a directive has no effect either and leaves nothing: `` `define HEADER `timescale 1ns / 1ps ``.
+- `` `default_transition 1n `` is the one of them that changes an analog block, the rise and fall time of a `transition()` that has none (10.3). It is not supported: the directive is read and a warning says so.
+- `` `__FILE__ `` and `` `__LINE__ `` (10.7) are not supported.
+- The name of a compiler directive cannot be the name of a macro: `` `define line(x) x `` is "`line is a compiler directive: it cannot be the name of a macro". IEEE Std 1364-2005 (19.3.1) has the directives as macro names that are taken; its text was not at hand, this is not a quotation. Before, such a macro could be defined and, for the directives that the compiler did not know, called.
+- `__VAMS_ENABLE__` is defined, as the standard asks ("This macro shall always be defined during the parsing of Verilog-AMS source text", 10.5), beside `__OPENVAF__`, `__VAMS__` and `__VAMS_COMPACT_MODELING__`. `` `undef `` of a macro whose name begins with `__VAMS_` does nothing: "The `undef compiler directive shall have no effect on predefined Verilog-AMS macros" (10.4).
+
+Three sources that the compiler did not come back from are errors now:
+
+- `` `ifdef ``, `` `else ``, `` `elsif ``, `` `endif ``, `` `include `` or `` `undef `` in the text of a macro (`` `define FIN `endif ``): "the compiler directive `endif cannot be part of the text of a macro". Before, the compiler filled the memory of the machine with one message until the system stopped it.
+- A macro whose text calls the macro again, itself or by way of other macros (`` `define A `A ``), where it is used: "macro '`A' was called recursively". Before, the compiler stopped with a full stack. A macro in an argument of its own call (`` `MAX(`MAX(a, b), c) ``) is no recursion.
+- Files that include one another more than 100 deep, which a file that includes itself does: "files are included more than 100 deep". Before, a full stack as well.
+
+Tests: in `openvaf/preprocessor/src/tests.rs` `ignored_directives`, `directive_arguments` (20 lines that are refused, 16 that are accepted, the two warnings), `directive_in_macro`, `macro_recursion`, `include_depth`, `macro_named_like_directive`, `undef_of_predefined_macro`; the ui tests `directives.va` (no message), `directives_errors.va`, `preprocessor_errors.va` and `include_self.va`. In ngspice: `local-probes/ngspice-ver_55/directives/run.py`, every case with `-s` and without, and the module with all the directives around it in an operating point.
 
 Random generators
 =================

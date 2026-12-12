@@ -83,6 +83,43 @@ impl Diagnostic for PreprocessorDiagnostic {
                     message: "directive ignored".to_owned(),
                 }])
             }
+            PreprocessorDiagnostic::InvalidDirectiveArguments { expected, span, .. } => {
+                let span = span.to_file_span(&sm);
+
+                Report::error().with_labels(vec![Label {
+                    style: LabelStyle::Primary,
+                    file_id: span.file,
+                    range: span.range.into(),
+                    message: format!("expected {expected}"),
+                }])
+            }
+            PreprocessorDiagnostic::UnknownKeywordsVersion { span, .. } => {
+                let span = span.to_file_span(&sm);
+
+                Report::warning()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "not a version of Verilog or Verilog-AMS".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "the reserved words are those of Verilog-AMS, whatever the version"
+                            .to_owned(),
+                        "help: the versions are \"1364-1995\", \"1364-2001\", \"1364-2005\", \"VAMS-2.3\" and \"VAMS-2023\""
+                            .to_owned(),
+                    ])
+            }
+            PreprocessorDiagnostic::MacroNamedLikeDirective { span, .. } => {
+                let span = span.to_file_span(&sm);
+
+                Report::error().with_labels(vec![Label {
+                    style: LabelStyle::Primary,
+                    file_id: span.file,
+                    range: span.range.into(),
+                    message: "the name is taken".to_owned(),
+                }])
+            }
             PreprocessorDiagnostic::DirectiveInMacro { span, .. } => {
                 let span = span.to_file_span(&sm);
 

@@ -186,7 +186,11 @@ fn sourcemap(db: &dyn BaseDB, root_file: FileId) -> Arc<SourceMap> {
     db.preprocess(root_file).sm
 }
 
-pub const STANDARD_FLAGS: [&str; 3] = ["__OPENVAF__", "__VAMS__", "__VAMS_COMPACT_MODELING__"];
+/// The macros that are always defined. `__VAMS_ENABLE__` "shall always be defined during the
+/// parsing of Verilog-AMS source text", `__VAMS_COMPACT_MODELING__` "if and only if all the
+/// compact modeling extensions are supported" (Verilog-AMS 2023, 10.5).
+pub const STANDARD_FLAGS: [&str; 4] =
+    ["__OPENVAF__", "__VAMS__", "__VAMS_ENABLE__", "__VAMS_COMPACT_MODELING__"];
 
 impl<'a> dyn BaseDB + 'a {
     pub fn as_src_provider(&self) -> impl SourceProvider + '_ {

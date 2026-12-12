@@ -1,0 +1,19 @@
+// The arguments of a compiler directive that is read and has no effect are checked, and a directive
+// in the text of a macro is an error.
+`include "disciplines.vams"
+`timescale 2ns / 1ps // error: invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps
+`timescale // error: invalid arguments of `timescale: expected a time unit and a time precision, as in `timescale 1ns / 1ps
+`default_nettype logic // error: invalid arguments of `default_nettype: expected a net type or none
+`unconnected_drive // error: invalid arguments of `unconnected_drive: expected pull0 or pull1
+`line 3 "file.va" // error: invalid arguments of `line: expected a line number, a file name and a level, as in `line 3 "file.va" 1
+`begin_keywords VAMS-2023 // error: invalid arguments of `begin_keywords: expected a version specifier, as in `begin_keywords "VAMS-2023"
+`define FIN `endif // error: the compiler directive `endif cannot be part of the text of a macro
+`define line(x) x // error: `line is a compiler directive: it cannot be the name of a macro
+// the two that are read and reported with a warning
+`begin_keywords "1800-2017"
+`default_transition 1n
+module directives_errors(a, b);
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule

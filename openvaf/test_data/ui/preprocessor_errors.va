@@ -1,11 +1,13 @@
 // What the text of a macro cannot be: a macro that calls itself, and `endif and the other directives
-// of conditions and files.
+// of conditions and files. A directive without an effect has none in the text of a macro either.
 `include "disciplines.vams"
 `define A + 0 `A // error: macro '`A' was called recursively
 `define B `C
 `define C + 1 `B // error: macro '`B' was called recursively
 `define UNUSED `UNUSED
 `define FIN `endif // error: the compiler directive `endif cannot be part of the text of a macro
+`define TS `timescale 1ns / 1ps
+`TS
 module preprocessor_errors(a, b);
     inout a, b;
     electrical a, b;

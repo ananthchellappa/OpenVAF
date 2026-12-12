@@ -13,7 +13,7 @@ use text_size::TextRange;
 use typed_index_collections::TiVec;
 
 use crate::diagnostics::PreprocessorDiagnostic::{self, UnexpectedEof};
-use crate::parser::{CompilerDirective, FullTokenIdx, Parser, PreprocessorToken};
+use crate::parser::{CompilerDirective, FullTokenIdx, LineDirective, Parser, PreprocessorToken};
 use crate::processor::{Macro, MacroArg, MacroCall, ParsedToken, ParsedTokenKind, Processor};
 use crate::sourcemap::{CtxSpan, SourceMap};
 use crate::Diagnostics;
@@ -212,18 +212,37 @@ fn parse_macro_token<'a>(
     }
 
     if p.at(PreprocessorToken::CompilerDirective) {
-        if p.compiler_directive() == CompilerDirective::Macro {
-            let (call, range) = parse_macro_call(p, err, args, sm, end);
-            dst.push(ParsedToken { range, kind: ParsedTokenKind::MacroCall(call) });
-        } else {
-            // `ifdef, `else, `elsif, `endif, `include, `undef, `resetall: the text of a macro
-            // is not read for them. The directive is skipped. Left where it is, the loop of
-            // the caller came back to it for ever and filled the memory with its message.
-            err.push(PreprocessorDiagnostic::DirectiveInMacro {
-                name: p.current_text().to_owned(),
-                span: CtxSpan { ctx: p.ctx, range: p.current_range() },
-            });
-            p.bump();
+        match p.compiler_directive() {
+            CompilerDirective::Macro => {
+                let (call, range) = parse_macro_call(p, err, args, sm, end);
+                dst.push(ParsedToken { range, kind: ParsedTokenKind::MacroCall(call) });
+            }
+            // A directive that is read and has no effect has none here either: nothing of
+            // it becomes text of the macro. Its arguments may name those of the macro, so
+            // they are not checked.
+            CompilerDirective::Ignored => p.bump(),
+            CompilerDirective::IgnoredLine(directive) => {
+                let name = p.current_text();
+                let span = p.current_span();
+                p.bump();
+                p.bump_rest_of_line();
+                if directive == LineDirective::DefaultTransition {
+                    err.push(PreprocessorDiagnostic::UnsupportedCompDir {
+                        name: name.to_owned(),
+                        span,
+                    });
+                }
+            }
+            // `ifdef, `else, `elsif, `endif, `include, `undef: the text of a macro is not
+            // read for them. The directive is skipped. Left where it is, the loop of the
+            // caller came back to it for ever and filled the memory with its message.
+            _ => {
+                err.push(PreprocessorDiagnostic::DirectiveInMacro {
+                    name: p.current_text().to_owned(),
+                    span: CtxSpan { ctx: p.ctx, range: p.current_range() },
+                });
+                p.bump();
+            }
         }
         return;
     }

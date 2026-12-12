@@ -8,6 +8,7 @@ use crate::processor::Processor;
 // use tracing::trace_span;
 
 pub mod diagnostics;
+mod directives;
 mod grammar;
 mod parser;
 mod processor;

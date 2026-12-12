@@ -12,8 +12,15 @@ pub enum PreprocessorDiagnostic {
     MacroNotDefined { name: String, span: CtxSpan },
     MacroRecursion { name: String, span: CtxSpan },
     UnsupportedCompDir { name: String, span: CtxSpan },
+    // The arguments of a directive that is read and has no effect are not what the standard
+    // has for it. `span` is that of the arguments, or of the directive if it has none.
+    InvalidDirectiveArguments { name: String, expected: &'static str, span: CtxSpan },
+    // `begin_keywords with a version specifier that the standard does not list
+    UnknownKeywordsVersion { name: String, span: CtxSpan },
     // A directive that is not the call of a macro, in the text of a macro
     DirectiveInMacro { name: String, span: CtxSpan },
+    // `define of a name that is a compiler directive
+    MacroNamedLikeDirective { name: String, span: CtxSpan },
     // More than `limit` files that include one another
     IncludeTooDeep { limit: u32, span: CtxSpan },
     FileNotFound { file: String, error: io::ErrorKind, span: Option<CtxSpan> },
@@ -32,7 +39,10 @@ impl_display! {
         MacroNotDefined{name,..} =>  "cannot undefine macro '`{}'", name;
         MacroRecursion { name,..} => "macro '`{}' was called recursively",name;
         UnsupportedCompDir { name,.. } => "unsupported compiler directive {}",name;
+        InvalidDirectiveArguments { name, expected, .. } => "invalid arguments of {}: expected {}", name, expected;
+        UnknownKeywordsVersion { name, .. } => "unknown version specifier {} of `begin_keywords", name;
         DirectiveInMacro { name, .. } => "the compiler directive {} cannot be part of the text of a macro", name;
+        MacroNamedLikeDirective { name, .. } => "`{} is a compiler directive: it cannot be the name of a macro", name;
         IncludeTooDeep { limit, .. } => "files are included more than {} deep", limit;
         FileNotFound { file, error, .. } => "failed to read '{}': {}", file, std::io::Error::from(*error);
         InvalidTextFormat {  file, ..} => "failed to read {}: file contents are not valid text", file;
