@@ -1,0 +1,174 @@
+error: an array of 3 elements is assigned 2 values
+   --> /array_assign_errors.va:21:13
+   |
+21 |         x = '{1.0, 2.0}; // error: an array of 3 elements is assigned 2 values
+   |         -   ^^^^^^^^^^^ 2 values
+   |         |    
+   |         an array of 3 elements
+   |
+   = help: an assignment pattern has one value for each element of the array, from its left bound to its right one
+
+error: an array of 3 elements is assigned 4 values
+   --> /array_assign_errors.va:22:13
+   |
+22 |         x = '{1.0, 2.0, 3.0, 4.0}; // error: an array of 3 elements is assigned 4 values
+   |         -   ^^^^^^^^^^^^^^^^^^^^^ 4 values
+   |         |    
+   |         an array of 3 elements
+   |
+   = help: an assignment pattern has one value for each element of the array, from its left bound to its right one
+
+error: an array of 3 elements is assigned an array of 4 elements
+   --> /array_assign_errors.va:23:13
+   |
+23 |         x = four; // error: an array of 3 elements is assigned an array of 4 elements
+   |         -   ^^^^ an array of 4 elements
+   |         |    
+   |         an array of 3 elements
+   |
+   = "Every dimension of the source array shall have the same number of elements as the target array." (Verilog-AMS 2023, 5.7)
+
+error: an array of 3 elements is assigned an array of 2 elements
+   --> /array_assign_errors.va:24:13
+   |
+24 |         x = two; // error: an array of 3 elements is assigned an array of 2 elements
+   |         -   ^^^ an array of 2 elements
+   |         |    
+   |         an array of 3 elements
+   |
+   = "Every dimension of the source array shall have the same number of elements as the target array." (Verilog-AMS 2023, 5.7)
+
+error: an array of real elements is assigned an array of integer elements
+   --> /array_assign_errors.va:26:13
+   |
+26 |         x = n; // error: an array of real elements is assigned an array of integer elements
+   |         -   ^ an array of integer elements
+   |         |    
+   |         an array of real elements
+   |
+   = "The element types of source and target shall be equivalent." (Verilog-AMS 2023, 5.7); a value of an assignment pattern '{...} is converted
+
+error: an array of integer elements is assigned an array of real elements
+   --> /array_assign_errors.va:27:13
+   |
+27 |         n = x; // error: an array of integer elements is assigned an array of real elements
+   |         -   ^ an array of real elements
+   |         |    
+   |         an array of integer elements
+   |
+   = "The element types of source and target shall be equivalent." (Verilog-AMS 2023, 5.7); a value of an assignment pattern '{...} is converted
+
+error: an array of integer elements is assigned an array of real elements
+   --> /array_assign_errors.va:28:13
+   |
+28 |         n = c; // error: an array of integer elements is assigned an array of real elements
+   |         -   ^ an array of real elements
+   |         |    
+   |         an array of integer elements
+   |
+   = "The element types of source and target shall be equivalent." (Verilog-AMS 2023, 5.7); a value of an assignment pattern '{...} is converted
+
+error: an array of real elements is assigned an array of integer elements
+   --> /array_assign_errors.va:29:13
+   |
+29 |         x = k; // error: an array of real elements is assigned an array of integer elements
+   |         -   ^ an array of integer elements
+   |         |    
+   |         an array of real elements
+   |
+   = "The element types of source and target shall be equivalent." (Verilog-AMS 2023, 5.7); a value of an assignment pattern '{...} is converted
+
+error: an array of string elements is assigned an array of real elements
+   --> /array_assign_errors.va:30:13
+   |
+30 |         s = x; // error: an array of string elements is assigned an array of real elements
+   |         -   ^ an array of real elements
+   |         |    
+   |         an array of string elements
+   |
+   = "The element types of source and target shall be equivalent." (Verilog-AMS 2023, 5.7); a value of an assignment pattern '{...} is converted
+
+error: type mismatch: expected real value but found string literal
+   --> /array_assign_errors.va:32:15
+   |
+32 |         x = '{"a", 2.0, 3.0}; // error: type mismatch: expected real value but found string literal
+   |               ^^^ expected real value
+
+error: type mismatch: expected string value but found real literal
+   --> /array_assign_errors.va:33:25
+   |
+33 |         s = '{"a", "b", 3.0}; // error: type mismatch: expected string value but found real literal
+   |                         ^^^ expected string value
+
+error: the array 'x' is assigned a value that is no array
+   --> /array_assign_errors.va:35:13
+   |
+35 |         x = 1.0; // error: the array 'x' is assigned a value that is no array
+   |         -   ^^^ no array
+   |         |    
+   |         an array
+   |
+   = help: assign an assignment pattern '{...} or an array of the same size, or an element: x[i] = ...
+
+error: the array 'x' is assigned a value that is no array
+   --> /array_assign_errors.va:36:13
+   |
+36 |         x = t; // error: the array 'x' is assigned a value that is no array
+   |         -   ^ no array
+   |         |    
+   |         an array
+   |
+   = help: assign an assignment pattern '{...} or an array of the same size, or an element: x[i] = ...
+
+error: the array 'x' is assigned a value that is no array
+   --> /array_assign_errors.va:37:13
+   |
+37 |         x = four[0]; // error: the array 'x' is assigned a value that is no array
+   |         -   ^^^^^^^ no array
+   |         |    
+   |         an array
+   |
+   = help: assign an assignment pattern '{...} or an array of the same size, or an element: x[i] = ...
+
+error: an array of 3 elements is assigned 0 values
+   --> /array_assign_errors.va:38:13
+   |
+38 |         x = '{}; // error: an array of 3 elements is assigned 0 values
+   |         -   ^^^ 0 values
+   |         |    
+   |         an array of 3 elements
+   |
+   = help: an assignment pattern has one value for each element of the array, from its left bound to its right one
+
+error: 'x' requires a bit-select [i]
+   --> /array_assign_errors.va:40:13
+   |
+40 |         t = x; // error: 'x' requires a bit-select [i]
+   |             ^ bus/array referenced without a bit-select
+   |
+   = help: use `x[i]` to select a single element
+
+error: invalid destination for assignment
+   --> /array_assign_errors.va:52:9
+   |
+52 |         c = '{3.0, 4.0}; // error: invalid destination for assignment
+   |         ^ invalid destination
+   |
+   = help: expected a variable
+
+error: invalid destination for assignment
+   --> /array_assign_errors.va:53:9
+   |
+53 |         c = x; // error: invalid destination for assignment
+   |         ^ invalid destination
+   |
+   = help: expected a variable
+
+error: 'x' requires a bit-select [i]
+   --> /array_assign_errors.va:54:9
+   |
+54 |         x <+ '{1.0, 2.0}; // error: 'x' requires a bit-select [i]
+   |         ^ bus/array referenced without a bit-select
+   |
+   = help: use `x[i]` to select a single element
+

@@ -18,7 +18,7 @@ use syntax::{Parse, SourceFile, TextSize};
 use typed_index_collections::TiSlice;
 
 use crate::db::HirTyDB;
-use crate::inference::InferenceDiagnostic;
+use crate::inference::{ArrayAssignError, InferenceDiagnostic};
 use crate::types::{Signature, SignatureData, Ty, TyRequirement};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -433,6 +433,74 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     }])
                     .with_message(format!("'{name}' requires a bit-select [i]"))
                     .with_notes(vec![format!("help: use `{name}[i]` to select a single element")])
+            }
+            InferenceDiagnostic::ArrayAssignMismatch { dst, val, ref err } => {
+                let dst = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[dst].as_ref().unwrap().range(),
+                    self.sm,
+                );
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[val].as_ref().unwrap().range(),
+                    self.sm,
+                );
+                let (message, found, expected, note) = match err {
+                    ArrayAssignError::Values { expected, found } => (
+                        format!("an array of {expected} elements is assigned {found} values"),
+                        format!("{found} values"),
+                        format!("an array of {expected} elements"),
+                        "help: an assignment pattern has one value for each element of the array, \
+                         from its left bound to its right one"
+                            .to_owned(),
+                    ),
+                    ArrayAssignError::Len { expected, found } => (
+                        format!(
+                            "an array of {expected} elements is assigned an array of {found} elements"
+                        ),
+                        format!("an array of {found} elements"),
+                        format!("an array of {expected} elements"),
+                        "\"Every dimension of the source array shall have the same number of \
+                         elements as the target array.\" (Verilog-AMS 2023, 5.7)"
+                            .to_owned(),
+                    ),
+                    ArrayAssignError::ElemTy { expected, found } => (
+                        format!(
+                            "an array of {expected} elements is assigned an array of {found} elements"
+                        ),
+                        format!("an array of {found} elements"),
+                        format!("an array of {expected} elements"),
+                        "\"The element types of source and target shall be equivalent.\" \
+                         (Verilog-AMS 2023, 5.7); a value of an assignment pattern '{...} is \
+                         converted"
+                            .to_owned(),
+                    ),
+                    ArrayAssignError::NoArray { name } => (
+                        format!("the array '{name}' is assigned a value that is no array"),
+                        "no array".to_owned(),
+                        "an array".to_owned(),
+                        format!(
+                            "help: assign an assignment pattern '{{...}} or an array of the same \
+                             size, or an element: {name}[i] = ..."
+                        ),
+                    ),
+                };
+
+                Report::error()
+                    .with_labels(vec![
+                        Label {
+                            style: LabelStyle::Primary,
+                            file_id: src.file,
+                            range: src.range.into(),
+                            message: found,
+                        },
+                        Label {
+                            style: LabelStyle::Secondary,
+                            file_id: dst.file,
+                            range: dst.range.into(),
+                            message: expected,
+                        },
+                    ])
+                    .with_message(message)
+                    .with_notes(vec![note])
             }
             InferenceDiagnostic::InvalidLimitFunction {
                 expr,

@@ -95,7 +95,43 @@ pub struct InferenceResult {
     /// assigned. An element with a constant index is the variable or the parameter of
     /// that element like any other.
     pub array_selects: AHashMap<ExprId, ArraySelect>,
+    /// The assignments of a whole array (`x = '{a, b, c};`, `x = y;`, Verilog-AMS 2023,
+    /// 4.2.14 and 5.7). Such a statement has no entry in `assignment_destination`.
+    pub array_assigns: AHashMap<StmtId, ArrayAssign>,
     pub diagnostics: Vec<InferenceDiagnostic>,
+}
+
+/// `array = '{...};` or `array = other_array;`: every element of `dst` gets the value at
+/// its place in the range, from the left bound to the right one, and every value is read
+/// before an element changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArrayAssign {
+    /// The elements of the array that is assigned, from its left bound to its right one.
+    pub dst: Vec<VarId>,
+    pub src: ArrayAssignSrc,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArrayAssignSrc {
+    /// An assignment pattern with one expression for each element. An expression is
+    /// converted like one that is assigned to the element (`InferenceResult::casts`).
+    Pattern(Vec<ExprId>),
+    /// Another array with as many elements of the same type, from its left bound to its
+    /// right one. The expression that names it is in `InferenceResult::array_refs` too.
+    Array(ArrayElems),
+}
+
+/// Why an array is not assigned what stands on the right-hand side (`ArrayAssignMismatch`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArrayAssignError {
+    /// An assignment pattern with another number of values.
+    Values { expected: usize, found: usize },
+    /// An array with another number of elements.
+    Len { expected: usize, found: usize },
+    /// An array with elements of another type.
+    ElemTy { expected: Type, found: Type },
+    /// A value that is no array.
+    NoArray { name: Name },
 }
 
 /// `array[index]` with an index that is only known when the module runs.
@@ -120,19 +156,20 @@ impl InferenceResult {
     /// if it is an output variable (`detect_hidden_state` in `sim_back`), and the lint
     /// `event_value_not_kept` follows that. Both ask here.
     pub fn event_assigned_vars(&self, db: &dyn HirDefDB, body: &Body) -> Vec<VarId> {
+        fn add(vars: &mut Vec<VarId>, var: VarId) {
+            if !vars.contains(&var) {
+                vars.push(var);
+            }
+        }
         let mut vars = Vec::new();
-        let mut assigned = |expr: ExprId| {
+        let assigned = |vars: &mut Vec<VarId>, expr: ExprId| {
             // an element that an index selects when the module runs: any element
             if let Some(select) = self.array_selects.get(&expr) {
                 for &var in select.elems.vars() {
-                    if !vars.contains(&var) {
-                        vars.push(var);
-                    }
+                    add(vars, var);
                 }
             } else if let Ty::Var(_, var) = self.expr_types[expr] {
-                if !vars.contains(&var) {
-                    vars.push(var);
-                }
+                add(vars, var);
             }
         };
 
@@ -146,9 +183,15 @@ impl InferenceResult {
             .collect();
         let mut exprs = Vec::new();
         while let Some(stmt) = stmts.pop() {
+            // a whole array: all of its elements
+            if let Some(assign) = self.array_assigns.get(&stmt) {
+                for &var in &assign.dst {
+                    add(&mut vars, var);
+                }
+            }
             let stmt = &body.stmts[stmt];
             if let Stmt::Assignment { dst, .. } = *stmt {
-                assigned(dst);
+                assigned(&mut vars, dst);
             }
             stmt.walk_child_stmts(|child| stmts.push(child));
             stmt.walk_child_exprs(|expr| exprs.push(expr));
@@ -160,7 +203,7 @@ impl InferenceResult {
                     let fun = db.function_data(func);
                     for (arg, &expr) in fun.args.iter().zip(args) {
                         if arg.is_output {
-                            assigned(expr);
+                            assigned(&mut vars, expr);
                         }
                     }
                 }
@@ -233,8 +276,13 @@ impl Ctx<'_> {
                 self.infere_indirect_branch_constraint(stmt, val, dst_ty);
             }
             Stmt::Assignment { dst, val, assignment_kind } => {
-                let dst_ty = self.infere_assignment_dst(stmt, dst, assignment_kind);
-                self.infere_assignment(stmt, val, dst_ty);
+                match self.assigned_array(stmt, dst, assignment_kind) {
+                    Some(array) => self.infere_array_assignment(stmt, dst, val, array),
+                    None => {
+                        let dst_ty = self.infere_assignment_dst(stmt, dst, assignment_kind);
+                        self.infere_assignment(stmt, val, dst_ty);
+                    }
+                }
             }
             Stmt::ForLoop { cond, .. } | Stmt::If { cond, .. } | Stmt::WhileLoop { cond, .. } => {
                 self.infere_cond(stmt, cond)
@@ -358,6 +406,108 @@ impl Ctx<'_> {
                     .into(),
                 );
             }
+        }
+    }
+
+    /// The array that the destination of an assignment names as a whole (`x = ...;` for
+    /// `real x[0:2];`)
+    fn assigned_array(
+        &self,
+        stmt: StmtId,
+        dst: ExprId,
+        assignment_kind: ast::AssignOp,
+    ) -> Option<ArrayDecl> {
+        if assignment_kind != ast::AssignOp::Assign {
+            return None;
+        }
+        match self.body.exprs[dst] {
+            Expr::Path { ref path, port: false } => self.find_array(stmt, &path.as_ident()?),
+            _ => None,
+        }
+    }
+
+    /// `array = '{a, b, c};` and `array = other_array;` (Verilog-AMS 2023, 4.2.14 and 5.7).
+    /// "Array assignments shall only be done with arrays that are compatible.": "The element
+    /// types of source and target shall be equivalent." and "Every dimension of the source
+    /// array shall have the same number of elements as the target array." A value of an
+    /// assignment pattern is converted like a value that is assigned to the element.
+    fn infere_array_assignment(
+        &mut self,
+        stmt: StmtId,
+        dst: ExprId,
+        val: ExprId,
+        array: ArrayDecl,
+    ) {
+        let db = self.db;
+        let (dst_elems, elem_ty) = match array.first {
+            ArrayElemId::Var(first) => {
+                (Some(array.elements(db.upcast())), db.var_data(first).ty.clone())
+            }
+            // an array parameter is not assigned
+            ArrayElemId::Param(first) => {
+                self.result.diagnostics.push(InferenceDiagnostic::InvalidAssignDst {
+                    e: dst,
+                    maybe_different_operand: None,
+                    assignment_kind: ast::AssignOp::Assign,
+                });
+                (None, db.param_ty(first))
+            }
+        };
+        let len = array.len() as usize;
+        let mismatch = |err| InferenceDiagnostic::ArrayAssignMismatch { dst, val, err };
+
+        let src = match self.body.exprs[val] {
+            Expr::Array(ref vals) => {
+                for &val in vals {
+                    self.infere_assignment(stmt, val, Some(elem_ty.clone()));
+                }
+                if vals.len() != len {
+                    let err = ArrayAssignError::Values { expected: len, found: vals.len() };
+                    self.result.diagnostics.push(mismatch(err));
+                    return;
+                }
+                ArrayAssignSrc::Pattern(vals.clone())
+            }
+            _ => {
+                let src = match self.body.exprs[val] {
+                    Expr::Path { ref path, port: false } => {
+                        path.as_ident().and_then(|name| self.find_array(stmt, &name))
+                    }
+                    _ => None,
+                };
+                let Some(src) = src else {
+                    // errors of the value itself first
+                    self.infere_expr(stmt, val);
+                    let name = match self.body.exprs[dst] {
+                        Expr::Path { ref path, .. } => path.as_ident(),
+                        _ => None,
+                    };
+                    if let Some(name) = name {
+                        self.result.diagnostics.push(mismatch(ArrayAssignError::NoArray { name }));
+                    }
+                    return;
+                };
+                let src_ty = match src.first {
+                    ArrayElemId::Var(first) => db.var_data(first).ty.clone(),
+                    ArrayElemId::Param(first) => db.param_ty(first),
+                };
+                if !src_ty.is_semantically_equivalent(&elem_ty) {
+                    let err = ArrayAssignError::ElemTy { expected: elem_ty, found: src_ty };
+                    self.result.diagnostics.push(mismatch(err));
+                    return;
+                }
+                if src.len() != array.len() {
+                    let err = ArrayAssignError::Len { expected: len, found: src.len() as usize };
+                    self.result.diagnostics.push(mismatch(err));
+                    return;
+                }
+                let elems = src.elements(db.upcast());
+                self.result.array_refs.insert(val, elems.clone());
+                ArrayAssignSrc::Array(elems)
+            }
+        };
+        if let Some(ArrayElems::Vars(dst)) = dst_elems {
+            self.result.array_assigns.insert(stmt, ArrayAssign { dst, src });
         }
     }
 
@@ -1767,6 +1917,14 @@ pub enum InferenceDiagnostic {
     BareBusReference {
         expr: ExprId,
         name: Name,
+    },
+
+    /// `dst = val;` where `dst` names an array variable as a whole and `val` is not what
+    /// it can be assigned.
+    ArrayAssignMismatch {
+        dst: ExprId,
+        val: ExprId,
+        err: ArrayAssignError,
     },
 
     InvalidLimitFunction {

@@ -21,6 +21,10 @@
 //! many values as it has elements ([`parameters`]). An analog function reads the array
 //! parameters of its module, a named block can declare one, and an alias names the array
 //! ([`parameter_scopes`]).
+//!
+//! An array variable is assigned as a whole from an assignment pattern or from another
+//! array of the same size (4.2.14, 5.7): `measurements = '{a,b,c};`, `A = B;`
+//! ([`whole_assignment`]).
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -30,6 +34,7 @@ use crate::load::{
     osdi_str, EvalFlags, OsdiDescriptor, PARA_KIND_INST, PARA_KIND_MASK, PARA_KIND_MODEL,
     PARA_TY_INT, PARA_TY_MASK, PARA_TY_REAL,
 };
+use crate::mock_sim::MockSimulation;
 
 fn module(libs: &'static [OsdiDescriptor], name: &str) -> &'static OsdiDescriptor {
     libs.iter()
@@ -637,6 +642,208 @@ endmodule
                 }
             }
         }
+    }
+    Ok(())
+}
+
+// The assignment of a whole array (Verilog-AMS 2023, 4.2.14 and 5.7): "The example below
+// assigns the array measurements in the analog block using an assignment pattern composed of
+// three variables; a,b,c." (`measurements = '{a,b,c};`), and `A = B; // ok. Compatible type
+// and same size` for `int A[10:1]; int B[0:9];`. The elements are assigned by their place in
+// the range, from the left bound to the right one, and every value is read before an element
+// changes. With the elements written out as single variables the module is its twin.
+pub fn whole_assignment() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module arr_assign(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g0 = 1m;
+    real x[0:2], y[3:1], z[0:2], t;
+    integer n[1:3], m[-1:1];
+    analog begin
+        // an expression for each element, converted as in an assignment to the element
+        x = '{V(a, b), 2.0, 3};
+        // by the place in the range: y[3] = x[0], y[2] = x[1], y[1] = x[2]
+        y = x;
+        t = y[3];
+        // every value is read before an element changes: y is reversed
+        y = '{y[1], y[2], y[3]};
+        n = '{1.6, 2.4, -2.5};
+        m = n;
+        if (V(a, b) > 0)
+            z = '{1.0, 2.0, 3.0};
+        else
+            z = x;
+        I(a, b) <+ g0*(y[3] + 10*y[2] + 100*y[1]*V(a, b));
+        I(a, b) <+ g0*(m[-1] + 10*m[0] + 100*m[1])*V(a, b)*V(a, b);
+        I(a, b) <+ g0*(z[0] + 10*z[1] + 100*z[2])*pow(V(a, b), 3);
+    end
+endmodule
+
+module arr_assign_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g0 = 1m;
+    real x_0, x_1, x_2, y_3, y_2, y_1, z_0, z_1, z_2, t;
+    integer n_1, n_2, n_3, m_m1, m_0, m_1;
+    analog begin
+        x_0 = V(a, b);
+        x_1 = 2.0;
+        x_2 = 3;
+        y_3 = x_0;
+        y_2 = x_1;
+        y_1 = x_2;
+        t = y_3;
+        y_3 = y_1;
+        y_1 = t;
+        n_1 = 1.6;
+        n_2 = 2.4;
+        n_3 = -2.5;
+        m_m1 = n_1;
+        m_0 = n_2;
+        m_1 = n_3;
+        if (V(a, b) > 0) begin
+            z_0 = 1.0;
+            z_1 = 2.0;
+            z_2 = 3.0;
+        end else begin
+            z_0 = x_0;
+            z_1 = x_1;
+            z_2 = x_2;
+        end
+        I(a, b) <+ g0*(y_3 + 10*y_2 + 100*y_1*V(a, b));
+        I(a, b) <+ g0*(m_m1 + 10*m_0 + 100*m_1)*V(a, b)*V(a, b);
+        I(a, b) <+ g0*(z_0 + 10*z_1 + 100*z_2)*pow(V(a, b), 3);
+    end
+endmodule
+
+// from an array parameter, in an analog function, and strings
+module arr_assign_par(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:2] = '{1.0, 2.0, 4.0};
+    parameter integer k[1:2] = '{3, 5};
+    parameter string name = "hi";
+    real x[2:0];
+    integer n[0:1];
+    string s[0:1], r[1:0];
+    analog function real dot;
+        input u, v, s;
+        real u, v, s;
+        real p[0:2], q[0:2];
+        begin
+            p = '{u, v, s};
+            q = p;
+            q = '{q[2], q[0], q[1]};
+            p = c;
+            dot = p[0]*q[0] + p[1]*q[1] + p[2]*q[2];
+        end
+    endfunction
+    analog begin
+        x = c;
+        n = k;
+        s = '{"lo", name};
+        r = s;
+        I(a, b) <+ (x[2] + 10*x[1] + 100*x[0] + 1000*n[0] + 10000*n[1])*1u*V(a, b);
+        I(a, b) <+ dot(1.0, 2.0, V(a, b))*1m*V(a, b)*V(a, b);
+        if (r[1] == "lo" && r[0] == "hi")
+            I(a, b) <+ 7m*V(a, b);
+    end
+endmodule
+
+// in the statement of an event: the elements are kept with -s
+module arr_assign_ev(a, b);
+    inout a, b;
+    electrical a, b;
+    real w[0:2];
+    analog begin
+        @(initial_step) w = '{0.5, 0.25, 0.125};
+        @(cross(V(a, b) - 0.5)) w = '{w[2], w[0], w[1]};
+        I(a, b) <+ (w[0] + 10*w[1] + 100*w[2])*V(a, b);
+    end
+endmodule
+"#;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_arrays_assign_compact_{compact}_test.va"));
+        std::fs::write(&root_file, SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 4);
+
+        let (arrays, twin) = (module(libs, "arr_assign"), module(libs, "arr_assign_ref"));
+        assert_eq!(format!("{arrays:?}"), format!("{twin:?}"), "compact={compact}");
+        assert_eq!(arrays.instance_size, twin.instance_size, "compact={compact}");
+        assert_eq!(arrays.model_size, twin.model_size, "compact={compact}");
+        for v in [0.5, -0.25, 3.0] {
+            let (i, g) = current(arrays, &[], v)?;
+            // y = (v, 2, 3) reversed, m = (2, 2, -3), z = (1, 2, 3) or (v, 2, 3)
+            let (i_exp, g_exp) = if v > 0.0 {
+                (23.0 - 178.0 * v * v + 321.0 * v.powi(3), -356.0 * v + 963.0 * v * v)
+            } else {
+                (
+                    23.0 - 178.0 * v * v + 320.0 * v.powi(3) + v.powi(4),
+                    -356.0 * v + 960.0 * v * v + 4.0 * v.powi(3),
+                )
+            };
+            assert!(close(i, 1e-3 * i_exp), "compact={compact} v={v}: {i:e}");
+            assert!(close(g, 1e-3 * g_exp), "compact={compact} v={v}: {g:e}");
+            let (i_twin, g_twin) = current(twin, &[], v)?;
+            assert_eq!(i.to_bits(), i_twin.to_bits(), "compact={compact} v={v}");
+            assert_eq!(g.to_bits(), g_twin.to_bits(), "compact={compact} v={v}");
+        }
+
+        let par = module(libs, "arr_assign_par");
+        for v in [0.5, -0.25, 3.0] {
+            let (i, g) = current(par, &[], v)?;
+            // x = (1, 2, 4) from x[2] down, n = (3, 5); p = (1, 2, 4), q = (v, 1, 2);
+            // r = ("lo", "hi") from r[1] down
+            let i_exp = 60421e-6 * v + (v + 10.0) * 1e-3 * v * v;
+            let g_exp = 60421e-6 + (3.0 * v * v + 20.0 * v) * 1e-3;
+            assert!(close(i, i_exp), "compact={compact} v={v}: {i:e} for {i_exp:e}");
+            assert!(close(g, g_exp), "compact={compact} v={v}: {g:e} for {g_exp:e}");
+        }
+
+        let desc = module(libs, "arr_assign_ev");
+        let events = desc.events();
+        assert_eq!(events.len(), 1, "compact={compact}");
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        let instance = instance;
+        sim.set_voltage("a", 1.0);
+        sim.set_voltage("b", 0.0);
+        let eval = |sim: &mut MockSimulation, flags: EvalFlags, trigger: bool| {
+            instance.set_event_trigger(0, i32::from(trigger));
+            sim.clear();
+            let flags = flags | EvalFlags::ANALYSIS_TRAN | EvalFlags::SCHEDULES_EVENTS;
+            instance.eval(&model, sim, flags);
+            instance.load_dae(&model, sim);
+            sim.read_residual("a").0
+        };
+        // w = (0.5, 0.25, 0.125)
+        assert_eq!(eval(&mut sim, EvalFlags::INITIAL_STEP, false), 15.5, "compact={compact}");
+        instance.accept(&model, 0.0, 0.0);
+        sim.abstime = 1e-9;
+        sim.dt = 1e-9;
+        assert_eq!(eval(&mut sim, EvalFlags::empty(), false), 15.5, "compact={compact}");
+        // the event: w = (0.125, 0.5, 0.25), each element from the values before
+        assert_eq!(eval(&mut sim, EvalFlags::empty(), true), 30.125, "compact={compact}");
+        // a point that is not accepted leaves no trace
+        assert_eq!(eval(&mut sim, EvalFlags::empty(), false), 15.5, "compact={compact}");
+        if compact {
+            continue;
+        }
+        eval(&mut sim, EvalFlags::empty(), true);
+        instance.accept(&model, 1e-9, 1e-9);
+        sim.abstime = 2e-9;
+        assert_eq!(eval(&mut sim, EvalFlags::empty(), false), 30.125, "-s, kept");
+        // once more: w = (0.25, 0.125, 0.5)
+        assert_eq!(eval(&mut sim, EvalFlags::empty(), true), 51.5, "-s, second event");
     }
     Ok(())
 }

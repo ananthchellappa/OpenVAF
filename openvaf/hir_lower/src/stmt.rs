@@ -1,6 +1,6 @@
 use hir::{
-    AssignmentLhs, BranchWrite, Case, CaseCond, ContributeKind, Event, ExprId, GlobalEvent,
-    MonitoredEvent, NamedEvent, Node, Stmt, StmtId, Type,
+    ArrayAssignmentRhs, AssignmentLhs, BranchWrite, Case, CaseCond, ContributeKind, Event, ExprId,
+    GlobalEvent, MonitoredEvent, NamedEvent, Node, Stmt, StmtId, Type,
 };
 use mir::builder::InstBuilder;
 use mir::{Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
@@ -44,6 +44,26 @@ impl BodyLoweringCtx<'_, '_, '_> {
             Stmt::Assignment { lhs, rhs } => {
                 let val_ = self.lower_expr(rhs);
                 self.ctx.def_place(lhs.into(), val_);
+            }
+            // "array_analog_variable_lvalue = array_analog_variable_rvalue" (Verilog-AMS 2023,
+            // Syntax 5-7): an assignment pattern or another array. Every value is computed,
+            // then the elements change: `x = '{x[1], x[0]};` exchanges the two.
+            Stmt::ArrayAssignment(assign) => {
+                let vals: Vec<Value> = match assign.rhs() {
+                    ArrayAssignmentRhs::Pattern(vals) => {
+                        vals.iter().map(|&val| self.lower_expr(val)).collect()
+                    }
+                    ArrayAssignmentRhs::Vars(vars) => {
+                        vars.into_iter().map(|var| self.ctx.read_variable(var)).collect()
+                    }
+                    ArrayAssignmentRhs::Params(params) => params
+                        .into_iter()
+                        .map(|param| self.ctx.use_param(ParamKind::Param(param)))
+                        .collect(),
+                };
+                for (dst, val) in assign.dst().zip(vals) {
+                    self.ctx.def_place(PlaceKind::Var(dst), val);
+                }
             }
             Stmt::Contribute { kind, branch, rhs } => {
                 self.contribute(kind == ContributeKind::Potential, branch, rhs)

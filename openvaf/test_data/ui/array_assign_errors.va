@@ -1,0 +1,57 @@
+`include "disciplines.vams"
+
+// The assignment of a whole array (Verilog-AMS 2023, 4.2.14 and 5.7): what is refused.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+// "Array assignments shall only be done with arrays that are compatible." (5.7): "The element
+// types of source and target shall be equivalent." and "Every dimension of the source array
+// shall have the same number of elements as the target array."
+module compatible(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:2] = '{1.0, 2.0, 3.0};
+    parameter integer k[0:2] = '{1, 2, 3};
+    real x[0:2], four[0:3], two[1:2];
+    integer n[0:2];
+    string s[0:2];
+    real t;
+    analog begin
+        // the number of values
+        x = '{1.0, 2.0}; // error: an array of 3 elements is assigned 2 values
+        x = '{1.0, 2.0, 3.0, 4.0}; // error: an array of 3 elements is assigned 4 values
+        x = four; // error: an array of 3 elements is assigned an array of 4 elements
+        x = two; // error: an array of 3 elements is assigned an array of 2 elements
+        // the type of the elements of another array
+        x = n; // error: an array of real elements is assigned an array of integer elements
+        n = x; // error: an array of integer elements is assigned an array of real elements
+        n = c; // error: an array of integer elements is assigned an array of real elements
+        x = k; // error: an array of real elements is assigned an array of integer elements
+        s = x; // error: an array of string elements is assigned an array of real elements
+        // a value of a pattern is converted like a value that is assigned to an element
+        x = '{"a", 2.0, 3.0}; // error: type mismatch: expected real value but found string literal
+        s = '{"a", "b", 3.0}; // error: type mismatch: expected string value but found real literal
+        // an array is assigned an array
+        x = 1.0; // error: the array 'x' is assigned a value that is no array
+        x = t; // error: the array 'x' is assigned a value that is no array
+        x = four[0]; // error: the array 'x' is assigned a value that is no array
+        x = '{}; // error: an array of 3 elements is assigned 0 values
+        // and a variable that is no array a single value
+        t = x; // error: 'x' requires a bit-select [i]
+        I(a, b) <+ (x[0] + four[0] + two[1] + n[0] + t)*V(a, b);
+    end
+endmodule
+
+// what is assigned is an array variable
+module destination(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:1] = '{1.0, 2.0};
+    real x[0:1];
+    analog begin
+        c = '{3.0, 4.0}; // error: invalid destination for assignment
+        c = x; // error: invalid destination for assignment
+        x <+ '{1.0, 2.0}; // error: 'x' requires a bit-select [i]
+        I(a, b) <+ (x[0] + c[0])*V(a, b);
+    end
+endmodule

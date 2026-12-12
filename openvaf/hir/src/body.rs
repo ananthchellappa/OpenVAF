@@ -302,6 +302,9 @@ impl<'a> BodyRef<'a> {
                     };
                     return Some(stmt);
                 }
+                if let Some(assign) = self.infere.array_assigns.get(&stmnt) {
+                    return Some(Stmt::ArrayAssignment(ArrayAssignment { assign }));
+                }
 
                 let stmt = match self.infere.assignment_destination[&stmnt] {
                     inference::AssignDst::Var(id) => {
@@ -387,6 +390,8 @@ pub enum Stmt<'a> {
         lhs: AssignmentLhs,
         rhs: ExprId,
     },
+    /// `array = '{a, b, c};` or `array = other_array;`
+    ArrayAssignment(ArrayAssignment<'a>),
     Block {
         body: &'a [StmtId],
     },
@@ -477,6 +482,46 @@ impl Expr<'_> {
 pub enum ArrayElements {
     Vars(Vec<Variable>),
     Params(Vec<Parameter>),
+}
+
+/// The assignment of a whole array (Verilog-AMS 2023, 4.2.14 and 5.7): `array = '{a, b, c};`
+/// or `array = other_array;`. Every element gets the value at its place in the range, from
+/// the left bound to the right one, and every value is read before an element changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArrayAssignment<'a> {
+    assign: &'a inference::ArrayAssign,
+}
+
+/// What an array is assigned: as many values as it has elements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArrayAssignmentRhs<'a> {
+    /// The expressions of an assignment pattern. Each is converted to the type of the
+    /// elements where it has another one (`BodyRef::needs_cast`).
+    Pattern(&'a [ExprId]),
+    /// The elements of another array variable, of the same type.
+    Vars(Vec<Variable>),
+    /// The elements of an array parameter, of the same type.
+    Params(Vec<Parameter>),
+}
+
+impl<'a> ArrayAssignment<'a> {
+    /// The elements that are assigned, from the left bound of the array to the right one.
+    pub fn dst(&self) -> impl Iterator<Item = Variable> + 'a {
+        self.assign.dst.iter().map(|&id| Variable { id })
+    }
+
+    /// The values, in the order of [`ArrayAssignment::dst`].
+    pub fn rhs(&self) -> ArrayAssignmentRhs<'a> {
+        match self.assign.src {
+            inference::ArrayAssignSrc::Pattern(ref vals) => ArrayAssignmentRhs::Pattern(vals),
+            inference::ArrayAssignSrc::Array(ArrayElems::Vars(ref ids)) => {
+                ArrayAssignmentRhs::Vars(ids.iter().map(|&id| Variable { id }).collect())
+            }
+            inference::ArrayAssignSrc::Array(ArrayElems::Params(ref ids)) => {
+                ArrayAssignmentRhs::Params(ids.iter().map(|&id| Parameter { id }).collect())
+            }
+        }
+    }
 }
 
 /// `array[index]` where the index is not constant: one of the elements, or none of them

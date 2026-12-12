@@ -205,7 +205,7 @@ use hir_def::{
 use syntax::ast::{AssignOp, BinaryOp};
 
 use crate::db::HirTyDB;
-use crate::inference::{AssignDst, InferenceResult, ResolvedFun};
+use crate::inference::{ArrayAssignSrc, AssignDst, InferenceResult, ResolvedFun};
 use crate::types::Ty;
 use crate::validation::body::{BodyValidationDiagnostic, RandomForm, NO_SIGNATURE};
 
@@ -854,6 +854,24 @@ impl<'a> Flows<'a> {
                     self.read(var, true)
                 }
                 self.take_conditions();
+            }
+            // a whole array: each element gets the value at its place
+            Stmt::Assignment { .. } if self.infer.array_assigns.contains_key(&stmt) => {
+                let assign = &self.infer.array_assigns[&stmt];
+                for (place, &var) in assign.dst.iter().enumerate() {
+                    let on = match assign.src {
+                        ArrayAssignSrc::Pattern(ref vals) => self.reads(vals[place]),
+                        ArrayAssignSrc::Array(ref elems) => {
+                            elems.vars().get(place).copied().into_iter().collect()
+                        }
+                    };
+                    for from in on.iter().chain(&self.conditions) {
+                        self.goes_on.entry(*from).or_default().push(var);
+                    }
+                    if self.in_monitored {
+                        self.event_assigned.insert(var);
+                    }
+                }
             }
             Stmt::Assignment { val, assignment_kind, .. } => {
                 let on = self.reads(val);
@@ -1619,6 +1637,34 @@ impl Walk<'_> {
         match self.body.stmts[stmt] {
             Stmt::Missing | Stmt::Empty | Stmt::EventTrigger { .. } => (),
             Stmt::Expr(expr) => self.rhs(stmt, expr, Sink::None, state),
+            // a whole array: every value is read before an element changes
+            Stmt::Assignment { dst, val, .. } if self.infer.array_assigns.contains_key(&stmt) => {
+                let assign = &self.infer.array_assigns[&stmt];
+                for (place, &var) in assign.dst.iter().enumerate() {
+                    match assign.src {
+                        ArrayAssignSrc::Pattern(ref vals) => {
+                            self.rhs(stmt, vals[place], Sink::Variable(var), state)
+                        }
+                        ArrayAssignSrc::Array(ref elems) => {
+                            if let Some(&from) = elems.vars().get(place) {
+                                self.stmt = stmt;
+                                self.sink = Sink::Variable(var);
+                                self.direct = true;
+                                self.read(from, val, state, true);
+                                self.direct = false;
+                                self.sink = Sink::None;
+                            }
+                        }
+                    }
+                }
+                for (place, &var) in assign.dst.iter().enumerate() {
+                    if let ArrayAssignSrc::Pattern(ref vals) = assign.src {
+                        self.assigned_value = Some(vals[place]);
+                    }
+                    self.assign(var, dst, state, true);
+                    self.assigned_value = None;
+                }
+            }
             Stmt::Assignment { dst, val, assignment_kind } => {
                 match self.infer.assignment_destination.get(&stmt) {
                     Some(&AssignDst::Var(var)) => {
