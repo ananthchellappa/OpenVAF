@@ -24,6 +24,8 @@ module null_arguments(a, b);
         x = twice(x, );
         x = V(a, );
         $strobe("%g", x, );
+        // valid: a null argument of a display task is one space (Verilog-AMS 2023, 9.4.1)
+        $strobe("%g", x, , x);
         // valid: the zeros of laplace_zp and laplace_zd (Verilog-AMS 2023, 4.5.11)
         x = laplace_zp(V(a), , '{-1.0, 0.0});
         x = laplace_zd(V(a), , '{1.0, 1n}, 1p);
@@ -53,7 +55,7 @@ module null_arguments(a, b);
         x = transition(x, , 1n);
         x = twice(, x);
         x = V(a, , b);
-        $strobe("%g", , x);
+        $fatal(0, , "x");
         x = laplace_nd(V(a), , '{1.0, 1n});
         // of a Laplace transform filter only the zeros
         x = laplace_np(V(a), , '{-1.0, 0.0});

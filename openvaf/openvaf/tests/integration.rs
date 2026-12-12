@@ -2604,6 +2604,7 @@ harness! {
         Test::new("repeat_twins", &repeat::twins),
         Test::new("discontinuity", &discontinuity_test),
         Test::new("display_formats", &display::formats),
+        Test::new("display_widths", &display::widths),
         Test::new("natures", &natures::tables_test),
         Test::new("random", &random::generators),
         Test::new("random_errors", &random::errors),

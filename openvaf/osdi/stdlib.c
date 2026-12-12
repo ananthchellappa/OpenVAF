@@ -825,9 +825,14 @@ int fmt_char_idx(double val) {
 
 // The text of val for %b: its binary digits without leading zeros ("0" for 0,
 // 32 digits for a negative value). The caller frees it.
-char *fmt_binary(int val) {
+// The binary digits of val for %b: no zeros in front (0 is "0") but those that make
+// min_digits digits of it, as %08b asks for.
+char *fmt_binary(int val, int min_digits) {
   // __builtin_clz(0) is undefined
   int len = val == 0 ? 1 : 32 - __builtin_clz(val);
+  if (len < min_digits) {
+    len = min_digits;
+  }
   char *res = malloc(len + 1);
   if (res == NULL) {
     return NULL;

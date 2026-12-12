@@ -19,7 +19,9 @@ use syntax::{Parse, SourceFile, TextSize};
 use typed_index_collections::TiSlice;
 
 use crate::db::HirTyDB;
-use crate::inference::{ArrayArgError, ArrayAssignError, InferenceDiagnostic, PatternShapeError};
+use crate::inference::{
+    ArrayArgError, ArrayAssignError, InferenceDiagnostic, PatternShapeError, MAX_FMT_FIELD,
+};
 use crate::types::{Signature, SignatureData, Ty, TyRequirement};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -893,7 +895,7 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                 fmt_lit,
                 lit_range,
                 err_char,
-                candidates,
+                ref candidates,
             } => {
                 let fmt_lit = self.body_sm.expr_map_back[fmt_lit].as_ref().unwrap().range();
                 let lit_src = self
@@ -912,7 +914,7 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     ))
                     .with_notes(vec![format!(
                         "help: expected {}",
-                        List::new(candidates)
+                        List::new(&candidates[..])
                             .surround("'")
                             .with_first_break_after(15)
                             .with_break_after(18)
@@ -934,6 +936,49 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     .with_message(
                         "failed to parse format specifier; unexpected end of literal".to_owned(),
                     )
+            }
+            InferenceDiagnostic::FmtSpecifierFieldTooLarge {
+                fmt_lit,
+                lit_range,
+                val,
+                precision,
+            } => {
+                let fmt_lit = self.body_sm.expr_map_back[fmt_lit].as_ref().unwrap().range();
+                let lit_src = self
+                    .parse
+                    .to_file_span(lit_range + fmt_lit.start() + TextSize::from(1u32), self.sm);
+                let what = if precision { "precision" } else { "field width" };
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: lit_src.file,
+                        range: lit_src.range.into(),
+                        message: format!("at most {MAX_FMT_FIELD}"),
+                    }])
+                    .with_message(format!(
+                        "the {what} {val} of a format specifier is larger than {MAX_FMT_FIELD}",
+                    ))
+            }
+            InferenceDiagnostic::DisplayPatternArg { expr } => {
+                let FileSpan { range, file } = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "assignment pattern".to_owned(),
+                    }])
+                    .with_message(
+                        "an assignment pattern cannot be an argument of a system task".to_owned(),
+                    )
+                    .with_notes(vec![
+                        "help: give the values one by one, each as an argument".to_owned()
+                    ])
             }
         }
     }

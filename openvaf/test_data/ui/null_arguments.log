@@ -1,247 +1,247 @@
 error: argument 1 of 'cross' must be given
-   --> /null_arguments.va:33:16
-   |
-33 |         @(cross(, +1)) x = 6.0;
-   |                ^^ null argument
-   |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
-
-error: argument 1 of 'above' must be given
-   --> /null_arguments.va:34:16
-   |
-34 |         @(above(, 1p)) x = 7.0;
-   |                ^^ null argument
-   |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
-
-error: argument 1 of 'timer' must be given
    --> /null_arguments.va:35:16
    |
-35 |         @(timer(, 1n)) x = 8.0;
+35 |         @(cross(, +1)) x = 6.0;
    |                ^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 1 of 'above' must be given
+   --> /null_arguments.va:36:16
+   |
+36 |         @(above(, 1p)) x = 7.0;
+   |                ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 1 of 'timer' must be given
+   --> /null_arguments.va:37:16
+   |
+37 |         @(timer(, 1n)) x = 8.0;
+   |                ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 1 of 'absdelta' must be given
-   --> /null_arguments.va:36:19
+   --> /null_arguments.va:38:19
    |
-36 |         @(absdelta(, 0.1)) x = 9.0;
+38 |         @(absdelta(, 0.1)) x = 9.0;
    |                   ^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 2 of 'absdelta' must be given
-   --> /null_arguments.va:38:24
+   --> /null_arguments.va:40:24
    |
-38 |         @(absdelta(V(a), , 1p)) x = 10.0;
+40 |         @(absdelta(V(a), , 1p)) x = 10.0;
    |                        ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 5 of 'cross' must be given
-   --> /null_arguments.va:40:32
+   --> /null_arguments.va:42:32
    |
-40 |         @(cross(V(a), 0, 1p, 1u, )) x = 11.0;
+42 |         @(cross(V(a), 0, 1p, 1u, )) x = 11.0;
    |                                ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 4 of 'above' must be given
-   --> /null_arguments.va:41:29
+   --> /null_arguments.va:43:29
    |
-41 |         @(above(V(a), 1p, 1u, )) x = 12.0;
+43 |         @(above(V(a), 1p, 1u, )) x = 12.0;
    |                             ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 4 of 'timer' must be given
-   --> /null_arguments.va:42:28
+   --> /null_arguments.va:44:28
    |
-42 |         @(timer(0.0, 1n, 1p, )) x = 13.0;
+44 |         @(timer(0.0, 1n, 1p, )) x = 13.0;
    |                            ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 5 of 'absdelta' must be given
-   --> /null_arguments.va:43:37
+   --> /null_arguments.va:45:37
    |
-43 |         @(absdelta(V(a), 0.1, 1p, 1u, )) x = 14.0;
+45 |         @(absdelta(V(a), 0.1, 1p, 1u, )) x = 14.0;
    |                                     ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 4 of 'above' must be given
-   --> /null_arguments.va:49:25
+   --> /null_arguments.va:51:25
    |
-49 |         @(above(V(a), , , , )) x = 18.0;
+51 |         @(above(V(a), , , , )) x = 18.0;
    |                         ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 2 of 'pow' must be given
-   --> /null_arguments.va:51:18
+   --> /null_arguments.va:53:18
    |
-51 |         x = pow(x, , 2.0);
+53 |         x = pow(x, , 2.0);
    |                  ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 3 of 'pow' must be given
-   --> /null_arguments.va:52:23
+   --> /null_arguments.va:54:23
    |
-52 |         x = pow(x, 2.0, , );
+54 |         x = pow(x, 2.0, , );
    |                       ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 4 of 'pow' must be given
-   --> /null_arguments.va:52:25
+   --> /null_arguments.va:54:25
    |
-52 |         x = pow(x, 2.0, , );
+54 |         x = pow(x, 2.0, , );
    |                         ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 2 of 'transition' must be given
-   --> /null_arguments.va:53:25
+   --> /null_arguments.va:55:25
    |
-53 |         x = transition(x, , 1n);
+55 |         x = transition(x, , 1n);
    |                         ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 1 of 'twice' must be given
-   --> /null_arguments.va:54:18
+   --> /null_arguments.va:56:18
    |
-54 |         x = twice(, x);
+56 |         x = twice(, x);
    |                  ^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 2 of 'V' must be given
-   --> /null_arguments.va:55:16
+   --> /null_arguments.va:57:16
    |
-55 |         x = V(a, , b);
+57 |         x = V(a, , b);
    |                ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
-error: argument 2 of '$strobe' must be given
-   --> /null_arguments.va:56:21
+error: argument 2 of '$fatal' must be given
+   --> /null_arguments.va:58:17
    |
-56 |         $strobe("%g", , x);
-   |                     ^^^ null argument
+58 |         $fatal(0, , "x");
+   |                 ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 2 of 'laplace_nd' must be given
-   --> /null_arguments.va:57:28
-   |
-57 |         x = laplace_nd(V(a), , '{1.0, 1n});
-   |                            ^^^ null argument
-   |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
-
-error: argument 2 of 'laplace_np' must be given
    --> /null_arguments.va:59:28
    |
-59 |         x = laplace_np(V(a), , '{-1.0, 0.0});
+59 |         x = laplace_nd(V(a), , '{1.0, 1n});
    |                            ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 2 of 'laplace_np' must be given
+   --> /null_arguments.va:61:28
+   |
+61 |         x = laplace_np(V(a), , '{-1.0, 0.0});
+   |                            ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 3 of 'laplace_zp' must be given
-   --> /null_arguments.va:60:42
+   --> /null_arguments.va:62:42
    |
-60 |         x = laplace_zp(V(a), '{-1.0, 0.0}, , 1p);
+62 |         x = laplace_zp(V(a), '{-1.0, 0.0}, , 1p);
    |                                          ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 3 of 'laplace_zp' must be given
-   --> /null_arguments.va:61:30
+   --> /null_arguments.va:63:30
    |
-61 |         x = laplace_zp(V(a), , , 1p);
+63 |         x = laplace_zp(V(a), , , 1p);
    |                              ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 2 of 'cross' must be given
-   --> /null_arguments.va:63:23
+   --> /null_arguments.va:65:23
    |
-63 |         x = cross(V(a), , 1p);
+65 |         x = cross(V(a), , 1p);
    |                       ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 2 of 'cross' must be given
-   --> /null_arguments.va:65:22
+   --> /null_arguments.va:67:22
    |
-65 |         @((cross(V(a), , 1p))) x = 19.0;
+67 |         @((cross(V(a), , 1p))) x = 19.0;
    |                      ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 2 of 'above' must be given
-   --> /null_arguments.va:66:27
+   --> /null_arguments.va:68:27
    |
-66 |         @(cross(above(V(a), , 1p), , 1p)) x = 20.0;
+68 |         @(cross(above(V(a), , 1p), , 1p)) x = 20.0;
    |                           ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: argument 2 of 'pow' must be given
-   --> /null_arguments.va:68:16
+   --> /null_arguments.va:70:16
    |
-68 |         @(pow(x, , 2.0)) x = 21.0;
+70 |         @(pow(x, , 2.0)) x = 21.0;
    |                ^^^ null argument
    |
-   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
 
 error: invalid argument count: expected at most 5 arguments but found 6
-   --> /null_arguments.va:45:11
+   --> /null_arguments.va:47:11
    |
-45 |         @(cross(V(a), , , , 1, )) x = 15.0;
+47 |         @(cross(V(a), , , , 1, )) x = 15.0;
    |           ^^^^^^^^^^^^^^^^^^^^^^ expected at most 5 arguments
 
 error: invalid argument count: expected at most 4 arguments but found 5
-   --> /null_arguments.va:46:11
+   --> /null_arguments.va:48:11
    |
-46 |         @(timer(0.0, , 1p, en, )) x = 16.0;
+48 |         @(timer(0.0, , 1p, en, )) x = 16.0;
    |           ^^^^^^^^^^^^^^^^^^^^^^ expected at most 4 arguments
 
 error: invalid argument count: expected at most 5 arguments but found 7
-   --> /null_arguments.va:47:11
+   --> /null_arguments.va:49:11
    |
-47 |         @(absdelta(V(a), 0.1, , , en, , )) x = 17.0;
+49 |         @(absdelta(V(a), 0.1, , , en, , )) x = 17.0;
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected at most 5 arguments
 
 error: invalid argument count: expected at most 4 arguments but found 5
-   --> /null_arguments.va:49:11
+   --> /null_arguments.va:51:11
    |
-49 |         @(above(V(a), , , , )) x = 18.0;
+51 |         @(above(V(a), , , , )) x = 18.0;
    |           ^^^^^^^^^^^^^^^^^^^ expected at most 4 arguments
 
 error: unsupported event expression
-   --> /null_arguments.va:65:12
+   --> /null_arguments.va:67:12
    |
-65 |         @((cross(V(a), , 1p))) x = 19.0;
+67 |         @((cross(V(a), , 1p))) x = 19.0;
    |            ^^^^^^^^^^^^^^^^^ not an event
    |
    = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
 
 error: unsupported event expression
-   --> /null_arguments.va:68:11
+   --> /null_arguments.va:70:11
    |
-68 |         @(pow(x, , 2.0)) x = 21.0;
+70 |         @(pow(x, , 2.0)) x = 21.0;
    |           ^^^^^^^^^^^^^ not an event
    |
    = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events
 
 error: unsupported event expression
-   --> /null_arguments.va:69:11
+   --> /null_arguments.va:71:11
    |
-69 |         @(sin(x, )) x = 22.0;
+71 |         @(sin(x, )) x = 22.0;
    |           ^^^^^^^^ not an event
    |
    = help: supported events are initial_step, final_step, cross(), above(), timer(), absdelta() and named events

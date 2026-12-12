@@ -17,9 +17,31 @@ pub enum DisplayKind {
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub enum FmtArgKind {
-    Binary,
+    /// `%b`: the text has at least `min_digits` binary digits, filled with zeros in front
+    Binary {
+        min_digits: u32,
+    },
     EngineerReal,
     Other,
+}
+
+/// The flag `-` and the field width of an integer or string conversion as C takes them.
+/// `spec` is what stands between `%` and the conversion, validated by `hir_ty`: `-`s and a
+/// decimal number. Returns the C text and the field width if it is to be filled with
+/// zeros (a number that starts with 0, and no `-`, which goes before it as in C).
+///
+/// `%0d` is the minimum width (Verilog-AMS 2023, 3.4.8), which is `%d` in C.
+fn int_fmt_spec(spec: &str) -> (String, Option<u32>) {
+    let left = spec.contains('-');
+    let digits = spec.trim_start_matches('-');
+    let zeros = digits.starts_with('0') && !left;
+    let width = digits.trim_start_matches('0');
+    let mut res = String::new();
+    if left {
+        res.push('-');
+    }
+    res.push_str(width);
+    (res, zeros.then(|| width.parse().unwrap_or(0)))
 }
 
 impl From<Type> for FmtArg {
@@ -54,7 +76,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 while let Some(mut c) = chars.next() {
                     if c == '%' {
                         c = chars.next().unwrap();
-                        let ty = match c {
+                        match c {
                             '%' => {
                                 fmt_lit.push_str("%%");
                                 continue;
@@ -68,47 +90,24 @@ impl BodyLoweringCtx<'_, '_, '_> {
                                 fmt_lit.push_str("__.__");
                                 continue;
                             }
-                            'h' => {
-                                fmt_lit.push_str("%x");
-                                Type::Integer.into()
+                            _ => (),
+                        }
+                        // The flags, the field width and the precision in front of the
+                        // conversion; hir_ty validated them. A * is an argument.
+                        let mut spec = String::new();
+                        while !c.is_ascii_alphabetic() {
+                            if c == '*' {
+                                arg_tys.push(Type::Integer.into());
+                                call_args.push(self.lower_expr(args[i]));
+                                i += 1;
                             }
-                            'H' => {
-                                fmt_lit.push_str("%X");
-                                Type::Integer.into()
-                            }
-                            'b' | 'B' => {
-                                fmt_lit.push_str("%s");
-                                FmtArg { ty: Type::Integer, kind: FmtArgKind::Binary }
-                            }
-                            'd' | 'D' => {
-                                fmt_lit.push_str("%d");
-                                Type::Integer.into()
-                            }
-                            'o' | 'O' => {
-                                fmt_lit.push_str("%o");
-                                Type::Integer.into()
-                            }
-                            'c' | 'C' => {
-                                fmt_lit.push_str("%c");
-                                Type::Integer.into()
-                            }
-                            's' | 'S' => {
-                                fmt_lit.push_str("%s");
-                                Type::String.into()
-                            }
-                            _ => {
-                                fmt_lit.push('%');
-                                // real fmt specifiers may contain cmplx prefixes
-                                // we validatet these
-                                while !matches!(c, 'e'..='g'|'E'..='G'|'r'|'R') {
-                                    if c == '*' {
-                                        arg_tys.push(Type::Integer.into());
-                                        call_args.push(self.lower_expr(args[i]));
-                                        i += 1;
-                                    }
-                                    fmt_lit.push(c);
-                                    c = chars.next().unwrap()
-                                }
+                            spec.push(c);
+                            c = chars.next().unwrap()
+                        }
+                        fmt_lit.push('%');
+                        let ty = match c {
+                            'e'..='g' | 'E'..='G' | 'r' | 'R' => {
+                                fmt_lit.push_str(&spec);
                                 let kind = if matches!(c, 'r' | 'R') {
                                     fmt_lit.push_str("f%c");
                                     FmtArgKind::EngineerReal
@@ -119,6 +118,40 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
                                 FmtArg { ty: Type::Real, kind }
                             }
+                            'd' | 'D' | 'h' | 'H' | 'o' | 'O' => {
+                                let (spec, zeros) = int_fmt_spec(&spec);
+                                if zeros.is_some() {
+                                    fmt_lit.push('0');
+                                }
+                                fmt_lit.push_str(&spec);
+                                fmt_lit.push(match c {
+                                    'h' => 'x',
+                                    'H' => 'X',
+                                    'o' | 'O' => 'o',
+                                    _ => 'd',
+                                });
+                                Type::Integer.into()
+                            }
+                            'b' | 'B' => {
+                                // the text of the number is the argument of a %s
+                                let (spec, zeros) = int_fmt_spec(&spec);
+                                fmt_lit.push_str(&spec);
+                                fmt_lit.push('s');
+                                let kind = FmtArgKind::Binary { min_digits: zeros.unwrap_or(0) };
+                                FmtArg { ty: Type::Integer, kind }
+                            }
+                            // a character and a string are not filled with zeros
+                            'c' | 'C' => {
+                                fmt_lit.push_str(&int_fmt_spec(&spec).0);
+                                fmt_lit.push('c');
+                                Type::Integer.into()
+                            }
+                            's' | 'S' => {
+                                fmt_lit.push_str(&int_fmt_spec(&spec).0);
+                                fmt_lit.push('s');
+                                Type::String.into()
+                            }
+                            _ => unreachable!("format specification %{spec}{c}"),
                         };
 
                         arg_tys.push(ty);

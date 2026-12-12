@@ -1,0 +1,165 @@
+error: an assignment pattern cannot be an argument of a system task
+   --> /display_args.va:27:17
+   |
+27 |         $strobe('{1.0, 2.0}); // error: an assignment pattern cannot be an argument of a system task
+   |                 ^^^^^^^^^^^ assignment pattern
+   |
+   = help: give the values one by one, each as an argument
+
+error: an assignment pattern cannot be an argument of a system task
+   --> /display_args.va:28:22
+   |
+28 |         $strobe("p", '{1, 2}, k); // error: an assignment pattern cannot be an argument of a system task
+   |                      ^^^^^^^ assignment pattern
+   |
+   = help: give the values one by one, each as an argument
+
+error: an assignment pattern cannot be an argument of a system task
+   --> /display_args.va:29:17
+   |
+29 |         $strobe('{}); // error: an assignment pattern cannot be an argument of a system task
+   |                 ^^^ assignment pattern
+   |
+   = help: give the values one by one, each as an argument
+
+error: an assignment pattern cannot be an argument of a system task
+   --> /display_args.va:30:17
+   |
+30 |         $strobe('{"a", "b"}); // error: an assignment pattern cannot be an argument of a system task
+   |                 ^^^^^^^^^^^ assignment pattern
+   |
+   = help: give the values one by one, each as an argument
+
+error: an assignment pattern cannot be an argument of a system task
+   --> /display_args.va:31:18
+   |
+31 |         $warning('{1.0}); // error: an assignment pattern cannot be an argument of a system task
+   |                  ^^^^^^ assignment pattern
+   |
+   = help: give the values one by one, each as an argument
+
+error: type mismatch: expected real value but found real[0:1] value
+   --> /display_args.va:32:23
+   |
+32 |         $strobe("%g", '{1.0, 2.0}); // error: type mismatch: expected real value but found real[0:1] value
+   |                  --   ^^^^^^^^^^^ expected real value
+   |                  |     
+   |                  help: expected because of this fmt specifier
+
+error: failed to parse format specifier; unexpected character d
+   --> /display_args.va:35:20
+   |
+35 |         $strobe("%+d", k); // error: failed to parse format specifier; unexpected character d
+   |                    ^ unexpected character in fmt specifier
+   |
+   = help: expected '-', '+', ' ', '#', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', 
+     '.', 'e', 'E', 'f', 'F', 'g', 'G', 'r' or 'R'
+
+error: failed to parse format specifier; unexpected character h
+   --> /display_args.va:36:20
+   |
+36 |         $strobe("%#h", k); // error: failed to parse format specifier; unexpected character h
+   |                    ^ unexpected character in fmt specifier
+   |
+   = help: expected '-', '+', ' ', '#', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', 
+     '.', 'e', 'E', 'f', 'F', 'g', 'G', 'r' or 'R'
+
+error: failed to parse format specifier; unexpected character d
+   --> /display_args.va:37:20
+   |
+37 |         $strobe("% d", k); // error: failed to parse format specifier; unexpected character d
+   |                    ^ unexpected character in fmt specifier
+   |
+   = help: expected '-', '+', ' ', '#', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', 
+     '.', 'e', 'E', 'f', 'F', 'g', 'G', 'r' or 'R'
+
+error: failed to parse format specifier; unexpected character d
+   --> /display_args.va:38:21
+   |
+38 |         $strobe("%.3d", k); // error: failed to parse format specifier; unexpected character d
+   |                     ^ unexpected character in fmt specifier
+   |
+   = help: expected '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'e', 'E', 'f', 'F', 'g', 
+     'G', 'r' or 'R'
+
+error: failed to parse format specifier; unexpected character s
+   --> /display_args.va:39:22
+   |
+39 |         $strobe("%5.3s", s); // error: failed to parse format specifier; unexpected character s
+   |                      ^ unexpected character in fmt specifier
+   |
+   = help: expected '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'e', 'E', 'f', 'F', 'g', 
+     'G', 'r' or 'R'
+
+error: failed to parse format specifier; unexpected character d
+   --> /display_args.va:40:20
+   |
+40 |         $strobe("%*d", 5, k); // error: failed to parse format specifier; unexpected character d
+   |                    ^ unexpected character in fmt specifier
+   |
+   = help: expected '.', 'e', 'E', 'f', 'F', 'g', 'G', 'r' or 'R'
+
+error: failed to parse format specifier; unexpected character -
+   --> /display_args.va:41:21
+   |
+41 |         $strobe("%-0-5d", k); // error: failed to parse format specifier; unexpected character -
+   |                     ^ unexpected character in fmt specifier
+   |
+   = help: expected '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', 'e', 'E', 'f', 'F', 
+     'g', 'G', 'r', 'R', 'd', 'D', 'h', 'H', 'o', 'O', 'b', 'B', 'c', 'C', 's' or 'S'
+
+error: the field width 4096 of a format specifier is larger than 4095
+   --> /display_args.va:44:19
+   |
+44 |         $strobe("%4096d", k); // error: the field width 4096 of a format specifier is larger than 4095
+   |                   ^^^^^ at most 4095
+
+error: the field width 99999999999 of a format specifier is larger than 4095
+   --> /display_args.va:45:19
+   |
+45 |         $strobe("%99999999999g", x); // error: the field width 99999999999 of a format specifier is larger than 4095
+   |                   ^^^^^^^^^^^^ at most 4095
+
+error: the precision 4096 of a format specifier is larger than 4095
+   --> /display_args.va:46:20
+   |
+46 |         $strobe("%.4096f", x); // error: the precision 4096 of a format specifier is larger than 4095
+   |                    ^^^^^ at most 4095
+
+error: failed to parse format specifier; unexpected end of literal
+   --> /display_args.va:49:18
+   |
+49 |         $strobe("%5", k); // error: failed to parse format specifier; unexpected end of literal
+   |                  ^^ unexpected end of fmt specifier
+
+error: failed to parse format specifier; unexpected end of literal
+   --> /display_args.va:50:18
+   |
+50 |         $strobe("%-", k); // error: failed to parse format specifier; unexpected end of literal
+   |                  ^^ unexpected end of fmt specifier
+
+error: type mismatch: expected integer value but found real variable reference
+   --> /display_args.va:53:24
+   |
+53 |         $strobe("%5d", x); // error: type mismatch: expected integer value but found real variable reference
+   |                  ---   ^ expected integer value
+   |                  |      
+   |                  help: expected because of this fmt specifier
+
+error: type mismatch: expected string value but found integer variable reference
+   --> /display_args.va:54:26
+   |
+54 |         $strobe("%-10s", k); // error: type mismatch: expected string value but found integer variable reference
+   |                  -----   ^ expected string value
+   |                  |        
+   |                  help: expected because of this fmt specifier
+
+error: type mismatch: expected integer value but found string literal
+   --> /display_args.va:55:9
+   |
+55 |         $strobe("%d", , k); // error: type mismatch: expected integer value but found string literal
+   |         ^^^^^^^^^^^^^^^^^^
+   |         |        |
+   |         |        help: expected because of this fmt specifier
+   |         expected integer value
+

@@ -1,7 +1,9 @@
 //! The display tasks: the messages a module passes to the log function of the simulator.
 //!
 //! [`formats`] evaluates one module on the mock simulator and compares every message with the
-//! text the format specifications of the LRM (Verilog-AMS 2023, 9.4.3) ask for.
+//! text the format specifications of the LRM (Verilog-AMS 2023, 9.4.3) ask for. [`widths`]
+//! does the same for a field width in an integer or string format (`%0d` is in the example
+//! of 3.4.8), for a comparison as an argument without a format and for a null argument.
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -77,6 +79,98 @@ pub fn formats() -> Result<()> {
         // nothing but these six texts (a message may come once per evaluation)
         for logged in &log {
             assert!(expected.contains(&logged.msg), "compact={compact}: unexpected {logged:?}");
+        }
+    }
+    Ok(())
+}
+
+const WIDTHS_SRC: &str = r#"`include "disciplines.vams"
+module display_widths(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter integer n = 5;
+    parameter string tag = "abc";
+    integer k;
+    real x;
+    analog begin
+        x = V(in);
+        k = (V(in) > 0.5) ? 42 : -7;
+        // %0d is the minimum width, which is what %d prints
+        $strobe("m: %0d|%d|%0h|%0H|%0o|%0b|%0c|%0s|", k, k, 255, 255, 8, n, 65, tag);
+        // a field width: to the right, to the left with -, filled with zeros with 0
+        $strobe("w: %5d|%-5d|%05d|%-05d|%4h|%-4H|%04o|", k, k, k, k, 255, 255, 8);
+        $strobe("b: %6b|%-6b|%06b|%2b|%02b|", n, n, n, n, n);
+        // a character and a string are never filled with zeros
+        $strobe("s: %6s|%-6s|%06s|%2s|%3c|%-3c|%03c|", tag, tag, tag, tag, 65, 65, 65);
+        // a comparison and a logical value are the integers 1 and 0
+        $strobe("c:", x > 0.5, x > 0.5 && k == 42, !k, 1 == 2);
+        $strobe("f: %d|%3d|%-3d|%g", x > 0.5, !(x > 0.5), k != 42, x > 0.5);
+        // a null argument is one space
+        $strobe("n:", k, , k, ,, "end");
+        I(out) <+ V(in);
+    end
+endmodule
+"#;
+
+/// A field width in the integer and string formats, a comparison without a format and
+/// null arguments
+pub fn widths() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [false, true] {
+        let root_file = tmp_dir.join(format!("openvaf_display_widths_{compact}_test.va"));
+        std::fs::write(&root_file, WIDTHS_SRC)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc = &libs[0];
+        assert_eq!(unsafe { osdi_str(desc.name) }, "display_widths");
+
+        record_log();
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        for vin in [0.25, 0.75] {
+            sim.set_voltage("in", vin);
+            sim.clear();
+            let ret = instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_TRAN);
+            assert!(ret.is_empty(), "compact={compact}: eval returned {ret:?}");
+        }
+        let log = take_log();
+        assert!(log.iter().all(|msg| msg.lvl == LOG_LVL_DISPLAY), "compact={compact}: {log:?}");
+
+        let expected = [
+            // V(in) = 0.25: k is -7
+            "m: -7|-7|ff|FF|10|101|A|abc|\n",
+            "w:    -7|-7   |-0007|-7   |  ff|FF  |0010|\n",
+            "c: 0 0 0 0\n",
+            "f: 0|  1|1  |0\n",
+            "n: -7 -7  end\n",
+            // V(in) = 0.75: k is 42
+            "m: 42|42|ff|FF|10|101|A|abc|\n",
+            "w:    42|42   |00042|42   |  ff|FF  |0010|\n",
+            "c: 1 1 0 0\n",
+            "f: 1|  0|0  |1\n",
+            "n: 42 42  end\n",
+            // these two depend on the parameters only: printed once, at the setup
+            "b:    101|101   |000101|101|101|\n",
+            "s:    abc|abc   |   abc|abc|  A|A  |  A|\n",
+        ];
+        for msg in expected {
+            assert!(
+                log.iter().any(|logged| logged.msg == msg),
+                "compact={compact}: no message {msg:?} among {log:#?}"
+            );
+        }
+        // each text once, and nothing but these texts
+        assert_eq!(log.len(), expected.len(), "compact={compact}: {log:#?}");
+        for logged in &log {
+            assert!(
+                expected.contains(&logged.msg.as_str()),
+                "compact={compact}: unexpected {logged:?}"
+            );
         }
     }
     Ok(())

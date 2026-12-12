@@ -469,20 +469,21 @@ fn print_callback<'ll>(
             cx.get_func_by_name("fmt_char_idx").expect("fmt_char_idx missing from stdlib");
         let fmt_char_idx_ty = cx.ty_func(&[cx.ty_double()], cx.ty_int());
         let fmt_binary = cx.get_func_by_name("fmt_binary").expect("fmt_binary missing from stdlib");
-        let fmt_binary_ty = cx.ty_func(&[cx.ty_int()], cx.ty_ptr());
+        let fmt_binary_ty = cx.ty_func(&[cx.ty_int(), cx.ty_int()], cx.ty_ptr());
         let mut free = Vec::new();
 
         for (i, arg) in arg_tys.iter().enumerate() {
             let val = LLVMGetParam(NonNull::from(fun).as_ptr(), i as u32 + 2);
             match arg.kind {
-                FmtArgKind::Binary => {
-                    let mut val_array = [val];
+                FmtArgKind::Binary { min_digits } => {
+                    let min_digits = NonNull::from(cx.const_int(min_digits as i32)).as_ptr();
+                    let mut val_array = [val, min_digits];
                     let formatted_str = LLVMBuildCall2(
                         llbuilder,
                         NonNull::from(fmt_binary_ty).as_ptr(),
                         NonNull::from(fmt_binary).as_ptr(),
                         val_array.as_mut_ptr(),
-                        1,
+                        2,
                         UNNAMED,
                     );
                     free.push(formatted_str);

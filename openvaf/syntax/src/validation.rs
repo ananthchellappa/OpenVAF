@@ -407,6 +407,8 @@ fn validate_null_args(call: ast::Call, errors: &mut Vec<SyntaxError>) {
             .null_args()
             .filter(|(pos, _)| !nullable.contains(pos) && *pos < num_args)
             .collect(),
+        // any argument of a display task may be null: it is one space
+        None if call.takes_null_display_args() => Vec::new(),
         // one comma behind the last argument is ignored
         None => {
             let zeros = call.takes_null_zeros().then_some(1);

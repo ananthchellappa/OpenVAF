@@ -622,6 +622,25 @@ Tests: `functions_nested_calls` (13 forms: a call in the second argument, in bot
 
 Tests of array arguments: `functions_array_arguments` (the example of the standard with its result "x[0] = 8 and x[1] = 16"; input arrays with the range in the declaration only, one descending; an array variable, an array parameter and patterns with a conversion, a replication and a call of the same function as what the call gives; an output array into an array, into a pattern of variables and into a pattern with a selected element; integer and string elements; an inout array that is left as it is; an argument given on to another function and assigned as a whole; against a twin with single variables and arguments and against the values worked out by hand), with `-s` and without; the errors in `test_data/ui/function_array_arg_errors.va` (what a call gives) and `test_data/ui/function_array_arg_decl_errors.va` (the declaration, a write to an input). Checked in ngspice with that module over a DC sweep, with a sampled FIR filter whose delay line a function shifts in the statement of an event (an inout array; three time scales, two sets of weights, with `-s` the weighted sum at five samples), and with arrays of 8, 64 and 512 elements as arguments.
 
+Display tasks
+=============
+`$strobe`, `$display`, `$write`, `$debug` and the severity tasks `$info`, `$warning`, `$error` and `$fatal` take a list of arguments: strings with format specifications, values, and for the first four also null arguments (Verilog-AMS 2023, 9.4).
+
+- The formats are `%d`, `%h`, `%o`, `%b`, `%c` and `%s`, the real formats `%e`, `%f`, `%g` and `%r`, `%m` for the name of the instance and `%%` for a percent sign. `%l` prints a placeholder.
+- `%d` prints an integer in as many characters as it has, so `%0d`, the form of the standard's example ("%0d means write int in minimum width", 3.4.8), prints the same. So do `%0h`, `%0o` and `%0b`.
+- A field width in front of an integer or string format is what C makes of it: `%5d` prints at least five characters with the value at the right, `%-5d` with the value at the left, `%05d` fills with zeros. This holds for `d`, `h`, `o` and `b` (`%08b` prints eight binary digits). A string and a character take a width and a `-` and are never filled with zeros: `%8s`, `%-8s`, `%3c`.
+- The other flags of C (`+`, a space, `#`), a `*` and a precision go with the real formats only, which "have the full formatting capabilities available in the C language" (9.4.3): `%+08.3f`, `%*.*g`.
+- A field width or a precision above 4095, the number of characters that C guarantees for one conversion, is an error.
+- A value without a format is printed in decimal if it is an integer, as `%g` if it is a real, and as it is if it is a string. A comparison or a logical value (`x > 0`, `!k`, `a && b`) is the integer 1 or 0. A space is put in front of such a value unless the text before it ends in one.
+- A null argument is one space: `$strobe("a", , "b");` prints `a b` ("Any null argument produces a single space character in the display.", 9.4.1). One comma behind the last argument is ignored, as in every call. The severity tasks take no null argument.
+- An assignment pattern is not an argument of a system task (4.2.14): `$strobe('{1.0, 2.0});` is an error. Give the values one by one.
+
+Before, `%0d` and every field width in front of an integer or string format were refused ("failed to parse format specifier; unexpected character d"), a comparison or an assignment pattern as an argument without a format stopped the compiler (a panic in `hir_lower/src/fmt.rs`), and a null argument was an error.
+
+When a module prints is the simulator's side: the module passes the text to the simulator in the evaluation that reaches the statement. The ngspice fork prints it in every evaluation, also in an iteration that is not accepted, where the standard asks for accepted iterations only (9.4.6).
+
+Tests: `display_widths` (every width form of every format, comparisons with and without a format, null arguments, with `-s` and without), `display_formats`, the ui test `display_args.va` (21 errors, each on its line), `null_arguments.va`. In ngspice: `local-probes/ngspice-ver_55/display/run.py`, 42 checks.
+
 Statements that are never reached
 =================================
 An analog operator may stand under a condition that does not change: "Analog operators shall not be used inside conditional (if, case, or ?:) statements unless the conditional expression controlling the statement consists of terms which can not change their value during the course of a simulation" (Verilog-AMS 2023, 4.5.15). A condition that the compiler can work out, as in `if (0) x = idt(y);`, the `else` of `if (1)` or the unused item of `case (1)`, leaves a statement that is never reached. Models have such statements where a macro switches a part of them off.

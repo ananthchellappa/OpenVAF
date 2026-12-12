@@ -419,4 +419,21 @@ impl ast::Call {
             Some(kw::raw::laplace_zp | kw::raw::laplace_zd)
         )
     }
+
+    /// Whether this is a call of a display task, any argument of which may be a null
+    /// argument.
+    ///
+    /// Verilog-AMS 2023, 9.4.1: "Each argument can be a quoted string, an expression
+    /// which returns a value, or a null argument." and "Any null argument produces a
+    /// single space character in the display."
+    pub fn takes_null_display_args(&self) -> bool {
+        let fun = match self.function_ref() {
+            Some(ast::FunctionRef::SysFun(fun)) => fun.sysfun_token(),
+            _ => None,
+        };
+        matches!(
+            fun.as_ref().map(|fun| fun.text()),
+            Some("$strobe" | "$display" | "$write" | "$monitor" | "$debug")
+        )
+    }
 }

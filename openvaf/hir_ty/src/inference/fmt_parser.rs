@@ -1,9 +1,18 @@
 use std::str::CharIndices;
 
-use hir_def::ExprId;
+use hir_def::{ExprId, Type};
 use syntax::{TextRange, TextSize};
 
 use crate::inference::InferenceDiagnostic;
+
+/// The largest field width and the largest precision of a format specification. C
+/// guarantees that one conversion can produce 4095 characters (C11, 7.21.6.1).
+pub const MAX_FMT_FIELD: u64 = 4095;
+
+const DIGITS: [char; 10] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+const REAL_FMT: [char; 8] = ['e', 'E', 'f', 'F', 'g', 'G', 'r', 'R'];
+const ESCAPES: [char; 5] = ['%', 'm', 'M', 'l', 'L'];
+const INT_FMT: [char; 12] = ['d', 'D', 'h', 'H', 'o', 'O', 'b', 'B', 'c', 'C', 's', 'S'];
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Copy, Clone)]
 enum ParserState {
@@ -20,28 +29,37 @@ impl ParserState {
         self < Self::AnyPrecision
     }
 
-    fn eat_number(self) -> bool {
-        matches!(self, Self::FixedPrecision | Self::FixedFmtLit)
-    }
-    fn candidates(self) -> &'static [char] {
+    /// `first`: no character of the specification was read yet. `plain`: no flag but `-`
+    /// was read, so an integer or string conversion may follow a field width.
+    fn candidates(self, first: bool, plain: bool) -> Vec<char> {
+        let mut res = Vec::new();
         match self {
-            ParserState::Flags => &[
-                '-', '+', ' ', '#', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '.',
-                'e', 'E', 'f', 'F', 'g', 'G', 'r', 'R', '%', 'm', 'M', 'l', 'L', 'd', 'D', 'h',
-                'H', 'o', 'O', 'b', 'B', 'c', 'C', 's', 'S',
-            ],
-            ParserState::FixedFmtLit => &[
-                '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', 'e', 'E', 'f', 'F', 'g',
-                'G', 'r', 'R',
-            ],
-            ParserState::DynamicFmtLit => &['.', 'e', 'E', 'f', 'F', 'g', 'G', 'r', 'R'],
-            ParserState::AnyPrecision => &['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*'],
-            ParserState::FixedPrecision => &[
-                '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'e', 'E', 'f', 'F', 'g', 'G',
-                'r', 'R',
-            ],
-            ParserState::DynamicPrecsion => &['e', 'E', 'f', 'F', 'g', 'G', 'r', 'R'],
+            ParserState::Flags => {
+                res.extend(['-', '+', ' ', '#']);
+                res.extend(DIGITS);
+                res.extend(['*', '.']);
+            }
+            ParserState::FixedFmtLit => {
+                res.extend(DIGITS);
+                res.push('.');
+            }
+            ParserState::DynamicFmtLit => res.push('.'),
+            ParserState::AnyPrecision => {
+                res.extend(DIGITS);
+                res.push('*');
+                return res;
+            }
+            ParserState::FixedPrecision => res.extend(DIGITS),
+            ParserState::DynamicPrecsion => (),
         }
+        res.extend(REAL_FMT);
+        if first {
+            res.extend(ESCAPES);
+        }
+        if plain && matches!(self, ParserState::Flags | ParserState::FixedFmtLit) {
+            res.extend(INT_FMT);
+        }
+        res
     }
 }
 
@@ -49,9 +67,19 @@ pub struct ParseResult {
     pub dynamic_args: Vec<TextSize>,
     pub err: Option<InferenceDiagnostic>,
     pub end: TextSize,
+    /// The type of the argument that the conversion displays
+    pub ty: Type,
 }
 
-pub fn parse_real_fmt_spec(
+/// Parses a format specification from the character behind its `%` to its conversion.
+///
+/// A real conversion (`e`, `f`, `g`, `r`) takes what C takes in front of it: flags, a field
+/// width and a precision, each of the last two a number or `*` ("have the full formatting
+/// capabilities available in the C language", Verilog-AMS 2023, 9.4.3). An integer or
+/// string conversion (`d`, `h`, `o`, `b`, `c`, `s`) takes the flag `-` and a field width
+/// that is a number: `%0d` is the example of 3.4.8 ("%0d means write int in minimum
+/// width"), `%5d`, `%-5d` and `%05d` are what C makes of them.
+pub fn parse_fmt_spec(
     start: u32,
     fmt_expr: ExprId,
     mut pos: Option<(usize, char)>,
@@ -61,13 +89,26 @@ pub fn parse_real_fmt_spec(
     let mut end = start + 1;
     let mut dynamic_args = Vec::new();
     let mut err = None;
+    let mut ty = Type::Real;
+    let mut first = true;
+    // no flag but `-`
+    let mut plain = true;
+    // the field width and the precision, where they are numbers, with their places
+    let mut width: Option<(u64, u32)> = None;
+    let mut precision: Option<(u64, u32)> = None;
+    let digit = |num: &mut Option<(u64, u32)>, off: usize, c: char| {
+        let (val, _) = num.get_or_insert((0, off as u32));
+        *val = val.saturating_mul(10).saturating_add(c.to_digit(10).unwrap().into());
+    };
     loop {
         if let Some((off, c)) = pos {
             end = (off + c.len_utf8()) as u32;
             match c {
                 // flags
-                '-' | '+' | ' ' | '#' if state == ParserState::Flags => {}
+                '-' if state == ParserState::Flags => {}
+                '+' | ' ' | '#' if state == ParserState::Flags => plain = false,
                 '0'..='9' if state == ParserState::Flags => {
+                    digit(&mut width, off, c);
                     state = ParserState::FixedFmtLit;
                 }
                 '*' if state == ParserState::Flags => {
@@ -83,10 +124,24 @@ pub fn parse_real_fmt_spec(
                     state = ParserState::DynamicPrecsion
                 }
                 '0'..='9' if state == ParserState::AnyPrecision => {
+                    digit(&mut precision, off, c);
                     state = ParserState::FixedPrecision
                 }
-                '0'..='9' if state.eat_number() => (),
+                '0'..='9' if state == ParserState::FixedFmtLit => digit(&mut width, off, c),
+                '0'..='9' if state == ParserState::FixedPrecision => digit(&mut precision, off, c),
                 'e'..='g' | 'E'..='G' | 'r' | 'R' if state != ParserState::AnyPrecision => {
+                    break;
+                }
+                'd' | 'D' | 'h' | 'H' | 'o' | 'O' | 'b' | 'B' | 'c' | 'C'
+                    if plain && matches!(state, ParserState::Flags | ParserState::FixedFmtLit) =>
+                {
+                    ty = Type::Integer;
+                    break;
+                }
+                's' | 'S'
+                    if plain && matches!(state, ParserState::Flags | ParserState::FixedFmtLit) =>
+                {
+                    ty = Type::String;
                     break;
                 }
                 _ => {
@@ -94,12 +149,13 @@ pub fn parse_real_fmt_spec(
                         fmt_lit: fmt_expr,
                         lit_range: TextRange::new(off.try_into().unwrap(), end.try_into().unwrap()),
                         err_char: c,
-                        candidates: state.candidates(),
+                        candidates: state.candidates(first, plain),
                     });
                     break;
                 }
             }
 
+            first = false;
             pos = chars.next();
         } else {
             err = Some(InferenceDiagnostic::InvalidFmtSpecifierEnd {
@@ -110,5 +166,20 @@ pub fn parse_real_fmt_spec(
         }
     }
 
-    ParseResult { dynamic_args, err, end: end.into() }
+    if err.is_none() {
+        let too_large = |num: Option<(u64, u32)>, precision| match num {
+            Some((val, off)) if val > MAX_FMT_FIELD => {
+                Some(InferenceDiagnostic::FmtSpecifierFieldTooLarge {
+                    fmt_lit: fmt_expr,
+                    lit_range: TextRange::new(off.into(), end.into()),
+                    val,
+                    precision,
+                })
+            }
+            _ => None,
+        };
+        err = too_large(width, false).or_else(|| too_large(precision, true));
+    }
+
+    ParseResult { dynamic_args, err, end: end.into(), ty }
 }

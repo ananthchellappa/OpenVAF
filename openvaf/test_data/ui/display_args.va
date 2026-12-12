@@ -1,0 +1,58 @@
+`include "disciplines.vams"
+// What a display task takes as an argument and in a format specification
+// (Verilog-AMS 2023, 9.4 and 4.2.14)
+module display_args(a, b);
+    inout a, b;
+    electrical a, b;
+    real x;
+    integer k;
+    string s;
+    analog begin
+        x = V(a, b);
+        k = 3;
+        s = "t";
+
+        // accepted: a field width, a - and a 0 in an integer or string format
+        $strobe("%0d %5d %-5d %05d %0h %4H %0o %08b %-8b %0b %3c %10s %-10s %0s", k, k, k, k, k, k, k, k, k, k, 65, s, s, s);
+        $strobe("%4095d %4095.4095g", k, x);
+        // accepted: a comparison and a logical value, with a format and without one
+        $strobe(x > 0, !k, k && 1, x > 0 || k == 3);
+        $strobe("%d %5d %g", x > 0, !k, k == 3);
+        // accepted: null arguments
+        $strobe("x", , k, ,, s);
+        $write("%0d", k);
+        $display;
+
+        // an assignment pattern is not an argument of a system task
+        $strobe('{1.0, 2.0}); // error: an assignment pattern cannot be an argument of a system task
+        $strobe("p", '{1, 2}, k); // error: an assignment pattern cannot be an argument of a system task
+        $strobe('{}); // error: an assignment pattern cannot be an argument of a system task
+        $strobe('{"a", "b"}); // error: an assignment pattern cannot be an argument of a system task
+        $warning('{1.0}); // error: an assignment pattern cannot be an argument of a system task
+        $strobe("%g", '{1.0, 2.0}); // error: type mismatch: expected real value but found real[0:1] value
+
+        // a flag other than -, a * and a precision go with a real number only
+        $strobe("%+d", k); // error: failed to parse format specifier; unexpected character d
+        $strobe("%#h", k); // error: failed to parse format specifier; unexpected character h
+        $strobe("% d", k); // error: failed to parse format specifier; unexpected character d
+        $strobe("%.3d", k); // error: failed to parse format specifier; unexpected character d
+        $strobe("%5.3s", s); // error: failed to parse format specifier; unexpected character s
+        $strobe("%*d", 5, k); // error: failed to parse format specifier; unexpected character d
+        $strobe("%-0-5d", k); // error: failed to parse format specifier; unexpected character -
+
+        // the field width and the precision have a limit
+        $strobe("%4096d", k); // error: the field width 4096 of a format specifier is larger than 4095
+        $strobe("%99999999999g", x); // error: the field width 99999999999 of a format specifier is larger than 4095
+        $strobe("%.4096f", x); // error: the precision 4096 of a format specifier is larger than 4095
+
+        // the specification ends before its conversion
+        $strobe("%5", k); // error: failed to parse format specifier; unexpected end of literal
+        $strobe("%-", k); // error: failed to parse format specifier; unexpected end of literal
+
+        // the type of the argument
+        $strobe("%5d", x); // error: type mismatch: expected integer value but found real variable reference
+        $strobe("%-10s", k); // error: type mismatch: expected string value but found integer variable reference
+        $strobe("%d", , k); // error: type mismatch: expected integer value but found string literal
+        I(a, b) <+ x;
+    end
+endmodule

@@ -98,6 +98,39 @@ impl LowerCtx<'_> {
                 Expr::Call { fun, args }
             }
 
+            // A null argument of a display task is one space in what it prints (Verilog-AMS
+            // 2023, 9.4.1): it is lowered to the string of that space. One comma behind the
+            // last argument is ignored, as in any other call.
+            ast::Expr::Call(call)
+                if call.takes_null_display_args()
+                    && call.arg_list().map_or(false, |list| list.null_args().next().is_some()) =>
+            {
+                let fun = call.function_ref().and_then(|fun| match fun {
+                    FunctionRef::Path(path) => Path::resolve(path),
+                    FunctionRef::SysFun(fun) => Some(Path::new_ident(fun.as_name())),
+                });
+                let list = call.arg_list().unwrap();
+                let trailing_comma: Vec<usize> = list
+                    .null_args()
+                    .map(|(pos, _)| pos)
+                    .filter(|pos| list.null_args_but_trailing_comma().all(|(null, _)| null != *pos))
+                    .collect();
+                let args = list
+                    .args_or_null()
+                    .enumerate()
+                    .filter_map(|(pos, arg)| match arg {
+                        Some(arg) => Some(self.collect_expr(arg)),
+                        None if trailing_comma.contains(&pos) => None,
+                        // a message about the space names the call
+                        None => Some(self.make_expr(
+                            Expr::Literal(Literal::String(" ".into())),
+                            Some(AstPtr::new(&expr)),
+                        )),
+                    })
+                    .collect();
+                Expr::Call { fun, args }
+            }
+
             // Besides that only an event function takes a null argument (see
             // `collect_event`). In any other call the validation of the syntax tree has
             // reported it: the call has no value. One comma behind the last argument is no

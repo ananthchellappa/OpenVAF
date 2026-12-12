@@ -360,7 +360,7 @@ impl Diagnostic for SyntaxError {
                         range: range.into(),
                         message: "null argument".to_owned(),
                     }])
-                    .with_notes(vec!["help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression and the zeros of laplace_zp and laplace_zd may be null".to_owned()])
+                    .with_notes(vec!["help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null".to_owned()])
             }
             SyntaxError::EventArray { range, .. } => {
                 let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);

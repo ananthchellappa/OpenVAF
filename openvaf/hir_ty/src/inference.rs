@@ -30,11 +30,12 @@ use crate::builtin::{
 };
 use crate::db::{Alias, HirTyDB};
 use crate::diagnostics::{ArrayTypeMismatch, SignatureMismatch, TypeMismatch};
-use crate::inference::fmt_parser::parse_real_fmt_spec;
+use crate::inference::fmt_parser::parse_fmt_spec;
 use crate::lower::{nets_access, BranchTy, DisciplineAccess};
 use crate::types::{default_return_ty, BuiltinInfo, Signature, SignatureData, Ty, TyRequirement};
 
 mod fmt_parser;
+pub use fmt_parser::MAX_FMT_FIELD;
 
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]
 pub enum ResolvedFun {
@@ -1450,6 +1451,23 @@ impl Ctx<'_> {
         let mut i = 0;
         while let Some(fmt_expr) = args.get(i) {
             i += 1;
+            // An argument without a format specification
+            match self.result.expr_types[*fmt_expr].to_value() {
+                // A comparison and a logical value are the integers 1 and 0, displayed "using
+                // the default decimal format" (Verilog-AMS 2023, 9.4.3)
+                Some(Type::Bool) => {
+                    self.result.casts.insert(*fmt_expr, Type::Integer);
+                }
+                // "IEEE Std 1800 SystemVerilog disallows the usage of the assignment pattern
+                // in particular contexts e.g. arguments to system tasks [...]. Verilog-AMS
+                // also adopts these restrictions." (4.2.14)
+                Some(Type::Array { .. } | Type::EmptyArray) => {
+                    self.result
+                        .diagnostics
+                        .push(InferenceDiagnostic::DisplayPatternArg { expr: *fmt_expr });
+                }
+                _ => (),
+            }
             if let Expr::Literal(Literal::String(ref lit)) = self.body.exprs[*fmt_expr] {
                 let mut chars = lit.char_indices();
                 while let Some((start, c)) = chars.next() {
@@ -1458,13 +1476,8 @@ impl Ctx<'_> {
                         let mut end: TextSize = (start + 2).try_into().unwrap();
                         let ty = match pos.map(|(_, c)| c) {
                             Some('%' | 'm' | 'M' | 'l' | 'L') => continue, // escape sequences, always correct
-                            Some('d' | 'D' | 'h' | 'H' | 'o' | 'O' | 'b' | 'B' | 'c' | 'C') => {
-                                Type::Integer
-                            }
-                            Some('s' | 'S') => Type::String,
                             _ => {
-                                let res =
-                                    parse_real_fmt_spec(start as u32, *fmt_expr, pos, &mut chars);
+                                let res = parse_fmt_spec(start as u32, *fmt_expr, pos, &mut chars);
                                 if let Some(err) = res.err {
                                     self.result.diagnostics.push(err);
                                     i += 1 + res.dynamic_args.len();
@@ -1481,7 +1494,7 @@ impl Ctx<'_> {
                                 }
 
                                 end = res.end;
-                                Type::Real
+                                res.ty
                             }
                         };
 
@@ -2387,7 +2400,21 @@ pub enum InferenceDiagnostic {
         fmt_lit: ExprId,
         lit_range: TextRange,
         err_char: char,
-        candidates: &'static [char],
+        candidates: Vec<char>,
+    },
+
+    /// The field width or the precision of a format specification is larger than
+    /// [`MAX_FMT_FIELD`](fmt_parser::MAX_FMT_FIELD)
+    FmtSpecifierFieldTooLarge {
+        fmt_lit: ExprId,
+        lit_range: TextRange,
+        val: u64,
+        precision: bool,
+    },
+
+    /// An assignment pattern as an argument of a display task
+    DisplayPatternArg {
+        expr: ExprId,
     },
 
     InvalidFmtSpecifierEnd {
