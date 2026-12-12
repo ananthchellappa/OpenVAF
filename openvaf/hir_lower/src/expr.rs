@@ -229,6 +229,20 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
     }
 
+    /// What the value of an analog function and an `output` argument start with: "This
+    /// internal variable is initialized to zero (0) if the inherited type is numerical, or
+    /// the empty string (“”) if a string" (Verilog-AMS 2023, 4.7.2.1), "All output arguments
+    /// of an analog user-defined function are initialized, zero (0) if numeric, empty
+    /// string (“”) if a string" (4.7.2.3).
+    fn initial_value(&mut self, ty: &Type) -> Value {
+        match ty {
+            Type::Real => F_ZERO,
+            Type::Integer => ZERO,
+            Type::String => self.ctx.sconst(""),
+            ty => unreachable!("an analog function with a value or an argument of {ty:?}"),
+        }
+    }
+
     /// The call of an analog function, compiled in place: the arguments get their values,
     /// the statements of the function follow, and the `output` and `inout` arguments are
     /// written back. `lim` has the values of the first two arguments of a function that
@@ -274,11 +288,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 let init = if arg.is_input(self.ctx.db) {
                     self.lower_expr(*expr)
                 } else {
-                    match &arg.ty(self.ctx.db) {
-                        Type::Real => F_ZERO,
-                        Type::Integer => ZERO,
-                        ty => unreachable!("invalid function arg type {:?}", ty),
-                    }
+                    self.initial_value(&arg.ty(self.ctx.db))
                 };
                 (arg, init)
             })
@@ -287,11 +297,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
             self.ctx.def_place(PlaceKind::FunctionArg(arg), init);
         }
 
-        let init = match &fun.return_ty(self.ctx.db) {
-            Type::Real => F_ZERO,
-            Type::Integer => ZERO,
-            ty => unreachable!("invalid function return type {:?}", ty),
-        };
+        let init = self.initial_value(&fun.return_ty(self.ctx.db));
         self.ctx.def_place(PlaceKind::FunctionReturn(fun), init);
 
         let body = fun.body(self.ctx.db);

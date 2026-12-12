@@ -7,6 +7,9 @@
 //! arguments of a function are the same places for every call of it: the values of all
 //! arguments of a call are computed before one of them is put in its place
 //! ([`nested_calls`]).
+//!
+//! "analog_function_type ::= integer | real | string" (Syntax 4-5): a function can have a
+//! string as its value and as an argument of any direction ([`strings`]).
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -18,6 +21,27 @@ fn module(libs: &'static [OsdiDescriptor], name: &str) -> &'static OsdiDescripto
     libs.iter()
         .find(|desc| unsafe { osdi_str(desc.name) } == name)
         .unwrap_or_else(|| panic!("module {name} was compiled"))
+}
+
+/// [`current`] of a module whose integer parameters are set.
+fn current_with(
+    desc: &'static OsdiDescriptor,
+    params: &[(&str, i32)],
+    v: f64,
+) -> Result<(f64, f64)> {
+    let model = desc.new_model();
+    for &(name, val) in params {
+        model.set_int_param(desc.param_id(name), val);
+    }
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+    sim.set_voltage("a", v);
+    sim.set_voltage("b", 0.0);
+    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+    instance.load_dae(&model, &mut sim);
+    let slope = sim.read_jacobian_entry("a", "a").map_or(0.0, |entry| entry.0);
+    Ok((sim.read_residual("a").0, slope))
 }
 
 /// The current from `a` to `b` and its derivative by the voltage at `a`, with `b` at 0. A
@@ -279,5 +303,162 @@ endmodule
         }
     }
     assert!(failed.is_empty(), "{} checks failed:\n{}", failed.len(), failed.join("\n"));
+    Ok(())
+}
+
+// A function with a string as its value, as an input, as an output and as an inout
+// argument. "This internal variable is initialized to zero (0) if the inherited type is
+// numerical, or the empty string ("") if a string" (4.7.2.1), and so is an output argument
+// (4.7.2.3): a function that does not assign its value gives "", and an output argument
+// that is not assigned empties the variable of the call. An inout argument that is not
+// assigned leaves it (4.7.2.4). The twin has the statements of the functions in place.
+pub fn strings() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const SRC: &str = r#"`include "disciplines.vams"
+module fn_str(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer k = 0;
+    string s, t, u;
+    real g;
+    integer n;
+    analog function string pick;
+        input k;
+        integer k;
+        begin
+            pick = "lo";
+            if (k > 0)
+                pick = "hi";
+        end
+    endfunction
+    analog function string unset;
+        input k;
+        integer k;
+        integer j;
+        j = k;
+    endfunction
+    analog function real weight;
+        input name;
+        string name;
+        begin
+            weight = 1.0;
+            if (name == "hi")
+                weight = 2.0;
+            if (name == "")
+                weight = 4.0;
+        end
+    endfunction
+    analog function integer label;
+        input k;
+        output name;
+        integer k;
+        string name;
+        begin
+            label = k;
+            if (k > 1)
+                name = "top";
+        end
+    endfunction
+    analog function integer raise;
+        input k;
+        inout name;
+        integer k;
+        string name;
+        begin
+            raise = 0;
+            if (k > 1) begin
+                name = "hi";
+                raise = 1;
+            end
+        end
+    endfunction
+    analog begin
+        s = pick(k);
+        g = weight(s);
+        g = g + 8.0*weight(unset(k));
+        t = "old";
+        n = label(k, t);
+        g = g + 16.0*((t == "") ? 1.0 : 0.0) + 64.0*((t == "top") ? 1.0 : 0.0);
+        u = "lo";
+        n = n + raise(k, u);
+        g = g + 128.0*weight(u) + 1024.0*n;
+        g = g + 4096.0*weight(pick(k - 1));
+        I(a, b) <+ 1m*g*V(a, b);
+    end
+endmodule
+
+module fn_str_ref(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer k = 0;
+    string s, t, u;
+    real g, w;
+    integer n;
+    analog begin
+        s = "lo";
+        if (k > 0)
+            s = "hi";
+        g = 1.0;
+        if (s == "hi")
+            g = 2.0;
+        g = g + 8.0*4.0;
+        t = "";
+        n = k;
+        if (k > 1)
+            t = "top";
+        g = g + 16.0*((t == "") ? 1.0 : 0.0) + 64.0*((t == "top") ? 1.0 : 0.0);
+        u = "lo";
+        if (k > 1) begin
+            u = "hi";
+            n = n + 1;
+        end
+        w = 1.0;
+        if (u == "hi")
+            w = 2.0;
+        g = g + 128.0*w + 1024.0*n;
+        s = "lo";
+        if (k - 1 > 0)
+            s = "hi";
+        w = 1.0;
+        if (s == "hi")
+            w = 2.0;
+        g = g + 4096.0*w;
+        I(a, b) <+ 1m*g*V(a, b);
+    end
+endmodule
+"#;
+    let root_file: Utf8PathBuf =
+        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_functions_strings.va");
+    std::fs::write(&root_file, SRC)?;
+
+    // k, and what the definitions give for g:
+    //   0: "lo" 1, unset 32, t emptied 16, u kept 128, n = 0, pick(-1) "lo" 4096
+    //   1: "hi" 2, unset 32, t emptied 16, u kept 128, n = 1 1024, pick(0) "lo" 4096
+    //   2: "hi" 2, unset 32, t "top" 64, u "hi" 256, n = 3 3072, pick(1) "hi" 8192
+    let expected = [(0, 4273.0), (1, 5298.0), (2, 11618.0)];
+    // with and without -s
+    for compact in [true, false] {
+        let libs = compile_and_load_modules(&root_file, compact);
+        assert_eq!(libs.len(), 2);
+        let (module, twin) = (module(libs, "fn_str"), module(libs, "fn_str_ref"));
+        for (k, g) in expected {
+            for v in [-0.5, 0.25, 2.0] {
+                let (i, slope) = current_with(module, &[("k", k)], v)?;
+                let (i_ref, slope_ref) = current_with(twin, &[("k", k)], v)?;
+                let what = format!("compact = {compact}, k = {k}, V = {v}");
+                assert!(
+                    close(i_ref, 1e-3 * g * v, 1e-12) && close(slope_ref, 1e-3 * g, 1e-12),
+                    "{what}: the twin gives {i_ref} ({slope_ref}), the definition g = {g}"
+                );
+                assert!(
+                    close(i, 1e-3 * g * v, 1e-12) && close(slope, 1e-3 * g, 1e-12),
+                    "{what}: {i} ({slope}), the definition gives g = {g}"
+                );
+            }
+        }
+    }
     Ok(())
 }
