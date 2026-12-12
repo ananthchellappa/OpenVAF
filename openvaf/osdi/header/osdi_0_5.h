@@ -301,10 +301,35 @@ typedef struct OsdiTransition {
  *   analysis has reached its last point) is an event evaluation of that
  *   point: the rule for an accepted time point applies to what it raises.
  * The statements of every `@(a)` therefore run once at that point,
- * wherever they stand in the text. A module compiled without hidden state
+ * wherever they stand in the text. A module compiled as a compact model
  * (MODULEFLAG_COMPACT) runs the statements of its global events in every
  * evaluation, so with `@(initial_step) -> a;` raised of a is nonzero after
  * every one of them.
+ *
+ * Global events and the module flags. Three flags of a module are easily
+ * taken for one another:
+ * - MODULEFLAG_INITIAL_STEP and MODULEFLAG_FINAL_STEP say that the analog
+ *   block has a statement that waits for `@(initial_step)` or
+ *   `@(final_step)`. They are taken from the source, so they are also set
+ *   for a statement that is never reached (`if (0) begin @(initial_step)
+ *   ...; end`).
+ * - MODULEFLAG_COMPACT says how such a statement runs. Clear: the statement
+ *   runs only in an eval() whose flags have INITIAL_STEP or FINAL_STEP, and
+ *   for an event with a list of analyses (`@(initial_step("tran"))`) only
+ *   if the analysis of that eval() is one of the list. Set: the statement
+ *   runs in every evaluation, and the module does not read INITIAL_STEP and
+ *   FINAL_STEP.
+ * - MODULEFLAG_HIDDEN_STATE says that the module keeps a value from one
+ *   time point to the next and needs accept(). It says nothing about the
+ *   global events: a module with MODULEFLAG_COMPACT clear waits for
+ *   INITIAL_STEP and FINAL_STEP with hidden state and without.
+ * The simulator therefore sets INITIAL_STEP by MODULEFLAG_INITIAL_STEP set
+ * and MODULEFLAG_COMPACT clear, and FINAL_STEP likewise. It sets
+ * INITIAL_STEP in the eval() calls that solve the first point of an
+ * analysis (Verilog-AMS 2023, Table 5-1: the operating point of an
+ * analysis that has one, the first point of a DC sweep) and in none of a
+ * later point; where that point is evaluated again for events (see above),
+ * not in these further evaluations.
  *
  * A simulator that schedules the events of the table sets SCHEDULES_EVENTS
  * in the flags of every eval(). A module with at least one event that is
