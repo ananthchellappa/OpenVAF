@@ -332,6 +332,32 @@ V(out) <+ held;
 
 Checked in ngspice: the values of the output variables of the module above as the simulator shows them (0.5 V, 4 crossings, 3.5 µs at the end of a run with crossings at 0.5, 1.5, 2.5 and 3.5 µs; 1 and 3 crossings at 1.2 and 3.2 µs), and the models of the two warnings.
 
+Variables of a named block are no output variables
+==================================================
+"Units and descriptions specified for block-level variables shall be ignored by the simulator, but can be used for documentation purposes." (Verilog-AMS 2023, 3.2.1). A variable that is declared in a named block is no output variable, whatever its attributes are:
+
+```
+(* desc = "of the module", units = "A" *) real y;        // an output variable
+analog begin
+    ...
+    begin : keeps
+        (* desc = "passes of this instance" *) integer count;   // a variable like any other
+        count = count + 1;
+        ...
+    end
+end
+```
+
+Before, each such variable was an output variable of the module under its bare name. For a module with a `y` of its own and a `y` in each of two blocks, ngspice listed `y` three times and read the first one; `@n1[count]` gave the variable of the block. And the variable had the rules of an output variable in place of those of a variable: with `-s`, `count` above was 1 at every time point, where the same variable without the attribute counts the time points.
+
+- The descriptor has the output variables of the module scope and no other. The attributes of a variable of a block are read and have no effect.
+- With `-s` such a variable is hidden state under the conditions of every other variable. Without `-s` nothing changes for it.
+- A module with attributes on the variables of its blocks and the same module without them give the same values.
+- No model file of the compiler's integration tests declares such a variable.
+- The Python bindings (`verilogae`) made the same test in the same way; it is corrected there as well (compiled, no test of its own here).
+
+Tests: `output_vars_blocks` (the output variables of the descriptor and their values; the module with the attributes against the module without them, evaluation by evaluation, with `-s` and without) and `opvars_are_of_the_module` in `sim_back`. Checked in ngspice with `-s` and without: 140 checks in `local-probes/ngspice-ver_55/opvar-block` (what `show` lists, what `@n1[name]` reads, eight transient analyses of 68 to 200008 time points, from 1 mV to 1 kV and from 2 µs to 2 s).
+
 Time integral with a reset
 ==========================
 `idt(expr, ic, assert)` (Verilog-AMS 2023, 4.5.4) returns `ic` while `assert` is not zero, and after that `ic` plus the integral of `expr` since the reset. The LRM: "Returns the integral from t_a to t of x + c, where c is the value of ic at t_a, which is the time when assert was last nonzero or t_0 if assert was never nonzero", and "idt() returns the initial conditions during DC and IC analyses, and whenever assert is nonzero".

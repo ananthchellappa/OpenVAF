@@ -81,19 +81,18 @@ impl ModuleInfo {
                     //
                     // operating point variables must fulfill two properties
                     // * have a description or units attribute
-                    // * belong to a module (not a block/function) -> no path
+                    // * belong to a module (not a block/function)
+                    //
+                    // "Units and descriptions specified for block-level variables shall be
+                    // ignored by the simulator, but can be used for documentation purposes."
+                    if declarations.in_block() {
+                        continue;
+                    }
 
                     // check for units or description
                     let units = var.get_attr(db, &ast, "units");
                     let desc = var.get_attr(db, &ast, "desc");
                     if units.is_none() && desc.is_none() && !all_vars_opvars {
-                        continue;
-                    }
-
-                    // check that we are not in a block
-                    let name_len = name.len();
-                    let path = declarations.to_path(name);
-                    if path.len() != name_len {
                         continue;
                     }
                     let units = units

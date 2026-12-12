@@ -29,6 +29,7 @@ mod laplace;
 mod load;
 mod local_params;
 mod loops;
+mod output_vars;
 mod mock_sim;
 mod natures;
 mod random;
@@ -2883,6 +2884,7 @@ harness! {
         Test::new("jumps_strings", &jumps::strings),
         Test::new("jumps_endless", &jumps::endless),
         Test::new("loops_prints", &loops::prints),
+        Test::new("output_vars_blocks", &output_vars::blocks),
         Test::new("local_params_hidden", &local_params::hidden),
         Test::new("local_params_out_of_range", &local_params::out_of_range),
         Test::new("local_params_by_order", &local_params::by_order),

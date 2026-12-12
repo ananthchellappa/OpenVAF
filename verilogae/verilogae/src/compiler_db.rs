@@ -192,16 +192,15 @@ impl ModelInfo {
                     //
                     // operating point variables must fulfill two properties
                     // * have a description or units attribute
-                    // * belong to a module (not a block/function) -> no path
+                    // * belong to a module (not a block/function)
 
                     // check for units or description
-                    let name_len = name.len();
                     let path = declarations.to_path(name);
 
                     // TODO actually save description/units?
                     let units = var.get_attr(db, &ast, "units");
                     let desc = var.get_attr(db, &ast, "desc");
-                    if (units.is_some() || desc.is_some()) && path.len() == name_len {
+                    if (units.is_some() || desc.is_some()) && !declarations.in_block() {
                         op_vars.push(path.clone())
                     }
 

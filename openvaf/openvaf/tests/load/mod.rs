@@ -34,6 +34,24 @@ impl OsdiDescriptor {
         unsafe { slice::from_raw_parts(self.param_opvar, self.num_params as usize) }
     }
 
+    /// The output variables: they stand behind the parameters
+    pub fn opvars(&self) -> &[OsdiParamOpvar] {
+        // # SAFETY: OsdiDescriptor can only be constructed from FFI and is assumed to contain
+        // valid data
+        unsafe {
+            slice::from_raw_parts(
+                self.param_opvar.add(self.num_params as usize),
+                self.num_opvars as usize,
+            )
+        }
+    }
+
+    /// The id of the output variable `name`, as `access` takes it
+    pub fn opvar_id(&self, name: &str) -> u32 {
+        let pos = self.opvars().iter().position(|opvar| unsafe { osdi_str(*opvar.name) } == name);
+        self.num_params + pos.unwrap_or_else(|| panic!("no output variable '{name}'")) as u32
+    }
+
     /// The id of the parameter `name`, as `access` takes it
     pub fn param_id(&self, name: &str) -> u32 {
         let pos = self.params().iter().position(|param| unsafe { osdi_str(*param.name) } == name);
@@ -445,6 +463,25 @@ impl OsdiInstance {
     /// Whether the simulator has set the parameter `param` of the instance
     pub fn param_given(&self, param: u32) -> bool {
         self.descriptor.given_flag_instance(self.data, param) != 0
+    }
+
+    /// The value of the real output variable `opvar` (see `OsdiDescriptor::opvar_id`), as the
+    /// last evaluation with `CALC_OP` left it
+    pub fn real_opvar(&self, model: &OsdiModel, opvar: u32) -> f64 {
+        let ptr = self.descriptor.access(self.data, model.data, opvar, ACCESS_FLAG_INSTANCE);
+        if ptr.is_null() {
+            unreachable!("invalid access to an output variable")
+        }
+        unsafe { (ptr as *mut f64).read() }
+    }
+
+    /// The value of the integer output variable `opvar`
+    pub fn int_opvar(&self, model: &OsdiModel, opvar: u32) -> i32 {
+        let ptr = self.descriptor.access(self.data, model.data, opvar, ACCESS_FLAG_INSTANCE);
+        if ptr.is_null() {
+            unreachable!("invalid access to an output variable")
+        }
+        unsafe { (ptr as *mut i32).read() }
     }
 
     // pub fn set_real_param(&mut self, param: u32, val: f64) {

@@ -56,6 +56,12 @@ impl<'a> RecDeclarations<'a> {
         blocks.flat_map(|(block, _)| [block.deref(), "."]).chain(once(name.deref())).collect()
     }
 
+    /// Whether the declaration that `next` returned last stands in a named block, and not at
+    /// the scope of the module. `to_path` does not tell: no block is ever part of its path.
+    pub fn in_block(&self) -> bool {
+        self.stack.len() > 1
+    }
+
     pub fn current_path(&self) -> &[Name] {
         &self.path
     }

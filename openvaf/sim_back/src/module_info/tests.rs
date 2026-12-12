@@ -127,6 +127,50 @@ fn parameters() {
     .assert_debug_eq(&params);
 }
 
+// "Units and descriptions specified for block-level variables shall be ignored by the
+// simulator, but can be used for documentation purposes." (3.2.1)
+#[test]
+fn opvars_are_of_the_module() {
+    let src = indoc! {r#"
+        module test;
+            (* desc="of the module" *) real top;
+            analog begin : outer
+                (* desc="of a block", units="V" *) real top, inner_only;
+                begin : inner
+                    (* units="A" *) real deep;
+                    deep = 1.0;
+                end
+                top = 2.0;
+                inner_only = 3.0;
+            end
+            (* units="s" *) integer last;
+        endmodule
+    "#};
+    let db = CompilationDB::new_virtual(src).unwrap();
+    let modules = super::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+    assert_eq!(modules.len(), 1);
+    let opvars: Vec<_> = modules[0].op_vars.iter().map(|(k, v)| (k.name(&db), v)).collect();
+    expect_test::expect![[r#"
+        [
+            (
+                "top",
+                OpVar {
+                    unit: "",
+                    description: "of the module",
+                },
+            ),
+            (
+                "last",
+                OpVar {
+                    unit: "s",
+                    description: "",
+                },
+            ),
+        ]
+    "#]]
+    .assert_debug_eq(&opvars);
+}
+
 #[test]
 fn opvars() {
     let src = indoc! {r#"
