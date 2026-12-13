@@ -59,7 +59,7 @@ impl Rng {
 
 /// The nets of a branch, by their place in the declarations (a, b, n1, ...): the second one
 /// is the reference node where it is `None`
-type Pair = (usize, Option<usize>);
+pub(crate) type Pair = (usize, Option<usize>);
 
 #[derive(Clone, Copy, Debug)]
 enum Stmt {
@@ -88,7 +88,7 @@ struct Network {
     stmts: Vec<(Stmt, Form, bool)>,
 }
 
-fn net(index: usize) -> String {
+pub(crate) fn net(index: usize) -> String {
     match index {
         0 => "a".to_owned(),
         1 => "b".to_owned(),
@@ -96,7 +96,7 @@ fn net(index: usize) -> String {
     }
 }
 
-fn nets((hi, lo): Pair) -> String {
+pub(crate) fn nets((hi, lo): Pair) -> String {
     match lo {
         Some(lo) => format!("{}, {}", net(hi), net(lo)),
         None => net(hi),

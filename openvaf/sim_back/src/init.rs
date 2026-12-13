@@ -78,9 +78,9 @@ impl Initialization {
             // and zap them in module MIR.
             builder.split_block(bb);
         }
-        let collapse_implicit = builder.build_init_itern();
+        let (collapse_implicit, collapse_flags) = builder.build_init_itern();
         builder.build_hidden_state_init(hidden_state_init);
-        builder.build_init_cache(&gvn, &collapse_implicit);
+        builder.build_init_cache(&gvn, &collapse_flags);
         builder.optimize(collapse_implicit);
         builder.init
     }
@@ -283,7 +283,9 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn build_init_cache(&mut self, gvn: &GVN, collapse_implicit: &AHashSet<Value>) {
+    /// `collapse_flags` are the values of this function (not of the set-up function) that
+    /// say whether the unknown of an implicit equation is taken away.
+    fn build_init_cache(&mut self, gvn: &GVN, collapse_flags: &AHashSet<Value>) {
         // first run deadcode elimination on the main function to figure out which cached
         // initialization values are actually used
         self.dom_tree.compute_postdom_frontiers(self.cfg, &mut self.control_dep);
@@ -311,7 +313,7 @@ impl<'a> Builder<'a> {
             .iter()
             .filter_map(|(&val, &old_inst)| {
                 if self.func.dfg.value_dead(val)
-                    && (!self.output_values.contains(val) || collapse_implicit.contains(&val))
+                    && (!self.output_values.contains(val) || collapse_flags.contains(&val))
                 {
                     // make some other value here so there isn't an undefined parameter
                     self.func.dfg.values.fconst_at(0.0.into(), val);
@@ -322,7 +324,7 @@ impl<'a> Builder<'a> {
                     let idx = usize::from(tag);
                     let place = self.intern.outputs.get_index(idx).unwrap().0;
                     place.ty(self.db)
-                } else if collapse_implicit.contains(&val) {
+                } else if collapse_flags.contains(&val) {
                     Type::Bool
                 } else {
                     Type::Real
@@ -371,7 +373,18 @@ impl<'a> Builder<'a> {
         simplify_cfg_init(&mut self.init.func, self.cfg);
     }
 
-    fn build_init_itern(&mut self) -> AHashSet<Value> {
+    /// The flags that take the unknown of an implicit equation away: their values in the
+    /// set-up function, and their values in the function that is evaluated (with and
+    /// without their `optbarrier`).
+    ///
+    /// The two sets are kept apart because a value is a number that means something in one
+    /// function only. With one set, of the values of the set-up function, the cache of the
+    /// set-up asked it about values of the other function: a value there that happened to
+    /// have the number of a flag here got a slot of the type of a flag. A real value in such
+    /// a slot (the power of a noise source that depends on the temperature only, in the module
+    /// that showed it) is stored and read as a byte: code that LLVM does not accept, and
+    /// that a build without its checks writes into the library.
+    fn build_init_itern(&mut self) -> (AHashSet<Value>, AHashSet<Value>) {
         for (&kind, val) in self.intern.params.iter() {
             if let Some(&val) = self.val_map.get(val) {
                 let (param, _) = self.init.intern.params.insert_full(kind, val);
@@ -379,9 +392,12 @@ impl<'a> Builder<'a> {
             }
         }
         let mut collapse_implicit = AHashSet::new();
+        let mut collapse_flags = AHashSet::new();
         for (&kind, val) in &mut self.intern.outputs {
             if let PlaceKind::CollapseImplicitEquation(eq) = kind {
                 if let Some(mut val) = val.take() {
+                    collapse_flags.insert(val);
+                    collapse_flags.insert(strip_optbarrier(&*self.func, val));
                     val = strip_optbarrier_if_const(&self.func, val);
 
                     let eq_val = *self.intern.params.get(&ParamKind::ImplicitUnknown(eq)).unwrap();
@@ -395,7 +411,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        collapse_implicit
+        (collapse_implicit, collapse_flags)
     }
 
     fn build_hidden_state_init(&mut self, hidden_state_init: Vec<(PlaceKind, Value)>) {

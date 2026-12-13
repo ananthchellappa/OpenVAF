@@ -46,6 +46,7 @@ Verilog-A constructs that do not introduce hidden state
 - a net that is tied to the reference node and to another net, `V(n1) <+ 0; V(n1, n2) <+ 0;`: both are the reference node in ngspice as well, in whatever order the statements are (see [A net that is tied to the reference node and to another net](#a-net-that-is-tied-to-the-reference-node-and-to-another-net))
 - a `ddt` whose argument is the value of another `ddt` or of a noise source: `ddt(ddt(V(a, b)))`, `x = ddt(...);` with `ddt(x)`, `ddt(white_noise(...))` (see [An operator in the argument of ddt, and the noise of a source with an unknown of its own](#an-operator-in-the-argument-of-ddt-and-the-noise-of-a-source-with-an-unknown-of-its-own))
 - the noise of a source that is multiplied by a value of the solution (`sqrt(abs(i)) * white_noise(pwr, "shot")`), that more than one branch reads, or that is the argument of a `ddt` (see [An operator in the argument of ddt, and the noise of a source with an unknown of its own](#an-operator-in-the-argument-of-ddt-and-the-noise-of-a-source-with-an-unknown-of-its-own))
+- an analog operator in the argument or in the initial condition of an `idt` without a reset: `idt(idt(x, 0.5), 0.25)`, `idt(absdelay(x, td), 0.25)`, `idt(x, idt(y, 0.0))` have an operating point; a `ddt` that nothing reads, and a noise source in a `ddt` in a module of any size, compile (see [Noise models made by a generator](#noise-models-made-by-a-generator))
 - an expression has the value that it has as it is written: `(a + b) * c`, `sqrt(x * x)`, `asin(sin(x))`, `acos(cos(x))`, `atan(tan(x))` and `acosh(cosh(x))` were replaced by expressions with another value, in the flows of a model, their derivatives and the noise, and in HiSIM2 and HiSIM_HV (see [Rules of the simplifier that changed a value](#rules-of-the-simplifier-that-changed-a-value))
 - a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator; a net that nothing is connected to is no unknown of the simulator either (see [A net that is declared ground](#a-net-that-is-declared-ground))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
@@ -432,7 +433,7 @@ Limits:
 - A reset must not be taken away by its own effect within the same timepoint. `V(out) <+ idt(V(in), 0, V(out) > 1.0)` has no solution where the output passes 1 V: held, the output is 0, so it is not held. Both simulators stop there ("Timestep too small"), also when the reset comes back through a comparator without hysteresis. Use an event (`@(cross(V(out) - 1.0, +1)) reset = 1;`, as the ramp generator does with `timer()`), or a comparator with hysteresis.
 - In ngspice a timepoint inside a reset can show a result that is off by less than the convergence tolerance (`reltol |ic| + vntol`) in place of `ic` itself. ngspice reports the solution that the module was last evaluated on, and accepts it when the next iteration changes it by less than the tolerance. Where a step that went beyond the end of the reset is rejected for its truncation error, the first iteration of the shorter step starts from the rejected solution, with the reset off (ngspice goes back to the last accepted solution only after a step that did not converge). With the reference in use the steps at the end of a reset are much shorter and some of them are rejected, which is where it showed: one timepoint of 552 inside a reset at 2.9e-8 V (vntol 1 uV, half a step of 58 ps of the integrand) in one of the tests, none with `vntol=1e-12` and none with `trtol=1e9`, which rejects no step. The timepoints of a reset in VACASK showed `ic` to 1e-9 in every test.
 - An argument with an analog operator in it is evaluated in every evaluation, so what the operator gets while the argument does not count matters: `idt(ddt(1e-6/V(a)), 0.25, V(rst) > 0.5)` with `V(a)` falling to 0 during the reset stops both simulators where `V(a)` reaches 0 ("Timestep too small"). A term beside the operator may be anything there: `idt(ddt(V(in)) + 1e6/V(a), 0.25, V(rst) > 0.5)` was right to 4e-14 V.
-- The integrals without a reset, `idt(expr)`, `idt(expr, ic)` and `idtmod`, are as they were: `expr` is evaluated only while the analysis integrates and `ic` only while it does not, also when an analog operator stands there. `idt(idt(x, 0.5), 0.25)`, `idt(absdelay(x, td), 0.25)` and `idt(laplace_nd(...), 0.25)` have no operating point (singular matrix: the inner operator has no equation there). Assign the inner operator to a variable first: `y = idt(x, 0.5); V(out) <+ idt(y, 0.25);`.
+- The integrals without a reset, `idt(expr)`, `idt(expr, ic)` and `idtmod`: `expr` is evaluated only while the analysis integrates and `ic` only while it does not. An argument that has an analog operator in it is evaluated in every evaluation, as in the form with a reset: `idt(idt(x, 0.5), 0.25)`, `idt(absdelay(x, td), 0.25)` and `idt(laplace_nd(...), 0.25)` have their operating point, 0.25. They had none at first (singular matrix: the inner operator had no equation there) and the inner operator had to be assigned to a variable, `y = idt(x, 0.5); V(out) <+ idt(y, 0.25);`, which is right as it was (see [Noise models made by a generator](#noise-models-made-by-a-generator)).
 - In a transient without an operating point (`tran ... uic` in ngspice, `icmode="uic"` in VACASK) the integral starts from 0 and not from `ic`, with and without a reset, and is right from the first reset on. One case differs: in ngspice the form with a reset starts from `ic` as it is in the first evaluation, which is right for a constant, while a node voltage is 0 there unless `.ic` sets it.
 - Harmonic balance in VACASK refuses a circuit that has a module with hidden state ("uses unsupported features: hidden state"; PSS has the same test). That includes a module compiled without `-s` that has an `idt(expr, ic, assert)`, also if the reset is never active.
 - Small-signal analysis in VACASK gives no response for `idt` with an initial condition, with and without a reset. In ngspice the response to `expr` is 1/(jw) while the reset is not active and 0 while it is; the response to `ic` is 1 while the reset is active (the result is `ic`) and 0 while it is not. Noise follows the response to `expr`. A noise source written inside `expr` (`idt(V(in) + white_noise(4e-12), ...)`) gives no output noise in ngspice, with and without a reset.
@@ -986,7 +987,85 @@ VACASK holds an `idt` that has an initial condition at that value in a small-sig
 
 No model of `integration_tests` has such a statement: their recorded descriptors are as they were. Of the 629 recorded libraries 4 have other bytes: two models of earlier probes, each compiled with `-s` and without, the one with the `idt` above and one with `x = x + white_noise(1.0, "w");` and `I(a, b) <+ x * V(a, b);`. Both had a noise of zero.
 
-Tests: `ddt_of_an_operator` (31 modules, with `-s` and without, with the multiplier 1 and 4: the flow for 1 V at three frequencies and the density of the noise of that flow, from the matrix and the noise sources of the compiled module; before, 15 of the modules stopped the compiler and 10 had no noise source) and `operator_with_an_unknown` in `sim_back`. In the simulators: `local-probes/ngspice-ver_55/operator-unknown/run.py`, 23 modules: the flow at ten frequencies from 1 Hz to 1 GHz with the factor over twelve orders of magnitude, the flow in a transient analysis at 1 kHz and 1 MHz, and the noise at thirteen frequencies from 1 mHz to 1 GHz for 54 sets of power, supply, resistor and multiplier: 54494 checks. Before, of the 22 modules without the one with `idt`, 11 did not compile and 7 had a noise of zero. The transient analysis there uses Gear's method: the trapezoidal method does not hold the derivative of a derivative, whatever compiled it (ngspice has 2.1e5 A where 8.8e4 A is right after 1.9 periods of 1 MHz for `c * ddt(ddt(V(a, b)))`, which was compiled right before).
+Tests: `ddt_of_an_operator` (31 modules, 43 with those of [Noise models made by a generator](#noise-models-made-by-a-generator); with `-s` and without, with the multiplier 1 and 4: the flow for 1 V at three frequencies and the density of the noise of that flow, from the matrix and the noise sources of the compiled module; before, 15 of the modules stopped the compiler and 10 had no noise source) and `operator_with_an_unknown` in `sim_back`. In the simulators: `local-probes/ngspice-ver_55/operator-unknown/run.py`, 23 modules: the flow at ten frequencies from 1 Hz to 1 GHz with the factor over twelve orders of magnitude, the flow in a transient analysis at 1 kHz and 1 MHz, and the noise at thirteen frequencies from 1 mHz to 1 GHz for 54 sets of power, supply, resistor and multiplier: 54494 checks. Before, of the 22 modules without the one with `idt`, 11 did not compile and 7 had a noise of zero. The transient analysis there uses Gear's method: the trapezoidal method does not hold the derivative of a derivative, whatever compiled it (ngspice has 2.1e5 A where 8.8e4 A is right after 1.9 periods of 1 MHz for `c * ddt(ddt(V(a, b)))`, which was compiled right before).
+
+Noise models made by a generator
+================================
+
+The test `noise_generated` makes modules out of the ways of writing noise that the compiler takes, and compares each compiled module with what its statements say. A module has the terminals a and b, up to three nets of its own, and statements drawn from: conductances, charges, controlled and constant flows; branches with a potential (`V(x, y) <+ r * I(x, y) + ...`); flows that are noise; variables that hold noise; and a net that carries nothing but noise, with flows that its potential controls. A value of noise is written with calls of `white_noise` and `flicker_noise`, factors (numbers, parameters, potentials, flows, the temperature), sums and differences, `ddt` and `idt`, functions with the value zero at zero, products of two such values, and variables. A statement may stand under a condition of a parameter or of the operating point.
+
+What is compared is what the module is to a circuit: the flows into a and b for a volt at a and at b, the densities of the noise of those flows and the density between the two, and the part of each that the sources of one name make, at three frequencies, with `-s` and without, for one device and for three in parallel. The test takes six seeds of 40 modules; `NOISE_SEEDS=n` takes n seeds.
+
+Sixty seeds (2400 modules) found four things in the back end, and one in the simplifier (see [Rules of the simplifier that changed a value](#rules-of-the-simplifier-that-changed-a-value)). All of them are in upstream's code as well; what its release v24.0.2mob does is said with each.
+
+**An instruction that was added after the analysis**
+
+The compiler works out once which instructions depend on the operating point, and keeps the answer as a set of bits. An operator that gets an unknown of its own then gets new instructions (a copy of the operations between it and the branches), and where another operator stands in its argument, a noise source in a `ddt`, the set is asked about those as well:
+
+```verilog
+x0 = -ddt(k1 * white_noise(4e-18 * abs(V(b)), "f"));
+I(n1) <+ white_noise(pw, "shot") - (x0 / k1) * 1000.0;
+```
+
+They lie behind the end of the set. Where such an instruction was behind the last word of the set, the compiler stopped: `index out of bounds: the len is 1 but the index is 1` (`lib/bitset`), and upstream's release "OpenVAF encountered a problem and has crashed!". That is a module of 64 instructions at that point, or of a multiple of 64: one size in 64. In a module of another size the set was read where nothing had been written, and the answer was "does not depend on the operating point"; no module was found in which that answer changed what was compiled. Now the answer for an instruction that was added is worked out from its arguments.
+
+**An operator in the argument of `idt`**
+
+```verilog
+I(a, b) <+ idt(idt(V(a, b), 0.0), 0.0);
+I(a, b) <+ idt(2.0 * idt(V(a, b), 0.0), 0.0);
+I(a, b) <+ idt(V(a, b), idt(V(a, b), 0.0));
+```
+
+The argument and the initial condition of an `idt` were evaluated where the analysis integrates, and not in the analysis of the operating point, where the `idt` has its initial condition. An operator in them has an unknown and an equation of its own, and that equation was not there at the operating point: nothing in its row. "It is important to ensure that all analog operators are evaluated every iteration of a simulation to ensure that the internal state is maintained." (Verilog-AMS 2023, 4.5.15). The flag that takes the unknown of the inner operator away depended on the analysis as well, so a statement that a parameter switches off, `if (sw < 0.5) I(a, b) <+ idt(idt(V(a, b), 0.0), 0.0);`, left the unknown in the matrix. With a variable between the two (`x = idt(V(a, b), 0.0);` and `idt(x, 0.0)`) the module was right.
+
+Beside `I(a, b) <+ 1e-3 * V(a, b);`, with 1 V across the module, in ngspice (the fork, with KLU and with Sparse):
+
+| The statement | Upstream's release | Now |
+|---|---|---|
+| `I(a, b) <+ idt(idt(V(a, b), 0.0), 0.0);` | "Warning: singular matrix: check node n1#implicit_equation_1" and, with KLU, "The operating point could not be simulated successfully." | 1.0 mA at the operating point, without a warning |
+| `I(a, b) <+ idt(2.0 * idt(V(a, b), 0.0), 0.0);` | the same | 1.0 mA |
+| `I(a, b) <+ idt(V(a, b) + idt(V(a, b), 0.0), 0.0);` | the same; with Sparse an operating point with 1.01 mA | 1.0 mA |
+| `I(a, b) <+ idt(V(a, b), idt(V(a, b), 0.0));` | the warning; "doAnalyses: matrix is singular" in the AC analysis, and no transient analysis | 1.0 mA; 1.001 A after 1 s |
+| `if (sw < 0.5) I(a, b) <+ idt(idt(V(a, b), 0.0), 0.0);` with `sw = 1` | as the first row | 1.0 mA, without a warning |
+
+Now the flow of the first three at 1 Hz and after 1 s of a transient analysis is that of `1e-3 + 1 / s^2`, `1e-3 + 2 / s^2` and `1e-3 + 1 / s + 1 / s^2`: 0.501, 1.001 and 1.501 A after 1 s. With `-s` and without, with KLU and with Sparse. The compiler of this fork had the same as upstream's before the change: six of the 43 modules of `ddt_of_an_operator` had a matrix without an inverse at the operating point, or an unknown that a parameter had switched off.
+
+A delay or a filter in the argument had the same. `V(out) <+ idt(absdelay(V(in), 50n), 0.25);` and `V(out) <+ idt(laplace_nd(V(in), '{1.0}, '{1.0, 20n}), 0.25);`, with `1e6 + 0.5e6 * sin(2 pi 1e6 t)` V at the input, had no operating point; ngspice with Sparse went on from what its recovery left and had 14.0053 and 13.9587 V after 3.6 us. Now the operating point is 0.25 V and the result after 3.6 us is 4.00526 and 3.99874 V, the integral worked out by hand, in ngspice with KLU and with Sparse and in VACASK, with `-s` and without. `idt(idt(V(in), 0.5), 0.25)` with a sine of 1 V has 0.25 V and, after 3.6 us, 0.2500018 V in the same five.
+
+**The cache of the set-up**
+
+Values that do not depend on the operating point are worked out once, in the set-up of the instance, and kept. One of them is of another kind: the flag that takes the unknown of an operator away, a byte. Which of the kept values are flags was asked of a set that held the flags by their numbers in the set-up function, about values of the function that is evaluated, where a number means another value. A real value whose number was that of a flag got a slot of a byte:
+
+```verilog
+x0 = white_noise(3.2e-19 * abs($temperature)) / 1000.0;
+if (sw < 0.5) I(b, a) <+ idt(-x0, 0.0);
+```
+
+(with seven more statements: one of the generator's modules; three of the 2400 of sixty seeds have it). A build of the compiler with assertions stops there: LLVM does not take the code ("Trunc only operates on integer", "Both operands to a binary operator are not of the same type!"). Upstream's release has no such check and writes the library, in which the power of that noise source is zero. The density of the noise at a, behind 1 kilohm, with `sw = 0`, in ngspice (KLU and Sparse the same, and ngspice 45.2 for upstream's library):
+
+| Frequency | Upstream's release | Now | The statements say |
+|---|---|---|---|
+| 1 mHz | 9.985218e-10 V/sqrt(Hz) | 2.539190e-09 | 2.539190e-09 |
+| 10 mHz | 1.000361e-10 | 2.539913e-10 | 2.539913e-10 |
+| 0.1 Hz | 1.169769e-11 | 2.611283e-11 | 2.611283e-11 |
+| 1 Hz | 6.175118e-12 | 6.601706e-12 | 6.601705e-12 |
+| 1 kHz | 6.093855e-12 | 6.093856e-12 | 6.093856e-12 |
+
+The values of upstream's library are those of the module without the source, to every digit shown.
+
+**A `ddt` that nothing reads**
+
+```verilog
+x = 3.0 * ddt(V(a, b));
+I(a, b) <+ V(a, b) + sin(x - x);
+```
+
+`x - x` is zero, and the product `3.0 * ddt(V(a, b))` is left over without a use. A `ddt` whose value no instruction reads is removed early; one that is read by an instruction that nothing reads got as far as the question which branches it reaches, and the compiler stopped: "ddt should have been deadcode eliminated" (upstream's release: "OpenVAF encountered a problem and has crashed!"). The same with `0.0 * x`, and with a noise source in the `ddt`. With `x = ddt(V(a, b));` and `x - x` the module compiled. Now such an operator is one that is not evaluated.
+
+No model of `integration_tests` is compiled to other code by the four changes of this section (the four models that change do so by the rules of the simplifier). Of the 578 recorded libraries of the probes 8 have other bytes: four sources of the probes of `idt` with a reset, each compiled with `-s` and without, which have `idt(idt(...))`, `idt(ddt(...))`, `idt(absdelay(...))` or `idt(laplace_nd(...))` in them.
+
+Tests: `noise_generated` in `openvaf/openvaf/tests/noise/mod.rs` (240 modules of six seeds; with `NOISE_SEEDS=60` 2400 modules, of which 43 failed before the changes of this section and the rule of the simplifier, 39 with other values and 4 that stopped the compiler; all pass now). The matrix of a generated module is checked for an inverse before its values are used. `ddt_of_any_size` (the module that the generator found for the first of the four, with 0 to 32 further statements and with one more or not: 66 sizes, with `-s` and without: the compiler stopped at 3 of them). 12 more modules in `ddt_of_an_operator` (43 now; 9 of them failed, six for the `idt` and three for the `ddt` that nothing reads). `instruction_behind_the_end_of_the_set` in `sim_back/src/util.rs`. In the simulators: `local-probes/ngspice-ver_55/noise-generated/run.py`, the 206 of the 240 modules whose noise does not hang on a value that is exactly zero at the operating point (a simulator has what its solver leaves of such a zero: 1.4e-17 V with Sparse where KLU and VACASK have 0 V, which two derivatives made 19.7 V/sqrt(Hz) at 1 GHz of 0.99), each compiled with `-s` and without, in four circuits, in ngspice with KLU, with Sparse and in VACASK: the potential at the operating point, the AC response and the noise at 1 kHz, 1 MHz and 1 GHz, 22808 checks. The probes of `idt` with a reset that have an operator inside an `idt` (`idt-reset/limits`, `idt-reset/review`, `idt-reset/review2`) were run again with no failure.
 
 Rules of the simplifier that changed a value
 ============================================

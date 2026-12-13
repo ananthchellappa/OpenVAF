@@ -16,7 +16,7 @@ use mir::{
 use typed_indexmap::TiSet;
 
 use crate::topology::{Contribution, Noise};
-use crate::util::{add, update_optbarrier};
+use crate::util::{add, inst_op_dependent, update_optbarrier};
 
 #[derive(Debug)]
 pub(super) enum Evaluation {
@@ -239,11 +239,16 @@ impl<'a> super::Builder<'a> {
         *scratch_buf = transversal.visited;
         let visisted = scratch_buf;
 
+        // An operator that was looked at before this one may have got its dimension: a copy
+        // of the operations between it and the branches. Where this operator is in the
+        // argument of that one (a noise source in a `ddt`), the copy reads this operator too,
+        // and is asked about here: instructions that the set knows nothing of.
+        let known = |val| self.op_dependent_vals.contains(&val);
         let is_op_dependent = |val| {
             if let Some(inst) = func.dfg.value_def(val).inst() {
-                self.op_dependent_insts.contains(inst)
+                inst_op_dependent(func, self.op_dependent_insts, inst, &known)
             } else {
-                self.op_dependent_vals.contains(&val)
+                known(val)
             }
         };
 
@@ -374,7 +379,11 @@ impl<'a> super::Builder<'a> {
             }
         }
         if contributes.is_empty() {
-            assert!(noise, "ddt should have been deadcode eliminated");
+            // Nothing reads the operator: every path from it ends at an instruction whose
+            // value has no use. For a `ddt` that is not only the call that no instruction
+            // reads, which is removed before it gets here: an operation on it may be left
+            // over where the builder folded what read that operation (`x = 3.0 * ddt(v)`
+            // and then `x - x` or `0.0 * x`).
             return Evaluation::Dead;
         }
         self.create_dimension(

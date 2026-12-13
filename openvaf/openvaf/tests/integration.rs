@@ -36,6 +36,7 @@ mod loops;
 mod mock_sim;
 mod natures;
 mod networks;
+mod noise;
 mod not_written;
 mod output_vars;
 mod param_dependence;
@@ -3024,6 +3025,7 @@ harness! {
         Test::new("events_never_reached", &events::never_reached),
         Test::new("ddt_value_used_twice", &ddt::value_used_twice),
         Test::new("ddt_of_an_operator", &ddt::of_an_operator),
+        Test::new("ddt_of_any_size", &ddt::of_any_size),
         Test::new("functions_nested_calls", &functions::nested_calls),
         Test::new("functions_strings", &functions::strings),
         Test::new("functions_array_arguments", &functions::array_arguments),
@@ -3045,6 +3047,7 @@ harness! {
         Test::new("small_signal_product_at_a_node_at_zero", &small_signal::product_at_a_node_at_zero),
         Test::new("small_signal_charge_at_a_node_at_zero", &small_signal::charge_at_a_node_at_zero),
         Test::new("networks_linear", &networks::linear),
+        Test::new("noise_generated", &noise::generated),
         Test::new("expressions_rewritten", &expressions::rewritten),
         Test::new("expressions_generated", &expressions::generated),
         Test::new("expressions_in_a_loop", &expressions::in_a_loop),

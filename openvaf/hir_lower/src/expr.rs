@@ -1590,12 +1590,28 @@ impl BodyLoweringCtx<'_, '_, '_> {
             return self.lower_integral_reset(equation, val, enable_integral, args);
         }
 
+        // An argument with an analog operator in it is lowered in front of the choice
+        // between the two analyses, where every evaluation gets to it (see
+        // `lower_integral_reset`). Lowered where it counts, the operator was evaluated in one
+        // kind of analysis only: `idt(idt(x))` had the equation of the inner integral where
+        // the analysis integrates and none in the analysis of the operating point, so that
+        // the unknown of the inner integral had nothing in its row there, and the flag that
+        // takes the unknown away where the statement does not run depended on the analysis
+        // and was not known at the set-up of the instance.
+        let early_expr =
+            self.body.contains_analog_operator(args[0]).then(|| self.lower_expr(args[0]));
+        let early_ic = (kind.has_ic() && self.body.contains_analog_operator(args[1]))
+            .then(|| self.lower_expr(args[1]));
         let residual = self.lower_multi_select(enable_integral, |mut ctx, enabled| {
             if !enabled {
-                let ic = if kind.has_ic() { ctx.lower_expr(args[1]) } else { F_ZERO };
+                let ic = match early_ic {
+                    Some(ic) => ic,
+                    None if kind.has_ic() => ctx.lower_expr(args[1]),
+                    None => F_ZERO,
+                };
                 return [ctx.ctx.ins().fsub(val, ic), val];
             }
-            let arg = ctx.lower_expr(args[0]);
+            let arg = early_expr.unwrap_or_else(|| ctx.lower_expr(args[0]));
             [ctx.ctx.ins().fneg(arg), val]
         });
 

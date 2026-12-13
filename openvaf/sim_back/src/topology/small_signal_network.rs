@@ -8,7 +8,7 @@ use mir::{Const, InstructionData, Opcode, Value, ValueDef, FALSE, F_ZERO};
 use rustc_hash::FxHasher;
 
 use crate::topology::Builder;
-use crate::util::{add, update_optbarrier};
+use crate::util::{add, inst_op_dependent, update_optbarrier};
 
 const RECUSE_DEPTH: u32 = 20;
 /// This is somewhat similar to the value lattices/flat sets used during
@@ -103,11 +103,12 @@ impl Builder<'_> {
             return FlatSet::Top;
         }
 
+        let known = |val| self.op_dependent_vals.contains(&val);
         let is_op_dependent = |val| {
             if let Some(inst) = self.func.dfg.value_def(val).inst() {
-                self.op_dependent_insts.contains(inst)
+                inst_op_dependent(self.func, self.op_dependent_insts, inst, &known)
             } else {
-                self.op_dependent_vals.contains(&val)
+                known(val)
             }
         };
         let inst = match self.func.dfg.value_def(val) {
@@ -426,11 +427,12 @@ impl Builder<'_> {
         postorder.extend(&mut transversal);
         *scratch_buf = transversal.visited;
 
+        let known = |val| self.op_dependent_vals.contains(&val);
         let is_op_dependent = |val| {
             if let Some(inst) = func.dfg.value_def(val).inst() {
-                self.op_dependent_insts.contains(inst)
+                inst_op_dependent(func, self.op_dependent_insts, inst, &known)
             } else {
-                self.op_dependent_vals.contains(&val)
+                known(val)
             }
         };
         // whether a value depends on `val`: the instructions that were visited are its uses

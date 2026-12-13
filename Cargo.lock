@@ -1476,6 +1476,7 @@ dependencies = [
  "mir_build",
  "mir_interpret",
  "mir_opt",
+ "mir_reader",
  "rustc-hash 2.1.2",
  "smol_str",
  "stdx",

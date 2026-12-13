@@ -11,6 +11,8 @@
 //!
 //! [`of_an_operator`]: a `ddt` whose argument is the value of another `ddt` or of a noise
 //! source.
+//!
+//! [`of_any_size`]: the same in a module of any number of instructions.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -85,41 +87,87 @@ pub fn value_used_twice() -> Result<()> {
 
 /// A complex number: an entry of the matrix of a module at a frequency
 #[derive(Clone, Copy, Debug)]
-struct Cx(f64, f64);
+pub(crate) struct Cx(pub(crate) f64, pub(crate) f64);
 
 impl Cx {
-    const ZERO: Cx = Cx(0.0, 0.0);
-    const ONE: Cx = Cx(1.0, 0.0);
+    pub(crate) const ZERO: Cx = Cx(0.0, 0.0);
+    pub(crate) const ONE: Cx = Cx(1.0, 0.0);
 
-    fn add(self, other: Cx) -> Cx {
+    pub(crate) fn add(self, other: Cx) -> Cx {
         Cx(self.0 + other.0, self.1 + other.1)
     }
 
-    fn sub(self, other: Cx) -> Cx {
+    pub(crate) fn sub(self, other: Cx) -> Cx {
         Cx(self.0 - other.0, self.1 - other.1)
     }
 
-    fn mul(self, other: Cx) -> Cx {
+    pub(crate) fn mul(self, other: Cx) -> Cx {
         Cx(self.0 * other.0 - self.1 * other.1, self.0 * other.1 + self.1 * other.0)
     }
 
-    fn div(self, other: Cx) -> Cx {
+    pub(crate) fn div(self, other: Cx) -> Cx {
         let d = other.0 * other.0 + other.1 * other.1;
         Cx((self.0 * other.0 + self.1 * other.1) / d, (self.1 * other.0 - self.0 * other.1) / d)
     }
 
-    fn times(self, factor: f64) -> Cx {
+    pub(crate) fn times(self, factor: f64) -> Cx {
         Cx(self.0 * factor, self.1 * factor)
     }
 
-    fn abs(self) -> f64 {
+    pub(crate) fn abs(self) -> f64 {
         self.0.hypot(self.1)
     }
 }
 
+/// Whether the matrix of an operating point has an inverse that is more than what rounding
+/// leaves. The nets of a group that nothing ties to the others have rows that add up to
+/// zero, and what the elimination leaves of them is not exactly zero: a remainder of the
+/// rounding, which `solve` would divide by.
+///
+/// Beside every entry the elimination keeps the size of the terms that were added up to
+/// make it. An entry counts where it is more than 1e-9 of that size; the largest entry
+/// that counts is the next pivot, and the matrix has no inverse where none is left. An
+/// entry that is small beside the others of the matrix counts as well, where it is not
+/// what a difference left: 4e-7 S beside 600 S is a conductance.
+pub(crate) fn regular(matrix: &[Vec<Cx>]) -> bool {
+    let n = matrix.len();
+    let mut rows: Vec<Vec<Cx>> = matrix.to_vec();
+    let mut sizes: Vec<Vec<f64>> =
+        rows.iter().map(|row| row.iter().map(|entry| entry.abs()).collect()).collect();
+    for step in 0..n {
+        let mut at = None;
+        for row in step..n {
+            for col in step..n {
+                let entry = rows[row][col].abs();
+                if entry > 1e-9 * sizes[row][col]
+                    && at.map_or(true, |(i, j): (usize, usize)| entry > rows[i][j].abs())
+                {
+                    at = Some((row, col));
+                }
+            }
+        }
+        let Some(at) = at else { return false };
+        rows.swap(step, at.0);
+        sizes.swap(step, at.0);
+        for (row, sizes) in rows.iter_mut().zip(&mut sizes) {
+            row.swap(step, at.1);
+            sizes.swap(step, at.1);
+        }
+        for row in step + 1..n {
+            let factor = rows[row][step].div(rows[step][step]);
+            for col in step..n {
+                let part = factor.mul(rows[step][col]);
+                rows[row][col] = rows[row][col].sub(part);
+                sizes[row][col] += factor.abs() * sizes[step][col];
+            }
+        }
+    }
+    true
+}
+
 /// The solution of `matrix * x = rhs`, by elimination with the largest entry of each column;
 /// `None` for a matrix without an inverse
-fn solve(mut matrix: Vec<Vec<Cx>>, mut rhs: Vec<Cx>) -> Option<Vec<Cx>> {
+pub(crate) fn solve(mut matrix: Vec<Vec<Cx>>, mut rhs: Vec<Cx>) -> Option<Vec<Cx>> {
     let n = rhs.len();
     for col in 0..n {
         let pivot =
@@ -181,7 +229,7 @@ pub fn of_an_operator() -> Result<()> {
     }
 
     let none: fn(f64) -> f64 = |_| 0.0;
-    let cases: [Operator; 31] = [
+    let cases: [Operator; 43] = [
         // the derivative of a derivative
         ("twice", "I(a, b) <+ ddt(ddt(V(a, b)));", |s| s.mul(s), none),
         (
@@ -337,6 +385,80 @@ pub fn of_an_operator() -> Result<()> {
             |_| Cx::ZERO,
             |w| 1e-22 * 1e-18 * w * w,
         ),
+        // an operator in the argument of idt, and in its initial condition
+        (
+            "integral_twice",
+            "I(a, b) <+ idt(idt(V(a, b), 0.0), 0.0);",
+            |s| Cx::ONE.div(s.mul(s)),
+            none,
+        ),
+        (
+            "integral_twice_factor",
+            "I(a, b) <+ idt(2.0 * idt(V(a, b), 0.0), 0.0);",
+            |s| Cx(2.0, 0.0).div(s.mul(s)),
+            none,
+        ),
+        (
+            "integral_and_itself",
+            "I(a, b) <+ idt(V(a, b) + idt(V(a, b), 0.0), 0.0);",
+            |s| Cx::ONE.div(s).add(Cx::ONE.div(s.mul(s))),
+            none,
+        ),
+        (
+            "integral_twice_variable",
+            "x = idt(V(a, b), 0.0); I(a, b) <+ idt(x, 0.0);",
+            |s| Cx::ONE.div(s.mul(s)),
+            none,
+        ),
+        (
+            "integral_of_derivative",
+            "I(a, b) <+ idt(ddt(1n * V(a, b)), 0.0);",
+            |_| Cx(1e-9, 0.0),
+            none,
+        ),
+        (
+            "integral_twice_of_noise",
+            "I(a, b) <+ idt(idt(white_noise(1e-20, \"n\"), 0.0), 0.0);",
+            |_| Cx::ZERO,
+            |w| 1e-20 / (w * w * w * w),
+        ),
+        (
+            "integral_twice_not_under_a_parameter",
+            "if (c < 0.0) I(a, b) <+ idt(idt(V(a, b), 0.0), 0.0); I(a, b) <+ 2.0 * V(a, b);",
+            |_| Cx(2.0, 0.0),
+            none,
+        ),
+        (
+            "integral_in_the_initial_condition",
+            "I(a, b) <+ idt(V(a, b), idt(V(a, b), 0.0));",
+            |s| Cx::ONE.div(s),
+            none,
+        ),
+        // a derivative that nothing reads, behind an operation that is left over
+        (
+            "difference_with_itself",
+            "x = 3.0 * ddt(V(a, b)); I(a, b) <+ 2.0 * V(a, b) + sin(x - x);",
+            |_| Cx(2.0, 0.0),
+            none,
+        ),
+        (
+            "times_zero",
+            "x = 3.0 * ddt(1n * V(a, b)); I(a, b) <+ 2.0 * V(a, b); I(a, b) <+ 0.0 * x;",
+            |_| Cx(2.0, 0.0),
+            none,
+        ),
+        (
+            "difference_with_itself_of_noise",
+            "x = 3.0 * ddt(white_noise(1e-20)); I(a, b) <+ 2.0 * V(a, b) + (x - x);",
+            |_| Cx(2.0, 0.0),
+            none,
+        ),
+        (
+            "difference_with_itself_and_read",
+            "x = 3.0 * ddt(1n * V(a, b)); I(a, b) <+ 2.0 * V(a, b) + (x - x) + x;",
+            |s| s.times(3e-9).add(Cx(2.0, 0.0)),
+            none,
+        ),
     ];
 
     let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
@@ -411,6 +533,41 @@ pub fn of_an_operator() -> Result<()> {
                 for (node, value) in nodes.iter().zip(&values) {
                     sim.set_voltage(node, *value);
                 }
+                // The analysis of the operating point integrates nothing: `idt` has the value
+                // of its initial condition there. Every unknown has an equation in that
+                // analysis too: with a conductance from a and from b to the reference node,
+                // the matrix has an inverse.
+                let flags =
+                    EvalFlags::ANALYSIS_DC | EvalFlags::ANALYSIS_IC | EvalFlags::ANALYSIS_STATIC;
+                instance.eval(&model, &mut sim, flags);
+                instance.load_dae(&model, &mut sim);
+                let static_matrix: Vec<Vec<Cx>> = nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| {
+                        nodes
+                            .iter()
+                            .enumerate()
+                            .map(|(j, col)| {
+                                let g = sim.read_jacobian_entry(row, col).map_or(0.0, |it| it.0);
+                                Cx(if i == j && i < 2 { g + [0.37, 0.43][i] } else { g }, 0.0)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                if !regular(&static_matrix) {
+                    let empty: Vec<&str> = nodes
+                        .iter()
+                        .zip(&static_matrix)
+                        .filter(|(_, row)| row.iter().all(|entry| entry.abs() == 0.0))
+                        .map(|(node, _)| *node)
+                        .collect();
+                    wrong.push(format!(
+                        "{what}: at the operating point the matrix has no inverse; the unknowns: \
+                         {nodes:?}, those with nothing in their rows: {empty:?}"
+                    ));
+                }
+                sim.clear();
                 instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_TRAN);
                 instance.load_dae(&model, &mut sim);
                 let index = |node: &str| nodes.iter().position(|it| *it == node).unwrap();
@@ -523,6 +680,85 @@ pub fn of_an_operator() -> Result<()> {
                              unknowns: {nodes:?}"
                         ));
                     }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} differences\n{}", wrong.len(), wrong.join("\n"));
+    Ok(())
+}
+
+/// A noise source in the argument of a `ddt`, in a module of any size.
+///
+/// The compiler works out which instructions depend on the operating point, once, and keeps
+/// that as a set of bits. For an operator that gets an unknown of its own it then adds
+/// instructions (the copy of the operations between the operator and the branches), and
+/// asks the set about those where another operator is in the argument of that one. They lie
+/// behind the end of the set: the compiler stopped where such an instruction was behind the
+/// last word of the set, and read a bit that nothing had set in a module of another size.
+///
+/// The module is the one that a generator of noise models found. It is compiled here with 0
+/// to 32 more statements `I(a) <+ 1.5 * V(a);`, and each of these with a statement
+/// `I(a) <+ V(a);` as well or without: 66 sizes. Each compiles, and each has the unknowns
+/// and the noise sources of the module without the statements. Before, the compiler stopped
+/// at three of the sizes: with no statement, with 32, and with 31 and the other one.
+pub fn of_any_size() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        let mut first: Option<(u32, u32)> = None;
+        for more in 0..=32 {
+            for one in [false, true] {
+                let mut padding = String::new();
+                for k in 1..=more {
+                    padding.push_str(&format!("        I(a) <+ {k}.5 * V(a);\n"));
+                }
+                if one {
+                    padding.push_str("        I(a) <+ V(a);\n");
+                }
+                let source = format!(
+                    "`include \"disciplines.vams\"\nmodule top(a, b);\n    inout a, b;\n    \
+                     electrical a, b;\n    electrical n1;\n    parameter real sw = 1.0;\n    \
+                     parameter real k1 = 3.0;\n    parameter real pw = 1e-20;\n    real x0;\n    \
+                     analog begin\n        I(n1) <+ 2.0 * V(n1);\n{padding}        I(n1) <+ \
+                     ddt(1e-6 * V(n1));\n        if (sw < 0.5) begin end else I(b) <+ (-1.0) * \
+                     V(n1);\n        V(a, b) <+ 0.5 * I(a, b) + (white_noise(4e-18 * \
+                     abs(abs(V(b))), \"f\") * white_noise(pw));\n        I(b) <+ 4.0 * V(b) + \
+                     (-white_noise(pw, \"shot\"));\n        x0 = (-ddt((k1 * white_noise(4e-18 * \
+                     abs(abs(V(b))), \"f\"))));\n        I(a) <+ ddt(1e-6 * V(a));\n        I(n1) \
+                     <+ (white_noise(pw, \"shot\") - ((x0 / (k1)) * 1000.0));\n    end\nendmodule\n"
+                );
+                let what = format!(
+                    "compact={compact}, {more} statements{}",
+                    if one { " and one" } else { "" }
+                );
+                let root_file = tmp_dir.join(format!("openvaf_ddt_size_{compact}_{more}_{one}.va"));
+                std::fs::write(&root_file, source)?;
+                let libs = match catch_unwind(AssertUnwindSafe(|| {
+                    compile_and_load_modules(&root_file, compact)
+                })) {
+                    Ok(libs) => libs,
+                    Err(_) => {
+                        wrong.push(format!("{what}: the compiler stopped"));
+                        continue;
+                    }
+                };
+                let desc = libs
+                    .iter()
+                    .find(|desc| unsafe { osdi_str(desc.name) } == "top")
+                    .expect("module top was compiled");
+                let have = (desc.num_nodes, desc.num_noise_src);
+                match first {
+                    None => first = Some(have),
+                    Some(first) if first != have => wrong.push(format!(
+                        "{what}: {} unknowns and {} noise sources, and {} and {} without the \
+                         statements",
+                        have.0, have.1, first.0, first.1
+                    )),
+                    _ => (),
                 }
             }
         }
