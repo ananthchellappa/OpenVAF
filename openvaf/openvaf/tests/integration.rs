@@ -40,6 +40,7 @@ mod param_dependence;
 mod random;
 mod react_ref;
 mod repeat;
+mod signal_flow;
 mod small_signal;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
@@ -3037,6 +3038,9 @@ harness! {
         Test::new("ground_nets", &ground::nets),
         Test::new("ground_unconnected", &ground::unconnected),
         Test::new("small_signal_flow_from_another_node", &small_signal::flow_from_another_node),
+        Test::new("signal_flow_potential_only_nets", &signal_flow::potential_only_nets),
+        Test::new("signal_flow_other_natures", &signal_flow::other_natures),
+        Test::new("signal_flow_own_flow_is_refused", &signal_flow::own_flow_is_refused),
         Test::new("not_written_folder_read_only", &not_written::folder_read_only),
         Test::new("not_written_one_object_file", &not_written::one_object_file),
         Test::new("instances_ports", &instances::ports),

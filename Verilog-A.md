@@ -38,7 +38,7 @@ Verilog-A constructs that do not introduce hidden state
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - `analysis()` with one name or with a list: `analysis("ac", "noise")` is 1 if one of the names is the analysis that runs (Verilog-AMS 2023, 4.6.1). Which names are true in which evaluation is the simulator's side
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
-- module instantiation (via flattening). A port is connected to a net, to a bit or a part of a bus, or to a concatenation of these: `bus4 x1({a, c, w[1:0]}, b);`. A net between instances need not be declared (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one))
+- module instantiation (via flattening). A port is connected to a net, to a bit or a part of a bus, or to a concatenation of these: `bus4 x1({a, c, w[1:0]}, b);`. A net between instances need not be declared, and a net of a discipline without a flow (`voltage`) connects to a port with one (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one))
 - escaped identifiers, `` \\net+1 ``: the name is the text between the backslash and the white space (see [Escaped identifiers](#escaped-identifiers))
 - the flows at a node from the branches to other nodes are in its equation: `I(q) <+ 2.0 * V(q); I(a, q) <+ 1m;` has a solution (see [The flows at a node from the branches to other nodes](#the-flows-at-a-node-from-the-branches-to-other-nodes))
 - a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator; a net that nothing is connected to is no unknown of the simulator either (see [A net that is declared ground](#a-net-that-is-declared-ground))
@@ -691,7 +691,34 @@ warning[L022]: net 'mid' is not declared in module 'top'
 
 Before, such a name was written into the text of the instance and was not found there (the nine lines of errors of the BSIM4 example below), and for two commits (`bd2c9ef5`, `f7ad2aeb`) it was refused at the connection. `` `default_nettype `` is read and changes nothing (measured with `none` and with `wire`: the same warning, the same library). The directive is one of IEEE 1364, whose text is not at hand; `--deny undeclared_net` asks from the command line that every net be declared.
 
-Disciplines. "It shall be an error to connect incompatible continuous disciplines together." (7.4.3); which disciplines are compatible is said in 3.11.1 ("Potential Incompatibility Rule: Disciplines with incompatible potential natures are incompatible.", "Flow Incompatibility Rule: Disciplines with incompatible flow natures are incompatible."), and the compiler applies it to the two nets of a branch already. A net of the discipline `thermal` at a port of the discipline `electrical` is `'t' has the discipline 'thermal' and port 'n' of module 'leaf' the discipline 'electrical': the two are not compatible`, at the connection. Before, it was `nodes 'a' and 't' of branch '(a,t)' have incompatible disciplines!` at a line of `FILE__elaborated.va`. Disciplines that differ and are compatible connect: a net of the discipline `electrical` at a port of the discipline `voltage` (the potential `Voltage` alone), as 3.11.1 has it for `electrical` and `sig_flow_v`. The other way round is the limit named below.
+Disciplines. "It shall be an error to connect incompatible continuous disciplines together." (7.4.3); which disciplines are compatible is said in 3.11.1 ("Potential Incompatibility Rule: Disciplines with incompatible potential natures are incompatible.", "Flow Incompatibility Rule: Disciplines with incompatible flow natures are incompatible."), and the compiler applies it to the two nets of a branch already. A net of the discipline `thermal` at a port of the discipline `electrical` is `'t' has the discipline 'thermal' and port 'n' of module 'leaf' the discipline 'electrical': the two are not compatible`, at the connection. Before, it was `nodes 'a' and 't' of branch '(a,t)' have incompatible disciplines!` at a line of `FILE__elaborated.va`. Disciplines that differ and are compatible connect: a net of the discipline `electrical` at a port of the discipline `voltage` (the potential `Voltage` alone), as 3.11.1 has it for `electrical` and `sig_flow_v`.
+
+A net without a flow at a port with one. "As a result of port connections of analog nets, a single node may be bound to a number of nets of different disciplines. If a node is bound only to disciplines which have potential nature only, current contributions to that node are not legal." (1.3.4) A node that is also bound to a port of a discipline with a flow has the flows that the module of that port contributes:
+
+```verilog
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ 1m * V(p, n);
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    voltage v1;
+    leaf x1(a, v1), x2(v1, b);
+endmodule
+```
+
+- The port is a net of the instance, with the discipline of the port, and a potential of zero ties it to the net that it is connected to: in the text that the compiler makes of `top`, `electrical x1__n;` and `analog V(x1__n, v1) <+ 0;`, with the contribution of the instance as `I(a, x1__n) <+ 1m * V(a, x1__n);`. The two are one node, by the node collapsing of OSDI: the simulator has the node `v1` and none for the port (measured in ngspice and VACASK, also where the net is declared below the instance).
+- It is so for a port of a discipline with a potential and a flow at a net of a discipline that has a potential of the same nature and no flow: `electrical` at `voltage`, `rotational` at a discipline with the potential `Angle` alone (the tie is `Theta(s1__n, t1) <+ 0;`). It is decided by the two declarations, also where the module of the port contributes no flow.
+- A bus port is a bus of the instance (`electrical [0:1] x1__d;`), with a tie for every bit, so that a bit which a genvar selects stays a bit-select. A bit, a part, a concatenation with nets that have a flow, the scalar port of an array of instances, a terminal of the discipline `voltage`, and a module in between whose own ports have the discipline `voltage` are connected the same way.
+- A flow that a module contributes to its own net of the discipline `voltage` stays an error (`voltage v1; analog I(a, v1) <+ ...;`: "invalid destination for branch contribution"), also where an instance is connected to that net.
+
+Before, `leaf x1(a, v1);` was refused: the contribution of the instance was written with the net `v1`, which has no flow, and the error was "invalid destination for branch contribution" at a line of `FILE__elaborated.va`.
+
+Not done: a net of a discipline with a flow alone (`current`) at a port with a potential and a flow. The module of the port reads a potential that the net does not have: `illegal access of branch '(a, c1)'` at a line of `FILE__elaborated.va`. The tie needs a potential on both nets.
+
+Tests: `signal_flow_potential_only_nets` (13 modules with `-s` and without: the nodes of the descriptor, the pair of each net of a port and its mark after the set-up, the nodes of the simulation and the current at every node), `signal_flow_other_natures` (a net with the nature `Angle` at ports of the discipline `rotational`), `signal_flow_own_flow_is_refused`, and in `hir` `a_port_with_a_flow_at_a_net_without_one` (the text that the compiler makes). In ngspice with KLU, ngspice with Sparse and VACASK: 336 checks in `local-probes/ngspice-ver_55/signal-flow` (23 models, among them signal flow blocks that drive such a net, a capacitance at 159 kHz, three modules in each other, and chains of 8, 64, 300 and 1000 instances).
 
 Before, the name was written into the text of the instance, and the errors were those of that text: one for each place where the instance uses the port, at a line of `FILE__elaborated.va`. Measured with the compiler of this change before the check was in it: `leaf x1(nosuch, b);`, `leaf x1(K, b);` and `leaf x1(w[K], b);` gave two errors each at line 158 of that text; `bsim4va m1(drain, g, s, b);` behind the 12594 lines of `integration_tests/BSIM4/bsim4.va`, in a module with the nets `d`, `g`, `s` and `b`, gave nine lines (five `'drain' was not found in the current scope`, three `invalid destination for branch contribution` and the line that sums up), at lines such as 23287 of the flattened text. With the check it was one error at line 12599 of the file, under `bsim4va m1(drain, g, s, b);`; now `drain` is a net of its own, the file compiles and the warning of the lint `undeclared_net` is at that line.
 
@@ -702,7 +729,7 @@ The messages of a file with an instantiation are those of the file as it was wri
 - A file with an error is not flattened, so that every error is reported once and at its place. Before, the place was one in the flattened text (`FILE__elaborated.va:162:25` for line 25 of the file; that text is not on disk), and an error in a module that is instantiated was reported once for the module and once more for each instance.
 - A warning is reported once and at its place too: the warnings are those of the file as it was written, and those of the flattened text are left out. The summary lines name the file, and no longer the flattened text.
 - What is an error can depend on `-s` (`$random` without a type string is one only without it), so the file is looked at again when that option is set.
-- An error that the file as written does not have and the flattened text has still names that text. One is known: a net of a discipline without a flow (`voltage a;`) at an `electrical` port of a module that contributes a current to that port. The two disciplines are compatible; the text of the instance has the contribution on the net of the module above, which has no flow: `invalid destination for branch contribution` at a line of `FILE__elaborated.va`.
+- An error that the file as written does not have and the flattened text has still names that text. The one that was known, a net of a discipline without a flow (`voltage a;`) at an `electrical` port of a module that contributes a current to that port, is none now (see above); a net of the discipline `current` at such a port is one.
 
 Macros in a file with an instantiation. The flattened text is the text of the modules after the preprocessor, read once more. The preprocessor dropped the blank behind the call of a macro and behind an argument in the text of a macro. The tokens were right, the text was not: with the parameter macro of the CMC models
 

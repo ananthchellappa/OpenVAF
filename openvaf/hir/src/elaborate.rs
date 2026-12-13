@@ -22,10 +22,14 @@
 //! wrong with a port connection is said here, at the connection.
 //!
 //! Known limitation: an error that only the flattened text has still points
-//! at the synthesized flattened file. One is known: a net of a discipline
-//! without a flow at a port to which the instantiated module contributes a
-//! flow (the two disciplines are compatible, and the contribution is written
-//! on the net of the module above).
+//! at the synthesized flattened file.
+//!
+//! A port of a discipline with a flow that is connected to a net of a
+//! discipline without one (`voltage v1; leaf x1(a, v1);` with `electrical`
+//! ports) is a net of the instance, of the discipline of the port, and a
+//! potential of zero ties it to the net: the two are one node, and the flows
+//! of the instantiated module are written on a net that can have them (see
+//! [`ElabCtx::check_disciplines`]).
 //!
 //! A name of a port connection that the module does not declare is a net of
 //! the module ("Nets can be used in structural descriptions without being
@@ -72,7 +76,9 @@ use basedb::lints::{self, Lint, LintSrc};
 use basedb::{AstId, AstIdMap, BaseDB, FileId, VfsStorage};
 use hir_def::db::HirDefDB;
 use hir_def::item_tree::{bus_bit_name, BusDecl, ItemTree, Module as TreeModule, ModuleItem, Node};
-use hir_def::{DisciplineId, ItemTreeId};
+use hir_def::{DisciplineId, ItemTreeId, NatureId};
+use hir_ty::db::HirTyDB;
+use hir_ty::lower::NatureKey;
 use hir_ty::DisciplineTy;
 use syntax::name::{AsName, Name};
 use syntax::sourcemap::SourceMap;
@@ -172,6 +178,7 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         }
     }
     let incompatible = incompatible_disciplines(db, root_file, &tree);
+    let natures = discipline_natures(db, root_file, &tree);
 
     let mut ctx = ElabCtx {
         tree: &tree,
@@ -184,6 +191,8 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         open_nets: HashSet::new(),
         implicit,
         incompatible,
+        natures,
+        port_nets: Vec::new(),
     };
 
     let mut out = String::new();
@@ -291,6 +300,14 @@ struct ElabCtx<'a> {
     implicit: HashMap<ItemTreeId<TreeModule>, BTreeMap<String, Option<Name>>>,
     /// The pairs of disciplines of the file that are not compatible
     incompatible: HashSet<(Name, Name)>,
+    /// The natures of the disciplines of the file
+    natures: HashMap<Name, Natures>,
+    /// The declarations of the nets that this pass made for ports of a discipline with a
+    /// flow whose net has none, and what ties each to that net (see
+    /// [`ElabCtx::check_disciplines`]). They are written at the end of the module that is
+    /// being flattened: the nets of the module come first, and keep their names in the
+    /// simulation.
+    port_nets: Vec<String>,
 }
 
 /// A binding for one syntactic port: either a single resolved net
@@ -1005,6 +1022,48 @@ fn incompatible_disciplines(
     pairs
 }
 
+/// What this pass knows of the natures of a discipline
+struct Natures {
+    /// The access function of the potential nature, and the nature at the end of the chain
+    /// of its parents
+    potential: Option<(Name, NatureId)>,
+    /// The discipline has a flow nature
+    flow: bool,
+}
+
+/// The natures of the disciplines of the file
+fn discipline_natures(
+    db: &CompilationDB,
+    root_file: FileId,
+    tree: &ItemTree,
+) -> HashMap<Name, Natures> {
+    let def_map = db.def_map(root_file);
+    tree.data
+        .disciplines
+        .iter()
+        .filter_map(|discipline| {
+            let id: DisciplineId =
+                def_map.resolve_local_item_in_scope(def_map.root(), &discipline.name).ok()?;
+            let info = db.discipline_info(id);
+            let potential = info.potential.and_then(|nature| {
+                let nature = db.nature_info(NatureKey::Decl(nature));
+                Some((nature.access.clone()?, nature.base_nature?))
+            });
+            Some((discipline.name.clone(), Natures { potential, flow: info.flow.is_some() }))
+        })
+        .collect()
+}
+
+/// The bus of a bit-select whose index is no integer literal: `bit_select_net` leaves such
+/// a net as it was written
+fn selected_bus(net: &str) -> Option<&str> {
+    let mut tokens = token_spans(net).into_iter().filter(|(.., kind)| !is_trivia(*kind));
+    let (start, end, TokenKind::SimpleIdent | TokenKind::EscapedIdent) = tokens.next()? else {
+        return None;
+    };
+    matches!(tokens.next()?, (.., TokenKind::OpenBracket)).then(|| &net[start..end])
+}
+
 /// The net that a bit-select of a port connection names: "a scalar member of a vector net
 /// or port declared within the module" (Verilog-AMS 2023, 6.5.5). It is written as
 /// `bus[bit]` where the index is known here, and as it stands where the index is made of
@@ -1367,9 +1426,11 @@ impl ElabCtx<'_> {
         target: &TreeModule,
         target_ast: &ast::ModuleDecl,
         unit: &ast::InstanceUnit,
-    ) -> HashMap<Name, PortBinding> {
+    ) -> (HashMap<Name, PortBinding>, HashSet<Name>) {
         let mut result = HashMap::new();
-        let Some(port_conns) = unit.port_conns() else { return result };
+        // the ports that get a net of the instance: see `check_disciplines`
+        let mut own_nets = HashSet::new();
+        let Some(port_conns) = unit.port_conns() else { return (result, own_nets) };
         let conns: Vec<_> = port_conns.port_conns().collect();
         // in the order of the header: see `ast::ModuleDecl::header_port_names`
         let port_names = target_ast.header_port_names();
@@ -1405,27 +1466,35 @@ impl ElabCtx<'_> {
                     Some(binding) => {
                         self.check_disciplines(caller_id, caller, target, &name, binding)
                     }
-                    None => Ok(()),
+                    None => Ok(false),
                 });
-            if let Err(error) = bound {
-                // once: a module is flattened for each of its instances, and by itself
-                let error = (Some(net.syntax().text_range()), error.to_string());
-                if !self.errors.contains(&error) {
-                    self.errors.push(error);
+            match bound {
+                Ok(true) => {
+                    own_nets.insert(name);
                 }
-                // The port is not one that is left open: nothing more is said about it.
-                // The text that is made with this net is not compiled.
-                let refused = "refused".to_owned();
-                let binding = match target.buses.iter().find(|bus| bus.base_name == name) {
-                    Some(bus) => PortBinding::Bus(
-                        ordered_bits(bus.msb, bus.lsb).map(|bit| (bit, refused.clone())).collect(),
-                    ),
-                    None => PortBinding::Scalar(refused),
-                };
-                result.insert(name, binding);
+                Ok(false) => (),
+                Err(error) => {
+                    // once: a module is flattened for each of its instances, and by itself
+                    let error = (Some(net.syntax().text_range()), error.to_string());
+                    if !self.errors.contains(&error) {
+                        self.errors.push(error);
+                    }
+                    // The port is not one that is left open: nothing more is said about
+                    // it. The text that is made with this net is not compiled.
+                    let refused = "refused".to_owned();
+                    let binding = match target.buses.iter().find(|bus| bus.base_name == name) {
+                        Some(bus) => PortBinding::Bus(
+                            ordered_bits(bus.msb, bus.lsb)
+                                .map(|bit| (bit, refused.clone()))
+                                .collect(),
+                        ),
+                        None => PortBinding::Scalar(refused),
+                    };
+                    result.insert(name, binding);
+                }
             }
         }
-        result
+        (result, own_nets)
     }
 
     /// The disciplines of a port and of the nets that it is connected to. "It shall be an
@@ -1437,6 +1506,20 @@ impl ElabCtx<'_> {
     /// discipline becomes the resolved discipline of the net." (7.4.1). For ports of
     /// several disciplines the standard has the connect statement with resolveto, which
     /// this compiler does not read.
+    ///
+    /// It returns whether the port gets a net of the instance. "As a result of port
+    /// connections of analog nets, a single node may be bound to a number of nets of
+    /// different disciplines. If a node is bound only to disciplines which have potential
+    /// nature only, current contributions to that node are not legal." (1.3.4): at a node
+    /// that is also bound to a port of a discipline with a flow, the flows that the module
+    /// of the port contributes are legal. In the flattened text the statements of that
+    /// module are written with the nets of the module that has the instance, and one of a
+    /// discipline without a flow (`voltage v1; leaf x1(a, v1);`) is no net for
+    /// `I(a, v1) <+`. A port of a discipline with a potential and a flow, at a net of a
+    /// discipline with a potential of the same nature and no flow, is therefore a net of
+    /// the instance, declared with the discipline of the port, and a potential of zero
+    /// ties it to the net: the two are collapsed into one node. A flow that the module
+    /// with the instance contributes to its own net stays what it is, an error.
     fn check_disciplines(
         &mut self,
         caller_id: ItemTreeId<TreeModule>,
@@ -1444,7 +1527,7 @@ impl ElabCtx<'_> {
         target: &TreeModule,
         port_name: &Name,
         binding: &PortBinding,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let tree = self.tree;
         let discipline_of = |module: &TreeModule, name: Name| {
             module.nodes.iter().find(|it| it.name == name).and_then(|it| it.discipline(tree))
@@ -1455,6 +1538,7 @@ impl ElabCtx<'_> {
                 bits.iter().map(|(bit, net)| (bus_bit_name(port_name, *bit), net)).collect()
             }
         };
+        let mut own_net = false;
         for (port, net) in pairs {
             let Some(of_port) = discipline_of(target, port.clone()) else { continue };
             // as it is written in the source: without the white space of `ended`
@@ -1478,8 +1562,10 @@ impl ElabCtx<'_> {
                 continue;
             }
             // a bus at the scalar port of an array of instances: its bits have one discipline
+            // and a bit that an index selects which is no integer literal
             let of_net = discipline_of(caller, node_name(net)).or_else(|| {
-                let bus = caller.buses.iter().find(|bus| bus.base_name == Name::resolve(net))?;
+                let bus = Name::resolve(selected_bus(net).unwrap_or(net));
+                let bus = caller.buses.iter().find(|it| it.base_name == bus)?;
                 discipline_of(caller, bus.bit_name(bus.msb))
             });
             let Some(of_net) = of_net else { continue };
@@ -1490,8 +1576,28 @@ impl ElabCtx<'_> {
                     target.name
                 );
             }
+            if let (Some(of_port), Some(of_net)) =
+                (self.natures.get(&of_port), self.natures.get(&of_net))
+            {
+                let nature = |natures: &Natures| natures.potential.as_ref().map(|it| it.1);
+                own_net |= of_port.flow
+                    && !of_net.flow
+                    && nature(of_port).is_some()
+                    && nature(of_port) == nature(of_net);
+            }
         }
-        Ok(())
+        Ok(own_net)
+    }
+
+    /// The discipline of a port that gets a net of the instance, and the access function of
+    /// its potential: see `check_disciplines`
+    fn port_net(&self, own_nets: &HashSet<Name>, port: &Name, node: &Node) -> Option<[String; 2]> {
+        if !own_nets.contains(port) {
+            return None;
+        }
+        let discipline = node.discipline(self.tree)?;
+        let (access, _) = self.natures.get(&discipline)?.potential.as_ref()?;
+        Some([ident(&discipline), ident(access)])
     }
 
     /// The declarations of the nets that `module` uses without one, with the names that
@@ -1669,7 +1775,8 @@ impl ElabCtx<'_> {
             let Some(unit_name) = unit.name() else { continue };
             let base_name = unit_name.as_name();
 
-            let port_raw = self.raw_port_bindings(parent_id, &parent, &target, &target_ast, &unit);
+            let (port_raw, own_nets) =
+                self.raw_port_bindings(parent_id, &parent, &target, &target_ast, &unit);
 
             let indices: Vec<Option<i32>> = match unit.width().and_then(|r| fold_width_range(&r)) {
                 Some((msb, lsb)) => {
@@ -1717,6 +1824,7 @@ impl ElabCtx<'_> {
                     target_id,
                     &child_prefix,
                     &port_binding,
+                    &own_nets,
                     &param_binding,
                 ));
                 out.push('\n');
@@ -1765,12 +1873,15 @@ impl ElabCtx<'_> {
     /// name the target module itself declares (ports bound to the caller's
     /// net, or a fresh internal net if left open; everything else
     /// prefixed) plus any fresh open-port net declarations, followed by
-    /// the target's own (recursively expanded) items.
+    /// the target's own (recursively expanded) items. The ports `own_nets` are
+    /// nets of the instance that a potential of zero ties to what they are
+    /// connected to (see `check_disciplines`).
     fn render_instance_content(
         &mut self,
         target_id: ItemTreeId<TreeModule>,
         prefix: &str,
         port_binding: &HashMap<Name, PortBinding>,
+        own_nets: &HashSet<Name>,
         param_binding: &HashMap<Name, String>,
     ) -> String {
         let target = self.tree[target_id].clone();
@@ -1822,7 +1933,17 @@ impl ElabCtx<'_> {
                 continue;
             }
             let bound = match port_binding.get(&node.name) {
-                Some(PortBinding::Scalar(text)) => text.clone(),
+                Some(PortBinding::Scalar(text)) => {
+                    match self.port_net(own_nets, &node.name, node) {
+                        Some([discipline, access]) => {
+                            let net = ident(&format!("{prefix}{}", node.name));
+                            self.port_nets.push(format!("{discipline} {net};"));
+                            self.port_nets.push(format!("analog {access}({net}, {text}) <+ 0;"));
+                            net
+                        }
+                        None => text.clone(),
+                    }
+                }
                 _ => {
                     let fresh = ident(&format!("{prefix}open__{}", node.name));
                     let discipline = node
@@ -1852,7 +1973,21 @@ impl ElabCtx<'_> {
                 _ => BTreeMap::new(),
             };
             let mut bits = BTreeMap::new();
-            for bit in lo..=hi {
+            // the bus is a bus of the instance, and each of its bits is tied to its net
+            let first = target.nodes.iter().find(|node| node.name == bus.bit_name(bus.msb));
+            let own = first.and_then(|node| self.port_net(own_nets, &bus.base_name, node));
+            if let Some([discipline, access]) = &own {
+                let net = ident(&format!("{prefix}{}", bus.base_name));
+                self.port_nets.push(format!("{discipline} [{}:{}] {net};", bus.msb, bus.lsb));
+                for bit in lo..=hi {
+                    if let Some(bound) = bound_bits.get(&bit) {
+                        self.port_nets
+                            .push(format!("analog {access}({net}[{bit}], {bound}) <+ 0;"));
+                    }
+                    bits.insert(bit, format!("{net}[{bit}]"));
+                }
+            }
+            for bit in (lo..=hi).filter(|_| own.is_none()) {
                 let text = bound_bits.get(&bit).cloned().unwrap_or_else(|| {
                     let bit_name = bus_bit_name(&bus.base_name, bit);
                     let fresh = ident(&format!(
@@ -1984,6 +2119,10 @@ impl ElabCtx<'_> {
             "",
         );
         body.push_str(&self.implicit_declarations(module_id, ""));
+        for line in self.port_nets.drain(..) {
+            body.push_str(&line);
+            body.push('\n');
+        }
         format!("{}{}{}", &full[..rel_start], body, &full[rel_end..])
     }
 }
@@ -2898,6 +3037,153 @@ endmodule
         // disciplines and the nature for flow does not exist in sig_flow_v." (3.11.1)
         let out = flattened(&blocks("sense s1(a, b);", ""));
         assert!(module_of(&out, "top").contains("I(b) <+ V(a);"), "{out}");
+    }
+
+    // "If a node is bound only to disciplines which have potential nature only, current
+    // contributions to that node are not legal." (Verilog-AMS 2023, 1.3.4): a node that is
+    // also bound to a port of a discipline with a flow has the flows of the module of that
+    // port. The port is a net of the instance with the discipline of the port, tied to the
+    // net that it is connected to. Before, `I(a, v1) <+` was written with the net of the
+    // discipline voltage and refused, at a line of the flattened text.
+    #[test]
+    fn a_port_with_a_flow_at_a_net_without_one() {
+        let source = |disciplines: &str, top: &str| {
+            format!(
+                r#"`include "disciplines.vams"
+{disciplines}
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ 1m * V(p, n);
+endmodule
+module bus2(d, c);
+    inout [1:0] d;
+    inout c;
+    electrical [1:0] d;
+    electrical c;
+    genvar i;
+    analog begin
+        I(d[1], c) <+ 1m * V(d[1], c);
+        for (i = 0; i < 1; i = i + 1)
+            I(d[i], c) <+ 2m * V(d[i], c);
+    end
+endmodule
+module spring(p, n);
+    inout p, n;
+    rotational p, n;
+    analog Tau(p, n) <+ 2.0 * Theta(p, n);
+endmodule
+module sense(p, n);
+    input p;
+    output n;
+    voltage p, n;
+    leaf u1(p, n);
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    {top}
+endmodule
+"#
+            )
+        };
+        // the last lines of the module top: the nets of the ports and their ties
+        let tail = |out: &str, lines: usize| {
+            let text = module_of(out, "top").trim_end();
+            let all: Vec<&str> = text.lines().collect();
+            all[all.len() - lines..].join("\n")
+        };
+
+        let out = flattened(&source("", "voltage v1;\n    leaf x1(a, v1), x2(.p(v1), .n(b));"));
+        let top = module_of(&out, "top");
+        assert!(top.contains("analog I(a, x1__n) <+ 1m * V(a, x1__n);"), "{out}");
+        assert!(top.contains("analog I(x2__p, b) <+ 1m * V(x2__p, b);"), "{out}");
+        assert_eq!(
+            tail(&out, 4),
+            "electrical x1__n;\nanalog V(x1__n, v1) <+ 0;\nelectrical x2__p;\nanalog \
+             V(x2__p, v1) <+ 0;",
+            "{out}"
+        );
+        // the ports of the module sense have no flow: its own nets are ports of its instance
+        let sense = module_of(&out, "sense");
+        assert!(sense.contains("analog I(u1__p, u1__n) <+ 1m * V(u1__p, u1__n);"), "{out}");
+        assert!(sense.contains("electrical u1__p;\nanalog V(u1__p, p) <+ 0;"), "{out}");
+
+        // they follow the nets of the module where those are declared below the instance
+        let out = flattened(&source("", "leaf x1(a, v1);\n    voltage v1;"));
+        assert_eq!(tail(&out, 3), "voltage v1;\nelectrical x1__n;\nanalog V(x1__n, v1) <+ 0;");
+
+        // through a module with ports of the discipline voltage: its nets are those of top
+        let out =
+            flattened(&source("", "electrical e1;\n    sense x1(a, e1);\n    leaf x2(e1, b);"));
+        let top = module_of(&out, "top");
+        assert!(top.contains("I(x1__u1__p, x1__u1__n) <+ 1m * V(x1__u1__p, x1__u1__n);"), "{out}");
+        assert!(top.contains("analog I(e1, b) <+ 1m * V(e1, b);"), "{out}");
+        assert_eq!(
+            tail(&out, 4),
+            "electrical x1__u1__p;\nanalog V(x1__u1__p, a) <+ 0;\nelectrical \
+             x1__u1__n;\nanalog V(x1__u1__n, e1) <+ 0;",
+            "{out}"
+        );
+
+        // a bus: the bus of the port, with its range, and a bit that a genvar selects
+        let out = flattened(&source("", "voltage [0:1] w;\n    bus2 x1(w, b);"));
+        let top = module_of(&out, "top");
+        assert!(top.contains("I(x1__d[1], b) <+ 1m * V(x1__d[1], b);"), "{out}");
+        assert!(top.contains("I(x1__d[x1__i], b) <+ 2m * V(x1__d[x1__i], b);"), "{out}");
+        assert_eq!(
+            tail(&out, 3),
+            "electrical [1:0] x1__d;\nanalog V(x1__d[0], w[1]) <+ 0;\nanalog V(x1__d[1], \
+             w[0]) <+ 0;",
+            "{out}"
+        );
+        // a concatenation with a net that has a flow, and a bit that an operator selects
+        // which this pass does not compute
+        let out = flattened(&source("", "voltage [0:1] w;\n    bus2 x1({w[1 << 0], a}, b);"));
+        assert_eq!(
+            tail(&out, 3),
+            "electrical [1:0] x1__d;\nanalog V(x1__d[0], a) <+ 0;\nanalog V(x1__d[1], w[1 << \
+             0]) <+ 0;",
+            "{out}"
+        );
+        // the scalar port of an array of instances
+        let out = flattened(&source("", "voltage [0:1] w;\n    leaf x[0:1](w, b);"));
+        assert_eq!(
+            tail(&out, 4),
+            "electrical x_0__p;\nanalog V(x_0__p, w[0]) <+ 0;\nelectrical x_1__p;\nanalog \
+             V(x_1__p, w[1]) <+ 0;",
+            "{out}"
+        );
+
+        // names that are escaped identifiers
+        let out = flattened(&source("", "voltage \\v+1 ;\n    leaf \\x.1 (a, \\v+1 );"));
+        assert!(
+            module_of(&out, "top").contains("I(a, \\x.1__n ) <+ 1m * V(a, \\x.1__n );"),
+            "{out}"
+        );
+        assert_eq!(tail(&out, 2), "electrical \\x.1__n ;\nanalog V(\\x.1__n , \\v+1 ) <+ 0;");
+
+        // another nature: its access function
+        let angle = "discipline angle_only\n    potential Angle;\nenddiscipline";
+        let out =
+            flattened(&source(angle, "angle_only t1;\n    rotational r1;\n    spring s1(r1, t1);"));
+        assert!(
+            module_of(&out, "top").contains("Tau(r1, s1__n) <+ 2.0 * Theta(r1, s1__n);"),
+            "{out}"
+        );
+        assert_eq!(tail(&out, 2), "rotational s1__n;\nanalog Theta(s1__n, t1) <+ 0;", "{out}");
+
+        // nets with a flow, and nets of a module without a potential-only net, are as before
+        for top in [
+            "electrical e1;\n    leaf x1(a, e1), x2(e1, b);",
+            "leaf x1(a, undeclared), x2(undeclared, b);",
+            "electrical [0:1] w;\n    bus2 x1(w, b);",
+        ] {
+            let db = CompilationDB::new_virtual(&source("", top)).unwrap();
+            let out =
+                db.parse(db.compilation_unit().root_file()).tree().syntax().text().to_string();
+            assert!(!module_of(&out, "top").contains("<+ 0;"), "{out}");
+        }
     }
 
     // What cannot be connected is said with its place in the file as it was written, as
