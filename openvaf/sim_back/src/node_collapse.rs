@@ -98,8 +98,13 @@ impl NodeCollapse {
         // discipline. The node associated with the net will be the global reference node in
         // the circuit." (Verilog-AMS 2023, 3.6.4) No potential is read from the node of such
         // a net (it is zero), so its column of the matrix is empty: the node is collapsed
-        // into the reference node, and the simulator has no unknown for it. A port is a
-        // terminal, which the simulator connects, and is left as it is.
+        // into the reference node, and the simulator has no unknown for it.
+        //
+        // A port that is declared ground is such a net as well ("Any net of continuous
+        // discipline can be declared to be ground.", 1.3.1.1), and what the simulator
+        // connects to it is on the same node: the terminal and the reference node are a
+        // pair that is collapsed in every instance, which is the tie that `V(port) <+ 0;`
+        // is. How a tie at a terminal is carried out is the simulator's.
         //
         // A net that nothing is connected to is in no equation either: no contribution and
         // no noise source has it, no potential of zero ties it to another net, and its
@@ -135,6 +140,15 @@ impl NodeCollapse {
                 && !in_equation.contains(&unknown)
                 && !read.contains(&node);
             if node.is_gnd(ctx.db) || in_no_equation {
+                always.push(pairs.ensure((unknown, None)).0);
+            }
+        }
+        // a port that nothing is connected to stays a terminal like the others
+        for node in ctx.module.module.ports(ctx.db) {
+            if !node.is_gnd(ctx.db) {
+                continue;
+            }
+            if let Some(unknown) = dae_system.unknowns.index(&SimUnknownKind::KirchoffLaw(node)) {
                 always.push(pairs.ensure((unknown, None)).0);
             }
         }

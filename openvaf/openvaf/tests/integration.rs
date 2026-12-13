@@ -3043,6 +3043,7 @@ harness! {
         Test::new("ground_nets", &ground::nets),
         Test::new("ground_unconnected", &ground::unconnected),
         Test::new("ground_ties", &ground::ties),
+        Test::new("ground_ports", &ground::ports),
         Test::new("small_signal_flow_from_another_node", &small_signal::flow_from_another_node),
         Test::new("small_signal_product_at_a_node_at_zero", &small_signal::product_at_a_node_at_zero),
         Test::new("small_signal_charge_at_a_node_at_zero", &small_signal::charge_at_a_node_at_zero),

@@ -23,10 +23,15 @@
 //! (`V(n1) <+ 0; V(n1, n2) <+ 0;`): both nets are the reference node, in whatever order the
 //! statements are ([`ties`]).
 //!
+//! A port that is declared ground, of the module and of the module of an instance: the
+//! terminal, or the net that the port is connected to, is the reference node ([`ports`]).
+//!
 //! Before, the node was an unknown of its own that no potential was read from: its column of
 //! the matrix was empty. VACASK stopped ("NaN found in vector, row node 'nx:gnd'"), ngspice
 //! with KLU gave 0 V at every node of the circuit where the net was not the last one of the
 //! module, and a flow into the ground net alone (`I(gnd) <+ x`) was a panic of the compiler.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -743,6 +748,388 @@ pub fn ties() -> Result<()> {
                 let i = sim.read_residual(node).0;
                 if (i - i_exp).abs() > 1e-12 * i_exp.abs() {
                     wrong.push(format!("{what}: {i:e} A leaves {node}, expected {i_exp:e} A, with the pairs {shown:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} differences\n{}", wrong.len(), wrong.join("\n"));
+    Ok(())
+}
+
+/// A port that is declared ground.
+///
+/// "Any net of continuous discipline can be declared to be ground. In this case, the node
+/// associated with the net shall be the global reference node in the circuit. This is
+/// compatible with all analog disciplines and can be used to bind a port of an instantiated
+/// module to the reference node." (Verilog-AMS 2023, 1.3.1.1) A port is a net of a
+/// continuous discipline like any other, and what the simulator connects to it is on the
+/// same node: that node is the reference node.
+///
+/// The module read the potential of such a port as zero, and left the port a terminal like
+/// the others: the node of the circuit at it was not tied to the reference node (2 V behind
+/// 1 kilohm from 2 V, in ngspice and in VACASK, where 0 V is right). Now the terminal and
+/// the reference node are a collapsible pair of the descriptor that the set-up of every
+/// instance marks: the tie that `V(g) <+ 0;` at a port is, which the last case has.
+pub fn ports() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const LEAF_G: &str = "module leafg(p, n);\n    inout p, n;\n    electrical p, n;\n    ground \
+                          n;\n    analog I(p, n) <+ 1m * V(p, n);\nendmodule\n";
+    const LEAF_I: &str = "module leafi(p, n);\n    inout p, n;\n    electrical p, n;\n    \
+                          electrical g0;\n    ground g0;\n    analog begin\n        I(p, g0) <+ \
+                          1m * V(p, g0);\n        I(n, g0) <+ 2m * V(n, g0);\n    \
+                          end\nendmodule\n";
+    const LEAF_M: &str = "module leafm(p, n);\n    inout p, n;\n    electrical p, n, g0;\n    \
+                          ground n, g0;\n    analog begin\n        I(p, n) <+ 1m * V(p, n);\n        \
+                          I(p, g0) <+ 2m * V(p, g0);\n    end\nendmodule\n";
+    // the name, what stands behind the include (the last module is `top`), the nets at the
+    // reference node, the other unknowns, the conductances
+    type Case =
+        (&'static str, String, &'static [&'static str], &'static [&'static str], &'static [Branch]);
+    let module = |ports: &str, decls: &str, body: &[&str]| {
+        let body: String = body.iter().map(|stmt| format!("        {stmt}\n")).collect();
+        format!(
+            "module top({ports});\n    inout {ports};\n    electrical {ports};\n    {decls}\n    \
+             analog begin\n{body}    end\nendmodule\n"
+        )
+    };
+    let cases: Vec<Case> = vec![
+        // the last port, the first one, one in the middle
+        (
+            "last",
+            module("a, g", "ground g;", &["I(a, g) <+ 1m * V(a, g);"]),
+            &["g"],
+            &["a"],
+            &[(1e-3, "a", "g")],
+        ),
+        (
+            "first",
+            module("g, a", "ground g;", &["I(a, g) <+ 1m * V(a, g);"]),
+            &["g"],
+            &["a"],
+            &[(1e-3, "a", "g")],
+        ),
+        (
+            "middle",
+            module(
+                "a, g, b",
+                "electrical mid;\n    ground g;",
+                &[
+                    "I(a, mid) <+ 2m * V(a, mid);",
+                    "I(mid, g) <+ 4m * V(mid, g);",
+                    "I(mid, b) <+ 3m * V(mid, b);",
+                ],
+            ),
+            &["g"],
+            &["a", "b", "mid"],
+            &[(2e-3, "a", "mid"), (4e-3, "mid", "g"), (3e-3, "mid", "b")],
+        ),
+        // two such ports, with a flow between them, which is in no equation; and a net of
+        // the module that is declared ground beside a port that is
+        (
+            "two",
+            module(
+                "a, g, b, h",
+                "ground g, h;",
+                &[
+                    "I(a, g) <+ 1m * V(a, g);",
+                    "I(b, h) <+ 2m * V(b, h);",
+                    "I(g, h) <+ 5m * V(a, b);",
+                ],
+            ),
+            &["g", "h"],
+            &["a", "b"],
+            &[(1e-3, "a", "g"), (2e-3, "b", "h")],
+        ),
+        (
+            "port_and_net",
+            module(
+                "a, g, b",
+                "electrical g0;\n    ground g, g0;",
+                &["I(a, g) <+ 1m * V(a, g);", "I(b, g0) <+ 2m * V(b, g0);"],
+            ),
+            &["g", "g0"],
+            &["a", "b"],
+            &[(1e-3, "a", "g"), (2e-3, "b", "g0")],
+        ),
+        // branches with a name in both directions, and the potential of the port read
+        (
+            "named",
+            module(
+                "a, b, g",
+                "ground g;\n    branch (a, g) ba;\n    branch (g, b) bb;",
+                &[
+                    "I(ba) <+ 1m * V(ba);",
+                    "I(bb) <+ 2m * V(bb);",
+                    "I(a, b) <+ 5m * V(g) + 5m * V(g, a) + 5m * V(a, g);",
+                ],
+            ),
+            &["g"],
+            &["a", "b"],
+            &[(1e-3, "a", "g"), (2e-3, "g", "b")],
+        ),
+        // a port that is declared ground and that no statement names
+        (
+            "alone",
+            module("a, b, g", "ground g;", &["I(a, b) <+ 1m * V(a, b);"]),
+            &["g"],
+            &["a", "b"],
+            &[(1e-3, "a", "b")],
+        ),
+        // of another discipline
+        (
+            "thermal",
+            module("a, b, tg", "ground tg;", &["I(a, b) <+ 1m * V(a, b);", "Pwr(tg) <+ 1m;"])
+                .replace("electrical a, b, tg;", "electrical a, b;\n    thermal tg;"),
+            &["tg"],
+            &["a", "b"],
+            &[(1e-3, "a", "b")],
+        ),
+        // at the port of an instance: the module of the instance sees the reference node
+        (
+            "passed_on",
+            format!(
+                "{LEAF}{}",
+                module("a, g", "ground g;", &[])
+                    .replace("    analog begin\n    end\n", "    leaf x1(a, g);\n")
+            ),
+            &["g"],
+            &["a"],
+            &[(1e-3, "a", "g")],
+        ),
+        // the port of the module of an instance is declared ground: the net that is
+        // connected to it is the reference node, a port of the module that has the instance
+        // and a net of its own
+        (
+            "of_an_instance_at_a_port",
+            format!(
+                "{LEAF_G}{}",
+                module("a, b", "", &[])
+                    .replace("    analog begin\n    end\n", "    leafg x1(a, b);\n")
+            ),
+            &["b"],
+            &["a"],
+            &[(1e-3, "a", "b")],
+        ),
+        (
+            "of_an_instance_at_a_net",
+            format!(
+                "{LEAF}{LEAF_G}{}",
+                module("a, b", "electrical mid;", &[]).replace(
+                    "    analog begin\n    end\n",
+                    "    leafg x1(a, mid);\n    leaf x2(b, mid);\n"
+                )
+            ),
+            &["mid"],
+            &["a", "b"],
+            &[(1e-3, "a", "mid"), (1e-3, "b", "mid")],
+        ),
+        // the module of an instance has a ground net of its own (the declaration lost its
+        // `ground` in the text that the modules are flattened to, which was no declaration
+        // any more: "unexpected token ';'" in a file that the user does not have)
+        (
+            "net_of_an_instance",
+            format!(
+                "{LEAF_I}{}",
+                module("a, b", "", &[])
+                    .replace("    analog begin\n    end\n", "    leafi x1(a, b);\n")
+            ),
+            &["x1__g0"],
+            &["a", "b"],
+            &[(1e-3, "a", "x1__g0"), (2e-3, "b", "x1__g0")],
+        ),
+        // one declaration for a port and a net of the module of an instance
+        (
+            "port_and_net_of_an_instance",
+            format!(
+                "{LEAF_M}{}",
+                module("a, b", "", &[])
+                    .replace("    analog begin\n    end\n", "    leafm x1(a, b);\n")
+            ),
+            &["b", "x1__n", "x1__g0"],
+            &["a"],
+            &[(1e-3, "a", "b"), (2e-3, "a", "x1__g0")],
+        ),
+        // the port is left open: it is the reference node all the same
+        (
+            "of_an_instance_left_open",
+            format!(
+                "{LEAF_G}{}",
+                module("a, b", "", &["I(a, b) <+ 1u * V(a, b);"])
+                    .replace("    analog begin\n", "    leafg x1(.p(a));\n    analog begin\n")
+            ),
+            &["x1__n"],
+            &["a", "b"],
+            &[(1e-3, "a", "x1__n"), (1e-6, "a", "b")],
+        ),
+        // two levels: the module of the instance passes its ground port on
+        (
+            "two_levels",
+            format!(
+                "{LEAF}module mid2(p, n);\n    inout p, n;\n    electrical p, n;\n    ground \
+                 n;\n    leaf x1(p, n);\nendmodule\n{}",
+                module("a, b", "", &[])
+                    .replace("    analog begin\n    end\n", "    mid2 y1(a, b);\n")
+            ),
+            &["b", "y1__n"],
+            &["a"],
+            &[(1e-3, "a", "b")],
+        ),
+        // at a bit of a bus
+        (
+            "of_an_instance_at_a_bit",
+            format!(
+                "{LEAF_G}module top(a, w);\n    inout a;\n    inout [1:0] w;\n    electrical \
+                 a;\n    electrical [1:0] w;\n    leafg x1(a, w[1]);\n    analog I(a, w[0]) \
+                 <+ 2m * V(a, w[0]);\nendmodule\n"
+            ),
+            &["w[1]", "x1__n"],
+            &["a", "w[0]"],
+            &[(1e-3, "a", "w[1]"), (2e-3, "a", "w[0]")],
+        ),
+        // a bus that is declared ground: a port of the module, and of the module of an
+        // instance
+        (
+            "bus",
+            "module top(a, g);\n    inout a;\n    inout [1:0] g;\n    electrical a;\n    \
+             electrical [1:0] g;\n    ground [1:0] g;\n    analog begin\n        I(a, g[0]) <+ 1m * \
+             V(a, g[0]);\n        I(a, g[1]) <+ 2m * V(a, g[1]);\n    end\nendmodule\n"
+                .to_owned(),
+            &["g[0]", "g[1]"],
+            &["a"],
+            &[(1e-3, "a", "g[0]"), (2e-3, "a", "g[1]")],
+        ),
+        (
+            "bus_of_an_instance",
+            "module leafb(p, n);\n    inout p;\n    inout [1:0] n;\n    electrical p;\n    \
+             electrical [1:0] n;\n    ground [1:0] n;\n    analog begin\n        I(p, n[0]) <+ 1m * \
+             V(p, n[0]);\n        I(p, n[1]) <+ 2m * V(p, n[1]);\n    end\nendmodule\nmodule \
+             top(a, b, c);\n    inout a, b, c;\n    electrical a, b, c;\n    leafb x1(a, {b, \
+             c});\nendmodule\n"
+                .to_owned(),
+            &["b", "c"],
+            &["a"],
+            &[(2e-3, "a", "b"), (1e-3, "a", "c")],
+        ),
+        // the tie written out: a potential of zero at a port
+        (
+            "tie_written_out",
+            module("a, g", "", &["V(g) <+ 0;", "I(a, g) <+ 1m * V(a, g);"]),
+            &["g"],
+            &["a"],
+            &[(1e-3, "a", "g")],
+        ),
+    ];
+
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        for (name, source, grounds, others, branches) in &cases {
+            let what = format!("compact={compact}, {name}");
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_ground_ports_{compact}_{name}.va"));
+            std::fs::write(&root_file, format!("`include \"disciplines.vams\"\n{source}"))?;
+            let compiled =
+                catch_unwind(AssertUnwindSafe(|| compile_and_load_modules(&root_file, compact)));
+            let Ok(libs) = compiled else {
+                wrong.push(format!("{what}: does not compile"));
+                continue;
+            };
+            let desc = libs
+                .iter()
+                .find(|desc| unsafe { osdi_str(desc.name) } == "top")
+                .expect("module top was compiled");
+            let names: Vec<&str> =
+                desc.nodes().iter().map(|node| unsafe { osdi_str(node.name) }).collect();
+            let terminals = &names[..desc.num_terminals as usize];
+
+            // a net at the reference node and the reference node are a collapsible pair
+            let pair_of = |ground: &str| {
+                let node = names.iter().position(|name| *name == ground)? as u32;
+                desc.collapsible().iter().position(|&OsdiNodePair { node_1, node_2 }| {
+                    node_1 == node && node_2 == u32::MAX
+                })
+            };
+            let model = desc.new_model();
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            let mut tied = true;
+            for ground in *grounds {
+                match pair_of(ground) {
+                    // ... which the set-up of the instance marks as collapsed
+                    Some(pair) if instance.collapsed()[pair] => (),
+                    Some(_) => {
+                        tied = false;
+                        wrong.push(format!("{what}: the pair of {ground} is not marked"))
+                    }
+                    None => {
+                        tied = false;
+                        wrong.push(format!(
+                            "{what}: {ground} and the reference node are no pair of {names:?}"
+                        ))
+                    }
+                }
+            }
+            if !tied {
+                continue;
+            }
+            // the unknowns of the simulation: the terminals, which the simulator connects
+            // (this one does not carry out a tie at a terminal), and the nets of the module
+            // that are not at the reference node
+            let mut nodes: Vec<&str> =
+                sim.nodes.iter().copied().filter(|node| *node != "gnd").collect();
+            nodes.sort_unstable();
+            let mut expected: Vec<&str> = terminals.to_vec();
+            expected.extend(others.iter().filter(|net| !terminals.contains(net)));
+            expected.sort_unstable();
+            if nodes != expected {
+                wrong.push(format!("{what}: the unknowns are {nodes:?}, expected {expected:?}"));
+                continue;
+            }
+            // no potential is read from a terminal that is the reference node: whatever
+            // the simulator has there, the module has zero. No entry of the matrix is in
+            // its column.
+            for node in &expected {
+                let v = match () {
+                    // the tie that is written out reads the potential: it is the simulator
+                    // that makes it zero
+                    _ if *name == "tie_written_out" => potential(node, grounds),
+                    _ if grounds.contains(node) => 0.6,
+                    _ => potential(node, grounds),
+                };
+                sim.set_voltage(node, v);
+            }
+            instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+            instance.load_dae(&model, &mut sim);
+            for node in *others {
+                let i_exp: f64 = branches
+                    .iter()
+                    .map(|&(g, hi, lo)| {
+                        let i = g * (potential(hi, grounds) - potential(lo, grounds));
+                        match () {
+                            _ if hi == *node => i,
+                            _ if lo == *node => -i,
+                            _ => 0.0,
+                        }
+                    })
+                    .sum();
+                let i = sim.read_residual(node).0;
+                if (i - i_exp).abs() > 1e-12 * i_exp.abs().max(1e-9) {
+                    wrong.push(format!("{what}: {i:e} A leaves {node}, expected {i_exp:e} A"));
+                }
+            }
+            for ground in grounds.iter().filter(|net| terminals.contains(net)) {
+                if *name == "tie_written_out" {
+                    continue;
+                }
+                for row in &expected {
+                    if sim.read_jacobian_entry(row, ground).is_some() {
+                        wrong.push(format!(
+                            "{what}: an entry of the matrix in the column of {ground}, row {row}"
+                        ));
+                    }
                 }
             }
         }

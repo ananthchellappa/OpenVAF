@@ -1600,6 +1600,24 @@ impl ElabCtx<'_> {
         Some([ident(&discipline), ident(access)])
     }
 
+    /// The discipline of a port that is declared ground, and the access function of its
+    /// potential.
+    ///
+    /// "Any net of continuous discipline can be declared to be ground. In this case, the
+    /// node associated with the net shall be the global reference node in the circuit. This
+    /// [...] can be used to bind a port of an instantiated module to the reference node."
+    /// (Verilog-AMS 2023, 1.3.1.1) Such a port gets a net of the instance that is declared
+    /// ground, and the net that the port is connected to is tied to it: it is the reference
+    /// node as well.
+    fn ground_port(&self, node: &Node) -> Option<[String; 2]> {
+        if !node.is_gnd(self.tree) {
+            return None;
+        }
+        let discipline = node.discipline(self.tree)?;
+        let (access, _) = self.natures.get(&discipline)?.potential.as_ref()?;
+        Some([ident(&discipline), ident(access)])
+    }
+
     /// The declarations of the nets that `module` uses without one, with the names that
     /// they have in an instance whose names begin with `prefix`
     fn implicit_declarations(&self, module: ItemTreeId<TreeModule>, prefix: &str) -> String {
@@ -1728,13 +1746,19 @@ impl ElabCtx<'_> {
                     if !kept.is_empty() {
                         let discipline = decl
                             .discipline()
-                            .map(|d| d.syntax().text().to_string())
+                            .map(|d| format!("{} ", d.syntax().text()))
+                            .unwrap_or_default();
+                        // `ground g0;`: the declaration has no discipline, and without
+                        // its net type nothing is left of it but the names
+                        let net_type = decl
+                            .net_type_token()
+                            .map(|t| format!("{} ", t.text()))
                             .unwrap_or_default();
                         let width = decl
                             .width()
                             .map(|w| format!("{} ", w.syntax().text()))
                             .unwrap_or_default();
-                        out.push_str(&format!("{discipline} {width}{};", kept.join(", ")));
+                        out.push_str(&format!("{discipline}{net_type}{width}{};", kept.join(", ")));
                     }
                 }
                 other => out.push_str(&apply_rename(&other.syntax().text().to_string(), scope)),
@@ -1932,17 +1956,29 @@ impl ElabCtx<'_> {
             if bus_of.contains_key(&node.name) {
                 continue;
             }
+            let ground = self.ground_port(node);
             let bound = match port_binding.get(&node.name) {
                 Some(PortBinding::Scalar(text)) => {
-                    match self.port_net(own_nets, &node.name, node) {
+                    match ground.clone().or_else(|| self.port_net(own_nets, &node.name, node)) {
                         Some([discipline, access]) => {
                             let net = ident(&format!("{prefix}{}", node.name));
                             self.port_nets.push(format!("{discipline} {net};"));
+                            if ground.is_some() {
+                                self.port_nets.push(format!("ground {net};"));
+                            }
                             self.port_nets.push(format!("analog {access}({net}, {text}) <+ 0;"));
                             net
                         }
                         None => text.clone(),
                     }
+                }
+                // left open: the port is the reference node, and nothing else is at it
+                _ if ground.is_some() => {
+                    let [discipline, _] = ground.unwrap();
+                    let net = ident(&format!("{prefix}{}", node.name));
+                    self.port_nets.push(format!("{discipline} {net};"));
+                    self.port_nets.push(format!("ground {net};"));
+                    net
                 }
                 _ => {
                     let fresh = ident(&format!("{prefix}open__{}", node.name));
@@ -1975,10 +2011,17 @@ impl ElabCtx<'_> {
             let mut bits = BTreeMap::new();
             // the bus is a bus of the instance, and each of its bits is tied to its net
             let first = target.nodes.iter().find(|node| node.name == bus.bit_name(bus.msb));
-            let own = first.and_then(|node| self.port_net(own_nets, &bus.base_name, node));
+            // a bus port that is declared ground: every bit of it is the reference node
+            let ground = first.and_then(|node| self.ground_port(node));
+            let own = ground
+                .clone()
+                .or_else(|| first.and_then(|node| self.port_net(own_nets, &bus.base_name, node)));
             if let Some([discipline, access]) = &own {
                 let net = ident(&format!("{prefix}{}", bus.base_name));
                 self.port_nets.push(format!("{discipline} [{}:{}] {net};", bus.msb, bus.lsb));
+                if ground.is_some() {
+                    self.port_nets.push(format!("ground [{}:{}] {net};", bus.msb, bus.lsb));
+                }
                 for bit in lo..=hi {
                     if let Some(bound) = bound_bits.get(&bit) {
                         self.port_nets
@@ -3045,6 +3088,111 @@ endmodule
     // port. The port is a net of the instance with the discipline of the port, tied to the
     // net that it is connected to. Before, `I(a, v1) <+` was written with the net of the
     // discipline voltage and refused, at a line of the flattened text.
+    /// "Any net of continuous discipline can be declared to be ground. [...] This is
+    /// compatible with all analog disciplines and can be used to bind a port of an
+    /// instantiated module to the reference node." (Verilog-AMS 2023, 1.3.1.1)
+    ///
+    /// A ground net of the module of an instance keeps its declaration (it lost its
+    /// `ground`, and ` x1__g0;` was no declaration). A port of that module that is declared
+    /// ground gets a ground net of the instance, and the net that it is connected to is tied
+    /// to that one.
+    #[test]
+    fn a_ground_declaration_in_the_module_of_an_instance() {
+        let source = |top: &str| {
+            format!(
+                r#"`include "disciplines.vams"
+module own(p, n);
+    inout p, n;
+    electrical p, n, g0;
+    ground g0;
+    analog begin
+        I(p, g0) <+ 1m * V(p, g0);
+        I(n, g0) <+ 2m * V(n, g0);
+    end
+endmodule
+module tied(p, n);
+    inout p, n;
+    electrical p, n, g0;
+    ground n, g0;
+    analog I(p, n) <+ 1m * V(p, n) + 2m * V(p, g0);
+endmodule
+module heat(p, t);
+    inout p, t;
+    electrical p;
+    thermal t;
+    ground t;
+    analog I(p) <+ 1m * V(p) * (1.0 + Temp(t));
+endmodule
+module wide(p, n);
+    inout p;
+    inout [1:0] n;
+    electrical p;
+    electrical [1:0] n;
+    ground [1:0] n;
+    analog I(p, n[0]) <+ 1m * V(p, n[0]) + 2m * V(p, n[1]);
+endmodule
+module top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    thermal th;
+    {top}
+endmodule
+"#
+            )
+        };
+        let lines = |out: &str| -> Vec<String> {
+            let top = module_of(out, "top");
+            top.lines()
+                .map(str::trim)
+                .filter(|line| line.contains("ground") || line.contains("<+ 0;"))
+                .map(str::to_owned)
+                .collect()
+        };
+        // a net of the module of the instance
+        let out = flattened(&source("own x1(a, b);"));
+        assert_eq!(lines(&out), ["ground x1__g0;"], "{out}");
+        // a port and a net in one declaration: the net keeps the declaration, the port has
+        // a net of the instance, which b is tied to
+        let out = flattened(&source("tied x1(a, b);"));
+        assert_eq!(
+            lines(&out),
+            ["ground x1__g0;", "ground x1__n;", "analog V(x1__n, b) <+ 0;"],
+            "{out}"
+        );
+        assert!(module_of(&out, "top").contains("electrical x1__n;"), "{out}");
+        assert!(module_of(&out, "top").contains("V(a, x1__n)"), "{out}");
+        // left open, by name and by position
+        for open in ["tied x1(.p(a));", "tied x1(a);"] {
+            let out = flattened(&source(open));
+            assert_eq!(lines(&out), ["ground x1__g0;", "ground x1__n;"], "{out}");
+        }
+        // of another discipline: the access function of its potential
+        let out = flattened(&source("heat x1(a, th);"));
+        assert_eq!(lines(&out), ["ground x1__t;", "analog Temp(x1__t, th) <+ 0;"], "{out}");
+        assert!(module_of(&out, "top").contains("thermal x1__t;"), "{out}");
+        // a bus: every bit
+        let out = flattened(&source("wide x1(a, {b, c});"));
+        assert_eq!(
+            lines(&out),
+            ["ground [1:0] x1__n;", "analog V(x1__n[0], c) <+ 0;", "analog V(x1__n[1], b) <+ 0;"],
+            "{out}"
+        );
+        // two instances: each has its own
+        let out = flattened(&source("tied x1(a, b), x2(a, c);"));
+        assert_eq!(
+            lines(&out),
+            [
+                "ground x1__g0;",
+                "ground x2__g0;",
+                "ground x1__n;",
+                "analog V(x1__n, b) <+ 0;",
+                "ground x2__n;",
+                "analog V(x2__n, c) <+ 0;"
+            ],
+            "{out}"
+        );
+    }
+
     #[test]
     fn a_port_with_a_flow_at_a_net_without_one() {
         let source = |disciplines: &str, top: &str| {
