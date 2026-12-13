@@ -257,3 +257,109 @@ fn constant_offset_not_small_signal() {
         topology.small_signal_vals
     );
 }
+
+fn small_signal_count(body: &str) -> usize {
+    let src = format!(
+        "`include \"disciplines.vams\"\nmodule kcl(inout a, inout c);\n    electrical a, c;\n    \
+         electrical q, s, k;\n    parameter real sw = 1.0;\n    analog begin\n        \
+         {body}\n    end\nendmodule\n"
+    );
+    let (_, topology, _) = compile(&src);
+    topology.small_signal_vals.len()
+}
+
+/// A node is at zero in the large signal analysis where its Kirchhoff law says so: a flow
+/// that is linear in its potential, and beside that nothing that is not at zero itself.
+/// What flows through the branches from the node to another node is part of that law, also
+/// where the potential of the branch is read nowhere: a source of current, a charge, a
+/// source of potential and a branch that is one or the other. Before, such a branch was
+/// left out, the potential of `q` was taken for zero, and its conductance was in no
+/// equation of the large signal analysis: `I(q) <+ 2.0 * V(q); I(a, q) <+ 1m;` has no
+/// solution then.
+#[test]
+fn flow_from_another_node_is_not_small_signal() {
+    let mut wrong = Vec::new();
+    for (what, body) in [
+        ("a constant flow", "I(q) <+ 2.0 * V(q); I(a, q) <+ 1m; I(a, c) <+ 1m * V(q);"),
+        ("the other way round", "I(q) <+ 2.0 * V(q); I(q, a) <+ -1m; I(a, c) <+ 1m * V(q);"),
+        (
+            "a flow of another potential",
+            "I(q) <+ 2.0 * V(q); I(a, q) <+ 1m * V(a, c); I(a, c) <+ 1m * V(q);",
+        ),
+        ("a charge", "I(q) <+ 2.0 * V(q); I(a, q) <+ ddt(1n * V(a, c)); I(a, c) <+ 1m * V(q);"),
+        ("a named branch", "I(q) <+ 2.0 * V(q); I(feed) <+ 1m; I(a, c) <+ 1m * V(q);"),
+        ("a potential", "I(q) <+ 2.0 * V(q); V(a, q) <+ 0.5; I(a, c) <+ 1m * V(q);"),
+        (
+            "a potential of zero",
+            "I(s) <+ -1.0 * V(a, c); I(q) <+ 2.0 * V(q); V(q, s) <+ 0; I(a, c) <+ 1m * V(q);",
+        ),
+        (
+            "two potentials of zero",
+            "I(s) <+ -1.0 * V(a, c); I(q) <+ 2.0 * V(q); V(s, k) <+ 0; V(q, k) <+ 0; I(a, c) <+ \
+             1m * V(k);",
+        ),
+        (
+            "a potential or a flow",
+            "I(q) <+ 2.0 * V(q); if (sw > 0) V(a, q) <+ 0.5; else I(a, q) <+ 1m; I(a, c) <+ 1m * \
+             V(q);",
+        ),
+        (
+            "from a node that is not at zero",
+            "I(s) <+ 1.0 * V(s) - 1m; I(q) <+ 2.0 * V(q); I(s, q) <+ 1m * V(s); I(a, c) <+ 1m * \
+             V(q);",
+        ),
+    ] {
+        let body = body.replace("I(feed)", "I(a, q)");
+        let named = what == "a named branch";
+        let count = if named {
+            let src = format!(
+                "`include \"disciplines.vams\"\nmodule kcl(inout a, inout c);\n    electrical a, \
+                 c;\n    electrical q;\n    branch (a, q) feed;\n    analog begin\n        I(q) \
+                 <+ 2.0 * V(q); I(feed) <+ 1m; I(a, c) <+ 1m * V(q);\n    end\nendmodule\n"
+            );
+            compile(&src).1.small_signal_vals.len()
+        } else {
+            small_signal_count(&body)
+        };
+        if count != 0 {
+            wrong.push(what);
+        }
+    }
+    assert!(wrong.is_empty(), "a node with a flow from another node is at zero: {wrong:?}");
+}
+
+/// What is at zero stays at zero: a node with noise alone, also where a branch to another
+/// node has a noise source, or a flow that is at zero itself
+#[test]
+fn flow_at_zero_from_another_node_is_small_signal() {
+    for (what, body, count) in [
+        ("noise alone", "I(q) <+ V(q) - white_noise(sw); I(a, c) <+ 2 * V(q);", 1),
+        (
+            "noise between two nodes",
+            "I(q) <+ V(q) - white_noise(sw); I(s) <+ V(s); I(s, q) <+ white_noise(2 * sw); I(a, \
+             c) <+ V(q) + V(s);",
+            2,
+        ),
+        (
+            "a flow of a potential that is at zero",
+            "I(k) <+ V(k) - white_noise(sw); I(q) <+ V(q); I(s) <+ V(s); I(s, q) <+ 3.0 * V(k); \
+             I(a, c) <+ V(q) + V(s);",
+            3,
+        ),
+    ] {
+        assert_eq!(small_signal_count(body), count, "{what}");
+    }
+}
+
+/// The nodes of `constant_offset_not_small_signal` are ports, which are never taken for
+/// nodes at zero: the same with nodes of the module
+#[test]
+fn constant_offset_at_an_inner_node_is_not_small_signal() {
+    for (what, body, count) in [
+        ("a constant", "I(s) <+ V(s) - 1; I(q) <+ V(q) - V(s); I(a, c) <+ V(q);", 0),
+        ("the other order", "I(q) <+ V(q) - V(s); I(s) <+ V(s) - 1; I(a, c) <+ V(q);", 0),
+        ("noise", "I(s) <+ V(s) - white_noise(sw); I(q) <+ V(q) - V(s); I(a, c) <+ V(q);", 2),
+    ] {
+        assert_eq!(small_signal_count(body), count, "{what}");
+    }
+}

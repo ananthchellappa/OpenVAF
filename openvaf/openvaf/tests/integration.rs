@@ -40,6 +40,7 @@ mod param_dependence;
 mod random;
 mod react_ref;
 mod repeat;
+mod small_signal;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
     const SRC: &str = r#"`include "constants.vams"
@@ -3035,6 +3036,7 @@ harness! {
         Test::new("escaped_other_names", &escaped::other_names),
         Test::new("ground_nets", &ground::nets),
         Test::new("ground_unconnected", &ground::unconnected),
+        Test::new("small_signal_flow_from_another_node", &small_signal::flow_from_another_node),
         Test::new("not_written_folder_read_only", &not_written::folder_read_only),
         Test::new("not_written_one_object_file", &not_written::one_object_file),
         Test::new("instances_ports", &instances::ports),

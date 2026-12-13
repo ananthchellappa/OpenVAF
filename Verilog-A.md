@@ -40,6 +40,7 @@ Verilog-A constructs that do not introduce hidden state
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
 - module instantiation (via flattening). A port is connected to a net, to a bit or a part of a bus, or to a concatenation of these: `bus4 x1({a, c, w[1:0]}, b);`. A net between instances need not be declared (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one))
 - escaped identifiers, `` \\net+1 ``: the name is the text between the backslash and the white space (see [Escaped identifiers](#escaped-identifiers))
+- the flows at a node from the branches to other nodes are in its equation: `I(q) <+ 2.0 * V(q); I(a, q) <+ 1m;` has a solution (see [The flows at a node from the branches to other nodes](#the-flows-at-a-node-from-the-branches-to-other-nodes))
 - a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator; a net that nothing is connected to is no unknown of the simulator either (see [A net that is declared ground](#a-net-that-is-declared-ground))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
@@ -762,6 +763,44 @@ Before (compiler `d41263e4`, 8 models with such nets, a at 1 V): VACASK stopped 
 Not done. A port that is declared ground stays a terminal: the module takes its potential as zero, and the node that the simulator connects to it is not tied to the reference node. A net whose only connection is a potential of zero that a parameter switches, `if (tie) V(alias, mid) <+ 0;` with nothing else at `alias`, is left alone: which instance has the tie is known at the set-up of the instance only. Where the parameter switches the tie off, nothing is connected to the net in that instance and it is an unknown with an empty row and column (measured with `tie = 0`: ngspice with KLU 0 V at every node without a message, ngspice with Sparse right, VACASK stops). The same tie under `if (0)` is removed, and the net is one that nothing is connected to.
 
 Tests: `ground_nets` (nine modules with `-s` and without: the collapsible pair, its mark after the set-up, the nodes of the simulation, the current at every node, an entry of the matrix for every unknown) and `ground_unconnected` (eleven modules: four with nets that nothing is connected to, five with a net that is only read and stays an unknown, two with a second name of a net; no net but those of the first four is at the reference node). Checked in ngspice with KLU and with Sparse and in VACASK, with `-s` and without: 434 checks in `local-probes/ngspice-ver_55/ground-net` (31 models: 20 with ground nets, among them chains of 8, 64 and 300 nets with the ground net declared in the middle, 8 with nets that nothing is connected to, among them 8, 64 and 300 such nets around one that is used, and 3 with a second name of a net).
+
+The flows at a node from the branches to other nodes
+=====================================================
+
+The compiler looks for the nodes that are at zero in every large signal analysis, the nodes of a noise network: a node with a flow that is linear in its potential and, beside that, nothing that is not at zero itself.
+
+```verilog
+I(n) <+ V(n) - white_noise(4 * `P_K * $temperature / r, "thermal");
+I(a, b) <+ gm * V(n);
+```
+
+What depends on the potential of such a node is kept out of the equations of the large signal analysis, and has no derivatives there.
+
+The equation of a node has the flows of every branch at the node. Those of a branch from the node to another node were not looked at where the potential of that branch is read nowhere:
+
+- a source of current, `I(a, q) <+ 1m;` or `I(a, q) <+ 1m * V(a, b);`, also on a named branch;
+- a source of potential, `V(a, q) <+ 0.5;`, and a branch that is one or the other (`if (sw > 0) V(a, q) <+ 0.5; else I(a, q) <+ 1m;`);
+- a potential of zero that makes two nets one, `V(q, s) <+ 0;`.
+
+With `I(q) <+ 2.0 * V(q);` beside one of them the potential of `q` was taken for zero, and its conductance was in no equation of the large signal analysis: 1 mA into the node and nothing out of it. No instance is needed for it. The file is the same in upstream's branch `mb-experimental`.
+
+Now such a flow is part of the equation of both nodes of its branch: a node is at zero only if that flow is at zero too. A node of a branch that is, or can be, a source of potential is not taken for one (the flow of that branch is an unknown). What is at zero stays at zero: a node with noise alone, also with a noise source on a branch to another node, or with a flow there that is at zero itself.
+
+Before and now, measured with 16 models at a source of 1 V, each compiled with `-s` and without, in ngspice with KLU, in ngspice with Sparse and in VACASK (compiler `229a671a` before):
+
+| The module has `I(q) <+ 2.0 * V(q);` and | Before | Now |
+|---|---|---|
+| `I(a, q) <+ 1m;` (also written `I(q, a) <+ -1m;`, on a named branch, as the branch that is a source of current or of potential, and for 8, 64 and 300 nodes) | no solution: "DC solution failed" in ngspice, "Homotopy failed" in VACASK | 0.5 mV at `q` |
+| `I(a, q) <+ 1m * V(a, b);` | ngspice: 0.4989 V at `q`, with two warnings that gmin stepping failed; VACASK: no solution | 0.5 mV at `q` |
+| `V(a, q) <+ 0.5;` (also as the branch that is a source of current or of potential) | 0 A through the source of potential in all three, without a message | 1 A |
+| `I(s) <+ -1.0 * V(a, b); V(q, s) <+ 0;` (also with a third net) | no solution | 0.5 V at `q` |
+| `I(s) <+ 1.0 * V(s) - 1m; I(s, q) <+ 1m * V(s);` | ngspice: 999.0 nV at `q`, without a message; VACASK right | 499.5 nV at `q` |
+
+Before, 3 of the 16 were right in ngspice with KLU, 3 with Sparse and 4 in VACASK (a charge on such a branch, the flow at the node itself and a node with noise alone were right before too). Now the 16 are right in the three.
+
+The 629 recorded libraries (517 and 112) have the same bytes as before: none of their modules has such a node, and none lost a node that is at zero.
+
+Tests: `flow_from_another_node_is_not_small_signal` (ten modules; each failed before), `flow_at_zero_from_another_node_is_small_signal` and `constant_offset_at_an_inner_node_is_not_small_signal` in `openvaf/sim_back/src/topology/test.rs`, and `small_signal_flow_from_another_node` (nine modules with `-s` and without: the flow and the charge at every node). In the simulators: `local-probes/ngspice-ver_55/small-signal-node/run.py` (230 checks).
 
 Local parameters
 ================
