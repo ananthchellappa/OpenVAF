@@ -1,7 +1,7 @@
 warning[L011]: unknown supplied to the ddx operator is not standard compliant
-   --> /ddx.va:16:21
+   --> /ddx.va:19:21
    |
-16 |         x = ddx(1.0,V(a,c));
+19 |         x = ddx(1.0,V(a,c));
    |                     ^^^^^^ unknown is not standard compliant
    |
    = note: this functionality is fully supported by openvaf
@@ -13,46 +13,10 @@ warning[L011]: unknown supplied to the ddx operator is not standard compliant
      use a CLI argument or an attribute to overwrite
 
 error: invalid unknown was supplied to the ddx operator
-   --> /ddx.va:20:21
-   |
-20 |         x = ddx(1.0,V(br_ac));
-   |                     ^^^^^^^^ invalid ddx unknown
-   |
-   = help: expected one of the following
-     branch current access: I(branch), I(a,b)
-     node voltage: V(x)
-     explicit voltage: V(x,y)
-     temperature: $temperature
-
-error: invalid unknown was supplied to the ddx operator
-   --> /ddx.va:21:21
-   |
-21 |         x = ddx(1.0,I(a,c));
-   |                     ^^^^^^ invalid ddx unknown
-   |
-   = help: expected one of the following
-     branch current access: I(branch), I(a,b)
-     node voltage: V(x)
-     explicit voltage: V(x,y)
-     temperature: $temperature
-
-error: invalid unknown was supplied to the ddx operator
-   --> /ddx.va:22:21
-   |
-22 |         x = ddx(1.0,I(a));
-   |                     ^^^^ invalid ddx unknown
-   |
-   = help: expected one of the following
-     branch current access: I(branch), I(a,b)
-     node voltage: V(x)
-     explicit voltage: V(x,y)
-     temperature: $temperature
-
-error: invalid unknown was supplied to the ddx operator
    --> /ddx.va:23:21
    |
-23 |         x = ddx(1.0,I(<a>));
-   |                     ^^^^^^ invalid ddx unknown
+23 |         x = ddx(1.0,V(br_ac));
+   |                     ^^^^^^^^ invalid ddx unknown
    |
    = help: expected one of the following
      branch current access: I(branch), I(a,b)
@@ -63,7 +27,7 @@ error: invalid unknown was supplied to the ddx operator
 error: invalid unknown was supplied to the ddx operator
    --> /ddx.va:24:21
    |
-24 |         x = ddx(1.0,V(<a>));
+24 |         x = ddx(1.0,I(<a>));
    |                     ^^^^^^ invalid ddx unknown
    |
    = help: expected one of the following
@@ -73,10 +37,10 @@ error: invalid unknown was supplied to the ddx operator
      temperature: $temperature
 
 error: invalid unknown was supplied to the ddx operator
-   --> /ddx.va:27:21
+   --> /ddx.va:25:21
    |
-27 |         x = ddx(1.0,1.0);
-   |                     ^^^ invalid ddx unknown
+25 |         x = ddx(1.0,V(<a>));
+   |                     ^^^^^^ invalid ddx unknown
    |
    = help: expected one of the following
      branch current access: I(branch), I(a,b)
@@ -87,7 +51,19 @@ error: invalid unknown was supplied to the ddx operator
 error: invalid unknown was supplied to the ddx operator
    --> /ddx.va:28:21
    |
-28 |         x = ddx(1.0,foo);
+28 |         x = ddx(1.0,1.0);
+   |                     ^^^ invalid ddx unknown
+   |
+   = help: expected one of the following
+     branch current access: I(branch), I(a,b)
+     node voltage: V(x)
+     explicit voltage: V(x,y)
+     temperature: $temperature
+
+error: invalid unknown was supplied to the ddx operator
+   --> /ddx.va:29:21
+   |
+29 |         x = ddx(1.0,foo);
    |                     ^^^ invalid ddx unknown
    |
    = help: expected one of the following
@@ -97,9 +73,9 @@ error: invalid unknown was supplied to the ddx operator
      temperature: $temperature
 
 error: access of port-branch potential
-   --> /ddx.va:24:21
+   --> /ddx.va:25:21
    |
-24 |         x = ddx(1.0,V(<a>));
+25 |         x = ddx(1.0,V(<a>));
    |                     ^^^^^^ invalid potential access
    |
    = help: only the flow of port branches like <foo> can be accessed

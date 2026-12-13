@@ -53,6 +53,7 @@ Verilog-A constructs that do not introduce hidden state
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
 - the escape sequences of a string literal: `\n`, `\t`, `\\`, `\"` and `\ddd` (see [Special characters in strings](#special-characters-in-strings))
 - the order of two strings, `name < other`, `<=`, `>` and `>=`, and the conditional operator with two strings, `sel ? "on" : "off"` (see [The operators of strings](#the-operators-of-strings))
+- `ddx()` by the potential of a node or by the flow of a branch, also of a value that is itself a derivative (`ddx(ddx(q, V(g)), V(d))`), with the derivatives of its value in the matrix of the simulator (see [The derivative operator ddx](#the-derivative-operator-ddx))
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
 - named events: `event a;`, `-> a;`, `@(a)` (see [Named events](#named-events))
@@ -1493,6 +1494,43 @@ Not supported: the concatenation `{a, b}` and the replication `{n{a}}` of string
 Checked in ngspice with KLU and with Sparse and in VACASK, with `-s` and without (`local-probes/ngspice-ver_55/strings`, 80 checks): twelve models with eight sets of parameters each, swept over 13 voltages.
 
 Tests: `strings_conditional` (10 statements, 4 that are refused), `strings_ordering` (11 statements, 3 that are refused) and `strings_nul_in_a_literal` (3 statements), each with `-s` and without and with 12 sets of parameters, among them an empty string, a string that is the beginning of the other, capital letters, a character that is not ASCII and two strings of 64 characters that differ in the last one; in `mir_opt` `order_of_two_string_constants` and `order_and_equality_of_string_constants`.
+
+The derivative operator ddx
+===========================
+"The operator returns the partial derivative of its first argument with respect to the unknown indicated by the second argument, holding all other unknowns fixed and evaluated at the current operating point. The second argument shall be the potential of a scalar net or port or the flow through a branch, because these are the unknown variables in the system of equations for the analog solver." and "If the expression does not depend explicitly on the unknown, then ddx() returns zero (0)." (Verilog-AMS 2023, 4.5.6)
+
+The second argument:
+
+- `V(n)`, the potential of a node. Every probe that reads the node counts, with its sign: for `vin = V(pin, nin);` the standard's example has `ddx(vin, V(pin))` as 1, `ddx(vin, V(nin))` as -1 and `ddx(vin, V(pout))` as 0.
+- `I(br)`, the flow of a named branch, and `I(a, c)` or `I(a)`, the flow of the unnamed branch between two nodes or from a node to the ground. The unnamed forms were an error before (`invalid unknown was supplied to the ddx operator`), under a help text that named `I(a,b)` among the forms that are expected. The standard calls the argument "the branch probe (voltage or current probe) with respect to which the derivative of the expression needs to be computed".
+- `V(a, c)`, the potential between two nodes, with the warning L011 (`unknown supplied to the ddx operator is not standard compliant`): the derivative by that one probe, not by a node. `x = V(a, c) * V(a) * V(b);` has `ddx(x, V(a, c))` as `V(a) * V(b)`.
+- `$temperature`, which the standard does not have either.
+- The reverse of a probe that the module reads too, `ddx(x, V(c, a))` beside `w = V(a, c);`, or `I(c, a)` beside `I(a, c)`: the negative of the derivative by the probe. For `V(c, a)`, and for `V(g, a)` with a ground `g`, the compiler crashed before (`Value is not a parameter`).
+- The potential of a net that is declared ground, `ddx(x, V(g))`: zero. That potential is no unknown of the simulator, and nothing depends on it: `V(a, g)` is `V(a)`. The compiler crashed before.
+- Refused: `V(br)` of a named branch, the flow into a port `I(<a>)`, and everything that is no probe (a variable, a parameter, a literal, an expression, the value of a function).
+
+The value of `ddx()` is a value like any other. It can be an argument of another `ddx()`, and where it flows into a branch its own derivatives are in the matrix of the simulator, which are derivatives of a derivative. A potential that `$limit` limits stands for the potential: its derivative by a node of its probe is 1 or -1.
+
+For the differentiation the value of `absdelay` or `laplace_nd` does not depend on the potentials: `ddx(absdelay(V(a) * V(a), 1n), V(a))` is zero at the operating point, where the value of the operator is `V(a) * V(a)` (measured in ngspice for the two; a `ddx()` of the value of `ddt` or `idt` is zero there as well, and was not looked at in a transient analysis). The standard has such a remark for implicit equations, "for which the simulator may create internal unknowns; derivatives with respect to these internal unknowns cannot be accessed with ddx()". The values of `transition` and `slew` are differentiated: `ddx(slew(V(a), 1e6) * V(b), V(a))` is `V(b)`.
+
+Not supported: a `ddx()` of a value with a noise source in it whose result flows into a branch, `x = white_noise(4.0, "n") * V(a); I(b, c) <+ ddx(x, V(a));`. The compiler crashes, as the one that upstream released does.
+
+What was wrong before, in the order in which the checks found it:
+
+- A `ddx()` by the minus node of a probe, or by a node that more than one probe reads, had no derivatives of its own. `x = V(a, c) * V(a, c) * V(b); I(b, c) <+ ddx(x, V(c));` had zero in the matrix for each of the three potentials, for V(b) where -2 V(a, c) belongs, and a `ddx()` of such a value was wrong: `x = V(a, c) * V(a, c) * V(a, c);` gave twice the value for `ddx(ddx(x, V(a)), V(c)) + 0.5 * ddx(ddx(x, V(c)), V(c))`. The compiler asked which derivatives the readers of the result need after it had handed the readers over to the new value, and so found none.
+- A second derivative through an expression that the compiler differentiates as one piece (a common part of several derivatives) was zero: such a piece is joined to its surroundings by the chain rule for first derivatives only. It is left alone now where a higher derivative of it is needed.
+- A third derivative of a product was zero where each factor depends on some of the unknowns only: `x = V(a) * V(a) * V(b) * V(b); I(b, c) <+ ddx(ddx(x, V(a)), V(b));` had zero in the matrix for V(a) where 4 V(b) belongs. Only one way of dividing the unknowns between the two factors was looked at.
+- A third derivative lacked terms where it reads a value that was made for another second derivative: `x = exp(V(a) * V(b)); w = ddx(x, V(a)); I(b, c) <+ ddx(w, V(b));` had `V(b) * exp(V(a) * V(b))` in the matrix for V(a) where `V(b) * exp(V(a) * V(b)) * (2 + V(a) * V(b))` belongs.
+- The derivative of a limited potential by the plus node of its probe had the wrong sign where the limited probe is the reverse of one that the module reads too: `w = V(a, c); x = $limit(V(c, a), "pnjlim", 0.025, 0.6);` had `ddx(x * x * V(b), V(a))` with the sign of the derivative by V(c).
+- The two crashes and the refusal of the flow of an unnamed branch, above.
+
+Measured with the tests below on the compiler before each group of corrections: 458 differences in 17 of the first 40 statements (394 wrong derivatives of a flow, 64 wrong values in 4 statements), and 46 differences in 9 of the 17 statements about the second argument (2 statements with a wrong sign, 3 that crashed the compiler, 4 that were refused).
+
+Three models of `integration_tests` are compiled to other bytes than before, with `-s` and without: HiSIM2, HiSIM_HV and HiSIM_SOTB. The other 106 libraries of the models and the 517 of the probes have the same bytes. The three have `cgsbd = ddx(qge, V(sp));`, by a node that more than one probe reads, and the value is a factor of a charge: `I(BRgpsp) <+ ddt(V(n) * sigrat_s);`. The derivatives of that charge now have the term with the derivative of `sigrat_s`, times the potential of the noise node `n`. Simulated in ngspice with the libraries of the compiler before and after, with KLU and with Sparse, with and without `coign=1 cothrml=1` (a DC sweep of 31 points, AC at 22 frequencies, noise at 19 frequencies, a transient of 520 points): every number of the DC, AC and noise runs is the same in the 15 digits that are written, with the same number of iterations; the numbers of the transient differ by at most 4.3e-8 of their value for HiSIM2, 2.9e-10 for HiSIM_HV, and not at all for HiSIM_SOTB.
+
+In the simulators (`local-probes/ngspice-ver_55/ddx`, 449 checks, ngspice with KLU and with Sparse and VACASK, with `-s` and without): 23 modules, each with the value over a sweep of 13 potentials, the small-signal current for 1 V at each of the three nodes (the entries of the matrix) and, for 17 of them, an operating point that the simulator has to find for a node behind a resistor. With the compiler that upstream released (v24.0.2mob, which has no `-s`) the same run has 124 of 197 checks right: 4 modules are not built, and in each simulator 6 statements have wrong values, 13 have wrong entries in the matrix, 2 loops have no operating point and 2 end at a potential that does not solve the equation.
+
+Tests: `ddx_potentials` (17 statements), `ddx_statements` (12), `ddx_higher_orders` (11) and `ddx_unknowns` (17), each with `-s` and without and for 8 sets of values of the three unknowns from millivolts to volts. For every statement the value is compared with the derivative that the test computes by the rules of differentiation, the flow with the value, and each entry of the matrix with the difference quotient of the value. In `mir_autodiff`: `ddx_by_a_minus_node_has_a_derivative`, `ddx_by_two_unknowns_has_a_derivative`, `second_derivative_of_a_subgraph`, `third_derivative_of_a_product` and `third_derivative_through_exp`, each of which fails without its correction. The ui test `ddx.va`.
 
 Special characters in strings
 =============================

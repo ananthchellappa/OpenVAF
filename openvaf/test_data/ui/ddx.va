@@ -11,6 +11,9 @@ module diode(a, c);
     analog begin
         x = ddx(1.0,V(a));
         x = ddx(1.0,I(br_ac));
+        // the flow of an unnamed branch
+        x = ddx(1.0,I(a,c));
+        x = ddx(1.0,I(a));
 
         // Non standard
         x = ddx(1.0,V(a,c));
@@ -18,8 +21,6 @@ module diode(a, c);
 
         // these must be rejected
         x = ddx(1.0,V(br_ac));
-        x = ddx(1.0,I(a,c));
-        x = ddx(1.0,I(a));
         x = ddx(1.0,I(<a>));
         x = ddx(1.0,V(<a>));
 

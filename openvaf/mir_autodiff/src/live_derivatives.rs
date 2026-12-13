@@ -2,7 +2,7 @@ use std::mem::take;
 
 use ahash::AHashMap;
 use bitset::{BitSet, HybridBitSet, SparseBitMatrix};
-use mir::{DominatorTree, Function, Inst, InstructionData, Opcode, Value, ValueDef};
+use mir::{DominatorTree, Function, Inst, InstructionData, Opcode, Unknown, Value, ValueDef};
 use workqueue::WorkQueue;
 
 use crate::intern::{Derivative, DerivativeIntern};
@@ -58,6 +58,34 @@ impl<'a, 'b> LiveDerivativeBuilder<'a, 'b> {
         }
     }
 
+    /// Whether `val` can have a derivative by the unknowns that `selected` picks from
+    /// `unknowns`, the unknowns of a derivative with its base first and those of
+    /// `prev_order` behind it. For one unknown, and for those of `prev_order`, it is what is
+    /// known of that derivative. For any other selection it is whether `val` depends on each
+    /// of the unknowns: that can say yes where the derivative is zero, never no where it is
+    /// not.
+    fn depends_on_all(
+        &self,
+        val: Value,
+        unknowns: &[Unknown],
+        selected: u32,
+        prev_order: Derivative,
+    ) -> bool {
+        debug_assert_ne!(selected, 0);
+        if selected.count_ones() == 1 {
+            let unknown = unknowns[selected.trailing_zeros() as usize];
+            return self.depends_on(val, self.intern.to_derivative(unknown));
+        }
+        if selected == (1u32 << unknowns.len()) - 2 {
+            return self.depends_on(val, prev_order);
+        }
+        // an unknown has no derivative of a higher order
+        let Some(inst) = self.func.dfg.value_def(val).inst() else { return false };
+        unknowns.iter().enumerate().filter(|(i, _)| selected & (1 << i) != 0).all(|(_, unknown)| {
+            self.reachable_derivatives.contains(inst, self.intern.to_derivative(*unknown))
+        })
+    }
+
     /// This function deterimes which unknowns are reachable where in the DFG.
     /// If a derivative is not reachable at a certain instruction it can be assumed that its value is 0 here.
     /// The results are stored in `self.reachable_derivatives`.
@@ -87,6 +115,7 @@ impl<'a, 'b> LiveDerivativeBuilder<'a, 'b> {
         let mut post_order =
             Postorder::from_parts(&self.func.dfg, take(&mut self.post_order_parts), self.intern);
         post_order.clear();
+        let mut unknowns = Vec::with_capacity(8);
         for inst in self.reachable_derivatives.rows() {
             let base = self.intern.get_base_derivative(derivative);
             let prev_order = self.intern.previous_order(derivative).unwrap();
@@ -109,18 +138,22 @@ impl<'a, 'b> LiveDerivativeBuilder<'a, 'b> {
                 _ => continue,
             };
 
-            let arg0_prev = self.depends_on(args[0], prev_order);
-            let arg0_base = self.depends_on(args[0], base);
-            let arg1_prev = self.depends_on(args[1], prev_order);
-            let arg1_base = self.depends_on(args[1], base);
-
-            // a*b (and a*1/b) spawn a higher order derivative if a depends on x and b
-            // depends on y (or the other way around
-            // a/b also spawns a higher order derivative if b depends on both
-            if (is_div && arg1_base && arg1_prev)
-                || arg0_base && arg1_prev
-                || arg0_prev && arg1_base
-            {
+            // a*b (and a*1/b) spawn a higher order derivative if a depends on some of its
+            // unknowns and b on the others: on x and on y for a second derivative, and for
+            // a third one by x, y and z also a on x and y with b on z, and so on for every
+            // way to share the unknowns. (Only prev_order and base were looked at: for
+            // (a*a)*b the derivative by a, b and a counted as zero, since a*a has none by
+            // a and b, and b none by a.)
+            // a/b also spawns a higher order derivative if b depends on all of them
+            unknowns.clear();
+            unknowns.extend(self.intern.unknowns(derivative));
+            let all = (1u32 << unknowns.len()) - 1;
+            let spawns = (is_div && self.depends_on_all(args[1], &unknowns, all, prev_order))
+                || (1..all).any(|of_arg0| {
+                    self.depends_on_all(args[0], &unknowns, of_arg0, prev_order)
+                        && self.depends_on_all(args[1], &unknowns, all & !of_arg0, prev_order)
+                });
+            if spawns {
                 post_order.transverse_inst(inst)
             }
         }

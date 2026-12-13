@@ -19,6 +19,7 @@ use crate::mock_sim::{MockSimulation, ALPHA};
 
 mod arrays;
 mod ddt;
+mod ddx;
 mod display;
 mod escaped;
 mod events;
@@ -3034,6 +3035,10 @@ harness! {
         Test::new("strings_conditional", &strings::conditional),
         Test::new("strings_ordering", &strings::ordering),
         Test::new("strings_nul_in_a_literal", &strings::nul_in_a_literal),
+        Test::new("ddx_potentials", &ddx::potentials),
+        Test::new("ddx_statements", &ddx::statements),
+        Test::new("ddx_higher_orders", &ddx::higher_orders),
+        Test::new("ddx_unknowns", &ddx::unknowns),
         Test::new("jumps_loops", &jumps::loops),
         Test::new("jumps_heads", &jumps::heads),
         Test::new("jumps_newton", &jumps::newton),

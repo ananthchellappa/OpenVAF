@@ -585,8 +585,11 @@ impl HirInterner {
 
                 match *self.params.get_index(param).unwrap().0 {
                     ParamKind::Voltage { hi, lo: None } => required |= node_required(hi, neg),
+                    // `neg`: the limited potential is that of the reverse of the probe, from
+                    // lo to hi. Its derivative by the potential of hi is -1 then, and by
+                    // that of lo it is 1.
                     ParamKind::Voltage { hi, lo: Some(lo) } => {
-                        required |= node_required(hi, false) | node_required(lo, !neg);
+                        required |= node_required(hi, neg) | node_required(lo, !neg);
                     }
                     _ => (),
                 };

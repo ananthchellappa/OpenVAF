@@ -55,6 +55,10 @@ impl<'a, 'b> SubGraphExplorer<'a, 'b> {
         }
     }
 
+    fn is_higher_order(&self, derivative: Derivative) -> bool {
+        self.intern.previous_order(derivative).is_some()
+    }
+
     fn as_subgraph_entry(&mut self, inst: Inst) -> Option<(SparseBitSet<Derivative>, Value)> {
         self.curr_subgraph_dominator = self.func.layout.inst_block(inst).unwrap();
 
@@ -68,6 +72,9 @@ impl<'a, 'b> SubGraphExplorer<'a, 'b> {
         let args = self.func.dfg.instr_args(inst);
         let results = self.func.dfg.inst_results(inst);
         if derivatives.len() < 2 || args.len() < 2 || results.len() != 1 {
+            return None;
+        }
+        if derivatives.iter().any(|&derivative| self.is_higher_order(derivative)) {
             return None;
         }
 
@@ -171,7 +178,21 @@ impl<'a, 'b> SubGraphExplorer<'a, 'b> {
         let saved_insts = num_insts * (num_unknowns - 1);
         let extra_inst_approx = edges.len() as u32 * num_unknowns;
 
-        if saved_insts > extra_inst_approx + 4
+        // The conversion at an edge is the chain rule of a first derivative: that of s by
+        // x is that of s by the entry u times that of u by x. A second derivative, by x and
+        // y, has two terms, s_uu*u_x*u_y + s_u*u_xy, and the conversions made neither: every
+        // second derivative of the subgraph was zero. Derivatives of a higher order are
+        // live where the result of a ddx() is differentiated; such a subgraph is left as
+        // it is.
+        let first_order = self.curr_subgraph.iter().all(|inst| {
+            self.derivatives
+                .mat
+                .row(inst)
+                .map_or(true, |row| row.iter().all(|derivative| !self.is_higher_order(derivative)))
+        });
+
+        if first_order
+            && saved_insts > extra_inst_approx + 4
             && (saved_insts - extra_inst_approx) * 100 / num_insts > 15
         {
             // this is actually worth it

@@ -1645,7 +1645,12 @@ impl Ctx<'_> {
                     DDX_POT_DIFF
                 }
                 (BuiltIn::potential, NATURE_ACCESS_NODE_GND) => DDX_POT,
-                (BuiltIn::flow, NATURE_ACCESS_BRANCH) => DDX_FLOW,
+                // "the flow through a branch": of a named one, and of the unnamed one
+                // between two nodes or from a node to the ground
+                (
+                    BuiltIn::flow,
+                    NATURE_ACCESS_BRANCH | NATURE_ACCESS_NODES | NATURE_ACCESS_NODE_GND,
+                ) => DDX_FLOW,
                 (BuiltIn::temperature, _) => {
                     self.result
                         .diagnostics

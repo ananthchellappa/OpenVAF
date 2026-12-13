@@ -195,22 +195,33 @@ impl<'a, 'u> DerivativeBuilder<'a, 'u> {
                     let arg = args.as_slice(&self.func.dfg.insts.value_lists)[0];
                     let res = self.ddx(arg, pos_unknowns, neg_unknowns, None);
 
+                    // The derivatives that the instructions which read the result need: they
+                    // are found through the uses of the result, so before these move to `res`.
+                    // Read after that, there was none, and a `res` that is a new instruction
+                    // (a sum over more than one unknown, the negative for the minus node of a
+                    // probe) had no derivative: a flow with such a ddx had no entry in the
+                    // Jacobian for it.
+                    let higher_order_derivatives =
+                        self.live_derivatives.compute_inst(inst, self.func, self.intern);
+
                     // replace call with calculated derivative
                     let old = self.func.dfg.first_result(inst);
                     self.func.dfg.replace_uses(old, res);
                     self.func.dfg.zap_inst(inst);
                     self.func.layout.remove_inst(inst);
 
-                    let higher_order_derivatives =
-                        self.live_derivatives.compute_inst(inst, self.func, self.intern);
                     for derivative in higher_order_derivatives.iter() {
-                        let ddx_val = self.ddx(arg, pos_unknowns, neg_unknowns, Some(derivative));
-
                         let prev_order = match self.intern.previous_order(derivative) {
                             Some(val) => self.derivative_of(res, val),
                             None => res, // 0th order is the original result
                         };
                         let unknown = self.intern.get_unknown(derivative);
+                        // With one unknown `res` is a derivative of the argument, and that
+                        // has its own derivatives already.
+                        if self.derivative_values.contains_key(&(prev_order, unknown)) {
+                            continue;
+                        }
+                        let ddx_val = self.ddx(arg, pos_unknowns, neg_unknowns, Some(derivative));
                         self.insert_derivative(prev_order, unknown, ddx_val);
                     }
 
@@ -396,6 +407,8 @@ impl<'a, 'u> DerivativeBuilder<'a, 'u> {
     ) {
         // add the original instruction
         bcache.resolved_derivatives.insert(None, ResolvedDerivative::root_instr(self.dst.0));
+        // every instruction from here on is made for a derivative of the original one
+        let first_new: Inst = self.func.dfg.num_insts().into();
 
         for derivative in derivatives.iter() {
             let prev_order = self.intern.previous_order(derivative);
@@ -412,19 +425,65 @@ impl<'a, 'u> DerivativeBuilder<'a, 'u> {
                 }
                 let res = self.func.dfg.first_result(inst);
                 if !self.derivative_values.contains_key(&(res, base)) {
+                    // The cache of a shared instruction is made where it is first needed:
+                    // most of them have their derivative already.
+                    if origin.shared.contains(&inst)
+                        && bcache.cache_data[cache_data_i].iter().all(|val| val.is_none())
+                    {
+                        bcache.cache_data[cache_data_i] = self.inst_cache(inst);
+                    }
                     self.inst_derivative(inst, base, bcache.cache_data[cache_data_i]);
                 }
             }
 
             let inst_end = self.func.dfg.num_insts().into();
 
+            let instrs = inst_start..inst_end;
+            let shared = self.shared_instructions(&instrs, &cache.instrs, first_new);
             bcache.resolved_derivatives.insert(
                 Some(derivative),
-                ResolvedDerivative { instrs: inst_start..inst_end, cache_instrs: cache.instrs },
+                ResolvedDerivative { instrs, cache_instrs: cache.instrs, shared },
             );
         }
 
         bcache.clear();
+    }
+
+    /// The instructions that those of a derivative read, directly or through each other, and
+    /// that were made for another derivative of the same original instruction (all of these
+    /// are `first_new` or behind it), in ascending order.
+    ///
+    /// The derivative of a cache instruction by an unknown is made once, by the first
+    /// derivative that needs it, and the others read that value. The derivative of the next
+    /// order is made by differentiating the instructions of this one, and the values that
+    /// they read have to be differentiated with them. Without these the third derivative of
+    /// `exp(a*b)` by a, b and a lacked the terms that come through such a value.
+    fn shared_instructions(
+        &self,
+        instrs: &Range<Inst>,
+        cache_instrs: &Range<Inst>,
+        first_new: Inst,
+    ) -> Vec<Inst> {
+        let own = |inst: &Inst| instrs.contains(inst) || cache_instrs.contains(inst);
+        let mut shared: Vec<Inst> = Vec::new();
+        let mut stack: Vec<Inst> = ResolvedDerivative {
+            instrs: instrs.clone(),
+            cache_instrs: cache_instrs.clone(),
+            shared: Vec::new(),
+        }
+        .instructions()
+        .collect();
+        while let Some(inst) = stack.pop() {
+            for arg in self.func.dfg.instr_args(inst) {
+                let Some(def) = self.func.dfg.value_def(*arg).inst() else { continue };
+                if def >= first_new && !own(&def) && !shared.contains(&def) {
+                    shared.push(def);
+                    stack.push(def);
+                }
+            }
+        }
+        shared.sort_unstable();
+        shared
     }
 
     fn insert_conversions(&mut self, inst: Inst) {
@@ -466,8 +525,14 @@ impl<'a, 'u> DerivativeBuilder<'a, 'u> {
                 let instr_start = self.func.dfg.num_insts().into();
                 let data_start = bcache.cache_data.len().into();
 
-                let new_cache_data =
-                    prev_order_instr.instructions().map(|inst| self.inst_cache(inst));
+                let new_cache_data = prev_order_instr.instructions().map(|inst| {
+                    if prev_order_instr.shared.contains(&inst) {
+                        // see build_normal_inst_derivatives
+                        CacheData::default()
+                    } else {
+                        self.inst_cache(inst)
+                    }
+                });
                 bcache.cache_data.extend(new_cache_data);
 
                 let instr_end = self.func.dfg.num_insts().into();
@@ -989,6 +1054,8 @@ pub struct CacheInfo {
 pub struct ResolvedDerivative {
     instrs: Range<Inst>,
     cache_instrs: Range<Inst>,
+    /// See `DerivativeBuilder::shared_instructions`
+    shared: Vec<Inst>,
 }
 
 impl ResolvedDerivative {
@@ -998,13 +1065,21 @@ impl ResolvedDerivative {
         ResolvedDerivative {
             instrs: pos..Inst::from(u32::from(pos) + 1),
             cache_instrs: pos..Inst::from(u32::from(pos)),
+            shared: Vec::new(),
         }
     }
 
+    /// The cache instructions, then those of the derivative; with shared instructions, all
+    /// of them in the order in which they were made
     fn instructions(&self) -> impl Iterator<Item = Inst> {
         let instrs: Range<u32> = self.instrs.start.into()..self.instrs.end.into();
         let cache_instrs: Range<u32> = self.cache_instrs.start.into()..self.cache_instrs.end.into();
-        cache_instrs.chain(instrs).map(Inst::from)
+        let mut all: Vec<Inst> = cache_instrs.chain(instrs).map(Inst::from).collect();
+        if !self.shared.is_empty() {
+            all.extend(self.shared.iter().copied());
+            all.sort_unstable();
+        }
+        all.into_iter()
     }
 }
 

@@ -14,7 +14,7 @@ use hir::{
     /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, Type,
 };
 use mir::builder::InstBuilder;
-use mir::{Opcode, Value, FALSE, F_ONE, F_ZERO, GRAVESTONE, INFINITY, TRUE, ZERO};
+use mir::{Opcode, Value, ValueDef, FALSE, F_ONE, F_ZERO, GRAVESTONE, INFINITY, TRUE, ZERO};
 use stdx::iter::zip;
 use syntax::ast::{BinaryOp, UnaryOp};
 
@@ -860,14 +860,34 @@ impl BodyLoweringCtx<'_, '_, '_> {
             BuiltIn::ddx => {
                 let val = self.lower_expr(args[0]);
                 let unknown = self.lower_expr(args[1]);
+                // What a probe is lowered to: its parameter; the negative of the parameter
+                // of the reverse probe, where the module reads that one too or where the
+                // plus node is the ground; the constant zero for the ground alone.
+                let (unknown, reversed) = match self.ctx.dfg().value_def(unknown) {
+                    ValueDef::Param(_) => (unknown, false),
+                    ValueDef::Result(inst, _) => {
+                        debug_assert_eq!(self.ctx.dfg().insts[inst].opcode(), Opcode::Fneg);
+                        (self.ctx.dfg().instr_args(inst)[0], true)
+                    }
+                    // The potential of the ground is no unknown of the simulator, and
+                    // nothing depends on it: "If the expression does not depend explicitly
+                    // on the unknown, then ddx() returns zero (0)."
+                    _ => return F_ZERO,
+                };
                 let call = if signature == DDX_POT {
-                    // TODO how to handle gnd nodes?
                     let node = self.ctx.unwrap_node(unknown);
                     CallBackKind::NodeDerivative(node)
                 } else {
                     CallBackKind::Derivative(self.ctx.dfg().value_def(unknown).unwrap_param())
                 };
-                self.ctx.call1(call, &[val])
+                let derivative = self.ctx.call1(call, &[val]);
+                // the derivative by the reverse of a probe is the negative of that by the
+                // probe
+                if reversed {
+                    self.ctx.ins().fneg(derivative)
+                } else {
+                    derivative
+                }
             }
             BuiltIn::temperature => self.ctx.use_param(ParamKind::Temperature),
             BuiltIn::simparam => {

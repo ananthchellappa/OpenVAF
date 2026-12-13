@@ -996,3 +996,166 @@ fn subgraph() {
 
     check_simple(src, expect);
 }
+
+/// Differentiates `src`, whose unknowns are `v40`, `v41` and `v42`
+/// (`v0` to `v15` are the constants of every function: `v11` is 2.0) and whose ddx functions
+/// `fn0`, `fn1`, ... have the unknowns of `calls` (those of plus nodes, those of minus
+/// nodes), runs it with `args` for the unknowns and compares `v100` with `expected`.
+fn check_ddx(src: &str, calls: &[(&[u32], &[u32])], args: [f64; 3], expected: f64) {
+    let (mut func, _) = parse_function(src).unwrap();
+    let mut cfg = ControlFlowGraph::new();
+    cfg.compute(&func);
+
+    let unknowns = [40u32.into(), 41u32.into(), 42u32.into()].into_iter().collect();
+    let set = |unknowns: &[u32]| {
+        let mut set = HybridBitSet::new_empty();
+        for unknown in unknowns {
+            set.insert((*unknown).into(), 3);
+        }
+        set
+    };
+    let ddx_calls = calls
+        .iter()
+        .enumerate()
+        .map(|(func_ref, (pos, neg))| ((func_ref as u32).into(), (set(pos), set(neg))))
+        .collect();
+    let unknowns = KnownDerivatives { unknowns, ddx_calls };
+
+    let mut dom_tree = DominatorTree::default();
+    dom_tree.compute(&func, &cfg, true, false, true);
+    auto_diff(&mut func, &dom_tree, &unknowns, &[]);
+    let mut interpret = Interpreter::new(
+        &func,
+        TiSlice::from_ref(&[]),
+        TiSlice::from_ref(Data::from_f64_slice(&args)),
+    );
+    interpret.run();
+    let val: f64 = interpret.state.read(100u32.into());
+    assert!(
+        (val - expected).abs() <= 1e-12 * expected.abs().max(1.0),
+        "v100 is {val}, expected {expected}\n{}",
+        func.to_debug_string()
+    );
+}
+
+/// The derivative by the minus node of a probe is the negative of the derivative by the
+/// probe: a new instruction. It has a derivative of its own. Before, it had none: the
+/// derivatives that the users of a ddx call need were looked up after the uses had moved
+/// to the replacement of the call. `v40` is the probe p of two nodes, `fn0` the derivative
+/// by its minus node, `fn1` by its plus node: of p*p*p it is -6*p.
+#[test]
+fn ddx_by_a_minus_node_has_a_derivative() {
+    let src = r##"
+        function %bar(v40, v41, v42) {
+            fn0 = const fn %ddx_minus(1) -> 1
+            fn1 = const fn %ddx_plus(1) -> 1
+        block0:
+            v20 = fmul v40, v40
+            v21 = fmul v20, v40
+            v22 = call fn0 (v21)
+            v23 = call fn1 (v22)
+            v100 = optbarrier v23
+        }"##;
+    check_ddx(src, &[(&[], &[0]), (&[0], &[])], [1.5, 0.0, 0.0], -9.0);
+}
+
+/// The derivative by a node that two probes read is a sum of two derivatives: a new
+/// instruction as well. `fn0` is by `v40` and `v41`, `fn1` by `v41`: of v40*v40*v41 the
+/// first is 2*v40*v41 + v40*v40, and that by v41 is 2*v40.
+#[test]
+fn ddx_by_two_unknowns_has_a_derivative() {
+    let src = r##"
+        function %bar(v40, v41, v42) {
+            fn0 = const fn %ddx_both(1) -> 1
+            fn1 = const fn %ddx_v41(1) -> 1
+        block0:
+            v20 = fmul v40, v40
+            v21 = fmul v20, v41
+            v22 = call fn0 (v21)
+            v23 = call fn1 (v22)
+            v100 = optbarrier v23
+        }"##;
+    check_ddx(src, &[(&[0, 1], &[]), (&[1], &[])], [1.5, 0.25, 0.0], 3.0);
+}
+
+/// (a*a)*(b*b) by a, b and a is 4*b. A product has a derivative of the third order where
+/// one factor has one by two of the unknowns and the other by the third. Before, only the
+/// split into the first two unknowns and the last one was looked at: a*a has no derivative
+/// by a and b, so the derivative counted as zero.
+#[test]
+fn third_derivative_of_a_product() {
+    let src = r##"
+        function %bar(v40, v41, v42) {
+            fn0 = const fn %ddx_v40(1) -> 1
+            fn1 = const fn %ddx_v41(1) -> 1
+        block0:
+            v20 = fmul v40, v40
+            v21 = fmul v20, v41
+            v22 = fmul v21, v41
+            v23 = call fn0 (v22)
+            v24 = call fn1 (v23)
+            v25 = call fn0 (v24)
+            v100 = optbarrier v25
+        }"##;
+    check_ddx(src, &[(&[0], &[]), (&[1], &[])], [0.7, 0.2, 0.0], 0.8);
+}
+
+/// exp(a*b) by a and b, and that by a and by b: b*exp(a*b)*(2 + a*b) and
+/// a*exp(a*b)*(2 + a*b). The derivative by a and b reads a value that was made for another
+/// second derivative, the one by b and b (the derivative of the copy of exp by b); a third
+/// derivative has to differentiate that value too. Before, it did not: the two were
+/// b*exp(a*b) and 2*a*exp(a*b).
+#[test]
+fn third_derivative_through_exp() {
+    let src = r##"
+        function %bar(v40, v41, v42) {
+            fn0 = const fn %ddx_v40(1) -> 1
+            fn1 = const fn %ddx_v41(1) -> 1
+        block0:
+            v20 = fmul v40, v41
+            v21 = exp v20
+            v22 = call fn0 (v21)
+            v23 = call fn1 (v22)
+            v24 = call fn0 (v23)
+            v25 = call fn1 (v23)
+            v26 = fadd v24, v25
+            v100 = optbarrier v26
+        }"##;
+    let (a, b) = (0.7f64, 0.2f64);
+    let expected = (a + b) * (2.0 + a * b) * (a * b).exp();
+    check_ddx(src, &[(&[0], &[]), (&[1], &[])], [a, b, 0.0], expected);
+}
+
+/// s*s*s*s with s = 2 + p*b, beside ln(1 + a*a), with a and p the probes that read one
+/// node: the sum of the derivatives by that node and by b, differentiated by b. The
+/// instructions behind p*b are a subgraph whose derivatives are made by p*b and converted
+/// at its edge, by the chain rule of a first derivative. A second derivative has two terms
+/// there, and the conversion made neither: every second derivative of the subgraph was
+/// zero. The value is 4*s*s*s + 12*s*s*p*b + 12*s*s*p*p.
+#[test]
+fn second_derivative_of_a_subgraph() {
+    let src = r##"
+        function %bar(v40, v41, v42) {
+            fn0 = const fn %ddx_node(1) -> 1
+            fn1 = const fn %ddx_v42(1) -> 1
+        block0:
+            v20 = fmul v40, v40
+            v21 = fadd v6, v20
+            v22 = ln v21
+            v23 = fmul v41, v42
+            v24 = fadd v11, v23
+            v25 = fmul v24, v24
+            v26 = fmul v25, v24
+            v27 = fmul v26, v24
+            v28 = fadd v22, v27
+            v29 = call fn0 (v28)
+            v30 = call fn1 (v28)
+            v31 = fadd v29, v30
+            v32 = call fn1 (v31)
+            v100 = optbarrier v32
+        }"##;
+    let (p, b) = (1.3f64, 0.2f64);
+    let s = 2.0 + p * b;
+    let expected = 4.0 * s * s * s + 12.0 * s * s * p * b + 12.0 * s * s * p * p;
+    check_ddx(src, &[(&[0, 1], &[]), (&[2], &[])], [0.7, p, b], expected);
+}
