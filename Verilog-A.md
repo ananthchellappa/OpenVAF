@@ -41,6 +41,7 @@ Verilog-A constructs that do not introduce hidden state
 - module instantiation (via flattening). A port is connected to a net, to a bit or a part of a bus, or to a concatenation of these: `bus4 x1({a, c, w[1:0]}, b);`. A net between instances need not be declared, and a net of a discipline without a flow (`voltage`) connects to a port with one (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one))
 - escaped identifiers, `` \\net+1 ``: the name is the text between the backslash and the white space (see [Escaped identifiers](#escaped-identifiers))
 - the flows at a node from the branches to other nodes are in its equation: `I(q) <+ 2.0 * V(q); I(a, q) <+ 1m;` has a solution (see [The flows at a node from the branches to other nodes](#the-flows-at-a-node-from-the-branches-to-other-nodes))
+- a product of two values that depend on the potential of a node of a noise network, `V(q) * (1.0 + V(q))`, compiles and has its derivative in the matrix (see [A product at a node of a noise network](#a-product-at-a-node-of-a-noise-network))
 - a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator; a net that nothing is connected to is no unknown of the simulator either (see [A net that is declared ground](#a-net-that-is-declared-ground))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
@@ -828,6 +829,27 @@ Before, 3 of the 16 were right in ngspice with KLU, 3 with Sparse and 4 in VACAS
 The 629 recorded libraries (517 and 112) have the same bytes as before: none of their modules has such a node, and none lost a node that is at zero.
 
 Tests: `flow_from_another_node_is_not_small_signal` (ten modules; each failed before), `flow_at_zero_from_another_node_is_small_signal` and `constant_offset_at_an_inner_node_is_not_small_signal` in `openvaf/sim_back/src/topology/test.rs`, and `small_signal_flow_from_another_node` (nine modules with `-s` and without: the flow and the charge at every node). In the simulators: `local-probes/ngspice-ver_55/small-signal-node/run.py` (230 checks).
+
+A product at a node of a noise network
+=======================================
+
+What depends on the potential of a node that is at zero in every large signal analysis (see the section before) is kept apart from the equations of the large signal analysis: the part of each contribution that is linear in that potential, which is all that a noise analysis and an AC analysis need of it. A product of two values that both depend on the potential is not linear in it:
+
+```verilog
+I(q) <+ V(q) / r + white_noise(pwr, "n");
+I(a, b) <+ V(a, b) / ro + gm * V(q) * (1.0 + V(q));
+```
+
+The linear part was built without such a product. Two things followed, both in the compiler as pushed (`e343a35d`), and the code is the same in upstream's branch `mb-experimental`:
+
+- a contribution that is nothing but such a product beside what does not depend on the node, as the one above or `I(a, b) <+ V(a, b) / ro + V(q) * V(q);`, stopped the compiler: `thread 'main' panicked at openvaf/sim_back/src/topology/small_signal_network.rs`, "no entry found for key";
+- beside a flow that is linear in the potential, the product was left out with its derivative at zero: `gm * V(q) + V(q) * (1.0 + V(q))` with `gm = 1m` was in the matrix with 1 mS for 1.001 S. The noise at `a` was 1e-7 V/sqrt(Hz) where 1.001e-4 is right, in ngspice with KLU, in ngspice with Sparse and in VACASK, without a message.
+
+Now a node with such a product is not split: what depends on its potential stays in the equations of the large signal analysis with all of its derivatives, as it does for a function of the potential (`exp(V(q))`). The node is still at zero there, because its own equation says so. A node whose own flow is the product (`I(q) <+ V(q) * V(q);`) is handled the same way.
+
+Measured with the three models above (a product that is the whole contribution, a square, a product beside a linear flow), each with three resistances of the noise network, compiled with `-s` and without: before, two did not compile and the third had the wrong noise at each of 13 frequencies from 1 mHz to 1 GHz in the three simulators; now the potential at rest, the noise at the 13 frequencies and the end of a transient analysis are those of the circuit.
+
+Tests: `product_of_two_values_of_a_node_at_zero` in `openvaf/sim_back/src/topology/test.rs` (six modules) and `small_signal_product_at_a_node_at_zero` (eight modules with `-s` and without: the flow and the charge at every node and every entry of the matrix with the node at zero; both stopped with the panic before). In the simulators: the models `product`, `square` and `beside` of `local-probes/ngspice-ver_55/noise-network/run.py`.
 
 Local parameters
 ================

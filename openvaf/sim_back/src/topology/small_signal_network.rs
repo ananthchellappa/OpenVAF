@@ -433,16 +433,28 @@ impl Builder<'_> {
                 self.op_dependent_vals.contains(&val)
             }
         };
+        // whether a value depends on `val`: the instructions that were visited are its uses
+        let depends = |arg: Value| {
+            arg == val
+                || func.dfg.value_def(arg).inst().map_or(false, |inst| scratch_buf.contains(inst))
+        };
         let mut res = Vec::new();
         for &inst in postorder.iter() {
             match func.dfg.insts[inst] {
                 InstructionData::Call { .. } | InstructionData::Branch { .. } => {
                     continue;
                 }
-                InstructionData::Binary {
-                    opcode: Opcode::Fadd | Opcode::Fsub | Opcode::Fmul,
-                    ..
+                // A product of two values that both depend on `val` is not linear in it:
+                // `V(q) * V(q)`, `V(q) * (1.0 + V(q))`. Its derivative at zero is that of
+                // the one factor times the other at zero, which the separate dimension
+                // (`create_dimension`) does not have: it leaves the product out. A
+                // contribution that is nothing but the product has no dimension at all.
+                InstructionData::Binary { opcode: Opcode::Fmul, args } => {
+                    if depends(args[0]) && depends(args[1]) {
+                        return None;
+                    }
                 }
+                InstructionData::Binary { opcode: Opcode::Fadd | Opcode::Fsub, .. }
                 | InstructionData::PhiNode(_)
                 | InstructionData::Unary { opcode: Opcode::Fneg | Opcode::OptBarrier, .. } => {}
                 InstructionData::Binary { opcode: Opcode::Fdiv, args } => {

@@ -363,3 +363,32 @@ fn constant_offset_at_an_inner_node_is_not_small_signal() {
         assert_eq!(small_signal_count(body), count, "{what}");
     }
 }
+
+/// A product of two values that both depend on the potential of a node at zero is not
+/// linear in that potential: `V(q) * V(q)`, `V(q) * (1.0 + V(q))`. The part of a
+/// contribution that is linear in such a potential is kept apart from the equations of the
+/// large signal analysis. A product of two such values had no part there, and a
+/// contribution that was nothing but the product was looked up and not found: the compiler
+/// stopped with "no entry found for key".
+#[test]
+fn product_of_two_values_of_a_node_at_zero() {
+    for (what, body, nodes) in [
+        ("the square in the law of the node", "I(q) <+ V(q) * V(q); I(a, c) <+ 1m * V(q);", 1),
+        ("the square elsewhere", "I(q) <+ 2.0 * V(q); I(a, c) <+ V(q) * V(q);", 1),
+        ("with a constant part", "I(q) <+ 2.0 * V(q); I(a, c) <+ V(q) * (1.0 + V(q));", 1),
+        (
+            "beside a flow that is linear",
+            "I(q) <+ 2.0 * V(q); I(a, c) <+ 1m * V(q) + V(q) * (1.0 + V(q));",
+            1,
+        ),
+        (
+            "the potentials of two nodes at zero",
+            "I(q) <+ 2.0 * V(q); I(s) <+ 3.0 * V(s); I(a, c) <+ V(q) * V(s);",
+            2,
+        ),
+        // what was right before: one factor that depends on the potential
+        ("the potential of a terminal", "I(q) <+ 2.0 * V(q); I(a, c) <+ V(q) * V(a, c);", 1),
+    ] {
+        assert_eq!(small_signal_count(body), nodes, "{what}: the nodes at zero");
+    }
+}

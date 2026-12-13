@@ -11,6 +11,9 @@
 //! `I(q) <+ 2.0 * V(q);` beside one of them, the potential of `q` was taken for zero and its
 //! conductance was in no equation: the flow into the node had nowhere to go, and a simulator
 //! found no solution, or one with another potential.
+//!
+//! What depends on the potential of such a node is in the matrix with its derivative at
+//! zero: see [`product_at_a_node_at_zero`].
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -162,5 +165,171 @@ pub fn flow_from_another_node() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// An entry of the matrix: row, column, conductance and capacitance
+type Entry = (&'static str, &'static str, f64, f64);
+/// A model: its name, its statements, the nodes of the simulation beside a and b, the
+/// entries of its matrix that are not zero, and the flows that leave its nodes where they
+/// are not zero
+type Case = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    Vec<Entry>,
+    &'static [(&'static str, f64)],
+);
+
+/// Compiles each model and compares its flows, its charges and every entry of its matrix
+/// with the terminals at the potentials of [`potential`] and the other nodes at zero:
+/// where the nodes of a noise network are in every large signal analysis
+fn wrong_at_zero(group: &str, cases: &[Case]) -> Result<Vec<String>> {
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        for (name, body, inner, entries, flows) in cases {
+            let what = format!("compact={compact}, {name}");
+            let source = format!(
+                "`include \"disciplines.vams\"\nmodule top(a, b);\n    inout a, b;\n    electrical \
+                 a, b;\n    electrical q, s;\n    branch (q) res, cap;\n    analog begin\n        \
+                 {body}\n    end\nendmodule\n"
+            );
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_small_signal_{group}_{compact}_{name}.va"));
+            std::fs::write(&root_file, source)?;
+            let libs = compile_and_load_modules(&root_file, compact);
+            let desc = libs
+                .iter()
+                .find(|desc| unsafe { osdi_str(desc.name) } == "top")
+                .expect("module top was compiled");
+
+            let model = desc.new_model();
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            let nodes: Vec<&str> =
+                sim.nodes.iter().copied().filter(|node| *node != "gnd").collect();
+            assert_eq!(nodes[..2], ["a", "b"], "{what}: the terminals");
+            assert_eq!(&nodes[2..], *inner, "{what}: the other unknowns of the simulation");
+            for node in &nodes {
+                let at = if inner.contains(node) { 0.0 } else { potential(node) };
+                sim.set_voltage(node, at);
+            }
+            instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+            instance.load_dae(&model, &mut sim);
+            for row in &nodes {
+                let i_exp = flows.iter().find(|it| it.0 == *row).map_or(0.0, |it| it.1);
+                let (i, q) = sim.read_residual(row);
+                if (i - i_exp).abs() > 1e-12 * i_exp.abs().max(1e-9) || q != 0.0 {
+                    wrong.push(format!(
+                        "{what}: {i:e} A leaves {row} and its charge is {q:e} C, expected \
+                         {i_exp:e} A and none"
+                    ));
+                }
+                for col in &nodes {
+                    let (g_exp, c_exp) = entries
+                        .iter()
+                        .find(|it| it.0 == *row && it.1 == *col)
+                        .map_or((0.0, 0.0), |it| (it.2, it.3));
+                    let (g, c) = sim.read_jacobian_entry(row, col).unwrap_or((0.0, 0.0));
+                    if (g - g_exp).abs() > 1e-12 * g_exp.abs()
+                        || (c - c_exp).abs() > 1e-12 * c_exp.abs()
+                    {
+                        wrong.push(format!(
+                            "{what}: the entry ({row}, {col}) of the matrix is {g:e} S and {c:e} \
+                             F, expected {g_exp:e} S and {c_exp:e} F"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(wrong)
+}
+
+/// A product of two values that both depend on the potential of a node at zero.
+///
+/// The part of a contribution that is linear in the potential of such a node is kept apart
+/// from the equations of the large signal analysis. A product of two values that depend on
+/// the potential had no part there. Where a contribution was nothing but such a product
+/// (`I(a, b) <+ V(q) * V(q);`) the compiler stopped with "no entry found for key"; beside a
+/// linear flow the product was left out, also where its derivative at zero is not zero:
+/// `1m * V(q) + V(q) * (1.0 + V(q))` had 1 mS in the matrix for 1.001 S.
+pub fn product_at_a_node_at_zero() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let (va, vb) = (potential("a"), potential("b"));
+    let cases: [Case; 8] = [
+        (
+            "square_in_the_law",
+            "I(q) <+ V(q) * V(q); I(a, b) <+ 1m * V(q);",
+            &["q"],
+            vec![("a", "q", 1e-3, 0.0), ("b", "q", -1e-3, 0.0)],
+            &[],
+        ),
+        (
+            "square_elsewhere",
+            "I(q) <+ 2.0 * V(q); I(a, b) <+ V(q) * V(q);",
+            &["q"],
+            vec![("q", "q", 2.0, 0.0)],
+            &[],
+        ),
+        (
+            "constant_part",
+            "I(q) <+ 2.0 * V(q); I(a, b) <+ V(q) * (1.0 + V(q));",
+            &["q"],
+            vec![("q", "q", 2.0, 0.0), ("a", "q", 1.0, 0.0), ("b", "q", -1.0, 0.0)],
+            &[],
+        ),
+        (
+            "beside_a_linear_flow",
+            "I(q) <+ 2.0 * V(q); I(a, b) <+ 1m * V(q) + V(q) * (1.0 + V(q));",
+            &["q"],
+            vec![("q", "q", 2.0, 0.0), ("a", "q", 1.001, 0.0), ("b", "q", -1.001, 0.0)],
+            &[],
+        ),
+        (
+            "two_nodes",
+            "I(q) <+ 2.0 * V(q); I(s) <+ 3.0 * V(s); I(a, b) <+ V(q) * V(s);",
+            &["q", "s"],
+            vec![("q", "q", 2.0, 0.0), ("s", "s", 3.0, 0.0)],
+            &[],
+        ),
+        (
+            "two_nodes_and_a_constant",
+            "I(q) <+ 2.0 * V(q); I(s) <+ 3.0 * V(s); I(a, b) <+ (0.5 + V(q)) * (0.25 + V(s)) - \
+             0.125;",
+            &["q", "s"],
+            vec![
+                ("q", "q", 2.0, 0.0),
+                ("s", "s", 3.0, 0.0),
+                ("a", "q", 0.25, 0.0),
+                ("b", "q", -0.25, 0.0),
+                ("a", "s", 0.5, 0.0),
+                ("b", "s", -0.5, 0.0),
+            ],
+            &[],
+        ),
+        // what was right before: one factor that depends on the potential of the node
+        (
+            "with_a_terminal",
+            "I(q) <+ 2.0 * V(q); I(a, b) <+ V(q) * V(a, b);",
+            &["q"],
+            vec![("q", "q", 2.0, 0.0), ("a", "q", va - vb, 0.0), ("b", "q", vb - va, 0.0)],
+            &[],
+        ),
+        // and a function of the potential
+        (
+            "function",
+            "I(q) <+ 2.0 * V(q); I(a, b) <+ exp(V(q)) - 1.0;",
+            &["q"],
+            vec![("q", "q", 2.0, 0.0), ("a", "q", 1.0, 0.0), ("b", "q", -1.0, 0.0)],
+            &[],
+        ),
+    ];
+    let wrong = wrong_at_zero("product", &cases)?;
+    assert!(wrong.is_empty(), "{} differences\n{}", wrong.len(), wrong.join("\n"));
     Ok(())
 }
