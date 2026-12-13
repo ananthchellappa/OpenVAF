@@ -42,6 +42,7 @@ Verilog-A constructs that do not introduce hidden state
 - escaped identifiers, `` \\net+1 ``: the name is the text between the backslash and the white space (see [Escaped identifiers](#escaped-identifiers))
 - the flows at a node from the branches to other nodes are in its equation: `I(q) <+ 2.0 * V(q); I(a, q) <+ 1m;` has a solution (see [The flows at a node from the branches to other nodes](#the-flows-at-a-node-from-the-branches-to-other-nodes))
 - a product of two values that depend on the potential of a node of a noise network, `V(q) * (1.0 + V(q))`, compiles and has its derivative in the matrix (see [A product at a node of a noise network](#a-product-at-a-node-of-a-noise-network))
+- a capacitor in a noise network: `I(q) <+ V(q) / r + ddt(c * V(q)) + white_noise(pwr, "n");` has the pole at 1 / (2 pi r c) in its noise (see [A capacitor in a noise network](#a-capacitor-in-a-noise-network))
 - a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator; a net that nothing is connected to is no unknown of the simulator either (see [A net that is declared ground](#a-net-that-is-declared-ground))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
@@ -849,7 +850,62 @@ Now a node with such a product is not split: what depends on its potential stays
 
 Measured with the three models above (a product that is the whole contribution, a square, a product beside a linear flow), each with three resistances of the noise network, compiled with `-s` and without: before, two did not compile and the third had the wrong noise at each of 13 frequencies from 1 mHz to 1 GHz in the three simulators; now the potential at rest, the noise at the 13 frequencies and the end of a transient analysis are those of the circuit.
 
+No recorded library has such a product: of the 629 (517 and 112), 621 have the same bytes with this change and the next one together, and the four models that the next one changes have, compiled without `-s`, the same bytes with this change alone as without it.
+
 Tests: `product_of_two_values_of_a_node_at_zero` in `openvaf/sim_back/src/topology/test.rs` (six modules) and `small_signal_product_at_a_node_at_zero` (eight modules with `-s` and without: the flow and the charge at every node and every entry of the matrix with the node at zero; both stopped with the panic before). In the simulators: the models `product`, `square` and `beside` of `local-probes/ngspice-ver_55/noise-network/run.py`.
+
+A capacitor in a noise network
+==============================
+
+A node that is at zero in every large signal analysis (see [The flows at a node from the branches to other nodes](#the-flows-at-a-node-from-the-branches-to-other-nodes)) can have a charge as well as a conductance: the noise of the network then depends on the frequency.
+
+```verilog
+I(q) <+ V(q) / r + ddt(c * V(q)) + white_noise(pwr, "n");
+I(a, b) <+ V(a, b) / ro + gm * V(q);
+```
+
+The noise at `a` is `ro * gm * sqrt(pwr) / |1/r + j w c|`: flat up to the frequency 1 / (2 pi r c), and falling with the frequency above it.
+
+What depends on the potential of such a node is kept apart from the equations of the large signal analysis, and the matrix has its derivatives. A charge that comes from `ddt` is a value that the compiler makes when it turns the operator into the reactive part of the contribution, and that value was not among the contributions that were looked at: the potential in it was replaced by zero and nothing was kept in its place. The matrix had the conductance of the network and not its capacitance. The code is the same in upstream's branch `mb-experimental`.
+
+Before and now, measured with 13 models and 56 sets of their parameters (the capacitance and the resistance times 1000 and by 1000), each compiled with `-s` and without, at 13 frequencies from 1 mHz to 1 GHz, in ngspice with KLU, in ngspice with Sparse and in VACASK (compiler `a25125ae` before; the three simulators agree in every number):
+
+| The noise network | Before | Now |
+|---|---|---|
+| `I(q) <+ V(q) / r + ddt(c * V(q)) + white_noise(pwr, "n");` with 1 kOhm and 1 nF (also in a statement of its own, as `c * ddt(V(q))`, and on named branches) | 1e-7 V/sqrt(Hz) at every frequency, at 1 GHz too | 1e-7 at low frequencies, 7.07e-8 at 159 kHz, 1.59e-11 at 1 GHz |
+| the charge leaves the terminals, the form of the induced gate noise of PSP: `I(cap) <+ ddt(c * V(cap)); I(a, b) <+ -ddt(k * c * V(cap));` | no noise at all: 0 at every frequency | 3.14e-10 at 1 kHz, 5e-8 at 1 GHz |
+| a charge of the branch to another node, `I(q, a) <+ ddt(c * V(q));` | 0 at every frequency | 1e-7 at 1 GHz |
+| two nodes at zero with a charge of the one at the other, `ddt(c2 * V(s))` | 0 at every frequency | 1.99e-7 at 100 kHz |
+
+Before, 18 of the 56 sets were right in each of the three simulators (the networks without a capacitor, a capacitor at a node that is not at zero, and a charge that is a product, which is not split). Now the 56 are, with the potentials at rest and the end of a transient analysis.
+
+In a large signal analysis nothing changes: the node is at zero and its charge is zero. A capacitor between two inner nodes whose potential difference is read, `I(q, s) <+ ddt(c * V(q, s));`, is as it was: neither node is taken for one at zero.
+
+**Real models.** Four models of `integration_tests` have such a network for their induced gate noise, and the charge of the network is what flows into the gate:
+
+```verilog
+// BSIM6, TNOIMOD = 1
+I(NC) <+ ddt(`MFACTOR_USE*mig * Cox * Weff * NF * Leff * V(NC));
+I(`IntrinsicGate,`IntrinsicSource) <+ ddt(`MFACTOR_USE*0.5 * ((1.0 + sigvds) * mig * Cox * Weff * NF * Leff * V(NC)));
+// HiSIM2, HiSIM_HV and HiSIM_SOTB, COIGN = 1 and COTHRML = 1
+I(n) <+ 1*V(n) ;
+I(BRgpsp) <+ ddt(V(n)*sigrat_s) ;
+```
+
+Their recorded descriptors (`openvaf/test_data/osdi/bsim6.snap`, `hisim2.snap`, `hisimhv.snap`, `hisimsotb.snap`) changed with the fix: the entries of the matrix from the noise node to the gate, the drain and the source have a capacitance now, and the entry to the gate did not exist. The noise at the gate, with 1 V at the drain and 1 V behind 1 kOhm without noise at the gate (`w` = 1 um and `l` = 100 nm, 10 um and 10 um for HiSIM_HV, the other parameters as the models have them), compiled before the fix and with it; ngspice with KLU, ngspice with Sparse and VACASK agree in the digits shown:
+
+| Model | at 1 MHz before, V/sqrt(Hz) | with the fix | at 1 GHz before | with the fix |
+|---|---|---|---|---|
+| BSIM6, `TNOIMOD=1` | 3.212e-17 | 9.326e-15 | 3.211e-14 | 9.326e-12 |
+| HiSIM2, `COIGN=1 COTHRML=1` | 0 | 4.791e-14 | 0 | 4.791e-11 |
+| HiSIM_HV, the same | 2.844e-24 | 9.406e-12 | 1.29e-21 | 4.268e-09 |
+| HiSIM_SOTB, the same | 0 | 1.119e-14 | 0 | 1.119e-11 |
+
+Before, these models had no induced gate noise when compiled with this compiler: the HiSIM models had no noise at the gate at all, and BSIM6 with `TNOIMOD=1` had at the gate what it has with `TNOIMOD=0`, 290 times less. For comparison, the HiSIM2 that ngspice has in C (level 68, its version 2.80 where the Verilog-A source is 3.1.1) has 1.321e-14 at 1 MHz and 1.321e-11 at 1 GHz with `coign=1 cothrml=1` at the same sizes and bias: the same rise with the frequency, and the size of the fixed model. With the selectors as the models have them by default (`TNOIMOD = 0`, `COIGN = 0`, `COTHRML = 0`) the four have the same noise at the gate before the fix and with it.
+
+Of the 629 recorded libraries (517 and 112), 621 have the same bytes as before. The 8 that changed are these four models, each with `-s` and without.
+
+Tests: `charge_at_a_node_at_zero` in `openvaf/sim_back/src/dae/tests.rs` (eight modules: the entries of the matrix that have a capacitance; seven failed before), `small_signal_charge_at_a_node_at_zero` (twelve modules with `-s` and without: the flow and the charge at every node and every entry of the matrix), and the snapshot `psp103` of `openvaf/test_data/contributions`, whose three charges are now kept. The defect was found by `networks_linear`: 240 random networks of conductances, capacitances and sources of current and of potential on up to six nets, each compared with the solution and the matrix that the test computes itself. In the simulators: `local-probes/ngspice-ver_55/noise-network/run.py` (1086 checks, among them the four real models: the noise at the gate at 1 MHz, its rise with the frequency, and the three simulators against each other).
 
 Local parameters
 ================

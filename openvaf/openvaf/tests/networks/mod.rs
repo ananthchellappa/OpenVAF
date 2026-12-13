@@ -1,0 +1,532 @@
+//! Linear networks made by a generator: the equations of the compiled module are those of its
+//! statements.
+//!
+//! Each module has the terminals a and b, up to four nets of its own, and statements drawn
+//! from: a conductance to the reference node or to another net, a constant flow, a flow of
+//! the potential of another branch, a charge, a source of potential, and a potential of zero
+//! that makes two nets one. A branch is written with its nets, the other way round, or with a
+//! name, and a statement may stand under a parameter.
+//!
+//! What the module is, is worked out here from its statements: the nets that are one node,
+//! the unknowns, the matrix. The potentials of the nets and the flows of the sources of
+//! potential are the solution of the network with a at 1 V and b at 0.25 V; a network
+//! without one solution is not used. At that solution
+//!
+//! - the unknowns of the simulation are the nodes of the network and the flows of its sources,
+//! - the flow that leaves every node is that of the statements (none at a net of the module),
+//!   and so is the charge,
+//! - the matrix of the module is that of the statements, entry for entry.
+//!
+//! The solution is taken because of the nodes that are at zero in every large signal analysis:
+//! what depends on the potential of such a node is left out of the flows, which is right
+//! where that potential is zero and nowhere else.
+
+use std::fmt::Write;
+
+use camino::Utf8PathBuf;
+use mini_harness::Result;
+
+use crate::compile_and_load_modules;
+use crate::load::{osdi_str, EvalFlags};
+
+/// xorshift64*: the same networks in every run
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Rng {
+        Rng(seed.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        ((self.next() >> 33) % n as u64) as usize
+    }
+
+    fn chance(&mut self, one_in: usize) -> bool {
+        self.below(one_in) == 0
+    }
+
+    fn pick(&mut self, values: &[f64]) -> f64 {
+        values[self.below(values.len())]
+    }
+}
+
+/// The nets of a branch, by their place in the declarations (a, b, n1, ...): the second one
+/// is the reference node where it is `None`
+type Pair = (usize, Option<usize>);
+
+#[derive(Clone, Copy, Debug)]
+enum Stmt {
+    /// `I(to) <+ g * V(of);`, `I(to) <+ g;` without `of`, and `I(to) <+ ddt(g * V(of));`
+    Flow { to: Pair, g: f64, of: Option<Pair>, charge: bool },
+    /// `V(to) <+ c;`: a source of potential, and with a `c` of zero the two nets are one
+    Potential { to: Pair, c: f64 },
+}
+
+/// How a statement is written
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Form {
+    Plain,
+    /// `I(y, x) <+ -g * ...` for `I(x, y) <+ g * ...`
+    ToReversed,
+    /// `-g * V(v, u)` for `g * V(u, v)`
+    OfReversed,
+    /// `I(br) <+ ...` with `branch (x, y) br;`
+    ToNamed,
+    /// `... * V(br)` with `branch (u, v) br;`
+    OfNamed,
+}
+
+struct Network {
+    nets: usize,
+    stmts: Vec<(Stmt, Form, bool)>,
+}
+
+fn net(index: usize) -> String {
+    match index {
+        0 => "a".to_owned(),
+        1 => "b".to_owned(),
+        _ => format!("n{}", index - 1),
+    }
+}
+
+fn nets((hi, lo): Pair) -> String {
+    match lo {
+        Some(lo) => format!("{}, {}", net(hi), net(lo)),
+        None => net(hi),
+    }
+}
+
+/// The group of nets that a net is one node with: the first of them
+fn first(group: &[usize], mut index: usize) -> usize {
+    while group[index] != index {
+        index = group[index];
+    }
+    index
+}
+
+impl Network {
+    fn new(rng: &mut Rng) -> Network {
+        let inner = 1 + rng.below(4);
+        let nets = 2 + inner;
+        let mut stmts = Vec::new();
+        let coefficients = [0.5, 1.0, 2.0, 0.25, 4.0, 1.5];
+        let any = |rng: &mut Rng| rng.below(nets);
+        let own = |rng: &mut Rng| 2 + rng.below(inner);
+
+        // potentials of zero: no two terminals become one node, and none the reference node
+        let mut group: Vec<usize> = (0..nets).collect();
+        let mut fixed: Vec<bool> = (0..nets).map(|index| index < 2).collect();
+        let mut taken: Vec<(usize, Option<usize>)> = Vec::new();
+        for _ in 0..[0, 0, 0, 1, 1, 2][rng.below(6)] {
+            let hi = own(rng);
+            let lo = if rng.chance(6) { None } else { Some(any(rng)) };
+            let first_hi = first(&group, hi);
+            match lo {
+                None if !fixed[first_hi] => fixed[first_hi] = true,
+                Some(lo) if first(&group, lo) != first_hi => {
+                    let first_lo = first(&group, lo);
+                    if fixed[first_hi] && fixed[first_lo] {
+                        continue;
+                    }
+                    let (keep, drop) = (first_hi.min(first_lo), first_hi.max(first_lo));
+                    group[drop] = keep;
+                    fixed[keep] = fixed[first_hi] || fixed[first_lo];
+                }
+                _ => continue,
+            }
+            let to = match lo {
+                Some(lo) if rng.chance(2) => (lo, Some(hi)),
+                _ => (hi, lo),
+            };
+            taken.push((hi, lo));
+            stmts.push((Stmt::Potential { to, c: 0.0 }, Form::Plain, rng.chance(4)));
+        }
+
+        // sources of potential, between nets that are not one node
+        for _ in 0..[0, 0, 1, 1, 2][rng.below(5)] {
+            let hi = own(rng);
+            let lo = if rng.chance(4) { None } else { Some(any(rng)) };
+            if lo.is_some_and(|lo| first(&group, lo) == first(&group, hi))
+                || taken.iter().any(|&(x, y)| (x, y) == (hi, lo) || Some(x) == lo && y == Some(hi))
+            {
+                continue;
+            }
+            let c = rng.pick(&[0.5, -0.25, 0.75, -1.0]);
+            let to = match lo {
+                Some(lo) if rng.chance(2) => (lo, Some(hi)),
+                _ => (hi, lo),
+            };
+            taken.push((hi, lo));
+            stmts.push((Stmt::Potential { to, c }, Form::Plain, rng.chance(5)));
+        }
+
+        // flows, on branches without a potential
+        let free = |to: Pair, taken: &[(usize, Option<usize>)]| {
+            !taken.iter().any(|&(x, y)| (x, y) == to || Some(x) == to.1 && y == Some(to.0))
+        };
+        let pair = |rng: &mut Rng| loop {
+            let hi = any(rng);
+            let lo = if rng.chance(3) { None } else { Some(any(rng)) };
+            if lo != Some(hi) {
+                break (hi, lo);
+            }
+        };
+        // a conductance at every net of the module, most of the time
+        for hi in 2..nets {
+            if rng.chance(5) {
+                continue;
+            }
+            let to = (hi, if rng.chance(2) { None } else { Some(any(rng)) });
+            if to.1 != Some(hi) && free(to, &taken) {
+                stmts.push((
+                    Stmt::Flow { to, g: rng.pick(&coefficients), of: Some(to), charge: false },
+                    Form::Plain,
+                    false,
+                ));
+            }
+        }
+        for _ in 0..2 + rng.below(6) {
+            let to = pair(rng);
+            if !free(to, &taken) {
+                continue;
+            }
+            let g = rng.pick(&coefficients) * if rng.chance(3) { -1.0 } else { 1.0 };
+            let stmt = match rng.below(8) {
+                0 | 1 => Stmt::Flow { to, g: g.abs(), of: Some(to), charge: false },
+                2 => Stmt::Flow { to, g, of: None, charge: false },
+                3 => Stmt::Flow { to, g: g.abs(), of: Some(to), charge: true },
+                4 => Stmt::Flow { to, g, of: Some(pair(rng)), charge: true },
+                _ => Stmt::Flow { to, g, of: Some(pair(rng)), charge: false },
+            };
+            let two = |pair: Option<Pair>| pair.is_some_and(|pair| pair.1.is_some());
+            let Stmt::Flow { of, .. } = stmt else { unreachable!() };
+            let form = match rng.below(8) {
+                0 if two(Some(to)) => Form::ToReversed,
+                1 if two(of) => Form::OfReversed,
+                2 => Form::ToNamed,
+                3 if of.is_some() => Form::OfNamed,
+                _ => Form::Plain,
+            };
+            stmts.push((stmt, form, rng.chance(6)));
+        }
+        // in any order
+        for last in (1..stmts.len()).rev() {
+            stmts.swap(last, rng.below(last + 1));
+        }
+        Network { nets, stmts }
+    }
+
+    fn source(&self, name: &str) -> String {
+        let mut decls = String::new();
+        let mut body = String::new();
+        for (pos, &(stmt, form, guarded)) in self.stmts.iter().enumerate() {
+            let guard = if guarded { "if (sw > 0.5) " } else { "" };
+            let line = match stmt {
+                Stmt::Potential { to, c } => format!("V({}) <+ {c:?};", nets(to)),
+                Stmt::Flow { to, g, of, charge } => {
+                    let reversed = |(hi, lo): Pair| (lo.unwrap(), Some(hi));
+                    let (to, g) = match form {
+                        Form::ToReversed => (nets(reversed(to)), -g),
+                        Form::ToNamed => {
+                            writeln!(decls, "    branch ({}) br{pos};", nets(to)).unwrap();
+                            (format!("br{pos}"), g)
+                        }
+                        _ => (nets(to), g),
+                    };
+                    let (of, g) = match (of, form) {
+                        (Some(of), Form::OfReversed) => (Some(nets(reversed(of))), -g),
+                        (Some(of), Form::OfNamed) => {
+                            writeln!(decls, "    branch ({}) br{pos};", nets(of)).unwrap();
+                            (Some(format!("br{pos}")), g)
+                        }
+                        (of, _) => (of.map(nets), g),
+                    };
+                    let value = match of {
+                        Some(of) => format!("{g:?} * V({of})"),
+                        None => format!("{g:?}"),
+                    };
+                    if charge {
+                        format!("I({to}) <+ ddt({value});")
+                    } else {
+                        format!("I({to}) <+ {value};")
+                    }
+                }
+            };
+            writeln!(body, "        {guard}{line}").unwrap();
+        }
+        let own: Vec<String> = (2..self.nets).map(net).collect();
+        format!(
+            "module {name}(a, b);\n    inout a, b;\n    electrical a, b;\n    electrical {};\n{decls}    \
+             parameter real sw = 1.0;\n    analog begin\n{body}    end\nendmodule\n",
+            own.join(", ")
+        )
+    }
+
+    /// The unknowns of the simulation by their names, the matrices of the flows and of the
+    /// charges over them, the flows that depend on no unknown, and the values of the unknowns
+    /// at the solution; `None` for a network without one solution
+    fn solved(&self) -> Option<Solved> {
+        // the nets that are one node, and those that are the reference node
+        let mut group: Vec<usize> = (0..self.nets).collect();
+        let mut reference = vec![false; self.nets];
+        let mut used = vec![false; self.nets];
+        for &(stmt, ..) in &self.stmts {
+            let (to, of) = match stmt {
+                Stmt::Potential { to, .. } => (to, None),
+                Stmt::Flow { to, of, .. } => (to, of),
+            };
+            for (hi, lo) in [Some(to), of].into_iter().flatten() {
+                used[hi] = true;
+                if let Some(lo) = lo {
+                    used[lo] = true;
+                }
+            }
+            if let Stmt::Potential { to: (hi, lo), c } = stmt {
+                if c != 0.0 {
+                    continue;
+                }
+                let first_hi = first(&group, hi);
+                match lo {
+                    None => reference[first_hi] = true,
+                    Some(lo) => {
+                        let first_lo = first(&group, lo);
+                        let (keep, drop) = (first_hi.min(first_lo), first_hi.max(first_lo));
+                        group[drop] = keep;
+                        reference[keep] = reference[first_hi] || reference[first_lo];
+                    }
+                }
+            }
+        }
+        // a net that nothing is connected to is no unknown
+        for index in 2..self.nets {
+            if !used[index] {
+                reference[index] = true;
+            }
+        }
+
+        let mut names = Vec::new();
+        let mut unknown: Vec<Option<usize>> = vec![None; self.nets];
+        for index in 0..self.nets {
+            let first = first(&group, index);
+            if reference[first] {
+                continue;
+            }
+            if first == index {
+                names.push(net(index));
+                unknown[index] = Some(names.len() - 1);
+            } else {
+                unknown[index] = unknown[first];
+            }
+        }
+        let nodes = names.len();
+        for &(stmt, ..) in &self.stmts {
+            if let Stmt::Potential { to, c } = stmt {
+                if c != 0.0 {
+                    names.push(format!("flow({})", nets(to).replace(", ", ",")));
+                }
+            }
+        }
+
+        let size = names.len();
+        let mut flows = vec![vec![0.0; size]; size];
+        let mut charges = vec![vec![0.0; size]; size];
+        let mut constant = vec![0.0; size];
+        let ends = |(hi, lo): Pair| [(unknown[hi], 1.0), (lo.and_then(|lo| unknown[lo]), -1.0)];
+        let mut source = nodes;
+        for &(stmt, ..) in &self.stmts {
+            match stmt {
+                Stmt::Flow { to, g, of, charge } => {
+                    for (row, into) in ends(to) {
+                        let Some(row) = row else { continue };
+                        match of {
+                            None => constant[row] += into * g,
+                            Some(of) => {
+                                for (col, sign) in ends(of) {
+                                    let Some(col) = col else { continue };
+                                    let matrix = if charge { &mut charges } else { &mut flows };
+                                    matrix[row][col] += into * sign * g;
+                                }
+                            }
+                        }
+                    }
+                }
+                // the flow of the source leaves its first net, and its equation is the
+                // potential that is contributed less the potential of the branch
+                Stmt::Potential { to, c } if c != 0.0 => {
+                    for (node, sign) in ends(to) {
+                        let Some(node) = node else { continue };
+                        flows[node][source] += sign;
+                        flows[source][node] -= sign;
+                    }
+                    constant[source] += c;
+                    source += 1;
+                }
+                Stmt::Potential { .. } => (),
+            }
+        }
+
+        // a at 1 V, b at 0.25 V; the other unknowns from their equations
+        let mut values = vec![0.0; size];
+        let given: Vec<usize> = [0, 1].into_iter().filter_map(|index| unknown[index]).collect();
+        for (&index, value) in given.iter().zip([1.0, 0.25]) {
+            values[index] = value;
+        }
+        let open: Vec<usize> = (0..size).filter(|index| !given.contains(index)).collect();
+        let mut system: Vec<Vec<f64>> = open
+            .iter()
+            .map(|&row| {
+                let rhs = -constant[row]
+                    - given.iter().map(|&col| flows[row][col] * values[col]).sum::<f64>();
+                open.iter().map(|&col| flows[row][col]).chain([rhs]).collect()
+            })
+            .collect();
+        let count = open.len();
+        for col in 0..count {
+            let pivot = (col..count)
+                .max_by(|&x, &y| system[x][col].abs().total_cmp(&system[y][col].abs()))?;
+            if system[pivot][col].abs() < 1e-6 {
+                return None;
+            }
+            system.swap(col, pivot);
+            for row in col + 1..count {
+                let factor = system[row][col] / system[col][col];
+                if factor != 0.0 {
+                    for k in col..=count {
+                        system[row][k] -= factor * system[col][k];
+                    }
+                }
+            }
+        }
+        for row in (0..count).rev() {
+            let known: f64 = (row + 1..count).map(|col| system[row][col] * values[open[col]]).sum();
+            values[open[row]] = (system[row][count] - known) / system[row][row];
+            if values[open[row]].abs() > 100.0 {
+                return None;
+            }
+        }
+        Some(Solved { names, flows, charges, constant, values })
+    }
+}
+
+struct Solved {
+    names: Vec<String>,
+    flows: Vec<Vec<f64>>,
+    charges: Vec<Vec<f64>>,
+    constant: Vec<f64>,
+    values: Vec<f64>,
+}
+
+/// `count` networks with one solution each, from the seed `seed` on, in one file: what is
+/// wrong with the compiled modules, a line for each
+fn wrong(seed: u64, count: usize, compact: bool) -> Result<Vec<String>> {
+    let mut rng = Rng::new(seed);
+    let mut networks = Vec::new();
+    let mut text = "`include \"disciplines.vams\"\n".to_owned();
+    while networks.len() < count {
+        let network = Network::new(&mut rng);
+        if let Some(solved) = network.solved() {
+            let name = format!("net{}", networks.len());
+            text.push_str(&network.source(&name));
+            networks.push((name, network, solved));
+        }
+    }
+    let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+        .join(format!("openvaf_networks_{seed}_{compact}.va"));
+    std::fs::write(&root_file, text)?;
+    let libs = compile_and_load_modules(&root_file, compact);
+
+    let mut wrong = Vec::new();
+    for (name, network, solved) in &networks {
+        let mut said = |what: String| {
+            wrong.push(format!("seed {seed}, compact={compact}, {what}\n{}", network.source(name)))
+        };
+        let desc = libs
+            .iter()
+            .find(|desc| unsafe { osdi_str(desc.name) } == name)
+            .unwrap_or_else(|| panic!("module {name} was compiled"));
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        // a set-up that stops is reported with its network
+        let set_up = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            instance.mock_simulation(&model, desc.num_terminals, 300.0)
+        }));
+        let Ok(sim) = set_up else {
+            said("the set-up of the instance stopped".to_owned());
+            continue;
+        };
+        let mut sim = sim?;
+
+        let mut found: Vec<&str> =
+            sim.nodes.iter().copied().filter(|node| *node != "gnd").collect();
+        found.sort_unstable();
+        let mut expected: Vec<&str> = solved.names.iter().map(String::as_str).collect();
+        expected.sort_unstable();
+        if found != expected {
+            said(format!("the unknowns are {found:?}, expected {expected:?}"));
+            continue;
+        }
+        for (unknown, value) in solved.names.iter().zip(&solved.values) {
+            sim.set_voltage(unknown, *value);
+        }
+        instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+        instance.load_dae(&model, &mut sim);
+
+        let near =
+            |found: f64, expected: f64| (found - expected).abs() <= 1e-9 * (1.0 + expected.abs());
+        let at = |matrix: &[Vec<f64>], row: usize| -> f64 {
+            matrix[row].iter().zip(&solved.values).map(|(entry, value)| entry * value).sum()
+        };
+        for (row, unknown) in solved.names.iter().enumerate() {
+            let flow = at(&solved.flows, row) + solved.constant[row];
+            let charge = at(&solved.charges, row);
+            let (resist, react) = sim.read_residual(unknown);
+            if !near(resist, flow) {
+                said(format!("{resist:e} leaves {unknown}, expected {flow:e}"));
+            }
+            if !near(react, charge) {
+                said(format!("the charge at {unknown} is {react:e}, expected {charge:e}"));
+            }
+            for (col, other) in solved.names.iter().enumerate() {
+                let (resist, react) = sim.read_jacobian_entry(unknown, other).unwrap_or((0.0, 0.0));
+                let (flow, charge) = (solved.flows[row][col], solved.charges[row][col]);
+                if !near(resist, flow) || !near(react, charge) {
+                    said(format!(
+                        "the entry ({unknown}, {other}) of the matrix is {resist:e} and {react:e}, \
+                         expected {flow:e} and {charge:e}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(wrong)
+}
+
+/// 240 networks, with `-s` and without: six seeds of 40 networks each. `NETWORK_SEEDS=n` in
+/// the environment takes n seeds.
+pub fn linear() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let seeds = std::env::var("NETWORK_SEEDS").ok().and_then(|it| it.parse().ok()).unwrap_or(6);
+    let mut wrong_ones = Vec::new();
+    for seed in 0..seeds {
+        for compact in [true, false] {
+            wrong_ones.extend(wrong(seed, 40, compact)?);
+        }
+    }
+    assert!(
+        wrong_ones.is_empty(),
+        "{} differences, the first of them:\n{}",
+        wrong_ones.len(),
+        wrong_ones[..wrong_ones.len().min(6)].join("\n")
+    );
+    Ok(())
+}

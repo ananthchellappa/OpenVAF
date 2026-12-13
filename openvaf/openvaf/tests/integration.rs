@@ -34,6 +34,7 @@ mod local_params;
 mod loops;
 mod mock_sim;
 mod natures;
+mod networks;
 mod not_written;
 mod output_vars;
 mod param_dependence;
@@ -3039,6 +3040,8 @@ harness! {
         Test::new("ground_unconnected", &ground::unconnected),
         Test::new("small_signal_flow_from_another_node", &small_signal::flow_from_another_node),
         Test::new("small_signal_product_at_a_node_at_zero", &small_signal::product_at_a_node_at_zero),
+        Test::new("small_signal_charge_at_a_node_at_zero", &small_signal::charge_at_a_node_at_zero),
+        Test::new("networks_linear", &networks::linear),
         Test::new("signal_flow_potential_only_nets", &signal_flow::potential_only_nets),
         Test::new("signal_flow_other_natures", &signal_flow::other_natures),
         Test::new("signal_flow_own_flow_is_refused", &signal_flow::own_flow_is_refused),

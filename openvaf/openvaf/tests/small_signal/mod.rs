@@ -13,7 +13,7 @@
 //! found no solution, or one with another potential.
 //!
 //! What depends on the potential of such a node is in the matrix with its derivative at
-//! zero: see [`product_at_a_node_at_zero`].
+//! zero: see [`product_at_a_node_at_zero`], and [`charge_at_a_node_at_zero`] for a charge.
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -173,13 +173,8 @@ type Entry = (&'static str, &'static str, f64, f64);
 /// A model: its name, its statements, the nodes of the simulation beside a and b, the
 /// entries of its matrix that are not zero, and the flows that leave its nodes where they
 /// are not zero
-type Case = (
-    &'static str,
-    &'static str,
-    &'static [&'static str],
-    Vec<Entry>,
-    &'static [(&'static str, f64)],
-);
+type Case =
+    (&'static str, &'static str, &'static [&'static str], Vec<Entry>, Vec<(&'static str, f64)>);
 
 /// Compiles each model and compares its flows, its charges and every entry of its matrix
 /// with the terminals at the potentials of [`potential`] and the other nodes at zero:
@@ -191,8 +186,8 @@ fn wrong_at_zero(group: &str, cases: &[Case]) -> Result<Vec<String>> {
             let what = format!("compact={compact}, {name}");
             let source = format!(
                 "`include \"disciplines.vams\"\nmodule top(a, b);\n    inout a, b;\n    electrical \
-                 a, b;\n    electrical q, s;\n    branch (q) res, cap;\n    analog begin\n        \
-                 {body}\n    end\nendmodule\n"
+                 a, b;\n    electrical q, s;\n    branch (q) res, cap;\n    parameter real sw = 1.0;\n    \
+                 analog begin\n        {body}\n    end\nendmodule\n"
             );
             let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
                 .join(format!("openvaf_small_signal_{group}_{compact}_{name}.va"));
@@ -267,35 +262,35 @@ pub fn product_at_a_node_at_zero() -> Result<()> {
             "I(q) <+ V(q) * V(q); I(a, b) <+ 1m * V(q);",
             &["q"],
             vec![("a", "q", 1e-3, 0.0), ("b", "q", -1e-3, 0.0)],
-            &[],
+            vec![],
         ),
         (
             "square_elsewhere",
             "I(q) <+ 2.0 * V(q); I(a, b) <+ V(q) * V(q);",
             &["q"],
             vec![("q", "q", 2.0, 0.0)],
-            &[],
+            vec![],
         ),
         (
             "constant_part",
             "I(q) <+ 2.0 * V(q); I(a, b) <+ V(q) * (1.0 + V(q));",
             &["q"],
             vec![("q", "q", 2.0, 0.0), ("a", "q", 1.0, 0.0), ("b", "q", -1.0, 0.0)],
-            &[],
+            vec![],
         ),
         (
             "beside_a_linear_flow",
             "I(q) <+ 2.0 * V(q); I(a, b) <+ 1m * V(q) + V(q) * (1.0 + V(q));",
             &["q"],
             vec![("q", "q", 2.0, 0.0), ("a", "q", 1.001, 0.0), ("b", "q", -1.001, 0.0)],
-            &[],
+            vec![],
         ),
         (
             "two_nodes",
             "I(q) <+ 2.0 * V(q); I(s) <+ 3.0 * V(s); I(a, b) <+ V(q) * V(s);",
             &["q", "s"],
             vec![("q", "q", 2.0, 0.0), ("s", "s", 3.0, 0.0)],
-            &[],
+            vec![],
         ),
         (
             "two_nodes_and_a_constant",
@@ -310,7 +305,7 @@ pub fn product_at_a_node_at_zero() -> Result<()> {
                 ("a", "s", 0.5, 0.0),
                 ("b", "s", -0.5, 0.0),
             ],
-            &[],
+            vec![],
         ),
         // what was right before: one factor that depends on the potential of the node
         (
@@ -318,7 +313,7 @@ pub fn product_at_a_node_at_zero() -> Result<()> {
             "I(q) <+ 2.0 * V(q); I(a, b) <+ V(q) * V(a, b);",
             &["q"],
             vec![("q", "q", 2.0, 0.0), ("a", "q", va - vb, 0.0), ("b", "q", vb - va, 0.0)],
-            &[],
+            vec![],
         ),
         // and a function of the potential
         (
@@ -326,10 +321,139 @@ pub fn product_at_a_node_at_zero() -> Result<()> {
             "I(q) <+ 2.0 * V(q); I(a, b) <+ exp(V(q)) - 1.0;",
             &["q"],
             vec![("q", "q", 2.0, 0.0), ("a", "q", 1.0, 0.0), ("b", "q", -1.0, 0.0)],
-            &[],
+            vec![],
         ),
     ];
     let wrong = wrong_at_zero("product", &cases)?;
+    assert!(wrong.is_empty(), "{} differences\n{}", wrong.len(), wrong.join("\n"));
+    Ok(())
+}
+
+/// The charges at a node that is at zero in the large signal analysis are in the matrix.
+///
+/// What depends on the potential of such a node is kept apart from the equations of the
+/// large signal analysis, and the matrix has its derivatives: a noise analysis and an AC
+/// analysis solve the node with them. A charge that came from `ddt` was not kept: the
+/// matrix had the conductances of the noise network and none of its capacitances, so the
+/// network had the response of one without capacitors at every frequency.
+pub fn charge_at_a_node_at_zero() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let (va, vb) = (potential("a"), potential("b"));
+    let out: [Entry; 2] = [("a", "q", 1e-3, 0.0), ("b", "q", -1e-3, 0.0)];
+    let with = |entries: &[Entry]| -> Vec<Entry> { entries.iter().chain(&out).copied().collect() };
+    let cases: [Case; 12] = [
+        (
+            "one_statement",
+            "I(q) <+ 0.5 * V(q) + ddt(0.5 * V(q)) - white_noise(1e-20, \"n\"); I(a, b) <+ 1m * \
+             V(q);",
+            &["q"],
+            with(&[("q", "q", 0.5, 0.5)]),
+            vec![],
+        ),
+        (
+            "two_statements",
+            "I(q) <+ ddt(0.5 * V(q)); I(q) <+ 0.5 * V(q); I(a, b) <+ 1m * V(q);",
+            &["q"],
+            with(&[("q", "q", 0.5, 0.5)]),
+            vec![],
+        ),
+        (
+            "factor_outside",
+            "I(q) <+ 0.5 * V(q); I(q) <+ 0.5 * ddt(V(q)); I(a, b) <+ 1m * V(q);",
+            &["q"],
+            with(&[("q", "q", 0.5, 0.5)]),
+            vec![],
+        ),
+        (
+            "named_branches",
+            "I(res) <+ V(res) / 2.0; I(cap) <+ ddt(1n * V(cap)); I(a, b) <+ 1m * V(q);",
+            &["q"],
+            with(&[("q", "q", 0.5, 1e-9)]),
+            vec![],
+        ),
+        // the form of the induced gate noise of PSP: the charge of the noise network leaves
+        // the terminals
+        (
+            "to_the_terminals",
+            "I(q) <+ white_noise(1e-20, \"n\"); I(res) <+ V(res) / 2.0; I(cap) <+ ddt(1n * \
+             V(cap)); I(a, b) <+ -ddt(0.5n * V(cap));",
+            &["q"],
+            vec![("q", "q", 0.5, 1e-9), ("a", "q", 0.0, -0.5e-9), ("b", "q", 0.0, 0.5e-9)],
+            vec![],
+        ),
+        (
+            "to_another_node",
+            "I(q) <+ 2.0 * V(q); I(q, a) <+ ddt(1n * V(q)); I(a, b) <+ 1m * V(q);",
+            &["q"],
+            vec![("q", "q", 2.0, 1e-9), ("a", "q", 1e-3, -1e-9), ("b", "q", -1e-3, 0.0)],
+            vec![],
+        ),
+        (
+            "two_nodes",
+            "I(q) <+ 2.0 * V(q) + ddt(1n * V(q)) + ddt(2n * V(s)); I(s) <+ 3.0 * V(s) + ddt(1n * \
+             V(s)); I(a, b) <+ 1m * V(q) + 1m * V(s);",
+            &["q", "s"],
+            with(&[
+                ("q", "q", 2.0, 1e-9),
+                ("q", "s", 0.0, 2e-9),
+                ("s", "s", 3.0, 1e-9),
+                ("a", "s", 1e-3, 0.0),
+                ("b", "s", -1e-3, 0.0),
+            ]),
+            vec![],
+        ),
+        // a second charge that a parameter switches on
+        (
+            "conditional",
+            "I(q) <+ 2.0 * V(q) + ddt(1n * V(q)); if (sw > 0.5) I(q) <+ ddt(2n * V(q)); I(a, b) <+ \
+             1m * V(q);",
+            &["q"],
+            with(&[("q", "q", 2.0, 3e-9)]),
+            vec![],
+        ),
+        // a capacitor between two nodes: where the potential between two nodes is read,
+        // neither is taken for a node at zero
+        (
+            "between_two_nodes",
+            "I(q) <+ 2.0 * V(q); I(s) <+ 3.0 * V(s); I(q, s) <+ ddt(1n * V(q, s)); I(a, b) <+ 1m * \
+             V(q);",
+            &["q", "s"],
+            with(&[
+                ("q", "q", 2.0, 1e-9),
+                ("q", "s", 0.0, -1e-9),
+                ("s", "q", 0.0, -1e-9),
+                ("s", "s", 3.0, 1e-9),
+            ]),
+            vec![],
+        ),
+        // a charge that is a product of two values of the node
+        (
+            "product",
+            "I(q) <+ 2.0 * V(q) + ddt(1n * V(q) * (1.0 + V(q))); I(a, b) <+ 1m * V(q);",
+            &["q"],
+            with(&[("q", "q", 2.0, 1e-9)]),
+            vec![],
+        ),
+        (
+            "square",
+            "I(q) <+ 2.0 * V(q) + ddt(1n * V(q)); I(a, b) <+ 1m * V(q) + ddt(V(q) * V(q));",
+            &["q"],
+            with(&[("q", "q", 2.0, 1e-9)]),
+            vec![],
+        ),
+        // what was right before: a node that is not at zero
+        (
+            "not_at_zero",
+            "I(q) <+ 2.0 * V(q) + ddt(1n * V(q)) - 1m * V(a, b); I(a, b) <+ 1m * V(q);",
+            &["q"],
+            with(&[("q", "q", 2.0, 1e-9), ("q", "a", -1e-3, 0.0), ("q", "b", 1e-3, 0.0)]),
+            vec![("q", -1e-3 * (va - vb))],
+        ),
+    ];
+    let wrong = wrong_at_zero("charge", &cases)?;
     assert!(wrong.is_empty(), "{} differences\n{}", wrong.len(), wrong.join("\n"));
     Ok(())
 }
