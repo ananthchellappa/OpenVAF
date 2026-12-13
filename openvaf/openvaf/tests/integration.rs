@@ -3029,6 +3029,7 @@ harness! {
         Test::new("functions_nested_calls", &functions::nested_calls),
         Test::new("functions_strings", &functions::strings),
         Test::new("functions_array_arguments", &functions::array_arguments),
+        Test::new("functions_argument_conversion", &functions::argument_conversion),
         Test::new("jumps_loops", &jumps::loops),
         Test::new("jumps_heads", &jumps::heads),
         Test::new("jumps_newton", &jumps::newton),

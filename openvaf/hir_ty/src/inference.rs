@@ -1093,7 +1093,8 @@ impl Ctx<'_> {
                 // Output arguments must be variables
                 TyRequirement::Var(arg.ty.clone())
             } else {
-                TyRequirement::Val(arg.ty.clone())
+                // the value is assigned to the input: a real is rounded for an integer
+                TyRequirement::Assigned(arg.ty.clone())
             });
         }
         let args = &values;

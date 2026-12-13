@@ -10,9 +10,18 @@ use stdx::{impl_display, impl_idx_from, pretty};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TyRequirement {
     Val(Type),
+    /// A value that is assigned to a variable of this type, as an argument is to an input
+    /// of an analog function: "The argument expressions are assigned to the declared
+    /// inputs, outputs, and inouts in the order of their declaration." (Verilog-AMS 2023,
+    /// 4.7.3) A number is converted to the type, a real to an integer by rounding:
+    /// "Implicit conversion takes place when a real number is assigned to an integer."
+    /// (4.2.1.1)
+    Assigned(Type),
     Condition,
     AnyVal,
-    ArrayAnyLength { ty: Type },
+    ArrayAnyLength {
+        ty: Type,
+    },
     Node,
     PortFlow,
     Nature,
@@ -28,7 +37,9 @@ pub enum TyRequirement {
 impl TyRequirement {
     pub fn cast(&self, src: &Type) -> Option<Type> {
         match self {
-            TyRequirement::Val(ty) if src != ty => Some(ty.to_owned()),
+            TyRequirement::Val(ty) | TyRequirement::Assigned(ty) if src != ty => {
+                Some(ty.to_owned())
+            }
             TyRequirement::Condition if src != &Type::Bool => Some(Type::Bool),
             _ => None,
         }
@@ -55,6 +66,7 @@ impl TyEquivalence {
 impl_display! {
     match TyRequirement{
         TyRequirement::Val(ty) => "{} value",ty;
+        TyRequirement::Assigned(ty) => "{} value",ty;
         TyRequirement::Condition => "{} value", Type::Bool;
         TyRequirement::AnyVal => "value";
         TyRequirement::ArrayAnyLength{ty} => "array ({})", ty;
@@ -190,7 +202,10 @@ impl Ty {
                 | Ty::FunctionVar { .. },
                 TyRequirement::AnyVal,
             )
-            | (Ty::InfLiteral, TyRequirement::Val(Type::Real))
+            | (
+                Ty::InfLiteral,
+                TyRequirement::Val(Type::Real) | TyRequirement::Assigned(Type::Real),
+            )
             | (
                 Ty::Val(Type::EmptyArray | Type::Array { len: 0, .. }),
                 TyRequirement::ArrayAnyLength { .. }
@@ -215,6 +230,20 @@ impl Ty {
                 TyRequirement::Val(ty2),
             )
             | (Ty::Literal(ty1), TyRequirement::Literal(ty2)) => equiv.compare_ty(ty1, ty2),
+
+            (
+                Ty::Val(ty1)
+                | Ty::Literal(ty1)
+                | Ty::Var(ty1, _)
+                | Ty::VarElem(ty1)
+                | Ty::NatureAttr(ty1, _)
+                | Ty::Param(ty1, _)
+                | Ty::FunctionVar { ty: ty1, .. },
+                TyRequirement::Assigned(ty2),
+            ) => match equiv {
+                TyEquivalence::Conversion => ty1.is_assignable_to(ty2),
+                TyEquivalence::Semantic | TyEquivalence::Exact => equiv.compare_ty(ty1, ty2),
+            },
 
             (
                 Ty::Val(ty)

@@ -13,12 +13,20 @@
 //!
 //! An argument can be an array (4.7.1, example 3): the call gives it an array variable, an
 //! array parameter or an assignment pattern of its size ([`array_arguments`]).
+//!
+//! "The argument expressions are assigned to the declared inputs, outputs, and inouts in the
+//! order of their declaration." (4.7.3), and "Implicit conversion takes place when a real
+//! number is assigned to an integer." (4.2.1.1): a real value for an integer input is
+//! rounded, as it is where it is assigned to an integer variable
+//! ([`argument_conversion`]).
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
 
-use crate::compile_and_load_modules;
 use crate::load::{osdi_str, EvalFlags, OsdiDescriptor};
+use crate::{compile_and_load_modules, compiles};
 
 fn module(libs: &'static [OsdiDescriptor], name: &str) -> &'static OsdiDescriptor {
     libs.iter()
@@ -757,5 +765,194 @@ endmodule
             }
         }
     }
+    Ok(())
+}
+
+/// `fa(a, b)` with the statements that give `y` its value: 1 mS times `y` from a to b
+fn conversion_src(stmts: &str) -> String {
+    format!(
+        r#"`include "disciplines.vams"
+module fa(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real r = 2.5;
+    parameter integer n = 3;
+    (* desc = "y" *) real y;
+    integer k0;
+    real x0;
+    analog function real twice;
+        input k;
+        integer k;
+        twice = 2.0 * k;
+    endfunction
+    analog function integer mix;
+        input i, x, j;
+        integer i, j;
+        real x;
+        mix = 100 * i + 10 * j + x;
+    endfunction
+    analog function real geom;
+        input l;
+        output area;
+        real l, area;
+        begin
+            area = l * l;
+            geom = 2 * l;
+        end
+    endfunction
+    analog function real count;
+        input l;
+        inout c;
+        real l;
+        integer c;
+        begin
+            c = c + 1;
+            count = l;
+        end
+    endfunction
+    analog begin
+        k0 = 7;
+        x0 = 0.0;
+        {stmts}
+        I(a, b) <+ 1m * y * V(a, b);
+    end
+endmodule
+"#
+    )
+}
+
+/// A real value for an integer input of an analog function is rounded: "If the fractional
+/// part of the real number is exactly 0.5, it shall be rounded away from zero." (4.2.1.1)
+///
+/// Before, it was an error (`type mismatch: expected integer value but found real value`).
+pub fn argument_conversion() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // A value that an integer holds, `None` otherwise: what such a real becomes is not
+    // defined by the standard (see `Verilog-A.md`, "Integer arithmetic at the edges").
+    let int = |x: f64| (x.round().abs() <= 2147483647.0).then(|| x.round());
+    // `twice` of a real, and what the function `mix` returns for three equal values
+    let twice = move |x: f64| int(x).map(|k| 2.0 * k);
+    let mix = move |x: f64| int(x).filter(|k| k.abs() < 1e6).map(|k| (110.0 * k + x).round());
+    // the values of r that are tried, with n and the voltage of a
+    let sets: [(f64, i32, f64); 12] = [
+        (2.5, 3, 0.75),
+        (-2.5, 5, 0.5),
+        (2.4, 4, 0.49),
+        (0.5, 3, -0.5),
+        (-0.5, 7, 1.5),
+        (0.49999, 2, 123456.7),
+        (1e6 + 0.5, 3, -0.49),
+        (2147483646.6, 1, 2.5),
+        (-2147483647.4, 9, -2.5),
+        (3.0, 6, 1e-9),
+        (1e-300, -3, -1e-9),
+        (-7.5, -8, 0.0),
+    ];
+    type Value = Box<dyn Fn(f64, i32, f64) -> Option<f64>>;
+    // the statements and the value of y
+    let cases: Vec<(&str, Value)> = vec![
+        // a parameter, literals, a voltage and expressions of them
+        ("y = twice(r);", Box::new(move |r, _, _| twice(r))),
+        ("y = twice(3.5) + twice(-2.5) + twice(2) + twice(0.4);", Box::new(|_, _, _| Some(6.0))),
+        ("y = twice(V(a, b));", Box::new(move |_, _, v| twice(v))),
+        ("y = twice(r * V(a, b));", Box::new(move |r, _, v| twice(r * v))),
+        // an integer division is one, and a real one is rounded
+        (
+            "y = twice(n / 2) + twice(n / 2.0);",
+            Box::new(move |_, n, _| Some(f64::from(2 * (n / 2)) + twice(f64::from(n) / 2.0)?)),
+        ),
+        ("y = twice(k0 / 2.0);", Box::new(|_, _, _| Some(8.0))),
+        (
+            "y = twice(r > 2 ? r : n);",
+            Box::new(move |r, n, _| twice(if r > 2.0 { r } else { f64::from(n) })),
+        ),
+        // two integer arguments and a real one between them
+        ("y = mix(r, r, r);", Box::new(move |r, _, _| mix(r))),
+        ("y = mix(V(a, b), V(a, b), V(a, b));", Box::new(move |_, _, v| mix(v))),
+        // the value of a call for an argument
+        (
+            "y = twice(twice(0.6)) + twice(twice(r) / 4);",
+            Box::new(move |r, _, _| Some(4.0 + twice(twice(r)? / 4.0)?)),
+        ),
+        // through a variable: the same rounding
+        ("k0 = r; y = twice(r) - 2.0 * k0;", Box::new(move |r, _, _| twice(r).map(|_| 0.0))),
+        // as before: an integer, a condition, the value of an integer function
+        (
+            "y = twice(n) + twice(V(a, b) > 0.5);",
+            Box::new(|_, n, v| Some(f64::from(2 * n) + if v > 0.5 { 2.0 } else { 0.0 })),
+        ),
+        ("y = twice(mix(1, 0.4, 2));", Box::new(|_, _, _| Some(240.0))),
+        ("y = geom(r, x0) + x0;", Box::new(|r, _, _| Some(2.0 * r + r * r))),
+        ("y = count(r, k0) + k0;", Box::new(|r, _, _| Some(r + 8.0))),
+    ];
+    // what is no number, and a variable of another type for an output or an inout argument
+    // ("the second two arguments must be real identifiers because they match up with the
+    // function outputs", 4.7.3)
+    let wrong =
+        ["y = twice(\"abc\");", "y = geom(r, k0);", "y = count(r, x0);", "y = geom(r, 2.0);"];
+
+    let mut differences: Vec<String> = Vec::new();
+    for compact in [true, false] {
+        for (k, (stmts, value)) in cases.iter().enumerate() {
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_functions_argument_conversion_{compact}_{k}.va"));
+            std::fs::write(&root_file, conversion_src(stmts))?;
+            let compiled =
+                catch_unwind(AssertUnwindSafe(|| compile_and_load_modules(&root_file, compact)));
+            let Ok(libs) = compiled else {
+                differences.push(format!("compact={compact} {stmts}: does not compile"));
+                continue;
+            };
+            let desc = module(libs, "fa");
+            let mut compared = 0;
+            for &(r, n, v) in &sets {
+                let Some(y_exp) = value(r, n, v) else { continue };
+                compared += 1;
+                let model = desc.new_model();
+                model.set_real_param(desc.param_id("r"), r);
+                model.set_int_param(desc.param_id("n"), n);
+                model.process_params()?;
+                let mut instance = model.new_instance();
+                let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+                sim.set_voltage("a", v);
+                sim.set_voltage("b", 0.0);
+                instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC | EvalFlags::CALC_OP);
+                instance.load_dae(&model, &mut sim);
+                let y = instance.real_opvar(&model, desc.opvar_id("y"));
+                let i = sim.read_residual("a").0;
+                // what is rounded has no slope: the conductance is 1 mS times y
+                let slope = sim.read_jacobian_entry("a", "a").map_or(0.0, |entry| entry.0);
+                let what = format!("compact={compact} {stmts} r={r:e} n={n} v={v:e}");
+                if y != y_exp {
+                    differences.push(format!("{what}: y is {y:e}, expected {y_exp:e}"));
+                } else if !close(i, 1e-3 * y_exp * v, 1e-12) {
+                    differences.push(format!("{what}: {i:e} A, expected {:e} A", 1e-3 * y_exp * v));
+                } else if !close(slope, 1e-3 * y_exp, 1e-12) {
+                    differences.push(format!(
+                        "{what}: the slope is {slope:e} S, expected {:e} S",
+                        1e-3 * y_exp
+                    ));
+                }
+            }
+            assert!(compared >= 8, "{stmts}: {compared} sets compared");
+        }
+        for (k, stmts) in wrong.iter().enumerate() {
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_functions_argument_conversion_errors_{compact}_{k}.va"));
+            std::fs::write(&root_file, conversion_src(stmts))?;
+            if compiles(&root_file, compact) {
+                differences.push(format!("compact={compact} {stmts}: compiles"));
+            }
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "{} differences:\n{}",
+        differences.len(),
+        differences.join("\n")
+    );
     Ok(())
 }
