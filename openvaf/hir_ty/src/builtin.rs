@@ -301,11 +301,11 @@ bultins! {
     }
 
     SIMPARAM = const {
-        fn SIMPARAM_NO_DEFAULT(Literal(String)) -> Real;
-        fn SIMPARAM_DEFAULT(Literal(String),Val(Real)) -> Real;
+        fn SIMPARAM_NO_DEFAULT(Val(String)) -> Real;
+        fn SIMPARAM_DEFAULT(Val(String),Val(Real)) -> Real;
     }
 
-    const fn SIMPARAM_STR(Literal(String)) -> Real;
+    const fn SIMPARAM_STR(Val(String)) -> String;
 
     RANDOM = {
         fn RANDOM_NO_SEED() -> Integer;

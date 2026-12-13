@@ -46,6 +46,7 @@ mod random;
 mod react_ref;
 mod repeat;
 mod signal_flow;
+mod simparam;
 mod small_signal;
 mod strings;
 
@@ -3064,6 +3065,7 @@ harness! {
         Test::new("noise_generated", &noise::generated),
         Test::new("noise_readers", &noise::readers_of_noise),
         Test::new("noise_readers_generated", &noise::readers_generated),
+        Test::new("simparam_default", &simparam::default),
         Test::new("expressions_rewritten", &expressions::rewritten),
         Test::new("expressions_generated", &expressions::generated),
         Test::new("expressions_in_a_loop", &expressions::in_a_loop),

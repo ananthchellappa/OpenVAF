@@ -27,6 +27,10 @@ pub struct MockSimulation {
     pub noise_dense: Vec<f64>,
     pub abstime: f64,
     pub dt: f64,
+    /// The simulation parameters that an evaluation is given: `$simparam` finds these
+    pub simparams: Vec<(std::ffi::CString, f64)>,
+    /// The same with the string parameters, for `$simparam$str`
+    pub simparams_str: Vec<(std::ffi::CString, std::ffi::CString)>,
 }
 impl MockSimulation {
     fn new() -> MockSimulation {
@@ -51,6 +55,8 @@ impl MockSimulation {
             noise_dense: Vec::new(),
             abstime: 0.0,
             dt: 0.0,
+            simparams: Vec::new(),
+            simparams_str: Vec::new(),
         }
     }
 
@@ -255,11 +261,25 @@ impl OsdiInstance {
         sim: &mut MockSimulation,
         flags: EvalFlags,
     ) -> EvalRetFlags {
+        // the names end with a null pointer
+        let mut names: Vec<*mut std::ffi::c_char> =
+            sim.simparams.iter().map(|(name, _)| name.as_ptr() as *mut std::ffi::c_char).collect();
+        names.push(ptr::null_mut());
+        let mut vals: Vec<f64> = sim.simparams.iter().map(|(_, val)| *val).collect();
+        let c_strings =
+            |of: &dyn Fn(&(std::ffi::CString, std::ffi::CString)) -> *const std::ffi::c_char| {
+                let mut list: Vec<*mut std::ffi::c_char> =
+                    sim.simparams_str.iter().map(|it| of(it) as *mut std::ffi::c_char).collect();
+                list.push(ptr::null_mut());
+                list
+            };
+        let mut names_str = c_strings(&|(name, _)| name.as_ptr());
+        let mut vals_str = c_strings(&|(_, val)| val.as_ptr());
         let sim_params = OsdiSimParas {
-            names: &mut ptr::null_mut(),
-            vals: ptr::null_mut(),
-            names_str: &mut ptr::null_mut(),
-            vals_str: ptr::null_mut(),
+            names: names.as_mut_ptr(),
+            vals: vals.as_mut_ptr(),
+            names_str: names_str.as_mut_ptr(),
+            vals_str: vals_str.as_mut_ptr(),
         };
         let mut sim_info = OsdiSimInfo {
             paras: sim_params,

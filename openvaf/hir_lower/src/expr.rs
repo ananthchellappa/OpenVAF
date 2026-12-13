@@ -14,7 +14,10 @@ use hir::{
     /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, Type,
 };
 use mir::builder::InstBuilder;
-use mir::{Opcode, Value, ValueDef, FALSE, F_ONE, F_ZERO, GRAVESTONE, INFINITY, TRUE, ZERO};
+use mir::{
+    InstructionData, Opcode, Value, ValueDef, FALSE, F_ONE, F_ZERO, GRAVESTONE, INFINITY, TRUE,
+    ZERO,
+};
 use stdx::iter::zip;
 use syntax::ast::{BinaryOp, UnaryOp};
 
@@ -57,6 +60,24 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     indices.iter().map(|&index| self.lower_expr(index)).collect();
                 self.ctx.array_position(&indices, dims)
             }
+        }
+    }
+
+    /// Whether `val` is made of numbers alone: a literal, also one that is cast or negated
+    /// (`0` where a real value is expected), or an operation on such values
+    fn is_number(&self, val: Value, depth: u32) -> bool {
+        match self.ctx.dfg().value_def(val) {
+            ValueDef::Const(_) => true,
+            ValueDef::Result(inst, _) if depth > 0 => {
+                if matches!(
+                    self.ctx.dfg().insts[inst],
+                    InstructionData::Call { .. } | InstructionData::PhiNode(_)
+                ) {
+                    return false;
+                }
+                self.ctx.dfg().instr_args(inst).iter().all(|&arg| self.is_number(arg, depth - 1))
+            }
+            _ => false,
         }
     }
 
@@ -896,7 +917,26 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     SIMPARAM_NO_DEFAULT => self.ctx.call1(CallBackKind::SimParam, &[arg0]),
                     SIMPARAM_DEFAULT => {
                         let arg1 = self.lower_expr(args[1]);
-                        self.ctx.call1(CallBackKind::SimParamOpt, &[arg0, arg1])
+                        if self.is_number(arg1, 8) {
+                            self.ctx.call1(CallBackKind::SimParamOpt, &[arg0, arg1])
+                        } else {
+                            // Where the simulator does not have the parameter, the value is
+                            // that of the default expression, with its derivatives: the
+                            // result of the call has none. The simulator has the parameter
+                            // if the call gives the same value for two defaults.
+                            let with_zero =
+                                self.ctx.call1(CallBackKind::SimParamOpt, &[arg0, F_ZERO]);
+                            let with_one =
+                                self.ctx.call1(CallBackKind::SimParamOpt, &[arg0, F_ONE]);
+                            let known = self.ctx.ins().feq(with_zero, with_one);
+                            self.ctx.make_select(known, |_, known| {
+                                if known {
+                                    with_zero
+                                } else {
+                                    arg1
+                                }
+                            })
+                        }
                     }
                 }
             }

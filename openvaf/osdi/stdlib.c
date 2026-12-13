@@ -101,13 +101,14 @@ extern int strcmp(const char *__s1, const char *__s2);
 
 char *simparam_str(void *params_, void *handle, uint32_t *flags, char *name) {
   OsdiSimParas *params = params_;
-  for (int i = 0; params->names[i]; i++) {
+  // the names of the string parameters end with a null pointer, like those of
+  // the real ones, and have their values at the same places in vals_str
+  for (int i = 0; params->vals_str && params->names_str[i]; i++) {
     char *p1, *p2;
     int eq;
     SCMP(p1, p2, params->names_str[i], name, eq);
-    // if (strcmp(params->names_str[i], name) == 0) {
     if (eq) {
-      return params->names_str[i];
+      return params->vals_str[i];
     }
   }
   *flags |= EVAL_RET_FLAG_FATAL;

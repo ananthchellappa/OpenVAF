@@ -1626,6 +1626,18 @@ fn readers() -> Vec<Reader> {
             w: Some(0.0),
             ..reader(Q, "NET x = V(q) * V(a); w = ddx(x, V(a)); I(b) <+ x;", [0.0, A * A / 4.0])
         },
+        // the default of a `$simparam` that the simulator does not have is the value itself
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\"); I(b) <+ $simparam(\"nosuch\", x) * V(a);",
+            [0.0, 4.0 * A * A],
+        ),
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a); I(b) <+ 0.5 * ddx($simparam(\"nosuch\", x), V(a));",
+            [0.0, 1.0],
+        ),
+        reader(Q, "NET I(b) <+ $simparam(\"nosuch\", V(q)) * V(a);", [0.0, A * A / 4.0]),
         // a flow that is nothing but noise
         reader(
             "branch (a, b) br;",
