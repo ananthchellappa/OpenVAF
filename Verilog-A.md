@@ -902,11 +902,11 @@ Their recorded descriptors (`openvaf/test_data/osdi/bsim6.snap`, `hisim2.snap`, 
 | Model | at 1 MHz before, V/sqrt(Hz) | with the fix | at 1 GHz before | with the fix |
 |---|---|---|---|---|
 | BSIM6, `TNOIMOD=1` | 3.212e-17 | 9.326e-15 | 3.211e-14 | 9.326e-12 |
-| HiSIM2, `COIGN=1 COTHRML=1` | 0 | 4.791e-14 | 0 | 4.791e-11 |
-| HiSIM_HV, the same | 2.844e-24 | 9.406e-12 | 1.29e-21 | 4.268e-09 |
+| HiSIM2, `COIGN=1 COTHRML=1` | 0 | 1.263e-14 | 0 | 1.263e-11 |
+| HiSIM_HV, the same | 2.844e-24 | 9.409e-12 | 1.29e-21 | 4.184e-09 |
 | HiSIM_SOTB, the same | 0 | 1.119e-14 | 0 | 1.119e-11 |
 
-Before, these models had no induced gate noise when compiled with this compiler: the HiSIM models had no noise at the gate at all, and BSIM6 with `TNOIMOD=1` had at the gate what it has with `TNOIMOD=0`, 290 times less. For comparison, the HiSIM2 that ngspice has in C (level 68, its version 2.80 where the Verilog-A source is 3.1.1) has 1.321e-14 at 1 MHz and 1.321e-11 at 1 GHz with `coign=1 cothrml=1` at the same sizes and bias: the same rise with the frequency, and the size of the fixed model. With the selectors as the models have them by default (`TNOIMOD = 0`, `COIGN = 0`, `COTHRML = 0`) the four have the same noise at the gate before the fix and with it.
+Before, these models had no induced gate noise when compiled with this compiler: the HiSIM models had no noise at the gate at all, and BSIM6 with `TNOIMOD=1` had at the gate what it has with `TNOIMOD=0`, 290 times less. For comparison, the HiSIM2 that ngspice has in C (level 68, its version 2.80 where the Verilog-A source is 3.1.1) has 1.321e-14 at 1 MHz and 1.321e-11 at 1 GHz with `coign=1 cothrml=1` at the same sizes and bias: the same rise with the frequency, and within 5 % of the fixed model. The values of HiSIM2 and HiSIM_HV with the fix are those of a compiler that has the rule of the simplifier for a sum times a factor corrected as well (see [Rules of the simplifier that changed a value](#rules-of-the-simplifier-that-changed-a-value)). This table had 4.791e-14 and 4.791e-11 for HiSIM2 and 9.406e-12 and 4.268e-09 for HiSIM_HV at first: the noise of the two models with the drain current and the capacitances that that rule gave them. With the selectors as the models have them by default (`TNOIMOD = 0`, `COIGN = 0`, `COTHRML = 0`) the four have the same noise at the gate before the fix and with it.
 
 Of the 629 recorded libraries (517 and 112), 621 have the same bytes as before. The 8 that changed are these four models, each with `-s` and without.
 
