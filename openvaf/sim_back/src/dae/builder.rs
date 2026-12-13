@@ -545,6 +545,25 @@ impl<'a> Builder<'a> {
             &mut self.cursor,
             false,
         );
+        // A noise source that has an unknown of its own (its value has a factor that
+        // depends on the solution, is read by more than one branch, or is the argument of
+        // a `ddt`) is the source of that equation: the unknown is the noise. It was in no
+        // list, and such a module had no noise.
+        //
+        // What reads the unknown is a flow, which is multiplied by the multiplier, or a
+        // potential, which is not. The power of the flows of m devices in parallel is m
+        // times that of one, and the power of the potential is one m-th: both are had with
+        // the unknown at one sqrt(m)-th, as the noise of a source of potential is.
+        if !contrib.noise.is_empty() {
+            let mfactor = self
+                .intern
+                .ensure_param(&mut self.cursor, ParamKind::ParamSysFun(ParamSysFun::mfactor));
+            let mut contrib = contrib.clone();
+            for src in &mut contrib.noise {
+                src.factor = self.mfactor_divide(mfactor, src.factor);
+            }
+            self.add_noise(&contrib, SimUnknownKind::Implicit(eq), None);
+        }
     }
 
     fn mfactor_multiply(&mut self, mfactor: Value, srcfactor: Value) -> Value {

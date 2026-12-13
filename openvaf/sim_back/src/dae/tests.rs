@@ -8,7 +8,7 @@ use lasso::Rodeo;
 use stdx::{integration_test_dir, openvaf_test_data};
 
 use crate::context::{Context, OptimiziationStage};
-use crate::dae::DaeSystem;
+use crate::dae::{DaeSystem, SimUnknown};
 use crate::{topology, SimUnknownKind};
 
 fn run_test(src: &str) {
@@ -188,13 +188,17 @@ fn indirect_lhs() {
     run_test(src);
 }
 
-/// The number of nodes that are at zero in the large signal analysis, and the entries of
-/// the matrix that have a part with the time derivative, as (row, column)
-fn reactive_entries(body: &str) -> (usize, Vec<(String, String)>) {
+/// The system of equations of a module with the terminals a and c, the nets q and s, the
+/// branches res and cap of q and the variable x, and the names of its unknowns: that of the
+/// node, or "implicit" for the unknown of an operator
+fn with_system<T>(
+    body: &str,
+    read: impl FnOnce(&DaeSystem, &dyn Fn(SimUnknown) -> String) -> T,
+) -> T {
     let src = format!(
         "`include \"disciplines.vams\"\nmodule kcl(inout a, inout c);\n    electrical a, c;\n    \
-         electrical q, s;\n    branch (q) res, cap;\n    analog begin\n        {body}\n    \
-         end\nendmodule\n"
+         electrical q, s;\n    branch (q) res, cap;\n    real x;\n    analog begin\n        \
+         {body}\n    end\nendmodule\n"
     );
     let db = CompilationDB::new_virtual(&src).unwrap();
     let module = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap().remove(0);
@@ -211,16 +215,95 @@ fn reactive_entries(body: &str) -> (usize, Vec<(String, String)>) {
     assert!(context.func.validate());
     let name = |unknown| match dae_system.unknowns[unknown] {
         SimUnknownKind::KirchoffLaw(node) => node.name(&db).to_string(),
+        SimUnknownKind::Implicit(_) => "implicit".to_owned(),
         other => format!("{other:?}"),
     };
-    let mut entries: Vec<_> = dae_system
+    read(&dae_system, &name)
+}
+
+/// The entries of the matrix that have a part with the time derivative, as (row, column)
+fn reactive(system: &DaeSystem, name: &dyn Fn(SimUnknown) -> String) -> Vec<(String, String)> {
+    let mut entries: Vec<_> = system
         .jacobian
         .iter()
         .filter(|entry| entry.react != mir::F_ZERO)
         .map(|entry| (name(entry.row), name(entry.col)))
         .collect();
     entries.sort();
-    (dae_system.small_signal_parameters.len(), entries)
+    entries
+}
+
+/// The number of nodes that are at zero in the large signal analysis, and the entries of
+/// the matrix that have a part with the time derivative, as (row, column)
+fn reactive_entries(body: &str) -> (usize, Vec<(String, String)>) {
+    with_system(body, |system, name| (system.small_signal_parameters.len(), reactive(system, name)))
+}
+
+/// An operator whose value is the argument of a `ddt`, and a noise source with an unknown
+/// of its own.
+///
+/// A `ddt` whose argument was nothing but the value of another `ddt` or of a noise source
+/// had a charge that nothing computes: the unknown of the inner operator was not in it
+/// (the compiler stopped later, at the set-up function). And the noise source of an
+/// operator with an unknown of its own was in no list: the module had the unknown and its
+/// row, and no noise.
+#[test]
+fn operator_with_an_unknown() {
+    let entries = |entries: &[(&str, &str)]| -> Vec<(String, String)> {
+        entries.iter().map(|(row, col)| (row.to_string(), col.to_string())).collect()
+    };
+    let both = [("a", "implicit"), ("c", "implicit"), ("implicit", "a"), ("implicit", "c")];
+    let mut wrong = Vec::new();
+    for (what, body, expected, noise) in [
+        ("a derivative of a derivative", "I(a, c) <+ ddt(ddt(V(a, c)));", entries(&both), vec![]),
+        (
+            "a derivative of a variable that is one",
+            "x = ddt(V(a, c)); I(a, c) <+ ddt(x) + x;",
+            entries(&both),
+            vec![],
+        ),
+        (
+            "a derivative of a noise source",
+            "I(a, c) <+ ddt(white_noise(1e-20, \"n\"));",
+            entries(&[("a", "implicit"), ("c", "implicit")]),
+            vec!["implicit"],
+        ),
+        (
+            "a noise source with a factor that depends on the solution",
+            "I(a, c) <+ V(a, c) * white_noise(1e-20, \"n\");",
+            entries(&[]),
+            vec!["implicit"],
+        ),
+        (
+            "one noise source in two branches",
+            "x = white_noise(1e-20, \"n\"); I(a) <+ x; I(c) <+ 2.0 * x;",
+            entries(&[]),
+            vec!["implicit"],
+        ),
+        // what was right before: a noise source that needs no unknown
+        (
+            "a noise source with a constant factor",
+            "I(a, c) <+ 2.0 * white_noise(1e-20, \"n\");",
+            entries(&[]),
+            vec!["a"],
+        ),
+    ] {
+        let found = with_system(body, |system, name| {
+            let mut rows: Vec<String> =
+                system.noise_sources.iter().map(|source| name(source.hi)).collect();
+            rows.sort();
+            (reactive(system, name), rows)
+        });
+        let noise: Vec<String> = noise.iter().map(|row| row.to_string()).collect();
+        if found != (expected.clone(), noise.clone()) {
+            wrong.push(format!(
+                "{what}: the entries with a capacitance {:?} and the noise sources at {:?}, \
+                 expected {expected:?} and {noise:?}",
+                found.0, found.1
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A node that is at zero in the large signal analysis (a node of a noise network) keeps

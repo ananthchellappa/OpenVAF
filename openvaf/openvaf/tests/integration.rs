@@ -3022,6 +3022,7 @@ harness! {
         Test::new("events_not_scheduled_threads", &events::not_scheduled_threads),
         Test::new("events_never_reached", &events::never_reached),
         Test::new("ddt_value_used_twice", &ddt::value_used_twice),
+        Test::new("ddt_of_an_operator", &ddt::of_an_operator),
         Test::new("functions_nested_calls", &functions::nested_calls),
         Test::new("functions_strings", &functions::strings),
         Test::new("functions_array_arguments", &functions::array_arguments),

@@ -44,6 +44,8 @@ Verilog-A constructs that do not introduce hidden state
 - a product of two values that depend on the potential of a node of a noise network, `V(q) * (1.0 + V(q))`, compiles and has its derivative in the matrix (see [A product at a node of a noise network](#a-product-at-a-node-of-a-noise-network))
 - a capacitor in a noise network: `I(q) <+ V(q) / r + ddt(c * V(q)) + white_noise(pwr, "n");` has the pole at 1 / (2 pi r c) in its noise (see [A capacitor in a noise network](#a-capacitor-in-a-noise-network))
 - a net that is tied to the reference node and to another net, `V(n1) <+ 0; V(n1, n2) <+ 0;`: both are the reference node in ngspice as well, in whatever order the statements are (see [A net that is tied to the reference node and to another net](#a-net-that-is-tied-to-the-reference-node-and-to-another-net))
+- a `ddt` whose argument is the value of another `ddt` or of a noise source: `ddt(ddt(V(a, b)))`, `x = ddt(...);` with `ddt(x)`, `ddt(white_noise(...))` (see [An operator in the argument of ddt, and the noise of a source with an unknown of its own](#an-operator-in-the-argument-of-ddt-and-the-noise-of-a-source-with-an-unknown-of-its-own))
+- the noise of a source that is multiplied by a value of the solution (`sqrt(abs(i)) * white_noise(pwr, "shot")`), that more than one branch reads, or that is the argument of a `ddt` (see [An operator in the argument of ddt, and the noise of a source with an unknown of its own](#an-operator-in-the-argument-of-ddt-and-the-noise-of-a-source-with-an-unknown-of-its-own))
 - a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator; a net that nothing is connected to is no unknown of the simulator either (see [A net that is declared ground](#a-net-that-is-declared-ground))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
@@ -938,6 +940,52 @@ Of the models of `integration_tests`, BSIMSOI has such nets. It ties its body no
 Not the compiler's to cure, and reported to the ngspice session, which has it as its next job: a pair that says what the pairs before it say already. Three ties in a ring, a tie between two nets that are both the reference node, or a second pair with the reference node give 3.001 mA in ngspice where 0.751 mA and 2.501 mA are right: of 5 such sets ngspice is right for 2, before and now, and VACASK for the 5. Which ties are on is known at the set-up of the instance only (`if (p) V(n1, n2) <+ 0;`), so no order of the list can help there: the simulator has to skip such a pair. The same holds for a tie that joins two terminals, or a terminal and the reference node (`V(a, b) <+ 0;` with two ports): VACASK makes the two circuit nodes one, ngspice drops the tie without a message and the module is an open circuit there. A compiler that wrote a source of 0 V for every tie at a port would add an unknown to every transistor whose thermal port is tied to the reference node, so this is left to the simulator as well.
 
 Tests: `ground_ties` (19 sets with `-s` and without: the order of the pairs, that no two pairs have the same two nets, the unknowns of the simulation and the flows; before, 13 of the sets had a difference: the pair with the reference node in front of a tie in 12, of which 7 stopped the set-up in the simulator of the tests, and two pairs with the same nets in 1), and `networks_linear` with `NETWORK_SEEDS=80` (3200 networks), which found it: three of its networks stopped the set-up. In the simulators: `local-probes/ngspice-ver_55/collapse-order/run.py` (180 checks, and 12 notes for what is ngspice's to skip; 28 of the checks failed before).
+
+An operator in the argument of ddt, and the noise of a source with an unknown of its own
+========================================================================================
+
+A `ddt` or a noise source whose value reaches a contribution through sums and through factors that do not depend on the solution needs no unknown: the argument of the `ddt` is the charge of the branch, and the noise source is a source across the branch. With any other use the operator gets an unknown and an equation of its own (the nodes `implicit_equation_0` and so on of the module): a `ddt` inside another `ddt`, a noise source that is multiplied by a value of the solution, that more than one branch reads, or that is in the argument of a `ddt` or of an `idt`.
+
+Two things were wrong there. Both are in upstream's code as well: its release v24.0.2mob gives the same.
+
+**The argument of a `ddt` that is nothing but the value of another operator**
+
+```verilog
+I(a, b) <+ ddt(ddt(V(a, b)));
+x = ddt(c * V(a, b)); I(a, b) <+ ddt(x) + x;
+V(a, b) <+ ddt(ddt(c * I(a, b)));
+I(a, b) <+ ddt(white_noise(pwr, "n"));
+```
+
+The compiler stopped: `attempted to read undefined value` in a release, `assertion failed: init.func.validate()` in a build with assertions. The charge of the branch was written down as the value of the inner operator before that operator got its unknown, and was not the unknown afterwards. With a factor between the two (`ddt(c * ddt(V(a, b)))`) or outside (`c * ddt(ddt(V(a, b)))`) the module was right; the others are the same module now.
+
+**The noise of a source with an unknown of its own**
+
+```verilog
+I(a, b) <+ V(a, b) * white_noise(pwr, "n");
+I(a, b) <+ 1m * V(a, b) + sqrt(abs(1m * V(a, b))) * white_noise(pwr, "shot");
+x = white_noise(pwr, "n"); I(a, b) <+ x; I(a, q) <+ x;
+I(a, b) <+ ddt(1n * white_noise(pwr, "m"));
+V(out) <+ idt(V(in) + white_noise(pwr, "src"), 0.0);
+```
+
+Each of these compiled and had no noise, without a message: the module had the unknown and its row, and no noise source for it. A source whose power is its argument (`white_noise(pwr * V(a, b) * V(a, b), "n")`) or that has a constant factor was right, and is as it was. Now the unknown has its source. With the multiplier `m` the noise of a flow that reads the unknown has m times the power of that of one device, as that of any noise source.
+
+Measured behind a resistor of 1 kilohm without noise, 1 V at the supply, in ngspice with KLU, ngspice with Sparse and VACASK (the three agree in every digit shown):
+
+| The module | Before (`090cb666`, and upstream's release v24.0.2mob) | Now |
+|---|---|---|
+| `I(a, b) <+ V(a, b) * white_noise(1e-16, "n");` | 0 V/sqrt(Hz) | 1.000000e-05 V/sqrt(Hz) |
+| `x = white_noise(1e-16, "n"); I(a, b) <+ x; I(a, q) <+ x; I(q, b) <+ V(q, b);` | 0 | 2.000000e-05 |
+| `I(a, b) <+ ddt(1n * white_noise(1e-16, "m"));` at 1 GHz | 0 | 6.283185e-05 |
+| `I(a, b) <+ ddt(white_noise(1e-34, "m"));` at 1 GHz | the compiler stops | 6.283185e-05 |
+| `V(out) <+ idt(V(in) + white_noise(4e-12, "src"), 0.25);`, the noise at `out` at 1 Hz, ngspice with KLU and with Sparse | 0 | 3.183099e-07, which is 2e-6 / (2 pi f) |
+
+VACASK holds an `idt` that has an initial condition at that value in a small-signal analysis: `I(a, b) <+ idt(V(a, b), 0.0);` has no flow at any frequency of its AC analysis, where ngspice has 1/s. The noise through an `idt` is not the same there for that reason. It is so with any compiler, and is not looked into here.
+
+No model of `integration_tests` has such a statement: their recorded descriptors are as they were. Of the 629 recorded libraries 4 have other bytes: two models of earlier probes, each compiled with `-s` and without, the one with the `idt` above and one with `x = x + white_noise(1.0, "w");` and `I(a, b) <+ x * V(a, b);`. Both had a noise of zero.
+
+Tests: `ddt_of_an_operator` (31 modules, with `-s` and without, with the multiplier 1 and 4: the flow for 1 V at three frequencies and the density of the noise of that flow, from the matrix and the noise sources of the compiled module; before, 15 of the modules stopped the compiler and 10 had no noise source) and `operator_with_an_unknown` in `sim_back`. In the simulators: `local-probes/ngspice-ver_55/operator-unknown/run.py`, 23 modules: the flow at ten frequencies from 1 Hz to 1 GHz with the factor over twelve orders of magnitude, the flow in a transient analysis at 1 kHz and 1 MHz, and the noise at thirteen frequencies from 1 mHz to 1 GHz for 54 sets of power, supply, resistor and multiplier: 54494 checks. Before, of the 22 modules without the one with `idt`, 11 did not compile and 7 had a noise of zero. The transient analysis there uses Gear's method: the trapezoidal method does not hold the derivative of a derivative, whatever compiled it (ngspice has 2.1e5 A where 8.8e4 A is right after 1.9 periods of 1 MHz for `c * ddt(ddt(V(a, b)))`, which was compiled right before).
 
 Local parameters
 ================

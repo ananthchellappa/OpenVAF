@@ -4,6 +4,7 @@
 
 use std::mem::take;
 
+use ahash::AHashMap;
 use bitset::SparseBitMatrix;
 use hir_lower::{CallBackKind, HirInterner, ImplicitEquationKind, ParamKind, PlaceKind};
 use mir::builder::InstBuilder;
@@ -41,6 +42,15 @@ impl<'a> super::Builder<'a> {
         intern: &mut HirInterner,
     ) {
         let mut ssa_builder = mir_build::SSAVariableBuilder::new(self.cfg);
+        // The value of an operator that was replaced, and what stands for it: the unknown of
+        // its equation, or zero for one that nothing reads.
+        //
+        // The dimension of a linear operator was worked out before any operator was
+        // replaced. Where the argument of a `ddt` is nothing but the value of another
+        // operator (`ddt(ddt(x))`, `ddt(white_noise(...))`), the dimension is that value
+        // itself and stands in no instruction, so that replacing the uses of the value does
+        // not reach it: the charge of the branch was a value that nothing computes.
+        let mut replaced: AHashMap<Value, Value> = AHashMap::new();
         for (operator_inst, evaluation) in analog_operators {
             let arg0 = self.func.dfg.instr_args(operator_inst)[0];
             let cb = self.func.dfg.func_ref(operator_inst).unwrap();
@@ -50,11 +60,15 @@ impl<'a> super::Builder<'a> {
                     cov_mark::hit!(dead_noise);
                     let val = self.func.dfg.first_result(operator_inst);
                     self.func.dfg.replace_uses(val, F_ZERO);
+                    replaced.insert(val, F_ZERO);
                 }
                 Evaluation::Linear { contributes } => {
                     cov_mark::hit!(linear_operator);
                     let cb = &intern.callbacks[cb];
                     for (contribute, mut dimension) in &*contributes {
+                        if let Some(&now) = replaced.get(&dimension) {
+                            dimension = now;
+                        }
                         let resistive_contribute = *contribute;
                         let inst = self.func.dfg.value_def(resistive_contribute).inst().unwrap();
                         let kind = self.topology.as_contribution(*contribute).unwrap();
@@ -104,6 +118,7 @@ impl<'a> super::Builder<'a> {
                         intern.ensure_param(&mut self.func, ParamKind::ImplicitUnknown(eq));
                     let res = self.func.dfg.first_result(operator_inst);
                     self.func.dfg.replace_uses(res, eq_val);
+                    replaced.insert(res, eq_val);
                     let collapse =
                         ssa_builder.define_at_exit(self.func, TRUE, FALSE, operator_inst);
                     if collapse != FALSE {
