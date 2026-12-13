@@ -24,6 +24,14 @@
 //! Known limitation: an error that only the flattened text has still points
 //! at the synthesized flattened file.
 //!
+//! The items of an instance are items of the module that has it in the flattened text,
+//! each with the names of the instances in front of its own (`x1__mid`, `x1__y_0__g`):
+//! its nets, variables, parameters, branches, functions and named blocks ("each module
+//! instance and named begin-end block define a new branch of the hierarchy", Verilog-AMS
+//! 2023, 6.7). Two items can get one name that way, which the file as it was written
+//! does not have as an error: it is refused at the instantiation, with both items (see
+//! [`ElabCtx::claim`]). The name of an attribute is no name of the module, and stays.
+//!
 //! A port of a discipline with a flow that is connected to a net of a
 //! discipline without one (`voltage v1; leaf x1(a, v1);` with `electrical`
 //! ports) is a net of the instance, of the discipline of the port, and a
@@ -193,6 +201,10 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         incompatible,
         natures,
         port_nets: Vec::new(),
+        names: HashMap::new(),
+        path: Vec::new(),
+        at: None,
+        reported: HashSet::new(),
     };
 
     let mut out = String::new();
@@ -308,6 +320,39 @@ struct ElabCtx<'a> {
     /// being flattened: the nets of the module come first, and keep their names in the
     /// simulation.
     port_nets: Vec<String>,
+    /// The names of the module that is being flattened, each with what has it: an item
+    /// of the module, or an item of an instance whose items are written into the module
+    /// already (see [`ElabCtx::claim`])
+    names: HashMap<String, Origin>,
+    /// The instance whose items are being written: the names of the instances from the
+    /// module that is being flattened down to it (`x1`, `y[0]`)
+    path: Vec<String>,
+    /// The place of the first of them in the file
+    at: Option<TextRange>,
+    /// What has a name that an item of that instance gets, once a message has said so
+    reported: HashSet<String>,
+}
+
+/// What has a name of the module that is being flattened
+struct Origin {
+    /// `net 'mid'`: the kind of the item and its name in its module
+    item: String,
+    /// The instance that has the item (see [`ElabCtx::path`]): empty for an item of the
+    /// module that is being flattened
+    path: Vec<String>,
+    /// The module of the item
+    module: String,
+}
+
+impl Origin {
+    /// `module 'top'`, `instance 'x1.y' (module 'leaf')`
+    fn owner(&self) -> String {
+        if self.path.is_empty() {
+            format!("module '{}'", self.module)
+        } else {
+            format!("instance '{}' (module '{}')", self.path.join("."), self.module)
+        }
+    }
 }
 
 /// A binding for one syntactic port: either a single resolved net
@@ -777,11 +822,17 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
     let mut out = String::with_capacity(text.len());
     let mut pos = 0usize;
     let mut holes = all_holes.iter().peekable();
+    // The name of an attribute is no name of the module: `(* desc = "..." *)` at a
+    // parameter of a module that has a parameter `desc`, `(* type = "instance" *)` in a
+    // module with a parameter `type`. It is the name that follows `(*`, and the one that
+    // follows a comma of the list.
+    let mut attribute_name = AttributeName::default();
 
     for tok in tokens {
         let start = pos;
         let end = pos + usize::from(tok.len);
         pos = end;
+        let is_attribute_name = attribute_name.is(tok.kind);
 
         if let Some((range, replacement)) = holes.peek() {
             if start >= range.start && start < range.end {
@@ -797,6 +848,7 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
 
         let raw = &text[start..end];
         let name = match tok.kind {
+            _ if is_attribute_name => None,
             // a keyword is no name: a net can have the name of one (`\if `)
             TokenKind::SimpleIdent if !is_keyword(raw) => Some(raw),
             // "Neither the leading backslash character nor the terminating white space is
@@ -811,6 +863,51 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         out.push_str(raw);
     }
     out
+}
+
+/// Where the tokens of a text are the names of attributes: "attribute_instance ::=
+/// (* attr_spec { , attr_spec } *)", "attr_spec ::= attr_name [ = constant_expression ]",
+/// "attr_name ::= identifier" (Verilog-AMS 2023, Syntax 2-4)
+#[derive(Default)]
+struct AttributeName {
+    /// Inside of `(*` and `*)`
+    inside: bool,
+    /// The parentheses, brackets and braces that are open in the expression of an
+    /// attribute: a comma between them is none of the list
+    depth: u32,
+    /// The next name is the name of an attribute
+    expected: bool,
+}
+
+impl AttributeName {
+    /// Whether the next token of the text, of the kind `kind`, is the name of an attribute
+    fn is(&mut self, kind: TokenKind) -> bool {
+        match kind {
+            TokenKind::AttrOpenParen => {
+                *self = AttributeName { inside: true, depth: 0, expected: true }
+            }
+            TokenKind::AttrCloseParen => *self = AttributeName::default(),
+            _ if !self.inside || is_trivia(kind) => (),
+            TokenKind::SimpleIdent | TokenKind::EscapedIdent if self.expected => {
+                self.expected = false;
+                return true;
+            }
+            TokenKind::Comma if self.depth == 0 => self.expected = true,
+            _ => {
+                match kind {
+                    TokenKind::OpenParen | TokenKind::OpenBracket | TokenKind::OpenBrace => {
+                        self.depth += 1
+                    }
+                    TokenKind::CloseParen | TokenKind::CloseBracket | TokenKind::CloseBrace => {
+                        self.depth = self.depth.saturating_sub(1)
+                    }
+                    _ => (),
+                }
+                self.expected = false;
+            }
+        }
+        false
+    }
 }
 
 fn apply_rename(text: &str, scope: &Scope) -> String {
@@ -951,6 +1048,49 @@ fn declared(tree: &ItemTree, module: &TreeModule, name: &Name) -> Option<Option<
             _ => None,
         })
         .map(Some)
+}
+
+/// The names that `module` declares for itself, each with the kind of the item that has
+/// it. A bit of a bus has no name of its own, and an instance is none: nothing has its name
+/// where the instances are flattened.
+fn declared_names(tree: &ItemTree, module: &TreeModule) -> Vec<(String, &'static str)> {
+    let bits: HashSet<Name> = module
+        .buses
+        .iter()
+        .chain(&module.var_arrays)
+        .flat_map(|bus| {
+            let (lo, hi) = bus.min_max();
+            (lo..=hi).map(move |bit| bus.bit_name(bit))
+        })
+        .collect();
+    let mut names = Vec::new();
+    for node in module.nodes.iter().filter(|node| !bits.contains(&node.name)) {
+        names.push((node.name.to_string(), "net"));
+    }
+    names.extend(module.buses.iter().map(|bus| (bus.base_name.to_string(), "bus")));
+    names.extend(
+        module.var_arrays.iter().map(|array| (array.base_name.to_string(), "array variable")),
+    );
+    for item in &module.items {
+        let (name, kind) = match *item {
+            ModuleItem::Parameter(id) => (&tree[id].name, "parameter"),
+            ModuleItem::AliasParameter(id) => (&tree[id].name, "alias parameter"),
+            ModuleItem::Variable(id) => (&tree[id].name, "variable"),
+            ModuleItem::Branch(id) => (&tree[id].name, "branch"),
+            ModuleItem::Function(id) => (&tree[id].name, "function"),
+            ModuleItem::NamedEvent(id) => (&tree[id].name, "named event"),
+            ModuleItem::Genvar(id) => (&tree[id].name, "genvar"),
+            ModuleItem::Scope(block) => match &tree.block_scope(block).name {
+                Some(name) => (name, "block"),
+                None => continue,
+            },
+            ModuleItem::Node(_) | ModuleItem::Instantiation(_) => continue,
+        };
+        if !bits.contains(name) {
+            names.push((name.to_string(), kind));
+        }
+    }
+    names
 }
 
 /// What `name` is in `module` if it is no net of it, as a message: a port is connected to
@@ -1964,6 +2104,14 @@ impl ElabCtx<'_> {
                     Some(i) => format!("{prefix}{base_name}_{i}__"),
                     None => format!("{prefix}{base_name}__"),
                 };
+                if self.path.is_empty() {
+                    self.at = Some(unit.syntax().text_range());
+                    self.reported.clear();
+                }
+                self.path.push(match idx {
+                    Some(i) => format!("{base_name}[{i}]"),
+                    None => base_name.to_string(),
+                });
                 out.push_str(&self.render_instance_content(
                     target_id,
                     &child_prefix,
@@ -1971,6 +2119,7 @@ impl ElabCtx<'_> {
                     &own_nets,
                     &param_binding,
                 ));
+                self.path.pop();
                 out.push('\n');
             }
         }
@@ -2020,6 +2169,79 @@ impl ElabCtx<'_> {
     /// the target's own (recursively expanded) items. The ports `own_nets` are
     /// nets of the instance that a potential of zero ties to what they are
     /// connected to (see `check_disciplines`).
+    /// The item `name` (a `kind`: `net`) of the instance that is being written has the
+    /// name `prefix` + `name` in the module that is being flattened. "Each node in the
+    /// hierarchical name tree is treated as a separate scope with respect to identifiers"
+    /// (Verilog-AMS 2023, 6.7), and the items of all instances are items of one module
+    /// here: an item of that module can have the name, or an item of another instance
+    /// (`x_0__mid`: of `x[0]` and of `x_0`). That is said at the instantiation, once for
+    /// what has the name.
+    ///
+    /// Two items of instances that are both in one instance of the module that is being
+    /// flattened are two items of the module of that instance. It is said where that
+    /// module is flattened, which every module of the file is.
+    fn claim(&mut self, target: &TreeModule, prefix: &str, name: &str, kind: &str) {
+        let flat = format!("{prefix}{name}");
+        let Some(other) = self.names.get(&flat) else {
+            let origin = Origin {
+                item: format!("{kind} '{name}'"),
+                path: self.path.clone(),
+                module: target.name.to_string(),
+            };
+            self.names.insert(flat, origin);
+            return;
+        };
+        if !other.path.is_empty() && other.path.first() == self.path.first() {
+            return;
+        }
+        let other_owner = other.owner();
+        if self.reported.insert(other_owner.clone()) {
+            let advice = if other.path.is_empty() {
+                "rename the instance or that item of the module"
+            } else {
+                "rename one of the two instances"
+            };
+            let error = format!(
+                "{kind} '{name}' of instance '{}' (module '{}') and {} of {other_owner} both \
+                 have the name '{flat}' where the instances are flattened: {advice}",
+                self.path.join("."),
+                target.name,
+                other.item,
+            );
+            self.errors.push((self.at, error));
+        }
+    }
+
+    /// The name of the net of a port of an instance that is left open: `open__` and
+    /// `port`, the name of the port, behind the names of the instances. The module of the
+    /// instance can have an item of that name (a net `open__q` and a port `q`), and so can
+    /// what is written into the module that is being flattened already: the name is then
+    /// one with underscores at its end that nothing has.
+    fn open_net(
+        &mut self,
+        target_id: ItemTreeId<TreeModule>,
+        target: &TreeModule,
+        prefix: &str,
+        port: &str,
+    ) -> String {
+        let mut own = format!("open__{}", port.replace(['[', ']'], "_"));
+        loop {
+            let in_module = declared(self.tree, target, &Name::resolve(&own)).is_some()
+                || self.implicit.get(&target_id).is_some_and(|nets| nets.contains_key(&own));
+            if !in_module && !self.names.contains_key(&format!("{prefix}{own}")) {
+                break;
+            }
+            own.push('_');
+        }
+        let origin = Origin {
+            item: format!("net of the open port '{port}'"),
+            path: self.path.clone(),
+            module: target.name.to_string(),
+        };
+        self.names.insert(format!("{prefix}{own}"), origin);
+        ident(&format!("{prefix}{own}"))
+    }
+
     fn render_instance_content(
         &mut self,
         target_id: ItemTreeId<TreeModule>,
@@ -2072,6 +2294,7 @@ impl ElabCtx<'_> {
                     scope
                         .subst
                         .insert(node.name.to_string(), ident(&format!("{prefix}{}", node.name)));
+                    self.claim(&target, prefix, &node.name, "net");
                 }
                 continue;
             }
@@ -2087,6 +2310,7 @@ impl ElabCtx<'_> {
                     match ground.clone().or_else(|| self.port_net(own_nets, &node.name, node)) {
                         Some([discipline, access]) => {
                             let net = ident(&format!("{prefix}{}", node.name));
+                            self.claim(&target, prefix, &node.name, "net");
                             self.port_nets.push(format!("{discipline} {net};"));
                             if ground.is_some() {
                                 self.port_nets.push(format!("ground {net};"));
@@ -2101,12 +2325,13 @@ impl ElabCtx<'_> {
                 _ if ground.is_some() => {
                     let [discipline, _] = ground.unwrap();
                     let net = ident(&format!("{prefix}{}", node.name));
+                    self.claim(&target, prefix, &node.name, "net");
                     self.port_nets.push(format!("{discipline} {net};"));
                     self.port_nets.push(format!("ground {net};"));
                     net
                 }
                 _ => {
-                    let fresh = ident(&format!("{prefix}open__{}", node.name));
+                    let fresh = self.open_net(target_id, &target, prefix, &node.name);
                     let discipline = node
                         .discipline(self.tree)
                         .map(|d| d.to_string())
@@ -2143,6 +2368,7 @@ impl ElabCtx<'_> {
                 .or_else(|| first.and_then(|node| self.port_net(own_nets, &bus.base_name, node)));
             if let Some([discipline, access]) = &own {
                 let net = ident(&format!("{prefix}{}", bus.base_name));
+                self.claim(&target, prefix, &bus.base_name, "bus");
                 self.port_nets.push(format!("{discipline} [{}:{}] {net};", bus.msb, bus.lsb));
                 if ground.is_some() {
                     self.port_nets.push(format!("ground [{}:{}] {net};", bus.msb, bus.lsb));
@@ -2158,10 +2384,7 @@ impl ElabCtx<'_> {
             for bit in (lo..=hi).filter(|_| own.is_none()) {
                 let text = bound_bits.get(&bit).cloned().unwrap_or_else(|| {
                     let bit_name = bus_bit_name(&bus.base_name, bit);
-                    let fresh = ident(&format!(
-                        "{prefix}open__{}",
-                        bit_name.to_string().replace(['[', ']'], "_")
-                    ));
+                    let fresh = self.open_net(target_id, &target, prefix, &bit_name);
                     let discipline = target
                         .nodes
                         .iter()
@@ -2216,34 +2439,29 @@ impl ElabCtx<'_> {
         // base name of a bus port never legally appears standalone in
         // Verilog-A (every use requires a bit-select), so it must not get
         // its own `scope.subst` entry.
-        for bus in target.buses.iter().chain(target.var_arrays.iter()) {
-            if port_names.contains(&bus.base_name) {
+        // A named block of the module is an item of the instance as its variables are:
+        // "each module instance and named begin-end block define a new branch of the
+        // hierarchy" (Verilog-AMS 2023, 6.7). Two instances of the module are two blocks.
+        for (name, kind) in declared_names(self.tree, &target) {
+            let is_net = matches!(kind, "net" | "bus");
+            let is_port = port_names.iter().any(|port| **port == *name);
+            if is_port || (is_net && scope.subst.contains_key(&name)) {
                 continue;
             }
-            scope
-                .subst
-                .entry(bus.base_name.to_string())
-                .or_insert_with(|| ident(&format!("{prefix}{}", bus.base_name)));
-        }
-        for item in &target.items {
-            let renamed = match *item {
-                ModuleItem::Variable(id) => Some(self.tree[id].name.clone()),
-                ModuleItem::Parameter(id) => Some(self.tree[id].name.clone()),
-                ModuleItem::Branch(id) => Some(self.tree[id].name.clone()),
-                ModuleItem::Function(id) => Some(self.tree[id].name.clone()),
-                ModuleItem::AliasParameter(id) => Some(self.tree[id].name.clone()),
-                ModuleItem::NamedEvent(id) => Some(self.tree[id].name.clone()),
-                ModuleItem::Genvar(id) => Some(self.tree[id].name.clone()),
-                _ => None,
-            };
-            if let Some(name) = renamed {
-                scope.subst.insert(name.to_string(), ident(&format!("{prefix}{name}")));
-            }
+            scope.subst.entry(name.clone()).or_insert_with(|| ident(&format!("{prefix}{name}")));
+            self.claim(&target, prefix, &name, kind);
         }
 
         // the nets that the module uses without a declaration are nets of the instance
-        for name in self.implicit.get(&target_id).into_iter().flat_map(|nets| nets.keys()) {
+        let implicit: Vec<String> = self
+            .implicit
+            .get(&target_id)
+            .into_iter()
+            .flat_map(|nets| nets.keys().cloned())
+            .collect();
+        for name in implicit {
             scope.subst.insert(name.clone(), ident(&format!("{prefix}{name}")));
+            self.claim(&target, prefix, &name, "net");
         }
 
         let body = self.render_items(target_id, &scope, param_binding, &port_names, prefix);
@@ -2271,6 +2489,19 @@ impl ElabCtx<'_> {
             module.items.iter().any(|it| matches!(it, ModuleItem::Instantiation(_)));
         if !has_instantiation {
             return module_ast.syntax().text().to_string();
+        }
+
+        self.names.clear();
+        self.path.clear();
+        let implicit = self.implicit.get(&module_id).into_iter().flat_map(|nets| nets.keys());
+        let implicit: Vec<_> = implicit.map(|name| (name.clone(), "net")).collect();
+        for (name, kind) in declared_names(self.tree, module).into_iter().chain(implicit) {
+            let origin = Origin {
+                item: format!("{kind} '{name}'"),
+                path: Vec::new(),
+                module: module.name.to_string(),
+            };
+            self.names.entry(name).or_insert(origin);
         }
 
         let items: Vec<_> = module_ast.module_items().collect();
@@ -4525,5 +4756,101 @@ endmodule
         let front = ["`default_transition 0", "", "`default_transition 0.0", ""];
         let db = CompilationDB::new_virtual(&transition_hierarchy(front, filter)).unwrap();
         assert_eq!(diagnosed(&db), (String::new(), true));
+    }
+
+    // "Inside any module, each module instance and named begin-end block define a new
+    // branch of the hierarchy." "Each node in the hierarchical name tree is treated as a
+    // separate scope with respect to identifiers." (Verilog-AMS 2023, 6.7) The named block
+    // of an instance has the name of the instance in front of its own, as the other items
+    // of the instance have: before, two instances of a module with a named block were two
+    // blocks of one name. The name of an attribute is no name of the module: before, a
+    // parameter `desc` took the attribute `desc` of every item with it. The net of a port
+    // that is left open has a name that nothing else has.
+    #[test]
+    fn names_of_an_instance() {
+        let source = r#"`include "disciplines.vams"
+module leaf(p, n, q);
+    inout p, n, q;
+    electrical p, n, q;
+    electrical open__q;
+    (* desc = "conductance", units = "S" *) parameter real desc = 1.0;
+    (* type = "instance" *) parameter real type = 2.0;
+    analog begin : blk
+        real loc;
+        loc = desc * type * V(p, open__q);
+        I(p, open__q) <+ loc;
+        I(open__q, n) <+ V(open__q, n);
+    end
+    analog I(q, n) <+ 1e-3 * blk.loc;
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, b), x2(b, a);
+    analog begin : blk
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+"#;
+        let out = flattened(source);
+        let top = module_of(&out, "top");
+        for text in [
+            "analog begin : x1__blk",
+            "analog begin : x2__blk",
+            "analog begin : blk",
+            "analog I(x1__open__q_, b) <+ 1e-3 * x1__blk.loc;",
+            "analog I(x2__open__q_, a) <+ 1e-3 * x2__blk.loc;",
+            "electrical x1__open__q;",
+            "electrical x1__open__q_;",
+            r#"(* desc = "conductance", units = "S" *) parameter real x1__desc = 1.0;"#,
+            r#"(* type = "instance" *) parameter real x2__type = 2.0;"#,
+            "loc = x2__desc * x2__type * V(b, x2__open__q);",
+        ] {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+    }
+
+    // The items of an instance are items of the module that has it where the instances
+    // are flattened, and two of them can have one name there: that is said at the
+    // instantiation, once, and not as an error of the flattened text.
+    #[test]
+    fn a_name_of_two_items_is_refused_at_the_instantiation() {
+        let block = "analog begin : blk\n        I(p, n) <+ g * V(p, n);\n    end";
+        let leaf = hierarchy("", "").replace("analog I(p, n) <+ g * V(p, n);", block);
+        let wrong = [
+            (
+                "real x1__g;\n    leaf x1(a, b);",
+                "leaf x1(a, b);",
+                "parameter 'g' of instance 'x1' (module 'leaf') and variable 'x1__g' of module \
+                 'top' both have the name 'x1__g' where the instances are flattened: rename the \
+                 instance or that item of the module",
+            ),
+            (
+                "leaf x_0(a, b);\n    leaf x[0:1](c, b);",
+                "leaf x[0:1](c, b);",
+                "parameter 'g' of instance 'x[0]' (module 'leaf') and parameter 'g' of instance \
+                 'x_0' (module 'leaf') both have the name 'x_0__g' where the instances are \
+                 flattened: rename one of the two instances",
+            ),
+            (
+                "leaf x1(a, b);\n    electrical x1__blk;",
+                "leaf x1(a, b);",
+                "block 'blk' of instance 'x1' (module 'leaf') and net 'x1__blk' of module 'top' \
+                 both have the name 'x1__blk'",
+            ),
+        ];
+        for (items, at, message) in wrong {
+            let source = leaf
+                .replace("    \n    analog begin\n", &format!("    {items}\n    analog begin\n"));
+            assert!(source.contains(items), "{source}");
+            let error = match CompilationDB::new_virtual(&source) {
+                Ok(_) => panic!("{items} was accepted"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(message), "{items}: {error}");
+            assert_eq!(error.matches("-->").count(), 1, "{items}: {error}");
+            let line = 1 + source.lines().position(|line| line.trim() == at).unwrap();
+            assert!(error.contains(&format!("--> /root.va:{line}:")), "{items}: {error}");
+        }
     }
 }

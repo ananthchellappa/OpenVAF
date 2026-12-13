@@ -28,6 +28,7 @@ mod expressions;
 mod functions;
 mod genvar;
 mod ground;
+mod instance_names;
 mod instances;
 mod jacobian_const;
 mod jumps;
@@ -3082,6 +3083,10 @@ harness! {
         Test::new("instances_implicit_nets", &instances::implicit_nets),
         Test::new("instances_detection", &instances::detection),
         Test::new("instances_parameter_lists", &instances::parameter_lists),
+        Test::new("instance_names_scopes", &instance_names::scopes),
+        Test::new("instance_names_attributes", &instance_names::attributes),
+        Test::new("instance_names_collisions", &instance_names::collisions),
+        Test::new("instance_names_generated", &instance_names::generated),
         Test::new("param_dependence_follows", &param_dependence::follows),
         Test::new("param_dependence_range", &param_dependence::range),
         Test::new("local_params_hidden", &local_params::hidden),

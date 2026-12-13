@@ -38,7 +38,7 @@ Verilog-A constructs that do not introduce hidden state
 - `laplace_nd`, `laplace_np`, `laplace_zd`, and `laplace_zp`
 - `analysis()` with one name or with a list: `analysis("ac", "noise")` is 1 if one of the names is the analysis that runs (Verilog-AMS 2023, 4.6.1). Which names are true in which evaluation is the simulator's side
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
-- module instantiation (via flattening). A port is connected to a net, to a bit or a part of a bus, or to a concatenation of these: `bus4 x1({a, c, w[1:0]}, b);`. A net between instances need not be declared, and a net of a discipline without a flow (`voltage`) connects to a port with one (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one)). In the module of an instance `$param_given` and `$port_connected` are what the instantiation says, and a parameter is assigned by order, by its name or by an alias: `nmos2 #(.trise(5)) m1(d, g, s, b);` (see [The parameters of an instantiation](#the-parameters-of-an-instantiation-param_given-and-port_connected))
+- module instantiation (via flattening). A port is connected to a net, to a bit or a part of a bus, or to a concatenation of these: `bus4 x1({a, c, w[1:0]}, b);`. A net between instances need not be declared, and a net of a discipline without a flow (`voltage`) connects to a port with one (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one)). In the module of an instance `$param_given` and `$port_connected` are what the instantiation says, and a parameter is assigned by order, by its name or by an alias: `nmos2 #(.trise(5)) m1(d, g, s, b);` (see [The parameters of an instantiation](#the-parameters-of-an-instantiation-param_given-and-port_connected)). An instance is a scope of its own: its named blocks are blocks of the instance, so that a module with a named block has more than one instance, and its parameters keep their attributes (see [The names of an instance](#the-names-of-an-instance))
 - escaped identifiers, `` \\net+1 ``: the name is the text between the backslash and the white space (see [Escaped identifiers](#escaped-identifiers))
 - the flows at a node from the branches to other nodes are in its equation: `I(q) <+ 2.0 * V(q); I(a, q) <+ 1m;` has a solution (see [The flows at a node from the branches to other nodes](#the-flows-at-a-node-from-the-branches-to-other-nodes))
 - a product of two values that depend on the potential of a node of a noise network, `V(q) * (1.0 + V(q))`, compiles and has its derivative in the matrix (see [A product at a node of a noise network](#a-product-at-a-node-of-a-noise-network))
@@ -763,6 +763,77 @@ Tokens that no blank separates. Where the tokens that a macro leaves stand again
 the comment of the macro took in the rest of the line, `*V(p, n);`. A `` `define `` with a text and a comment behind it is in 10 of the 26 model folders of the integration tests (counted in their text). Now the preprocessor makes a blank between two such tokens where they would read as something else, and a newline behind a comment to the end of the line that ends the text of a macro; see [Compiler directives](#compiler-directives).
 
 Tests: `instances_ports` (19 lists that keep the rules, with `-s` and without: the nodes of the descriptor and the currents at every node), `instances_port_errors` (15 that do not compile), the UI test `instance_port_errors.va`, and in `hir` `port_connection_errors_are_reported`, `syntax_errors_of_an_instantiation_are_reported`, `errors_are_reported_against_the_source`, `warnings_are_reported_against_the_source`, `the_options_decide_again` and `macros_of_a_flattened_file_keep_their_blanks`. Checked in ngspice with `-s` and without: 100 checks in `local-probes/ngspice-ver_55/instance-ports` (16 circuits by their currents, 15 lists that are refused with one error at their line, three errors elsewhere in the file). For what a port is connected to: `instances_concatenations` (17 concatenations by the currents at every node and 17 that are refused with their message, with `-s` and without), `instances_not_a_net` (15 connections to what is no net: the message, once, at the line of the connection in the file as it was written, no library), `instances_implicit_nets` (six circuits with nets that are not declared by the currents at every node, two refusals), the lint through the command line in `undeclared_net_lint` of the driver (six sets of flags), `instances_sizes` (five arrays of instances by the currents at every node, seven sizes that do not match), the exit status in `exit_status` of the driver, and in `hir` `concatenation_connects_a_bus_port`, `replication_connects_an_input_port`, `invalid_concatenations_are_refused`, `concatenations_resolve_through_parent_bindings`, `computed_index_of_a_concatenated_bus_port`, `concatenations_of_many_nets` (1 to 257 nets), `concatenation_and_an_array_of_instances`, `what_is_no_net_is_refused_at_the_connection`, `a_net_that_is_not_declared_is_a_net`, `incompatible_disciplines_are_refused_at_the_connection`, `the_sizes_of_a_port_and_of_its_connection_match` and `port_connection_refusals_have_their_place`. Checked in ngspice with `-s` and without: 306 checks in `local-probes/ngspice-ver_55/concat-ports` (19 circuits with a concatenation, five with an array of instances, one with a net at every bit and three with a concatenation of 8, 64 and 300 nets by their currents; 19 concatenations, 8 sizes that do not match and 30 connections to what is no net or to a net of a discipline that is not compatible, refused with their message at their line and status 65; five circuits with nets that the check lets through; 15 circuits with nets that are not declared, by their currents and their warnings: between instances, by name, in a concatenation, at an array of instances, in a module in between, three levels deep in arrays of instances, thermal nets, a chain of 8, 64 and 300 instances through 7, 63 and 299 such nets).
+
+The names of an instance
+========================
+"Inside any module, each module instance and named begin-end block define a new branch of the hierarchy." "Each node in the hierarchical name tree is treated as a separate scope with respect to identifiers. A particular identifier can be declared only once in any scope." (Verilog-AMS 2023, 6.7) "An identifier shall be used to declare only one item within a scope." (6.8)
+
+The compiler writes the items of an instance into the module that has it, each with the name of the instance and two underscores in front of its own name. These are the names that a simulator has for the nodes and the parameters:
+
+| in the file | in the compiled module |
+|---|---|
+| the net `mid` of the instance `x1` | the node `x1__mid` |
+| the parameter `g` of the instance `y` of the instance `x1` | the parameter `x1__y__g` |
+| the parameter `g` of `x[0]` and of `x[-1]`, of the array of instances `x[-1:0]` | `x_0__g` and `x_m1__g` |
+| the port `n` of the instance `x1`, left open | the node `x1__open__n` |
+
+Four things were not as the sentences above have them.
+
+**A named block.** The named block of an instance kept its name, so two instances of a module with a named block were two blocks of one name in the module that has them:
+
+```verilog
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    analog begin : blk
+        real loc;
+        loc = g * V(p, n);
+        I(p, n) <+ loc;
+    end
+endmodule
+module top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    leaf x1(a, b);
+    leaf x2(a, c);
+endmodule
+```
+
+was `'blk' was already declared in this scope`, at a line of `FILE__elaborated.va`, a text that is not on disk. So was one instance of `leaf` in a module with a block `blk` of its own. Now the block of an instance is a block of the instance (`x1__blk`), with its variables and the blocks inside of it, and a path into it in its module (`blk.loc`) is one into the block of the instance.
+
+**The name of an attribute.** The names of the module of an instance are replaced as whole words in its text, and the name of an attribute was taken for one of them. In a module with a parameter `type`, the attribute `(* type = "instance" *)` of every parameter became `(* x1__type = "instance" *)`, which says nothing, and the instance parameters of the module were model parameters of the module that has the instance. With a parameter `desc`, every description was lost the same way. `integration_tests/MVSG_CMC/mvsg_cmc.va` has a parameter `type` and four instance parameters (`w`, `l`, `ngf`, `dtemp`). As the instance `x1` of another module, with `n1 d g 0 0 m x1__w=200e-6` in the netlist: ngspice said `unknown parameter (x1__w)` and ran nothing (measured with this rule switched off in the compiler of this change), and now runs the operating point. The name of an attribute is the name that follows `(*` and the one that follows a comma of the list ("attr_spec ::= attr_name [ = constant_expression ]", Syntax 2-4), and stays as it is written.
+
+**Two items with one name.** An item of the module that has the instance can have the name that an item of the instance gets, and so can an item of another instance. By the sentences above the file has no error. Before, it was refused as an error of the flattened text (`multiple discipline declarations for net 'x1__mid'`, `'x_0__g' was already declared in this scope`, one for every such name). Now it is refused at the instantiation, in the file as it was written, once for what has the name and with both items:
+
+```
+error: net 'mid' of instance 'x1' (module 'kinds') and net 'x1__mid' of module 'top' both have the name 'x1__mid' where the instances are flattened: rename the instance or that item of the module
+   --> top.va:93:11
+   |
+93 |     kinds x1(a, b);
+   |           ^^^^^^^^
+```
+
+In the table `kinds(p, n)` is a module with a net `mid`, a parameter `g` and a named block `blk`, among other items:
+
+| the items of `top` | the two items |
+|---|---|
+| `electrical x1__mid;` `kinds x1(a, b);` | net `mid` of instance `x1`, net `x1__mid` of module `top` |
+| `kinds x1(a, b);` `analog begin : x1__blk ... end` | block `blk` of instance `x1`, block `x1__blk` of module `top` |
+| `kinds x_0(a, b);` `kinds x[0:1](c, b);` | net `mid` of instance `x[0]`, net `mid` of instance `x_0` |
+| `mid2 x1(a, b);` `kinds x1__y(a, c);`, where `mid2` has the instance `y` of `kinds` | net `mid` of instance `x1__y`, net `mid` of instance `x1.y` |
+| `deep x1(a, b);` `kinds x1__y(a, c);`, where `deep` has the net `y__mid` | net `mid` of instance `x1__y`, net `y__mid` of instance `x1` |
+
+That such a file is refused is a limit of this compiler and no rule of the language. The names of the compiled module are plain names, and a netlist sets a parameter by one of them (`x1__g`): a second item of that name would have to get another one, and which of the two the netlist means would depend on the rest of the file. Two items of instances that are both inside of one instance are two items of the module of that instance, and are said once, where that module has its instantiations.
+
+**The net of a port that is left open.** Its name is `open__` and the name of the port, behind the names of the instances. The module of the instance can have an item of that name, and so can what is written into the module before it; the user has no instance to rename then. The net gets underscores at its end until nothing has the name: `x1__open__q_` where the module of `x1` has a net `open__q` beside the port `q`, `x1__open__q_0__` for the bit `q[0]` of a bus port beside a port `q_0_`. Before, each was `multiple discipline declarations for net ...` in the flattened text.
+
+Not done:
+
+- A path from outside into an instance: `V(x1.mid)`, `x1.blk.loc`, `x1.g` in the module that has `x1`. "Hierarchical references to analog branches and nets can be done in both analog as well as digital blocks." (6.7) It is refused at its place: `expected a scope but found instance 'x1'`.
+- An item of an instance that gets the name of the net of an open port of an instance that is written before it (`vee x1(a);` `kinds x1__open(a, c);`, where `vee` has the port `v` and `kinds` a variable `v`) is refused as two items with one name. In the other order the net gives way.
+
+Tests: `instance_names_scopes` (13 lists of items with `-s` and without: the nodes of the descriptor and the current at every node, among them two and three instances of a module with a named block, a block of that name in the module itself and in a module that is an instance, a path into a block, the nets of open ports), `instance_names_attributes` (the description, the units and the kind of the parameters of an instance are those of its module), `instance_names_collisions` (21 files that are refused: both items, one message, the line of the instantiation, no library), `instance_names_generated` (24 files with `-s` and without, more with `INSTANCE_SEEDS`: up to six modules with instances of each other and names that can be those of other instances; a file is refused for a name that two items have and for no other, and the others have the nodes and the currents of their instances), and in `hir` `names_of_an_instance` and `a_name_of_two_items_is_refused_at_the_instantiation` (the text that the compiler makes, and the messages). A run of the last one with 300 files and up to 300 instances (`INSTANCE_SEEDS=300 INSTANCE_LIMIT=300`): 234 files compile and 66 are refused, with `-s` and without, each as the reference has it; 15 of the files have more than 100 instances where they are flattened, the largest 298, and the deepest has six levels. In ngspice with KLU, ngspice with Sparse and VACASK: 330 checks in `local-probes/ngspice-ver_55/instance-names` (15 cases, two of them with a parameter of an instance set from the netlist on the model and on the instance, and five files that are refused). The 112 libraries of the models of `integration_tests` and the 517 of the probes have the same bytes as before.
 
 The parameters of an instantiation, `$param_given` and `$port_connected`
 ========================================================================
