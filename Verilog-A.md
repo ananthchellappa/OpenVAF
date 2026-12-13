@@ -43,6 +43,7 @@ Verilog-A constructs that do not introduce hidden state
 - the flows at a node from the branches to other nodes are in its equation: `I(q) <+ 2.0 * V(q); I(a, q) <+ 1m;` has a solution (see [The flows at a node from the branches to other nodes](#the-flows-at-a-node-from-the-branches-to-other-nodes))
 - a product of two values that depend on the potential of a node of a noise network, `V(q) * (1.0 + V(q))`, compiles and has its derivative in the matrix (see [A product at a node of a noise network](#a-product-at-a-node-of-a-noise-network))
 - a capacitor in a noise network: `I(q) <+ V(q) / r + ddt(c * V(q)) + white_noise(pwr, "n");` has the pole at 1 / (2 pi r c) in its noise (see [A capacitor in a noise network](#a-capacitor-in-a-noise-network))
+- a net that is tied to the reference node and to another net, `V(n1) <+ 0; V(n1, n2) <+ 0;`: both are the reference node in ngspice as well, in whatever order the statements are (see [A net that is tied to the reference node and to another net](#a-net-that-is-tied-to-the-reference-node-and-to-another-net))
 - a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator; a net that nothing is connected to is no unknown of the simulator either (see [A net that is declared ground](#a-net-that-is-declared-ground))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
@@ -906,6 +907,37 @@ Before, these models had no induced gate noise when compiled with this compiler:
 Of the 629 recorded libraries (517 and 112), 621 have the same bytes as before. The 8 that changed are these four models, each with `-s` and without.
 
 Tests: `charge_at_a_node_at_zero` in `openvaf/sim_back/src/dae/tests.rs` (eight modules: the entries of the matrix that have a capacitance; seven failed before), `small_signal_charge_at_a_node_at_zero` (twelve modules with `-s` and without: the flow and the charge at every node and every entry of the matrix), and the snapshot `psp103` of `openvaf/test_data/contributions`, whose three charges are now kept. The defect was found by `networks_linear`: 240 random networks of conductances, capacitances and sources of current and of potential on up to six nets, each compared with the solution and the matrix that the test computes itself. In the simulators: `local-probes/ngspice-ver_55/noise-network/run.py` (1086 checks, among them the four real models: the noise at the gate at 1 MHz, its rise with the frequency, and the three simulators against each other).
+
+A net that is tied to the reference node and to another net
+===========================================================
+
+`V(n1) <+ 0;` makes the net `n1` the reference node, and `V(n1, n2) <+ 0;` makes `n1` and `n2` one node. The compiler describes each as a pair of nodes that the simulator collapses (`collapsible` in the descriptor), and the set-up of an instance says which pairs are collapsed in it.
+
+```verilog
+V(n1) <+ 0;
+V(n1, n2) <+ 0;
+I(a, n2) <+ 1m * V(a, n2);
+```
+
+The pairs were written in the order of the statements: `(n1, gnd)`, `(n1, n2)`. ngspice collapses the pairs one after the other in the order of the list (`collapse_nodes` in `src/osdi/osdisetup.c`, the same in stock ngspice), and when the second pair comes, `n1` is the reference node already, which that code takes for a node like the others: `n1` gets the node of `n2` again, and neither is at the reference node. The count of the nodes is one too low after that, and the last node of the instance is read from beyond the list of its nodes. There is no message. With the two statements the other way round the result is right.
+
+Now the pair of a net with the reference node is written behind the pairs of two nets where the net is tied to another net, so that the nets are one node when that node is made the reference node. That holds in whatever order the statements are, and whichever of them a parameter switches off. `V(n1, n2) <+ 0;` and `V(n2, n1) <+ 0;` are one pair. The pair of a net that is tied to no other net stays where its statement is (the thermal node of a transistor model, `V(t) <+ 0;`): the list of a module without such a net is as it was.
+
+Before and now, measured with 1 mS from `a` (at 1 V) to each of `n1`, `n2` and `n3`, and 1 mS from `n3` to the reference node, 20 sets of ties and parameters, each compiled with `-s` and without (compiler `d3fe3b21` before, ngspice `f26d7b3c`):
+
+| The ties | Before | Now |
+|---|---|---|
+| `V(n1) <+ 0; V(n1, n2) <+ 0;` (also with `V(n2, n1)`, with `V(n2) <+ 0;` in front, with a net that is declared ground, and with either tie under a parameter that is on) | ngspice with KLU and with Sparse: 1.001 mA, `n1` at 1 V, no message; 2.501 mA is right, and VACASK has it | 2.501 mA in the three |
+| `V(b1) <+ 0; V(b2) <+ 0;` with `branch (n1, n2) b1; branch (n2, n1) b2;` | two pairs, `(n1, n2)` and `(n2, n1)`; ngspice with KLU and with Sparse: 0.751 mA, `n1` at 0.75 V, no message; 0.501 mA is right, and VACASK has it | one pair; 0.501 mA in the three |
+| the same ties with the tie of the two nets first, a chain of ties with the reference node at an end or inside, a tie without the reference node, a tie to a terminal, `V(n1, n2) <+ 0; V(n2, n1) <+ 0;` | right | right |
+
+Before, ngspice was right for 13 of the 20 sets, with KLU and with Sparse alike, and VACASK for all. Now the 20 are right in the three.
+
+Of the models of `integration_tests`, BSIMSOI has such nets. It ties its body nodes `b` and `p` to the reference node (`V(b) <+ 0;`, `V(p) <+ 0;`) and to each other and to inner nodes (`V(b, p) <+ 0; V(b, db) <+ 0; V(b, sb) <+ 0; V(b, si) <+ 0;`). Its pairs `(b, gnd)` and `(p, gnd)` were the first two of its list and are the last two, so its library has other bytes (of the 629 recorded libraries these 2, BSIMSOI compiled with `-s` and without; the other 627 have the same bytes). Its results are the same: with 384 sets of its selectors (4 to 7 connected terminals, `SOIMOD` 0 to 3, `SHMOD` with `RTH0`, `TNODEOUT`, `RBODYMOD`, `RBODY`), each compiled with `-s` and without, the operating point with all its digits and the messages are the same before and now in ngspice with KLU and with Sparse (a result for the 384) and in VACASK (a result for 244; for the others it stops with the same message before and now: no convergence, or a singular matrix at the thermal node). The model has each of these ties to the reference node under `$port_connected` of that port, and ngspice does not carry out a tie at a connected terminal (see below), which is why the old order did no harm there.
+
+Not the compiler's to cure, and reported to the ngspice session, which has it as its next job: a pair that says what the pairs before it say already. Three ties in a ring, a tie between two nets that are both the reference node, or a second pair with the reference node give 3.001 mA in ngspice where 0.751 mA and 2.501 mA are right: of 5 such sets ngspice is right for 2, before and now, and VACASK for the 5. Which ties are on is known at the set-up of the instance only (`if (p) V(n1, n2) <+ 0;`), so no order of the list can help there: the simulator has to skip such a pair. The same holds for a tie that joins two terminals, or a terminal and the reference node (`V(a, b) <+ 0;` with two ports): VACASK makes the two circuit nodes one, ngspice drops the tie without a message and the module is an open circuit there. A compiler that wrote a source of 0 V for every tie at a port would add an unknown to every transistor whose thermal port is tied to the reference node, so this is left to the simulator as well.
+
+Tests: `ground_ties` (19 sets with `-s` and without: the order of the pairs, that no two pairs have the same two nets, the unknowns of the simulation and the flows; before, 13 of the sets had a difference: the pair with the reference node in front of a tie in 12, of which 7 stopped the set-up in the simulator of the tests, and two pairs with the same nets in 1), and `networks_linear` with `NETWORK_SEEDS=80` (3200 networks), which found it: three of its networks stopped the set-up. In the simulators: `local-probes/ngspice-ver_55/collapse-order/run.py` (180 checks, and 12 notes for what is ngspice's to skip; 28 of the checks failed before).
 
 Local parameters
 ================

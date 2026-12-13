@@ -40,6 +40,7 @@ impl NodeCollapse {
         }
         // the nets that a potential of zero ties to another net (or to the reference node)
         let mut tied: AHashSet<SimUnknown> = AHashSet::new();
+        let mut hints = Vec::new();
         for kind in init.intern.callbacks.iter() {
             if let CallBackKind::CollapseHint(hi, lo) = *kind {
                 let hi = dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(hi));
@@ -47,7 +48,50 @@ impl NodeCollapse {
                     lo.map(|lo| dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(lo)));
                 tied.insert(hi);
                 tied.extend(lo);
-                pairs.insert((hi, lo));
+                hints.push((hi, lo));
+            }
+        }
+        // A net that is tied to another net has its pair with the reference node behind the
+        // pairs of two nets.
+        //
+        // A simulator may collapse the pairs one after the other in the order of this list,
+        // each time giving the one node the name of the other (ngspice does). With
+        // `V(n1) <+ 0; V(n1, n2) <+ 0;` in the order of the statements, n1 is the reference
+        // node when its pair with n2 comes. A simulator that takes the reference node for a
+        // node like the others at that point gives n1 the node of n2 again, and n2 is not at
+        // the reference node: ngspice solved such a module with n1 and n2 as an unknown, and
+        // read the last node of the instance from beyond the list of its nodes. With the
+        // pairs of two nets first, the nets are one node when that node is made the
+        // reference node, in whatever order the statements are and whichever of them a
+        // parameter switches off. The pair of a net that is tied to no other net stays where
+        // its statement is: the order of the pairs of a module without such a net is as it
+        // was.
+        //
+        // `V(n1, n2) <+ 0;` and `V(n2, n1) <+ 0;` are one pair: the second one says what the
+        // first one says already, which the same simulator does not expect either.
+        let mut tied_to_a_net: AHashSet<SimUnknown> = AHashSet::new();
+        for &(hi, lo) in &hints {
+            if let Some(lo) = lo {
+                tied_to_a_net.insert(hi);
+                tied_to_a_net.insert(lo);
+            }
+        }
+        for &(hi, lo) in &hints {
+            match lo {
+                Some(lo) => {
+                    if !pairs.contains(&(lo, Some(hi))) {
+                        pairs.insert((hi, Some(lo)));
+                    }
+                }
+                None if !tied_to_a_net.contains(&hi) => {
+                    pairs.insert((hi, None));
+                }
+                None => (),
+            }
+        }
+        for &(hi, lo) in &hints {
+            if lo.is_none() && tied_to_a_net.contains(&hi) {
+                pairs.insert((hi, None));
             }
         }
         // "Each ground declaration is associated with an already declared net of continuous
@@ -130,7 +174,12 @@ impl NodeCollapse {
     /// indicates that a collapse hint was provided, `f` is called
     /// for each pair of nodes that should be collapsed together
     pub fn hint(&self, hi: SimUnknown, lo: Option<SimUnknown>, mut f: impl FnMut(CollapsePair)) {
-        let pair = self.pairs.unwrap_index(&(hi, lo));
+        // two nets are one pair, in whichever order a statement has them
+        let pair = self
+            .pairs
+            .index(&(hi, lo))
+            .or_else(|| self.pairs.index(&(lo?, Some(hi))))
+            .expect("every collapse hint has its pair");
         f(pair);
         for extra_pair in self.extra_pairs[pair].iter() {
             f(extra_pair)

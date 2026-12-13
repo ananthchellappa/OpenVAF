@@ -19,6 +19,10 @@
 //! is: what its potential is, is the simulator's to say. A second name of a net
 //! (`V(alias, mid) <+ 0;`) is left as it is too: it is that net, and not the reference node.
 //!
+//! A net that a potential of zero ties to the reference node and to another net
+//! (`V(n1) <+ 0; V(n1, n2) <+ 0;`): both nets are the reference node, in whatever order the
+//! statements are ([`ties`]).
+//!
 //! Before, the node was an unknown of its own that no potential was read from: its column of
 //! the matrix was empty. VACASK stopped ("NaN found in vector, row node 'nx:gnd'"), ngspice
 //! with KLU gave 0 V at every node of the circuit where the net was not the last one of the
@@ -453,5 +457,296 @@ pub fn unconnected() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// A net that is tied to the reference node and to another net.
+///
+/// `V(n1) <+ 0;` makes n1 the reference node and `V(n1, n2) <+ 0;` makes n1 and n2 one node.
+/// The descriptor has a pair of nodes for each, and a simulator may collapse the pairs one
+/// after the other in the order of the list (ngspice does, and the simulator of these tests
+/// does it in the same way). With the pair of n1 and the reference node in front of the pair
+/// of n1 and n2, as the statements are, n1 was the reference node already when its pair
+/// with n2 came, and the set-up stopped here; ngspice went on with n1 and n2 as one unknown
+/// that is not the reference node. The pair of such a net with the reference node is behind
+/// the pairs of two nets now, and a tie that is written twice, with its nets in both orders,
+/// is one pair. The pair of a net that is tied to no other net stays where its statement is.
+pub fn ties() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // the ties in the order of the statements (the second net, and whether the parameter sw
+    // switches the tie), the value of sw, the nets at the reference node, the groups of the
+    // other nets that are one node (the first one of a group names the unknown)
+    type Tie = (&'static str, Option<&'static str>, bool);
+    type Case = (
+        &'static str,
+        &'static [Tie],
+        f64,
+        &'static [&'static str],
+        &'static [&'static [&'static str]],
+    );
+    const ALL: &[&str] = &["n1", "n2", "n3"];
+    let cases: [Case; 19] = [
+        (
+            "ground_tie",
+            &[("n1", None, false), ("n1", Some("n2"), false)],
+            1.0,
+            &["n1", "n2"],
+            &[&["n3"]],
+        ),
+        (
+            "tie_ground",
+            &[("n1", Some("n2"), false), ("n1", None, false)],
+            1.0,
+            &["n1", "n2"],
+            &[&["n3"]],
+        ),
+        (
+            "ground_tie_reversed",
+            &[("n1", None, false), ("n2", Some("n1"), false)],
+            1.0,
+            &["n1", "n2"],
+            &[&["n3"]],
+        ),
+        (
+            "tie_reversed_ground",
+            &[("n2", Some("n1"), false), ("n1", None, false)],
+            1.0,
+            &["n1", "n2"],
+            &[&["n3"]],
+        ),
+        (
+            "ground_other_end",
+            &[("n2", None, false), ("n1", Some("n2"), false)],
+            1.0,
+            &["n1", "n2"],
+            &[&["n3"]],
+        ),
+        (
+            "chain_from_ground",
+            &[("n2", None, false), ("n1", Some("n2"), false), ("n2", Some("n3"), false)],
+            1.0,
+            ALL,
+            &[],
+        ),
+        (
+            "chain_ground_inside",
+            &[("n1", Some("n2"), false), ("n2", None, false), ("n2", Some("n3"), false)],
+            1.0,
+            ALL,
+            &[],
+        ),
+        (
+            "chain_to_ground",
+            &[("n1", Some("n2"), false), ("n2", Some("n3"), false), ("n3", None, false)],
+            1.0,
+            ALL,
+            &[],
+        ),
+        ("tie_alone", &[("n1", Some("n3"), false)], 1.0, &[], &[&["n1", "n3"], &["n2"]]),
+        // a net that is tied to no other net: its pair stays where its statement is
+        (
+            "untied_first",
+            &[("n3", None, false), ("n1", Some("n2"), false)],
+            1.0,
+            &["n3"],
+            &[&["n1", "n2"]],
+        ),
+        (
+            "switched_tie",
+            &[("n1", None, false), ("n1", Some("n2"), true)],
+            1.0,
+            &["n1", "n2"],
+            &[&["n3"]],
+        ),
+        (
+            "switched_tie",
+            &[("n1", None, false), ("n1", Some("n2"), true)],
+            0.0,
+            &["n1"],
+            &[&["n2"], &["n3"]],
+        ),
+        (
+            "switched_ground",
+            &[("n1", None, true), ("n1", Some("n2"), false)],
+            1.0,
+            &["n1", "n2"],
+            &[&["n3"]],
+        ),
+        (
+            "switched_ground",
+            &[("n1", None, true), ("n1", Some("n2"), false)],
+            0.0,
+            &[],
+            &[&["n1", "n2"], &["n3"]],
+        ),
+        (
+            "switched_both",
+            &[("n1", None, true), ("n1", Some("n2"), true), ("n2", Some("n3"), false)],
+            1.0,
+            ALL,
+            &[],
+        ),
+        (
+            "switched_both",
+            &[("n1", None, true), ("n1", Some("n2"), true), ("n2", Some("n3"), false)],
+            0.0,
+            &[],
+            &[&["n1"], &["n2", "n3"]],
+        ),
+        // the same tie on two branches with a name, whose nets are in the two orders
+        (
+            "twice_named",
+            &[("b1", None, false), ("b2", None, false)],
+            1.0,
+            &[],
+            &[&["n1", "n2"], &["n3"]],
+        ),
+        // the same tie twice, with its nets in both orders: one pair
+        (
+            "twice",
+            &[("n1", Some("n2"), false), ("n2", Some("n1"), false)],
+            1.0,
+            &[],
+            &[&["n1", "n2"], &["n3"]],
+        ),
+        (
+            "twice_and_ground",
+            &[("n1", None, false), ("n1", Some("n2"), false), ("n2", Some("n1"), true)],
+            1.0,
+            &["n1", "n2"],
+            &[&["n3"]],
+        ),
+    ];
+
+    // the pairs of some of the modules, in their order
+    let listed: [(&str, &[&str]); 7] = [
+        ("ground_tie", &["(n1, n2)", "(n1, gnd)"]),
+        ("tie_ground", &["(n1, n2)", "(n1, gnd)"]),
+        ("ground_tie_reversed", &["(n2, n1)", "(n1, gnd)"]),
+        ("chain_ground_inside", &["(n1, n2)", "(n2, n3)", "(n2, gnd)"]),
+        ("twice", &["(n1, n2)"]),
+        ("twice_named", &["(n1, n2)"]),
+        ("untied_first", &["(n3, gnd)", "(n1, n2)"]),
+    ];
+
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        for (name, ties, sw, grounded, groups) in &cases {
+            let what = format!("compact={compact}, {name}, sw={sw}");
+            let mut body: Vec<String> = ties
+                .iter()
+                .map(|(hi, lo, switched)| {
+                    let nets = lo.map_or(hi.to_string(), |lo| format!("{hi}, {lo}"));
+                    format!("{}V({nets}) <+ 0;", if *switched { "if (sw > 0.5) " } else { "" })
+                })
+                .collect();
+            body.extend(ALL.iter().map(|net| format!("I(a, {net}) <+ 1m * V(a, {net});")));
+            body.push("I(n3) <+ 1m * V(n3);".to_owned());
+            body.push("I(a, b) <+ 1u * V(a, b);".to_owned());
+            let body: Vec<&str> = body.iter().map(String::as_str).collect();
+            let source = top(
+                "electrical n1, n2, n3;\n    branch (n1, n2) b1;\n    branch (n2, n1) b2;\n    \
+                 parameter real sw = 1.0;",
+                &body,
+            );
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_ground_ties_{compact}_{name}.va"));
+            std::fs::write(&root_file, source)?;
+            let libs = compile_and_load_modules(&root_file, compact);
+            let desc = libs
+                .iter()
+                .find(|desc| unsafe { osdi_str(desc.name) } == "top")
+                .expect("module top was compiled");
+
+            // the pair of a net with the reference node is behind every pair of two nets where
+            // the net is tied to another net, and no two pairs have the same two nets
+            let names: Vec<&str> =
+                desc.nodes().iter().map(|node| unsafe { osdi_str(node.name) }).collect();
+            let pairs: Vec<(u32, u32)> =
+                desc.collapsible().iter().map(|pair| (pair.node_1, pair.node_2)).collect();
+            let shown: Vec<String> = pairs
+                .iter()
+                .map(|&(hi, lo)| {
+                    let lo = if lo == u32::MAX { "gnd" } else { names[lo as usize] };
+                    format!("({}, {lo})", names[hi as usize])
+                })
+                .collect();
+            if let Some((_, expected)) = listed.iter().find(|it| it.0 == *name) {
+                if shown != *expected {
+                    wrong.push(format!("{what}: the pairs are {shown:?}, expected {expected:?}"));
+                }
+            }
+            let last_tie = pairs.iter().rposition(|pair| pair.1 != u32::MAX);
+            let early = pairs.iter().enumerate().any(|(k, &(net, lo))| {
+                let tied = pairs
+                    .iter()
+                    .any(|&(hi, other)| other != u32::MAX && (hi == net || other == net));
+                lo == u32::MAX && tied && last_tie.map_or(false, |tie| k < tie)
+            });
+            if early {
+                wrong.push(format!(
+                    "{what}: the pair of a net with the reference node is in front of a pair of \
+                     two nets: {shown:?}"
+                ));
+            }
+            let twice = pairs.iter().enumerate().any(|(k, &(hi, lo))| {
+                pairs[..k].iter().any(|&other| other == (hi, lo) || other == (lo, hi))
+            });
+            if twice {
+                wrong.push(format!("{what}: two pairs have the same nets: {shown:?}"));
+            }
+
+            let model = desc.new_model();
+            model.set_real_param(desc.param_id("sw"), *sw);
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let set_up = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                instance.mock_simulation(&model, desc.num_terminals, 300.0)
+            }));
+            let Ok(sim) = set_up else {
+                wrong.push(format!(
+                    "{what}: the set-up of the instance stopped, with the pairs {shown:?}"
+                ));
+                continue;
+            };
+            let mut sim = sim?;
+
+            let mut nodes: Vec<&str> =
+                sim.nodes.iter().copied().filter(|node| *node != "gnd").collect();
+            nodes.sort_unstable();
+            let mut expected: Vec<&str> =
+                ["a", "b"].iter().copied().chain(groups.iter().map(|group| group[0])).collect();
+            expected.sort_unstable();
+            if nodes != expected {
+                wrong.push(format!("{what}: the unknowns are {nodes:?}, expected {expected:?}, with the pairs {shown:?}"));
+                continue;
+            }
+            // a at 1 V, b at 0.25 V, every other unknown at 0.125 V
+            let at = |net: &str| if grounded.contains(&net) { 0.0 } else { 0.125 };
+            for node in &expected {
+                sim.set_voltage(node, potential(node, grounded));
+            }
+            instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+            instance.load_dae(&model, &mut sim);
+            let leaves_a: f64 =
+                ALL.iter().map(|net| 1e-3 * (1.0 - at(net))).sum::<f64>() + 1e-6 * 0.75;
+            let mut flows = vec![("a", leaves_a)];
+            for group in groups.iter() {
+                let from_a: f64 = group.iter().map(|_| -1e-3 * (1.0 - 0.125)).sum();
+                let down = if group.contains(&"n3") { 1e-3 * 0.125 } else { 0.0 };
+                flows.push((group[0], from_a + down));
+            }
+            for (node, i_exp) in flows {
+                let i = sim.read_residual(node).0;
+                if (i - i_exp).abs() > 1e-12 * i_exp.abs() {
+                    wrong.push(format!("{what}: {i:e} A leaves {node}, expected {i_exp:e} A, with the pairs {shown:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} differences\n{}", wrong.len(), wrong.join("\n"));
     Ok(())
 }
