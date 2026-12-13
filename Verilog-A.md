@@ -1423,9 +1423,10 @@ The language:
 
 The limits:
 - The passes are made at run time and take the time of a `while` loop that counts them: 10 000 000 passes of `x = x + 1u*V(a)` took about 10 ms per evaluation on the machine of the tests. A loop whose count and statement depend on parameters only runs once, in the setup of the instance; one that depends on a voltage or a current runs in every evaluation of the module. The count does not change the time of the compilation.
-- The count is a 32 bit integer. A count outside of -2147483648 ... 2147483647, an infinity or a NaN is not defined by the standard and not by this compiler: it makes the passes that an integer variable holds after the count is assigned to it (`integer k; k = n;`), whatever that is. Measured on x86-64:
-  - as the value of a parameter or of a voltage the count wraps around modulo 2^32: 4294967299 (2^32 + 3) makes 3 passes, -4294967293 (-2^32 + 3) makes 3 passes although it is negative, 5e9 makes 705032704 passes; 2147483648 (2^31) and 3e9 are negative after the wrap and make no pass; 1e30, -1e30, an infinity and a NaN make no pass.
-  - written as a number the count is converted by the compiler and stops at the largest integer: `repeat (1e30)` and `repeat (4294967299.0)` make 2147483647 passes (seconds for one evaluation).
+- The count is a 32 bit integer. A count outside of -2147483648 ... 2147483647, an infinity or a NaN is not defined by the standard. Here it makes the passes that an integer variable holds after the count is assigned to it (`integer k; k = n;`): a real above the range is the largest integer, one below it the smallest, and a NaN is 0 (see [Integer arithmetic at the edges](#integer-arithmetic-at-the-edges)). That is the same for a count that is written as a number and for one that is the value of a parameter or of a voltage:
+  - `1e30`, `3e9`, 2147483648 (2^31), 4294967299 (2^32 + 3), `5e9` and +infinity make 2147483647 passes. One operating point of `repeat (1e30) x = x + V(a);` took 5.5 to 5.7 s in ngspice and 2.4 to 2.7 s in VACASK on the machine of the tests.
+  - `-1e30`, -4294967293 (-2^32 + 3), -infinity and a NaN make no pass.
+  - Before, only a count that is written as a number did that. As the value of a parameter or of a voltage the count wrapped around modulo 2^32: 4294967299 made 3 passes, -4294967293 made 3 passes although it is negative, `5e9` made 705032704 passes, and 2147483648, `3e9`, `1e30` and an infinity made none.
 - `ddx()` whose result changes its own first argument in the loop, directly (`repeat (2) x = x + V(a) + ddx(x, V(a));`) or through another variable (`repeat (2) begin y = x*V(a); x = x + V(a) + ddx(y, V(a)); end`), makes the compiler run without end: the derivative of the loop variable then needs its own derivative of the next order, and so on without a highest order. A `while` and a `for` do the same; the same two statements written out without a loop compile. `ddx()` of a variable that the loop changes is fine where its result goes elsewhere (`repeat (3) begin x = x*V(a); y = y + ddx(x, V(a)); end`), and so is `ddx()` behind the loop.
 - A nest of hundreds of repeat statements, one in the other, takes long to compile (400 deep: 4 s, a `while` nest of that depth 1 s; the time is spent in the code generation of LLVM). Twelve deep (4096 passes) compiles in 0.1 s.
 
@@ -1732,16 +1733,38 @@ A division or a shift by a constant costs nothing more, the checks fold away. Wi
 
 Where the compiler needs the value of an expression to build the module (a range, a constant index, a genvar expression, a replication count), an overflow and a division by zero are errors, as they were: `division by zero in a constant expression: 1 / 0`.
 
-Not changed: a real that does not fit in an integer (`k = 1e20;`). The standard leaves the conversion open as well. As a constant it becomes the largest or the smallest integer, and 0 if it is not a number; in an evaluation it is what `lround` of the C library returns (0 for `1e20` on Linux x86-64).
+**A real that does not fit in an integer.** "Real numbers are converted to integers by rounding the real number to the nearest integer, rather than by truncating it. Implicit conversion takes place when a real number is assigned to an integer. If the fractional part of the real number is exactly 0.5, it shall be rounded away from zero." (Verilog-AMS 2023, 4.2.1.1) An integer holds the values from -2147483648 to 2147483647 (3.2), and the standard has no sentence for a real beyond them. Here such a real is the nearest value that an integer holds, the largest one or the smallest one, and a real that is not a number is 0. That is so wherever a real becomes an integer: where it is assigned to an integer variable, as the default value of an integer parameter, as an integer argument of an analog function, as the count of a repeat statement, and in `$rtoi`, which cuts the fraction off first. It is the same whoever works the value out.
+
+Before, only the compiler did that, with a constant. A module called `lround` of the C library, whose result has 64 bits on Linux x86-64, and kept the lower 32 of them. So the value of an expression depended on whether the compiler could work it out:
+
+| the real | as a constant, and everywhere now | before, as the value of a parameter or of a voltage |
+|---|---|---|
+| `3e9` | 2147483647 | -1294967296 |
+| `-3e9` | -2147483648 | 1294967296 |
+| 2147483647.5 | 2147483647 | -2147483648 |
+| -2147483648.5 | -2147483648 | 2147483647 |
+| 4294967299 (2^32 + 3) | 2147483647 | 3 |
+| `1e10` | 2147483647 | 1410065408 |
+| `1e30`, +infinity | 2147483647 | 0 |
+| `-1e30`, -infinity | -2147483648 | 0 |
+| a NaN | 0 | 0 |
+
+A real that fits is converted as before. The conversion is code of the module now: a library has no undefined symbol `lround` any more.
+
+Seven models of `integration_tests` have such a conversion in their code (ASMHEMT, BSIM3, BSIM4, BSIM6, HiSIM2, HiSIMSOTB and PSP103), so their libraries have other bytes. Their numbers are the same: at 60 random operating points each, with node voltages within 0.01 V, 0.3 V, 1 V, 5 V and 60 V, every residual, every entry of the Jacobian and every noise density of the library before and of the library now have the same bits, with `-s` and without.
 
 Tests: `integer_edges` (every case as a constant, with parameters and with a value of the evaluation, with `-s` and without; the three give the same text), the unit test of `mir::arith`. In ngspice: `local-probes/ngspice-ver_55/int-edges/run.py`, 74 checks in an operating point and a transient.
+
+For a real that does not fit: `conversions_out_of_range` (26 reals, 17 of them beyond the range, an infinity or a NaN: each assigned, in `$rtoi` and as the argument of a function, as a constant, with parameters and with a value of the evaluation; the default values of eight integer parameters, six of which depend on another parameter; with `-s` and without) and `conversions_every_real` (the integer of a voltage and its `$rtoi` for 40000 reals: around both ends of the range, at the halves and the reals next to them, and any pattern of 64 bits; `CONVERSION_REALS` in the environment takes more). In ngspice and VACASK: `local-probes/ngspice-ver_55/real-to-integer/run.py`, 220 checks, among them 41 operating points from 0.4 V to 1e30 V and their negatives. The compiler that upstream released (v24.0.2mob) has the conversion as it was: 20 of the 41 operating points are wrong with it in each simulator.
+
+The interpreter of MIR that the tests of the repository use (`mir_interpret`; the compiler does not use it) cut the fraction off where a real becomes an integer (2.75 was 2), and wrote an integer where a real becomes a boolean. It converts as the compiler and a compiled module do now (the unit test `casts_of_a_real`).
 
 `$clog2`, `$rtoi` and `$itor`
 =============================
 "The system function $clog2 shall return the ceiling of the log base 2 of the argument (the log rounded up to an integer value). $clog2 is defined more completely in IEEE Std 1364-2005 Verilog HDL." (Verilog-AMS 2023, 9.14). "Verilog AMS HDL extends the conversion functions defined in IEEE Std 1364 Verilog so that $bitstoreal and $realtobits,$rtoi and $itor can be used in the analog context." (9.11). What IEEE Std 1364-2005 adds is given here in my words, its text was not at hand: the argument of `$clog2` is taken as an unsigned value and `$clog2(0)` is 0 (17.11); `$rtoi` cuts the fraction of a real off, `$itor` is the real of an integer (17.8).
 
 - `$clog2(n)` takes one integer and returns an integer: 0 for 0 and for 1, 1 for 2, 2 for 3 and 4, 3 for 5 to 8, 10 for 1024, 11 for 1025, 31 for 2147483647. A negative argument is read as its 32 bits: `$clog2(-1)` is 32. Before, the function asked for two arguments (`$clog2(8)` was "invalid argument count: expected 2 arguments but found 1"), `$clog2(8, 0)` was 4, one more than the logarithm for every power of two, and with an argument that the module computes the compiler stopped (the code it generated did not pass the check of LLVM).
-- `$rtoi(x)` takes one real and returns the integer without the fraction: `$rtoi(2.75)` is 2 and `$rtoi(-2.75)` is -2. The assignment of a real to an integer rounds: `k = 2.75;` is 3. Every real whose integer part fits in 32 bits gives that part, also `2147483647.5` and `-2147483648.5`. A real beyond that is what the conversion of a real to an integer makes of it (see [Integer arithmetic at the edges](#integer-arithmetic-at-the-edges)).
+- `$rtoi(x)` takes one real and returns the integer without the fraction: `$rtoi(2.75)` is 2 and `$rtoi(-2.75)` is -2. The assignment of a real to an integer rounds: `k = 2.75;` is 3. Every real whose integer part fits in 32 bits gives that part, also `2147483647.5` and `-2147483648.5`. A real beyond that is the largest or the smallest integer, and a NaN is 0 (see [Integer arithmetic at the edges](#integer-arithmetic-at-the-edges)): `$rtoi(3e9)` is 2147483647, also where `3e9` is the value of a parameter or of a voltage, where it was -1294967296.
 - `$itor(n)` takes one integer and returns the real of the same value. It is what an integer becomes where a real is expected; written out, `$itor(n) / 2` is the real division.
 - The three are functions of their argument only: no state, no derivative (the result does not change with a small change of a voltage), and they are allowed in the expression of an event (`@(cross(V(a) - $itor(n)))`).
 - A real argument of `$clog2` or `$itor` and more or fewer arguments than one are errors, as for every function of one integer.

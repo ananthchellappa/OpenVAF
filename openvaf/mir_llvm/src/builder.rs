@@ -945,7 +945,35 @@ impl<'ll> Builder<'_, '_, 'll> {
                 NonNull::from(self.build_int_cmp(args, llvm_sys::LLVMIntPredicate::LLVMIntNE))
                     .as_ptr()
             }
-            Opcode::FIcast => NonNull::from(self.intrinsic(args, "llvm.lround.i32.f64")).as_ptr(),
+            // "Real numbers are converted to integers by rounding the real number to the
+            // nearest integer [...] If the fractional part of the real number is exactly
+            // 0.5, it shall be rounded away from zero." (Verilog-AMS 2023, 4.2.1.1) The
+            // standard has no sentence for a real that does not fit: it is the largest or
+            // the smallest integer here, and a NaN is 0, as the constant folding has it
+            // (`val.round() as i32`). Before, the code called `lround` of the C library,
+            // whose result is a `long`: with 64 bits the low 32 were the integer, and 3e9
+            // was -1294967296 and 1e30 was 0.
+            Opcode::FIcast => {
+                let (ty, round) = self.cx.intrinsic("llvm.round.f64").unwrap();
+                let arg = self.values[args[0]].get(self);
+                let rounded = llvm_sys::core::LLVMBuildCall2(
+                    self.llbuilder,
+                    NonNull::from(ty).as_ptr(),
+                    NonNull::from(round).as_ptr(),
+                    [NonNull::from(arg).as_ptr()].as_mut_ptr(),
+                    1,
+                    UNNAMED,
+                );
+                let (ty, convert) = self.cx.intrinsic("llvm.fptosi.sat.i32.f64").unwrap();
+                llvm_sys::core::LLVMBuildCall2(
+                    self.llbuilder,
+                    NonNull::from(ty).as_ptr(),
+                    NonNull::from(convert).as_ptr(),
+                    [rounded].as_mut_ptr(),
+                    1,
+                    UNNAMED,
+                )
+            }
             Opcode::Seq => {
                 NonNull::from(self.strcmp(args, llvm_sys::LLVMIntPredicate::LLVMIntEQ)).as_ptr()
             }

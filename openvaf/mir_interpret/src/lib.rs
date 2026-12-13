@@ -7,6 +7,8 @@ use typed_index_collections::{TiSlice, TiVec};
 pub use crate::data::Data;
 
 mod data;
+#[cfg(test)]
+mod tests;
 
 pub struct InterpreterState {
     vals: TiVec<Value, Data>,
@@ -118,11 +120,14 @@ impl<'a> Interpreter<'a> {
             mir::Opcode::Bnot => (!args(0).bool()).into(),
             mir::Opcode::Fneg => (-args(0).f64()).into(),
             mir::Opcode::Ineg => args(0).i32().wrapping_neg().into(),
-            mir::Opcode::FIcast => (args(0).f64() as i32).into(),
+            // as a compiled module and the constant folding have it: rounded, half away from
+            // zero; beyond the range the largest or the smallest integer, and 0 for a NaN
+            mir::Opcode::FIcast => (args(0).f64().round() as i32).into(),
             mir::Opcode::IFcast => (args(0).i32() as f64).into(),
             mir::Opcode::BIcast => (args(0).bool() as i32).into(),
             mir::Opcode::IBcast => (args(0).i32() != 0).into(),
-            mir::Opcode::FBcast => (args(0).f64().round() as i32).into(),
+            // true for every real but 0, also for one that rounds to 0
+            mir::Opcode::FBcast => (args(0).f64() != 0.0).into(),
             mir::Opcode::BFcast => (args(0).bool() as i32 as f64).into(),
             mir::Opcode::OptBarrier => args(0),
             mir::Opcode::Sqrt => f64::sqrt(args(0).f64()).into(),

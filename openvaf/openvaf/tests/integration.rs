@@ -28,6 +28,7 @@ mod expressions;
 mod functions;
 mod genvar;
 mod ground;
+mod conversions;
 mod instance_names;
 mod instances;
 mod jacobian_const;
@@ -3010,6 +3011,8 @@ harness! {
         Test::new("integer_edges", &integer_edges_test),
         Test::new("analysis_list", &analysis_list_test),
         Test::new("clog2_rtoi_itor", &clog2_rtoi_itor_test),
+        Test::new("conversions_out_of_range", &conversions::out_of_range),
+        Test::new("conversions_every_real", &conversions::every_real),
         Test::new("ceil_hypot", &ceil_hypot_test),
         Test::new("atan2_derivative", &atan2_derivative_test),
         Test::new("real_modulus_derivative", &real_modulus_derivative_test),
