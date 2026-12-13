@@ -3,7 +3,7 @@ use std::mem::swap;
 
 use mir::{
     Function, Inst, InstructionData, Opcode, PhiNode, Value, ValueDef, F_N_ONE, F_ONE, F_TEN,
-    F_TWO, F_ZERO, N_ONE, ONE, ZERO,
+    F_ZERO, N_ONE, ONE, ZERO,
 };
 
 use crate::const_eval::{eval_binary, eval_unary};
@@ -103,21 +103,9 @@ impl<'a, FP: Arithmetic, M: Fn(Value, &Function) -> Value> SimplifyCtx<'a, FP, M
             | Opcode::Clog2 => return None,
             Opcode::IBcast => Opcode::BIcast,
             Opcode::FBcast => Opcode::BFcast,
-            Opcode::Sqrt => {
-                if let Some([x, y]) = self.as_binary(arg, Opcode::Fmul) {
-                    if x == y {
-                        return Some(x);
-                    }
-                }
-
-                if let Some([x, y]) = self.as_binary(arg, Opcode::Pow) {
-                    if y == F_TWO {
-                        return Some(x);
-                    }
-                }
-
-                return None;
-            }
+            // The root of a square is the size of the value and not the value: `sqrt(x * x)`
+            // and `sqrt(pow(x, 2.0))` are `-x` where `x` is negative.
+            Opcode::Sqrt => return None,
             Opcode::Exp => Opcode::Ln,
             Opcode::Ln => Opcode::Exp,
             Opcode::Log => {
@@ -142,14 +130,16 @@ impl<'a, FP: Arithmetic, M: Fn(Value, &Function) -> Value> SimplifyCtx<'a, FP, M
             Opcode::Sin => Opcode::Asin,
             Opcode::Cos => Opcode::Acos,
             Opcode::Tan => Opcode::Atan,
-            Opcode::Asin => Opcode::Sin,
-            Opcode::Acos => Opcode::Cos,
-            Opcode::Atan => Opcode::Tan,
+            // An inverse function gives back the argument of the function on the part of
+            // the domain where the function has one value for one argument, and another
+            // value elsewhere: `asin(sin(x))` is `x` between a quarter of a turn to either
+            // side only (`asin(sin(3.0))` is 0.1416), `acos(cos(x))` and `acosh(cosh(x))` are
+            // `-x` for a negative `x`, and `atan(tan(x))` is `x` less a number of half turns.
+            Opcode::Asin | Opcode::Acos | Opcode::Atan | Opcode::Acosh => return None,
             Opcode::Sinh => Opcode::Asinh,
             Opcode::Cosh => Opcode::Acosh,
             Opcode::Tanh => Opcode::Atanh,
             Opcode::Asinh => Opcode::Sinh,
-            Opcode::Acosh => Opcode::Cosh,
             Opcode::Atanh => Opcode::Tanh,
             _ => unreachable!(""),
         };
@@ -414,7 +404,11 @@ impl<'a, FP: Arithmetic, M: Fn(Value, &Function) -> Value> SimplifyCtx<'a, FP, M
             if (lhs_ == lhs && rhs_ == rhs) || (lhs_ == rhs && rhs_ == lhs) {
                 return Some(val);
             }
-            self.simplify_mul_inst::<A>(lhs_, rhs_)
+            // The result is the sum of the two products, where that is a value that exists.
+            // Their product stood here: `(2.0 + 2.0 * x) * 0.5` was `1.0 * x`, and
+            // `(2.0 * f + 0.0) * 0.5`, which is what the derivative of `0.5 * (2.0 * f + y)`
+            // by another potential than that of `y` looks like, was `f * 0.0`.
+            self.simplify_add_inst::<A>(lhs_, rhs_)
         } else {
             None
         }
@@ -521,7 +515,7 @@ impl<'a, FP: Arithmetic, M: Fn(Value, &Function) -> Value> SimplifyCtx<'a, FP, M
 
         // (X * Y) / Y -> X
         if let Some([x, y]) = self.as_binary(lhs, A::MUL) {
-            if y == lhs {
+            if y == rhs {
                 return Some(x);
             }
 
@@ -605,8 +599,9 @@ impl<'a, FP: Arithmetic, M: Fn(Value, &Function) -> Value> SimplifyCtx<'a, FP, M
             if is_communative {
                 // Does "C op A" simplify?
                 if let Some(val) = self.simplify_binop(op, c, a) {
+                    // "B op C" is the right side (the left side, `A`, stood here)
                     if val == c {
-                        return Some(lhs);
+                        return Some(rhs);
                     }
 
                     if let Some(val) = self.simplify_binop(op, b, val) {
@@ -631,5 +626,32 @@ impl<'a, FP: Arithmetic, M: Fn(Value, &Function) -> Value> SimplifyCtx<'a, FP, M
         let res = f(self);
         self.max_recurse += 1;
         res
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mir::{Opcode, Value, F_ZERO};
+    use mir_reader::parse_function;
+
+    use super::SimplifyCtx;
+
+    /// `v10 * (v11 * v12)` where the caller knows `v12` to be zero. "A op (B op C)" is looked
+    /// at as "B op (C op A)", and "C op A" is `C` here: the result is "B op C", the right
+    /// side. The left side, `A`, was returned.
+    #[test]
+    fn product_with_a_product_that_is_zero() {
+        let raw = r##"
+            function %bar(v10, v11, v12) {
+            block0:
+                v20 = fmul v11, v12
+                v21 = fmul v10, v20
+            }
+        "##;
+        let (mut func, _) = parse_function(raw).unwrap();
+        let (v10, v12, v20): (Value, Value, Value) = (10u32.into(), 12u32.into(), 20u32.into());
+        let mut ctx =
+            SimplifyCtx::<f64, _>::new(&mut func, |val, _| if val == v12 { F_ZERO } else { val });
+        assert_eq!(ctx.simplify_binop(Opcode::Fmul, v10, v20), Some(v20));
     }
 }

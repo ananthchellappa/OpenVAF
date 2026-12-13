@@ -22,6 +22,7 @@ mod ddt;
 mod display;
 mod escaped;
 mod events;
+mod expressions;
 mod functions;
 mod genvar;
 mod ground;
@@ -3044,6 +3045,9 @@ harness! {
         Test::new("small_signal_product_at_a_node_at_zero", &small_signal::product_at_a_node_at_zero),
         Test::new("small_signal_charge_at_a_node_at_zero", &small_signal::charge_at_a_node_at_zero),
         Test::new("networks_linear", &networks::linear),
+        Test::new("expressions_rewritten", &expressions::rewritten),
+        Test::new("expressions_generated", &expressions::generated),
+        Test::new("expressions_in_a_loop", &expressions::in_a_loop),
         Test::new("signal_flow_potential_only_nets", &signal_flow::potential_only_nets),
         Test::new("signal_flow_other_natures", &signal_flow::other_natures),
         Test::new("signal_flow_own_flow_is_refused", &signal_flow::own_flow_is_refused),

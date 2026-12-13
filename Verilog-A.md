@@ -46,6 +46,7 @@ Verilog-A constructs that do not introduce hidden state
 - a net that is tied to the reference node and to another net, `V(n1) <+ 0; V(n1, n2) <+ 0;`: both are the reference node in ngspice as well, in whatever order the statements are (see [A net that is tied to the reference node and to another net](#a-net-that-is-tied-to-the-reference-node-and-to-another-net))
 - a `ddt` whose argument is the value of another `ddt` or of a noise source: `ddt(ddt(V(a, b)))`, `x = ddt(...);` with `ddt(x)`, `ddt(white_noise(...))` (see [An operator in the argument of ddt, and the noise of a source with an unknown of its own](#an-operator-in-the-argument-of-ddt-and-the-noise-of-a-source-with-an-unknown-of-its-own))
 - the noise of a source that is multiplied by a value of the solution (`sqrt(abs(i)) * white_noise(pwr, "shot")`), that more than one branch reads, or that is the argument of a `ddt` (see [An operator in the argument of ddt, and the noise of a source with an unknown of its own](#an-operator-in-the-argument-of-ddt-and-the-noise-of-a-source-with-an-unknown-of-its-own))
+- an expression has the value that it has as it is written: `(a + b) * c`, `sqrt(x * x)`, `asin(sin(x))`, `acos(cos(x))`, `atan(tan(x))` and `acosh(cosh(x))` were replaced by expressions with another value, in the flows of a model, their derivatives and the noise, and in HiSIM2 and HiSIM_HV (see [Rules of the simplifier that changed a value](#rules-of-the-simplifier-that-changed-a-value))
 - a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator; a net that nothing is connected to is no unknown of the simulator either (see [A net that is declared ground](#a-net-that-is-declared-ground))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
@@ -986,6 +987,126 @@ VACASK holds an `idt` that has an initial condition at that value in a small-sig
 No model of `integration_tests` has such a statement: their recorded descriptors are as they were. Of the 629 recorded libraries 4 have other bytes: two models of earlier probes, each compiled with `-s` and without, the one with the `idt` above and one with `x = x + white_noise(1.0, "w");` and `I(a, b) <+ x * V(a, b);`. Both had a noise of zero.
 
 Tests: `ddt_of_an_operator` (31 modules, with `-s` and without, with the multiplier 1 and 4: the flow for 1 V at three frequencies and the density of the noise of that flow, from the matrix and the noise sources of the compiled module; before, 15 of the modules stopped the compiler and 10 had no noise source) and `operator_with_an_unknown` in `sim_back`. In the simulators: `local-probes/ngspice-ver_55/operator-unknown/run.py`, 23 modules: the flow at ten frequencies from 1 Hz to 1 GHz with the factor over twelve orders of magnitude, the flow in a transient analysis at 1 kHz and 1 MHz, and the noise at thirteen frequencies from 1 mHz to 1 GHz for 54 sets of power, supply, resistor and multiplier: 54494 checks. Before, of the 22 modules without the one with `idt`, 11 did not compile and 7 had a noise of zero. The transient analysis there uses Gear's method: the trapezoidal method does not hold the derivative of a derivative, whatever compiled it (ngspice has 2.1e5 A where 8.8e4 A is right after 1.9 periods of 1 MHz for `c * ddt(ddt(V(a, b)))`, which was compiled right before).
+
+Rules of the simplifier that changed a value
+============================================
+
+The compiler replaces an expression by a shorter one where a rule says that the two have the same value. The rules are used by the propagation of constants, by the combination of instructions and by the numbering of values, on the expressions of the model and on the derivatives that the compiler makes of them. Five of the rules were wrong. All five are in upstream's code as well: its release v24.0.2mob gives the values of the column "before" below.
+
+**A sum times a factor**
+
+`(a + b) * c` is `a * c + b * c`, and the rule takes that form where it needs no new operation: where `a * c` and `b * c` both have a shorter form, and their sum has one too. It took the product of the two for their sum. The flow of a module with 1 V across it (9 V in the row with `sqrt`), in ngspice:
+
+| The flow | Before, and upstream's release | Now |
+|---|---|---|
+| `(2.0 + 2.0 * V(a, b)) * 0.5` | 1.0 A | 2.0 A |
+| `0.5 * (2.0 + 2.0 * V(a, b))` | 1.0 | 2.0 |
+| `(2.0 * V(a, b) + 2.0) * 0.5` | 1.0 | 2.0 |
+| `x0 = 2.0 * V(a, b); x1 = x0 + 2.0;` and the flow `x1 * 0.5` | 1.0 | 2.0 |
+| `(0.25 + V(a, b) / 4.0) * 4.0` | 1.0 | 2.0 |
+| `2.0 * (0.5 + 0.5 * tanh(V(a, b)))` | 0.7615942 | 1.761594 |
+| `(2.0 * sqrt(V(a, b)) + 2.0 * sqrt(V(a, b))) * 0.5` | 9.0 | 6.0 |
+| `(4.0 + 2.0 * V(a, b)) * 0.5` | 3.0 | 3.0 |
+
+The last row was right: the product of `2.0` and `V(a, b)` is no value that the module has already, and the rule left the expression alone. In the others the product of the two parts is `1.0 * V(a, b)`, or `tanh(V(a, b))`, or `sqrt(V(a, b)) * sqrt(V(a, b))`, which is a value that is there.
+
+The derivatives go through the same rule. `I(a, b) <+ 0.5 * (2.0 * exp(V(a, b)) + V(c, b)) * 1e-3;` has the derivative `0.5 * (2.0 * exp(V(a, b)) + 0.0) * 1e-3` by `V(a, b)`, and that was `exp(V(a, b)) * 0.0`: no slope. Behind 1 kilohm from 2 V, with c at 0.5 V, ngspice found no operating point ("Dynamic gmin stepping failed", "True gmin stepping failed", "source stepping failed"; the fork with KLU and with Sparse, and ngspice 45.2). The same module written `(exp(V(a, b)) + 0.5 * V(c, b)) * 1e-3` was right. Now both have `v(a) = 0.3420996` and 0.4152996 V at a for 1 V of the supply, which is the solution of `v + exp(v) = 1.75` and `1 / (1 + exp(v))`.
+
+The noise goes through it as well: what a noise source puts into a branch is the derivative of the branch by the source. The density of the noise of the potential at a, with the module alone on a current source of 0 A, at 1 kHz:
+
+| The contribution | Before, and upstream's release | Now |
+|---|---|---|
+| `V(a, b) <+ 2.0 * I(a, b) + 0.5 * (sinh(2.0 * white_noise(4e-18, "shot")) + white_noise(1e-18, "thermal"));` | 5.0e-10 V/sqrt(Hz) | 2.061553e-09 V/sqrt(Hz) |
+| the same with `3.0 * white_noise(1e-18, "thermal")` | 1.5e-09 | 2.5e-09 |
+| the same with `V(a, b)` in the place of the second source | 0 | 4.0e-09 |
+| `I(a, b) <+ 0.5 * V(a, b) + 0.5 * (sinh(2.0 * white_noise(4e-18, "shot")) + white_noise(1e-18, "thermal"));` | 1.0e-09 | 4.123106e-09 |
+| the same with `ddt(1e-9 * V(a, b))` in the place of the second source | 0 | 4.0e-09 |
+
+The values of the last column are those of the sources: `sinh(2.0 * n)` has the slope 2 at zero, so the first row is `0.5 * sqrt(4 * 4e-18 + 1e-18)`, and the fourth is that over 0.5 S.
+
+**The root of a square**
+
+`sqrt(x * x)` and `sqrt(pow(x, 2.0))` were `x`. The standard has `sqrt(x)` as the C function `sqrt(x)`, "Square root" (Verilog-AMS 2023, Table 4-14): the root that is not negative. With -1 V across the module (-2 V in the last two rows):
+
+| The flow | Before, and upstream's release | Now |
+|---|---|---|
+| `sqrt(V(a, b) * V(a, b))` | -1.0 A | 1.0 A |
+| `sqrt(pow(V(a, b), 2.0))` | -1.0 | 1.0 |
+| `sqrt(V(a, b) ** 2)` | -2.0 | 2.0 |
+| `x0 = V(a, b) * V(a, b);` and the flow `sqrt(x0)` | -2.0 | 2.0 |
+
+`sqrt(x) * sqrt(x)` is `x` as before: the root is there for `x` that is not negative only (Table 4-14, the domain of `sqrt`: "x>= 0").
+
+**An inverse function of its function**
+
+`asin(sin(x))`, `acos(cos(x))`, `atan(tan(x))` and `acosh(cosh(x))` were `x`. `sin`, `cos` and `cosh` are there for "All x" (Table 4-15), and their inverse functions, the C functions of the same names, give back one value of the many that have that sine: `asin(sin(3.0))` is 0.1415927, which is pi - 3.
+
+| The flow | At | Before, and upstream's release | Now |
+|---|---|---|---|
+| `asin(sin(V(a, b)))` | 3 V | 3.0 A | 0.1415927 A |
+| `acos(cos(V(a, b)))` | -1 V | -1.0 | 1.0 |
+| `atan(tan(V(a, b)))` | 3 V | 3.0 | -0.1415927 |
+| `acosh(cosh(V(a, b)))` | -1 V | -1.0 | 1.0 |
+
+The other pairs are `x` as before, because they are `x` wherever both functions are there: `sin(asin(x))`, `cos(acos(x))`, `tan(atan(x))`, `sinh(asinh(x))`, `asinh(sinh(x))`, `cosh(acosh(x))`, `tanh(atanh(x))`, `atanh(tanh(x))`, `exp(ln(x))` and `ln(exp(x))`. They differ from the functions outside the domains of Table 4-14 and Table 4-15 only (`exp(ln(x))` is -1 at -1 V, where "Input values outside of the valid range for the operator shall report an error", 4.3.2), and where a function leaves the range of a real number (`ln(exp(x))` is 800 at 800 V).
+
+**Two rules that changed nothing in a model**
+
+"A op (B op C)" is looked at as "B op (C op A)" where "C op A" has a shorter form. Where that form is `C`, the result is "B op C", the right side of the expression; the left side, `A`, was returned. No model was found that reaches it: the unit test of the rule does. And `(X * Y) / Y` is `X`: the rule compared `Y` with the left side of the division, which it never is. It fires now.
+
+**Found and not changed**
+
+`pow(0.0, p)` is 0 for any exponent. With `p = 0` a base that is zero at run time gives 1 (the C function): `pow(0.0, p) + V(a, b)` is 1.0 at 1 V and `pow(x0, p) + V(a, b)` with `x0` zero at run time is 2.0. The domain of the standard is "if x = 0, y > 0" (Table 4-14), so the two differ outside of it only, and without the rule the derivative by the exponent is `0 * ln(0)`.
+
+**In the models of `integration_tests`**
+
+Of the 26 models, each compiled with `-s` and without, four are compiled to other code: BSIM4, HICUM L2, HiSIM2 and HiSIM_HV. The libraries of the other 22 have the bytes that they had. Which rule changes which was found by compiling each with one rule as it was and the others as they are: the root of a square for BSIM4, the sum times a factor for HICUM L2 and HiSIM2, both for HiSIM_HV. The other three rules change none of the recorded libraries. Each of the four was then run in ngspice three ways: with the rule as it was (the library of upstream's release v24.0.2mob has the same values where it was run: HiSIM2), with the rule as it is, and with the rule taken out altogether, which rewrites nothing.
+
+*HiSIM2* (3.1.1; `w=1e-6 l=1e-7`, `coign=1 cothrml=1` and the defaults): the drain current had another value at every one of 20 operating points, and the AC response and the noise with it.
+
+| Drain, gate | The rule as it was, and upstream's release | Now, and with the rule taken out | The HiSIM2 that ngspice has built in (2.8.0) |
+|---|---|---|---|
+| 0.05 V, 0 V | 2.185e-09 A | 1.177e-10 A | 1.581e-10 A |
+| 0.05 V, 0.4 V | 5.415e-05 | 6.264e-06 | 9.041e-06 |
+| 1 V, 0.4 V | 6.397e-05 | 1.221e-05 | 1.644e-05 |
+| 1 V, 1.2 V | 6.275e-04 | 4.961e-04 | 5.278e-04 |
+| 1.8 V, 1.8 V | 1.081e-03 | 9.483e-04 | 9.884e-04 |
+
+Over the 20 points the current with the rule as it was is 1.14 to 18.6 times the one now. The values now and those with the rule taken out are the same in every digit that ngspice prints, at every point, in the operating point, the AC analysis from 1 kHz to 1 GHz and the noise at the gate. The model that ngspice has built in is another version of HiSIM2 and no reference for the digits; the values now are 0.69 to 0.96 times its values over the 20 points, and those of the rule as it was 1.09 to 13.8 times. The noise at the gate behind 1 kilohm, at 1 MHz and 1 V at the drain and the gate, was 4.791e-14 V/sqrt(Hz) and is 1.263e-14; the built-in model has 1.321e-14.
+
+The statement is the drain current, `hisim2.va` line 4923:
+
+```verilog
+T1 = Vgp + beta_inv - 0.5e0 * ( 2.0e0 * Ps0 + Pds ) ;
+```
+
+With that one line written `T1 = Vgp + beta_inv - Ps0 - 0.5e0 * Pds ;`, which is the same value, the rule as it was compiles the model to the values of now: every value at every one of the 20 points. `Pds` is set to 0.0 before the loops of the model (line 2927) and assigned in them. With that one number written `1.0e-30`, and the statement as it is, upstream's release compiles the model to the values of now as well (0.35445329875 mA at 1 V and 1 V, 6.2637715570 uA at 0.05 V and 0.4 V); with the two other places that set `Pds` to 0.0 changed instead, it does not. A module of five lines has the same: a sum times a factor in a loop, with a term that is zero when the loop is entered.
+
+```verilog
+ps = V(a, b); pd = 0.0;
+for (i = 0; i < 2; i = i + 1) begin
+    t = 0.5 * (2.0 * ps + pd);
+    pd = pd + 0.1 * t;
+end
+I(a, b) <+ t;
+```
+
+The flow is `1.05 * V(a, b)`: 0.735 A at 0.7 V. It was 0 A, and is 0 A with upstream's release. The propagation of constants takes `pd` for the constant 0 at first, because that is what reaches the loop from above; the rule made `0.5 * (2.0 * ps + 0.0)` the constant 0, with which `pd` stays 0 the next time round, and the assumption had confirmed itself. In HiSIM2 the statement stands behind the loops and nothing that it gives goes back into `Pds`; that the constant stays there as well is what the number at line 2927 shows, and was not followed through the propagation of constants.
+
+*HiSIM_HV* (`w=1e-5 l=1e-5`, `coign=1 cothrml=1`): the drain current is the same at 20 operating points, and the transconductance at 1 Hz is the slope of the drain current with either library. The capacitances were other ones. The capacitance of the gate from the AC analysis, beside the one that the charge has (the current into the gate while the gate goes up at 1000 V/s, in a transient analysis, which takes the charge and not its derivative):
+
+| Drain, gate | From the ramp | AC, the rule as it was | AC, now |
+|---|---|---|---|
+| 0.05 V, 0.4 V | 1.3865e-13 F | 1.2531e-13 F | 1.3865e-13 F |
+| 1 V, 0 V | 1.4409e-13 | 1.4000e-13 | 1.4409e-13 |
+| 1 V, 1.2 V | 3.2721e-13 | 3.1755e-13 | 3.2721e-13 |
+| 1.8 V, 1.8 V | 3.3003e-13 | 3.2240e-13 | 3.3003e-13 |
+
+At 11 of 15 operating points the capacitance with the rule as it was is 0.90 to 0.99 times that of the ramp, at 4 it is the same; now it is the same at all 15, to five digits. The noise at the gate differs with it (9.4057e-12 and 9.4094e-12 V/sqrt(Hz) at 1 MHz behind 1 kilohm, at 1 V and 1 V). It is the sum times a factor: with only the root of a square as it was, the capacitance is that of now.
+
+*BSIM4* and *HICUM L2*: other code and the same values. BSIM4 at 75 operating points (the drain from -1 to 1.5 V, the gate from -0.8 to 1.6 V, the bulk from -1 to 0.3 V) with seven sets of model parameters, 2325 values of the operating point and of the AC analysis each; HICUM L2 at 40 operating points with nine sets, self-heating among them, 1545 values each: no value differs in a digit that ngspice prints (12). A root of a square is that square where the value is not negative.
+
+Tests: in `mir_opt`, `sum_times_factor`, `sum_times_factor_simplifies`, `root_of_square`, `function_of_inverse` and `product_by_divisor` (`inst_combine/test.rs`) and `sum_with_zero_times_factor` (`const_prop/tests.rs`); the six failed before. In `openvaf/openvaf/tests/expressions/mod.rs`, modules `I(a, b) <+ f(V(a, b), V(c, b));` whose flow and whose two derivatives are compared with the expression calculated as it is written, at five pairs of potentials, with `-s` and without (a point outside the domain of a function is left out): `expressions_rewritten` (50 forms that a rule matches, each by its name; 15 of them had another value or derivative before), `expressions_generated` (240 expressions drawn at random, `EXPRESSION_SEEDS=n` for n seeds of 40; 29 differed before) and `expressions_in_a_loop` (4 forms; 3 differed). A reference of these tests that is wrong by 1e-9 in the value of one function, or by 1e-4 in its slope, is found (12 differences in the named forms, 70 in the generated ones). In the simulators: `local-probes/ngspice-ver_55/simplifier/run.py`, 850 checks: 23 forms at three potentials in ngspice with KLU, with Sparse and in VACASK; the operating point and the AC response of the module with the slope; the five contributions with noise; HiSIM2 as it is against HiSIM2 with the statement rewritten, at 21 operating points; the capacitance of HiSIM_HV against that of the ramp, at 15. The same probe has, as notes, what upstream's release makes of the same sources: 18 of the 23 forms and the five contributions with other values, the drain current of HiSIM2 1.140 to 18.561 times that of the rewritten model, the capacitance of HiSIM_HV 0.9038 to 1.0000 times that of the ramp.
 
 Local parameters
 ================
