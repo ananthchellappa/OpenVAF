@@ -22,11 +22,16 @@ use crate::load::{osdi_str, EvalFlags};
 /// A conductance between two nets
 type Branch = (f64, &'static str, &'static str);
 
+/// The potential of a node in the checks: another one for every name
 fn potential(node: &str) -> f64 {
     match node {
         "a" => 1.0,
         "b" => 0.25,
-        _ => 0.125 + 0.0625 * node.len() as f64,
+        _ => {
+            let sum: u32 =
+                node.bytes().enumerate().map(|(k, c)| (k as u32 + 1) * u32::from(c)).sum();
+            0.3 + f64::from(sum % 601) / 1000.0
+        }
     }
 }
 
@@ -117,53 +122,357 @@ pub fn nets() -> Result<()> {
 
     for compact in [true, false] {
         for (k, (decls, body, inner, branches)) in cases.iter().enumerate() {
-            let what = format!("compact={compact}, case {k}");
             let body: String = body.iter().map(|stmt| format!("        {stmt}\n")).collect();
             let source = format!(
                 "`include \"disciplines.vams\"\nmodule top(a, b);\n    inout a, b;\n    electrical \
                  a, b;\n    {decls}\n    analog begin\n{body}    end\nendmodule\n"
             );
-            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
-                .join(format!("openvaf_escaped_nets_{compact}_{k}.va"));
-            std::fs::write(&root_file, source)?;
-            let libs = compile_and_load_modules(&root_file, compact);
-            let desc = libs
-                .iter()
-                .find(|desc| unsafe { osdi_str(desc.name) } == "top")
-                .expect("module top was compiled");
+            let what = format!("nets, compact={compact}, case {k}");
+            check(
+                &what,
+                &format!("nets_{compact}_{k}"),
+                &source,
+                compact,
+                &["a", "b"],
+                inner,
+                branches,
+            )?;
+        }
+    }
+    Ok(())
+}
 
-            let names: Vec<&str> =
-                desc.nodes().iter().map(|node| unsafe { osdi_str(node.name) }).collect();
-            let expected: Vec<&str> = ["a", "b"].iter().chain(inner.iter()).copied().collect();
-            assert_eq!(names, expected, "{what}: the nodes of the descriptor");
+/// Compiles `source` and checks its module `top`: the nodes of the descriptor are `ports`
+/// and `inner` (the latter in any order), and with a potential at each of them the current
+/// that leaves each is that of the conductances `branches`
+fn check(
+    what: &str,
+    file: &str,
+    source: &str,
+    compact: bool,
+    ports: &[&'static str],
+    inner: &[&'static str],
+    branches: &[Branch],
+) -> Result<()> {
+    let root_file =
+        Utf8PathBuf::try_from(std::env::temp_dir())?.join(format!("openvaf_escaped_{file}.va"));
+    std::fs::write(&root_file, source)?;
+    let libs = compile_and_load_modules(&root_file, compact);
+    let desc = libs
+        .iter()
+        .find(|desc| unsafe { osdi_str(desc.name) } == "top")
+        .expect("module top was compiled");
 
-            let model = desc.new_model();
-            model.process_params()?;
-            let mut instance = model.new_instance();
-            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
-            for node in &expected {
-                sim.set_voltage(node, potential(node));
-            }
-            instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
-            instance.load_dae(&model, &mut sim);
-            for node in &expected {
-                let i_exp: f64 = branches
-                    .iter()
-                    .map(|&(g, hi, lo)| {
-                        let i = g * (potential(hi) - potential(lo));
-                        match () {
-                            _ if hi == *node => i,
-                            _ if lo == *node => -i,
-                            _ => 0.0,
-                        }
-                    })
-                    .sum();
-                let i = sim.read_residual(node).0;
-                assert!(
-                    (i - i_exp).abs() <= 1e-12 * i_exp.abs().max(1e-9),
-                    "{what}: {i:e} A leaves {node}, expected {i_exp:e} A"
-                );
-            }
+    let names: Vec<&str> = desc.nodes().iter().map(|node| unsafe { osdi_str(node.name) }).collect();
+    assert_eq!(&names[..ports.len()], ports, "{what}: the ports of the descriptor");
+    let mut found = names[ports.len()..].to_vec();
+    found.sort_unstable();
+    let mut expected = inner.to_vec();
+    expected.sort_unstable();
+    assert_eq!(found, expected, "{what}: the nodes of the descriptor beside the ports");
+
+    let model = desc.new_model();
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+    for node in &names {
+        sim.set_voltage(node, potential(node));
+    }
+    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+    instance.load_dae(&model, &mut sim);
+    for node in &names {
+        let i_exp: f64 = branches
+            .iter()
+            .map(|&(g, hi, lo)| {
+                let i = g * (potential(hi) - potential(lo));
+                match () {
+                    _ if hi == *node => i,
+                    _ if lo == *node => -i,
+                    _ => 0.0,
+                }
+            })
+            .sum();
+        let i = sim.read_residual(node).0;
+        assert!(
+            (i - i_exp).abs() <= 1e-12 * i_exp.abs().max(1e-9),
+            "{what}: {i:e} A leaves {node}, expected {i_exp:e} A"
+        );
+    }
+    Ok(())
+}
+
+const LEAF: &str = r#"module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1m;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+"#;
+
+/// Ports with escaped names: 2 mS between them
+const ESCAPED_LEAF: &str = r#"module \le-af (\p+ , \n- );
+    inout \p+ , \n- ;
+    electrical \p+ , \n- ;
+    analog I(\p+ , \n- ) <+ 2m * V(\p+ , \n- );
+endmodule
+"#;
+
+/// A net, a parameter and a variable with escaped names: 1 mS from p to the net and 2 mS
+/// from the net to n, times the parameter in mS
+const INNER: &str = r#"module inner(p, n);
+    inout p, n;
+    electrical p, n;
+    electrical \m+1 ;
+    parameter real \g-1  = 1m;
+    real \i.x ;
+    analog begin
+        \i.x  = \g-1  * V(p, \m+1 );
+        I(p, \m+1 ) <+ \i.x ;
+        I(\m+1 , n) <+ 2 * \g-1  * V(\m+1 , n);
+    end
+endmodule
+"#;
+
+/// 1 mS from bit 0 and 2 mS from bit 1 of the bus port to n
+const BUS2: &str = r#"module bus2(d, n);
+    inout [0:1] d;
+    inout n;
+    electrical [0:1] d;
+    electrical n;
+    analog begin
+        I(d[0], n) <+ 1m * V(d[0], n);
+        I(d[1], n) <+ 2m * V(d[1], n);
+    end
+endmodule
+"#;
+
+/// The same with escaped names, and bit 1 selected by a genvar
+const ESCAPED_BUS2: &str = r#"module \bus+ (\d* , n);
+    inout [0:1] \d* ;
+    inout n;
+    electrical [0:1] \d* ;
+    electrical n;
+    genvar i;
+    analog begin
+        I(\d* [0], n) <+ 1m * V(\d* [0], n);
+        for (i = 1; i < 2; i = i + 1)
+            I(\d* [i], n) <+ 2m * V(\d* [i], n);
+    end
+endmodule
+"#;
+
+/// Two instances with a net between them, all with escaped names
+const NESTED: &str = r#"module \mid+ (p, n);
+    inout p, n;
+    electrical p, n;
+    electrical \c.1 ;
+    leaf \u-1 (p, \c.1 ), u2(\c.1 , n);
+endmodule
+"#;
+
+/// A net with the name of a keyword beside the keyword: 1 mS from p to the net, 2 mS from
+/// the net to n
+const KEYWORD: &str = r#"module kw(p, n);
+    inout p, n;
+    electrical p, n;
+    electrical \if ;
+    parameter integer on = 1;
+    analog begin
+        if (on)
+            I(p, \if ) <+ 1m * V(p, \if );
+        I(\if , n) <+ 2m * V(\if , n);
+    end
+endmodule
+"#;
+
+/// Escaped identifiers in a module that has instances: at the ports of an instance, as the
+/// names of ports, of what an instantiated module declares, of instances and of modules.
+/// The compiler writes such a module as one module without instances and reads that text:
+/// in it an escaped identifier is followed by white space, and a name that is made of the
+/// name of an instance and a name of its module is escaped where one of the two is.
+pub fn at_ports() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // the modules, the items of the module top, its nodes beside the ports, the conductances
+    let cases: [(&str, String, &str, &[&str], &[Branch]); 14] = [
+        // a net at a port, by position and by name
+        (
+            "net",
+            LEAF.to_owned(),
+            r"electrical \n$1 ;
+    leaf x1(a, \n$1 ), x2(.p(\n$1 ), .n(b));",
+            &["n$1"],
+            &[(1e-3, "a", "n$1"), (1e-3, "n$1", "b")],
+        ),
+        // the names of the ports and of the module
+        (
+            "port_names",
+            ESCAPED_LEAF.to_owned(),
+            r"electrical mid;
+    \le-af  x1(a, mid), x2(.\n- (b), .\p+ (mid));",
+            &["mid"],
+            &[(2e-3, "a", "mid"), (2e-3, "mid", "b")],
+        ),
+        // what the instantiated module declares, and a parameter that the instance sets
+        (
+            "inner_names",
+            INNER.to_owned(),
+            r"inner x1(a, b);
+    inner #(.\g-1 (3m)) x2(a, b);",
+            &["x1__m+1", "x2__m+1"],
+            &[
+                (1e-3, "a", "x1__m+1"),
+                (2e-3, "x1__m+1", "b"),
+                (3e-3, "a", "x2__m+1"),
+                (6e-3, "x2__m+1", "b"),
+            ],
+        ),
+        // the name of the instance
+        (
+            "instance_name",
+            INNER.to_owned(),
+            r"inner \x+1 (a, b);",
+            &["x+1__m+1"],
+            &[(1e-3, "a", "x+1__m+1"), (2e-3, "x+1__m+1", "b")],
+        ),
+        // a bus: all of it, a bit, a part and in a concatenation
+        (
+            "bus",
+            format!("{LEAF}{BUS2}"),
+            r"electrical [0:1] \w+ ;
+    bus2 x1(\w+ , b);
+    leaf x2(a, \w+ [0]), x3(a, \w+ [1]);
+    bus2 x4(\w+ [1:0], b);
+    bus2 x5({a, \w+ [0]}, b);",
+            &["w+[0]", "w+[1]"],
+            &[
+                (1e-3, "w+[0]", "b"),
+                (2e-3, "w+[1]", "b"),
+                (1e-3, "a", "w+[0]"),
+                (1e-3, "a", "w+[1]"),
+                (1e-3, "w+[1]", "b"),
+                (2e-3, "w+[0]", "b"),
+                (1e-3, "a", "b"),
+                (2e-3, "w+[0]", "b"),
+            ],
+        ),
+        // a bus port, with a bit that a genvar selects, at a bus and at an escaped bus
+        (
+            "bus_port",
+            format!("{LEAF}{ESCAPED_BUS2}"),
+            r"electrical [0:1] w;
+    electrical [0:1] \v/ ;
+    \bus+  x1(w, b);
+    leaf x2(a, w[0]), x3(a, w[1]);
+    \bus+  x4(\v/ , b);
+    leaf x5(a, \v/ [0]), x6(a, \v/ [1]);",
+            &["w[0]", "w[1]", "v/[0]", "v/[1]"],
+            &[
+                (1e-3, "w[0]", "b"),
+                (2e-3, "w[1]", "b"),
+                (1e-3, "a", "w[0]"),
+                (1e-3, "a", "w[1]"),
+                (1e-3, "v/[0]", "b"),
+                (2e-3, "v/[1]", "b"),
+                (1e-3, "a", "v/[0]"),
+                (1e-3, "a", "v/[1]"),
+            ],
+        ),
+        // a port that is left open
+        (
+            "open",
+            ESCAPED_LEAF.to_owned(),
+            r"\le-af  x1(.\p+ (a)), x2(a, b);",
+            &["x1__open__n-"],
+            &[(2e-3, "a", "x1__open__n-"), (2e-3, "a", "b")],
+        ),
+        // a net that is not declared
+        (
+            "undeclared",
+            LEAF.to_owned(),
+            r"leaf x1(a, \new+1 ), x2(\new+1 , b);",
+            &["new+1"],
+            &[(1e-3, "a", "new+1"), (1e-3, "new+1", "b")],
+        ),
+        // an instance in an instance
+        (
+            "nested",
+            format!("{LEAF}{NESTED}"),
+            r"\mid+  \x/1 (a, b);",
+            &["x/1__c.1"],
+            &[(1e-3, "a", "x/1__c.1"), (1e-3, "x/1__c.1", "b")],
+        ),
+        // an array of instances
+        (
+            "array",
+            format!("{LEAF}{INNER}"),
+            r"electrical [0:1] w;
+    inner \x+ [0:1] (w, b);
+    leaf y0(a, w[0]), y1(a, w[1]);",
+            &["w[0]", "w[1]", "x+_0__m+1", "x+_1__m+1"],
+            &[
+                (1e-3, "w[0]", "x+_0__m+1"),
+                (2e-3, "x+_0__m+1", "b"),
+                (1e-3, "w[1]", "x+_1__m+1"),
+                (2e-3, "x+_1__m+1", "b"),
+                (1e-3, "a", "w[0]"),
+                (1e-3, "a", "w[1]"),
+            ],
+        ),
+        // the name of a keyword, in a module that has the keyword
+        (
+            "keyword",
+            KEYWORD.to_owned(),
+            r"electrical \end ;
+    kw x1(a, \end ), x2(\end , b);",
+            &["end", "x1__if", "x2__if"],
+            &[
+                (1e-3, "a", "x1__if"),
+                (2e-3, "x1__if", "end"),
+                (1e-3, "end", "x2__if"),
+                (2e-3, "x2__if", "b"),
+            ],
+        ),
+        // the same net, escaped and not
+        (
+            "same",
+            LEAF.to_owned(),
+            r"electrical mid;
+    leaf x1(a, \mid ), x2(mid, b);",
+            &["mid"],
+            &[(1e-3, "a", "mid"), (1e-3, "mid", "b")],
+        ),
+        // a name that begins with a backslash
+        (
+            "backslash_first",
+            LEAF.to_owned(),
+            r"electrical \\x ;
+    leaf x1(a, \\x ), x2(\\x , b);",
+            &["\\x"],
+            &[(1e-3, "a", "\\x"), (1e-3, "\\x", "b")],
+        ),
+        // a bracket in the name of a net that is no bit of a bus
+        (
+            "bracket",
+            LEAF.to_owned(),
+            r"electrical \a[0] , \w[1:0] ;
+    leaf x1(a, \a[0] ), x2(\a[0] , \w[1:0] ), x3(\w[1:0] , b);",
+            &["a[0]", "w[1:0]"],
+            &[(1e-3, "a", "a[0]"), (1e-3, "a[0]", "w[1:0]"), (1e-3, "w[1:0]", "b")],
+        ),
+    ];
+
+    for compact in [true, false] {
+        for (name, modules, items, inner, branches) in &cases {
+            let source = format!(
+                "`include \"disciplines.vams\"\n{modules}module top(a, b);\n    inout a, b;\n    \
+                 electrical a, b;\n    {items}\nendmodule\n"
+            );
+            let what = format!("at ports, compact={compact}, {name}");
+            let file = format!("at_ports_{compact}_{name}");
+            check(&what, &file, &source, compact, &["a", "b"], inner, branches)?;
         }
     }
     Ok(())

@@ -341,10 +341,10 @@ impl ByIndex {
             if of_bus.iter().all(|(_, other, _)| *other == base) {
                 let (up, down) = (actual - bit, actual + bit);
                 if of_bus.iter().all(|(bit, _, actual)| actual - bit == up) {
-                    return Some(ByIndex::Up { base: base.to_owned(), offset: up });
+                    return Some(ByIndex::Up { base: ended(base), offset: up });
                 }
                 if of_bus.iter().all(|(bit, _, actual)| actual + bit == down) {
-                    return Some(ByIndex::Down { base: base.to_owned(), offset: down });
+                    return Some(ByIndex::Down { base: ended(base), offset: down });
                 }
             }
         }
@@ -365,13 +365,60 @@ impl ByIndex {
     }
 }
 
+/// The identifier with the name `name` in the text of the flattened file. "Escaped
+/// identifiers shall start with the backslash character (\) and end with white space"
+/// (Verilog-AMS 2023, 2.8.1): a name that is no simple identifier, or that is a keyword, is
+/// written as one, with the white space. Such are the names that this pass makes of the
+/// name of an instance and a name of its module where one of the two is such a name.
+fn ident(name: &str) -> String {
+    let simple = matches!(
+        lexer::tokenize(name).as_slice(),
+        [tok] if tok.kind == TokenKind::SimpleIdent
+    );
+    let reserved = Name::resolve(name);
+    if simple && !is_keyword(name) && !reserved.is_reserved() && !reserved.is_reserved_compat() {
+        name.to_owned()
+    } else {
+        format!("\\{name} ")
+    }
+}
+
+/// Whether the simple identifier `text` is a keyword of the language. "A Verilog-AMS HDL
+/// keyword preceded by an escape character is not interpreted as a keyword." (Verilog-AMS
+/// 2023, 2.8.2): a name can be that of a keyword, and the keyword is no name.
+fn is_keyword(text: &str) -> bool {
+    SyntaxKind::from_keyword(text).is_some()
+}
+
+/// A piece of the source for the text of the flattened file, where other text follows it
+/// without white space: an escaped identifier at its end gets the white space that ends it
+fn ended(text: &str) -> String {
+    let text = text.trim();
+    match token_spans(text).last() {
+        Some((.., TokenKind::EscapedIdent)) => format!("{text} "),
+        _ => text.to_owned(),
+    }
+}
+
+/// The name of the node of the net `net` of a port binding: `net`, or `bus[bit]`
+fn node_name(net: &str) -> Name {
+    match bus_bit(net) {
+        Some((base, bit)) if i32::try_from(bit).is_ok() => {
+            bus_bit_name(&Name::resolve(base), bit as i32)
+        }
+        _ => Name::resolve(net.trim()),
+    }
+}
+
 /// Reads `base[bit]`, the net of a bit of a bus as `bind_port` writes it
 fn bus_bit(net: &str) -> Option<(&str, i64)> {
     let mut tokens = token_spans(net)
         .into_iter()
         .filter(|(.., kind)| !is_trivia(*kind))
         .map(|(start, end, kind)| (kind, &net[start..end]));
-    let (TokenKind::SimpleIdent, base) = tokens.next()? else { return None };
+    let (TokenKind::SimpleIdent | TokenKind::EscapedIdent, base) = tokens.next()? else {
+        return None;
+    };
     let (TokenKind::OpenBracket, _) = tokens.next()? else { return None };
     let bit = match tokens.next()? {
         (TokenKind::Minus, _) => -tokens.next()?.1.parse::<i64>().ok()?,
@@ -504,7 +551,7 @@ fn bus_port_selects(text: &str, is_bus_port: impl Fn(&Name) -> bool) -> Vec<BitS
     while i < spans.len() {
         let (start, end, kind) = spans[i];
         i += 1;
-        if kind != TokenKind::SimpleIdent {
+        if !matches!(kind, TokenKind::SimpleIdent | TokenKind::EscapedIdent) {
             continue;
         }
         let port = Name::resolve(&text[start..end]);
@@ -619,7 +666,7 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         if let Some((range, replacement)) = holes.peek() {
             if start >= range.start && start < range.end {
                 if start == range.start {
-                    out.push_str(replacement);
+                    out.push_str(&ended(replacement));
                 }
                 if end >= range.end {
                     holes.next();
@@ -629,11 +676,17 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         }
 
         let raw = &text[start..end];
-        if tok.kind == TokenKind::SimpleIdent {
-            if let Some(replacement) = scope.subst.get(raw) {
-                out.push_str(replacement);
-                continue;
-            }
+        let name = match tok.kind {
+            // a keyword is no name: a net can have the name of one (`\if `)
+            TokenKind::SimpleIdent if !is_keyword(raw) => Some(raw),
+            // "Neither the leading backslash character nor the terminating white space is
+            // considered to be part of the identifier." (Verilog-AMS 2023, 2.8.1)
+            TokenKind::EscapedIdent => Some(&raw[1..]),
+            _ => None,
+        };
+        if let Some(replacement) = name.and_then(|name| scope.subst.get(name)) {
+            out.push_str(&ended(replacement));
+            continue;
         }
         out.push_str(raw);
     }
@@ -736,14 +789,13 @@ fn part_select_bits(
     if !bus.contains_bit(range.0) || !bus.contains_bit(range.1) {
         anyhow::bail!("bus slice '{text}' is outside the declared range of '{base}'");
     }
-    Ok((base, range.0, range.1))
+    Ok((ended(&base), range.0, range.1))
 }
 
 /// What `name` is in `module`: `Some(None)` for a net and for a bus, `Some(Some(what))` for
 /// what a port cannot be connected to, `None` for a name that the module does not declare.
-fn declared(tree: &ItemTree, module: &TreeModule, name: &str) -> Option<Option<&'static str>> {
-    let name = Name::resolve(name);
-    let is = |other: &Name| *other == name;
+fn declared(tree: &ItemTree, module: &TreeModule, name: &Name) -> Option<Option<&'static str>> {
+    let is = |other: &Name| other == name;
     if module.nodes.iter().any(|node| is(&node.name))
         || module.buses.iter().any(|bus| is(&bus.base_name))
     {
@@ -768,7 +820,7 @@ fn declared(tree: &ItemTree, module: &TreeModule, name: &str) -> Option<Option<&
                 if is(&tree[id].name)
                     || tree[id]
                         .name
-                        .strip_prefix(&*name)
+                        .strip_prefix(&**name)
                         .is_some_and(|index| index.starts_with('[')) =>
             {
                 Some("an instance")
@@ -788,17 +840,19 @@ fn not_a_net(
     tree: &ItemTree,
     module: &TreeModule,
     implicit: &BTreeSet<String>,
-    name: &str,
+    text: &str,
 ) -> Option<String> {
-    match declared(tree, module, name) {
+    // `text` is the identifier as it is written
+    let name = Name::resolve(text);
+    match declared(tree, module, &name) {
         Some(None) => None,
         Some(Some(kind)) => {
-            Some(format!("'{name}' is {kind} of module '{}', not a net", module.name))
+            Some(format!("'{text}' is {kind} of module '{}', not a net", module.name))
         }
-        None if implicit.contains(name) => None,
+        None if implicit.contains(&*name) => None,
         // a name with a path in front of it
         None => Some(format!(
-            "'{name}' is not a net of module '{}': a port is connected to a net of the \
+            "'{text}' is not a net of module '{}': a port is connected to a net of the \
              module that has the instance",
             module.name
         )),
@@ -817,11 +871,17 @@ fn implicit_nets(
     module: &TreeModule,
     module_ast: &ast::ModuleDecl,
 ) -> BTreeMap<String, TextRange> {
-    fn names(expr: &ast::Expr, found: &mut BTreeMap<String, TextRange>) {
+    fn names(expr: &ast::Expr, found: &mut BTreeMap<Name, TextRange>) {
         match expr {
             ast::Expr::PathExpr(_) => {
-                let name = expr.syntax().text().to_string().trim().to_owned();
-                found.entry(name).or_insert_with(|| expr.syntax().text_range());
+                let text = expr.syntax().text().to_string();
+                // one identifier: a name with a path in front of it is no net of the module
+                if let [(.., TokenKind::SimpleIdent | TokenKind::EscapedIdent)] =
+                    token_spans(text.trim())[..]
+                {
+                    let name = Name::resolve(text.trim());
+                    found.entry(name).or_insert_with(|| expr.syntax().text_range());
+                }
             }
             ast::Expr::ArrayExpr(list) => match list.replication() {
                 Some(replication) => {
@@ -850,12 +910,8 @@ fn implicit_nets(
             }
         }
     }
-    found.retain(|name, _| {
-        let simple = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-            && !name.starts_with(|c: char| c.is_ascii_digit() || c == '$');
-        simple && declared(tree, module, name).is_none()
-    });
-    found
+    found.retain(|name, _| declared(tree, module, name).is_none());
+    found.into_iter().map(|(name, range)| (name.to_string(), range)).collect()
 }
 
 /// A net that the port connections of a module use and that the module does not declare
@@ -966,7 +1022,7 @@ fn bit_select_net(caller: &TreeModule, select: &ast::BitSelectExpr) -> anyhow::R
         anyhow::bail!("'{text}' does not name a bit of a bus");
     };
     match fold_slice_bound(&index) {
-        Some(bit) if bus.contains_bit(bit) => Ok(format!("{base}[{bit}]")),
+        Some(bit) if bus.contains_bit(bit) => Ok(format!("{}[{bit}]", ended(base))),
         Some(_) => anyhow::bail!("'{text}' is outside the declared range of '{base}'"),
         None => {
             // a parameter, a variable: the net of the port would depend on its value
@@ -1075,11 +1131,12 @@ fn concatenated_nets(
         ast::Expr::BitSelectExpr(select) => nets.push(bit_select_net(caller, select)?),
         ast::Expr::PathExpr(_) => match bus(text) {
             Some(bus) => {
-                nets.extend(ordered_bits(bus.msb, bus.lsb).map(|bit| format!("{text}[{bit}]")))
+                let base = ended(text);
+                nets.extend(ordered_bits(bus.msb, bus.lsb).map(|bit| format!("{base}[{bit}]")))
             }
             None => match not_a_net(tree, caller, implicit, text) {
                 Some(error) => anyhow::bail!(error),
-                None => nets.push(text.to_owned()),
+                None => nets.push(ended(text)),
             },
         },
         _ => anyhow::bail!("'{text}' in the concatenation '{whole}' is not a net"),
@@ -1188,7 +1245,7 @@ fn bind_port(
         ast::Expr::PartSelectExpr(slice) => Some(part_select_bits(caller, slice)?),
         ast::Expr::PathExpr(_) => {
             match caller.buses.iter().find(|b| b.base_name == Name::resolve(text.trim())) {
-                Some(bus) => Some((text.clone(), bus.msb, bus.lsb)),
+                Some(bus) => Some((ended(&text), bus.msb, bus.lsb)),
                 None => match not_a_net(tree, caller, implicit, text.trim()) {
                     Some(error) => anyhow::bail!(error),
                     None => None,
@@ -1240,7 +1297,7 @@ fn bind_port(
                 ),
             }
         }
-        result.insert(port_name.clone(), PortBinding::Scalar(text));
+        result.insert(port_name.clone(), PortBinding::Scalar(ended(&text)));
         return Ok(());
     };
     let width = i64::from(bus.msb).abs_diff(i64::from(bus.lsb)) + 1;
@@ -1252,7 +1309,8 @@ fn bind_port(
                  bits)"
             );
         }
-        result.insert(port_name.clone(), PortBinding::Bus(BTreeMap::from([(bus.msb, text)])));
+        let net = ended(&text);
+        result.insert(port_name.clone(), PortBinding::Bus(BTreeMap::from([(bus.msb, net)])));
         return Ok(());
     };
     let nets = i64::from(first).abs_diff(i64::from(last)) + 1;
@@ -1388,21 +1446,23 @@ impl ElabCtx<'_> {
         binding: &PortBinding,
     ) -> anyhow::Result<()> {
         let tree = self.tree;
-        let discipline_of = |module: &TreeModule, node: &str| {
-            let name = Name::resolve(node);
+        let discipline_of = |module: &TreeModule, name: Name| {
             module.nodes.iter().find(|it| it.name == name).and_then(|it| it.discipline(tree))
         };
-        let pairs: Vec<(String, &String)> = match binding {
-            PortBinding::Scalar(net) => vec![(port_name.to_string(), net)],
-            PortBinding::Bus(bits) => bits
-                .iter()
-                .map(|(bit, net)| (bus_bit_name(port_name, *bit).to_string(), net))
-                .collect(),
+        let pairs: Vec<(Name, &String)> = match binding {
+            PortBinding::Scalar(net) => vec![(port_name.clone(), net)],
+            PortBinding::Bus(bits) => {
+                bits.iter().map(|(bit, net)| (bus_bit_name(port_name, *bit), net)).collect()
+            }
         };
         for (port, net) in pairs {
-            let Some(of_port) = discipline_of(target, &port) else { continue };
-            let implicit =
-                self.implicit.get_mut(&caller_id).and_then(|nets| nets.get_mut(net.as_str()));
+            let Some(of_port) = discipline_of(target, port.clone()) else { continue };
+            // as it is written in the source: without the white space of `ended`
+            let net = net.trim();
+            let implicit = self
+                .implicit
+                .get_mut(&caller_id)
+                .and_then(|nets| nets.get_mut(&*Name::resolve(net)));
             if let Some(found) = implicit {
                 match found {
                     Some(discipline) if *discipline != of_port => anyhow::bail!(
@@ -1418,9 +1478,9 @@ impl ElabCtx<'_> {
                 continue;
             }
             // a bus at the scalar port of an array of instances: its bits have one discipline
-            let of_net = discipline_of(caller, net).or_else(|| {
+            let of_net = discipline_of(caller, node_name(net)).or_else(|| {
                 let bus = caller.buses.iter().find(|bus| bus.base_name == Name::resolve(net))?;
-                discipline_of(caller, &bus.bit_name(bus.msb).to_string())
+                discipline_of(caller, bus.bit_name(bus.msb))
             });
             let Some(of_net) = of_net else { continue };
             if self.incompatible.contains(&(of_net.clone(), of_port.clone())) {
@@ -1440,7 +1500,7 @@ impl ElabCtx<'_> {
         let mut out = String::new();
         for (name, discipline) in self.implicit.get(&module).into_iter().flatten() {
             if let Some(discipline) = discipline {
-                out.push_str(&format!("{discipline} {prefix}{name};\n"));
+                out.push_str(&format!("{discipline} {};\n", ident(&format!("{prefix}{name}"))));
             }
         }
         out
@@ -1472,7 +1532,7 @@ impl ElabCtx<'_> {
         if assigns.iter().all(|a| a.name().is_none()) {
             for (name, assign) in param_names.iter().zip(assigns.iter()) {
                 if let Some(val) = assign.val() {
-                    result.insert(name.clone(), val.syntax().text().to_string());
+                    result.insert(name.clone(), ended(&val.syntax().text().to_string()));
                 }
             }
         } else {
@@ -1480,7 +1540,7 @@ impl ElabCtx<'_> {
                 if let (Some(name), Some(val)) = (assign.name(), assign.val()) {
                     let name = name.as_name();
                     if param_names.contains(&name) {
-                        result.insert(name, val.syntax().text().to_string());
+                        result.insert(name, ended(&val.syntax().text().to_string()));
                     }
                 }
             }
@@ -1555,7 +1615,7 @@ impl ElabCtx<'_> {
                                 None
                             } else {
                                 let key = name.to_string();
-                                Some(scope.subst.get(&key).cloned().unwrap_or(key))
+                                Some(scope.subst.get(&key).cloned().unwrap_or_else(|| ident(&key)))
                             }
                         })
                         .collect();
@@ -1726,39 +1786,45 @@ impl ElabCtx<'_> {
         // yields for the source-level `electrical [1:0] p;` declaration,
         // and what a bus's own `BusDecl::base_name` is) so every "is this
         // name a port" check below compares at the same granularity.
+        // The bus that a node is a bit of. The name of a net that is no bit of a bus can
+        // have a bracket too (`\a[0] `).
+        let bus_of: HashMap<Name, Name> = target
+            .buses
+            .iter()
+            .flat_map(|bus| {
+                let (lo, hi) = bus.min_max();
+                (lo..=hi).map(move |bit| (bus.bit_name(bit), bus.base_name.clone()))
+            })
+            .collect();
         let port_names: HashSet<Name> = target
             .nodes
             .iter()
             .filter(|n| n.is_port)
-            .map(|n| {
-                let s = n.name.to_string();
-                match s.find('[') {
-                    Some(i) => Name::resolve(&s[..i]),
-                    None => n.name.clone(),
-                }
-            })
+            .map(|n| bus_of.get(&n.name).unwrap_or(&n.name).clone())
             .collect();
 
         for node in target.nodes.iter() {
             if !node.is_port {
-                if !node.name.to_string().contains('[') {
+                if !bus_of.contains_key(&node.name) {
                     // internal bus/array bits are renamed via their base name
                     // below (`buses`/`var_arrays`); only insert a direct entry
                     // here for genuinely scalar internal nets.
-                    scope.subst.insert(node.name.to_string(), format!("{prefix}{}", node.name));
+                    scope
+                        .subst
+                        .insert(node.name.to_string(), ident(&format!("{prefix}{}", node.name)));
                 }
                 continue;
             }
             // A bus port's bits are grouped by base name below (in one
             // `scope.bus_ports` entry per base), so only scalar ports are
             // handled per-node here.
-            if node.name.to_string().contains('[') {
+            if bus_of.contains_key(&node.name) {
                 continue;
             }
             let bound = match port_binding.get(&node.name) {
                 Some(PortBinding::Scalar(text)) => text.clone(),
                 _ => {
-                    let fresh = format!("{prefix}open__{}", node.name);
+                    let fresh = ident(&format!("{prefix}open__{}", node.name));
                     let discipline = node
                         .discipline(self.tree)
                         .map(|d| d.to_string())
@@ -1789,8 +1855,10 @@ impl ElabCtx<'_> {
             for bit in lo..=hi {
                 let text = bound_bits.get(&bit).cloned().unwrap_or_else(|| {
                     let bit_name = bus_bit_name(&bus.base_name, bit);
-                    let fresh =
-                        format!("{prefix}open__{}", bit_name.to_string().replace(['[', ']'], "_"));
+                    let fresh = ident(&format!(
+                        "{prefix}open__{}",
+                        bit_name.to_string().replace(['[', ']'], "_")
+                    ));
                     let discipline = target
                         .nodes
                         .iter()
@@ -1852,7 +1920,7 @@ impl ElabCtx<'_> {
             scope
                 .subst
                 .entry(bus.base_name.to_string())
-                .or_insert_with(|| format!("{prefix}{}", bus.base_name));
+                .or_insert_with(|| ident(&format!("{prefix}{}", bus.base_name)));
         }
         for item in &target.items {
             let renamed = match *item {
@@ -1866,13 +1934,13 @@ impl ElabCtx<'_> {
                 _ => None,
             };
             if let Some(name) = renamed {
-                scope.subst.insert(name.to_string(), format!("{prefix}{name}"));
+                scope.subst.insert(name.to_string(), ident(&format!("{prefix}{name}")));
             }
         }
 
         // the nets that the module uses without a declaration are nets of the instance
         for name in self.implicit.get(&target_id).into_iter().flat_map(|nets| nets.keys()) {
-            scope.subst.insert(name.clone(), format!("{prefix}{name}"));
+            scope.subst.insert(name.clone(), ident(&format!("{prefix}{name}")));
         }
 
         let body = self.render_items(target_id, &scope, param_binding, &port_names, prefix);
@@ -3368,6 +3436,82 @@ endmodule // the end";
         assert!(line.contains("x1__z = 2*x1__y;"), "{top}");
         // the comment ends at its line
         assert!(top.contains("// the conductance\n"), "{top}");
+    }
+
+    // "Escaped identifiers shall start with the backslash character (\) and end with white
+    // space" (Verilog-AMS 2023, 2.8.1): in the flattened text such a name has its white space
+    // where another token follows it, also where it is the text of a macro. A name that is
+    // made of the name of an instance and a name of its module is escaped where one of the
+    // two is.
+    #[test]
+    fn escaped_identifiers_keep_their_white_space() {
+        let source = r#"`include "disciplines.vams"
+`define N \n$1
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    electrical \m+1 ;
+    analog begin
+        I(p, \m+1 ) <+ V(p, \m+1 );
+        I(\m+1 , n) <+ V(\m+1 , n);
+    end
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical `N;
+    leaf x1(a, `N), \x+2 (`N, b);
+endmodule
+"#;
+        let text = flattened(source);
+        let top = &text[text.find("module top").unwrap()..];
+        let line = top.split_whitespace().collect::<Vec<_>>().join(" ");
+        for piece in [
+            r"electrical \n$1 ;",
+            r"electrical \x1__m+1 ;",
+            r"I(a, \x1__m+1 ) <+ V(a, \x1__m+1 );",
+            r"I(\x1__m+1 , \n$1 ) <+ V(\x1__m+1 , \n$1 );",
+            r"electrical \x+2__m+1 ;",
+            r"I(\n$1 , \x+2__m+1 ) <+ V(\n$1 , \x+2__m+1 );",
+            r"I(\x+2__m+1 , b) <+ V(\x+2__m+1 , b);",
+        ] {
+            assert!(line.contains(piece), "{piece}: {top}");
+        }
+
+        // a name with the text of a keyword is escaped, and the keyword is not renamed
+        let source = r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    electrical \if ;
+    analog begin
+        if (1)
+            I(p, \if ) <+ V(p, \if );
+        I(\if , n) <+ V(\if , n);
+    end
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical \end ;
+    leaf x1(a, \end ), x2(\end , b);
+endmodule
+"#;
+        let text = flattened(source);
+        let top = &text[text.find("module top").unwrap()..];
+        let line = top.split_whitespace().collect::<Vec<_>>().join(" ");
+        for piece in [
+            r"if (1) I(a, x1__if ) <+ V(a, x1__if );",
+            r"I(x1__if , \end ) <+ V(x1__if , \end );",
+            r"I(x2__if , b) <+ V(x2__if , b);",
+        ] {
+            assert!(line.contains(piece), "{piece}: {top}");
+        }
+        assert_eq!(ident("if"), "\\if ");
+        assert_eq!(ident("x1__if"), "x1__if");
+        assert_eq!(ident("n$1"), "n$1");
+        assert_eq!(ident("$1"), "\\$1 ");
+        assert_eq!(ident("x+1__m"), "\\x+1__m ");
     }
 
     // "`__FILE__ expands to the name of the current input file", "`__LINE__ expands to the

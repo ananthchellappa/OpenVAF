@@ -3030,6 +3030,7 @@ harness! {
         Test::new("jumps_endless", &jumps::endless),
         Test::new("loops_prints", &loops::prints),
         Test::new("output_vars_blocks", &output_vars::blocks),
+        Test::new("escaped_at_ports", &escaped::at_ports),
         Test::new("escaped_nets", &escaped::nets),
         Test::new("escaped_other_names", &escaped::other_names),
         Test::new("ground_nets", &ground::nets),
