@@ -542,6 +542,7 @@ impl DefMap {
     ) -> Result<ResolvedPath, PathResolveError> {
         let mut arc;
         let mut current_map = self;
+        let start = scope;
 
         let name = &path[0];
 
@@ -585,8 +586,36 @@ impl DefMap {
             return Ok(decl.into());
         }
 
+        let mut instance = None;
         scope = match decl {
-            ScopeDefItem::ModuleId(module) => module.lookup(db).scope.local_scope,
+            // "The complete path name to any object starts at a top-level module. This path
+            // name can be used from any level in the description." (Verilog-AMS 2023, 6.7)
+            // A compiled module is the top of what it has: another module of the file is
+            // no part of it, unless it is the module of one of its instances, and then the
+            // path has the name of the instance.
+            ScopeDefItem::ModuleId(module) if self.module_of(start, db) != Some(module) => {
+                return Err(PathResolveError::OtherModule { module: name.clone() })
+            }
+            // the scope of the module in the map where its name was found: the map of a
+            // function has its own scopes of the modules
+            ScopeDefItem::ModuleId(module) => current_map.scopes[current_map.root_scope]
+                .children
+                .get(name)
+                .copied()
+                .unwrap_or_else(|| module.lookup(db).scope.local_scope),
+
+            ScopeDefItem::InstantiationId(inst) => match current_map.instance_scope(inst, db) {
+                Some(module) => {
+                    instance = Some(name);
+                    module
+                }
+                None => {
+                    return Err(PathResolveError::NotFoundIn {
+                        name: path[1].clone(),
+                        scope: path[0].clone(),
+                    })
+                }
+            },
 
             ScopeDefItem::BlockId(block) => match db.block_def_map(block) {
                 Some(block_map) => {
@@ -605,7 +634,38 @@ impl DefMap {
             _ => return Err(PathResolveError::ExpectedScope { name: name.clone(), found: decl }),
         };
 
-        current_map.resolve_names_in(scope, name, &path[1..], db)
+        current_map.resolve_names_in(scope, name, &path[1..], instance, db)
+    }
+
+    /// The module that `scope` of this map is in: none for the scope of the file
+    pub(crate) fn module_of(&self, mut scope: LocalScopeId, db: &dyn HirDefDB) -> Option<ModuleId> {
+        let mut arc;
+        let mut map = self;
+        loop {
+            if let ScopeOrigin::Module(module) = map.scopes[scope].origin {
+                return Some(module);
+            }
+            match map.scopes[scope].parent {
+                Some(parent) => scope = parent,
+                None => match map.src {
+                    DefMapSource::Block(block) => {
+                        let block = block.lookup(db);
+                        arc = block.parent.def_map(db);
+                        map = &*arc;
+                        scope = block.parent.local_scope;
+                    }
+                    DefMapSource::Root | DefMapSource::Function(_) => return None,
+                },
+            }
+        }
+    }
+
+    /// The scope of the module that `inst` is an instance of: a scope of this map, which
+    /// is the map of the file (an instantiation is an item of a module)
+    fn instance_scope(&self, inst: InstantiationId, db: &dyn HirDefDB) -> Option<LocalScopeId> {
+        let loc = inst.lookup(db);
+        let module = &loc.item_tree(db)[loc.id].module;
+        self.scopes[self.root_scope].children.get(module).copied()
     }
 
     pub fn resolve_root_path(
@@ -614,7 +674,7 @@ impl DefMap {
         db: &dyn HirDefDB,
     ) -> Result<ResolvedPath, PathResolveError> {
         debug_assert!(matches!(self.src, DefMapSource::Function(_) | DefMapSource::Root));
-        self.resolve_names_in(self.root(), &kw::root, segments, db)
+        self.resolve_names_in(self.root(), &kw::root, segments, None, db)
     }
 
     pub fn resolve_root_item_path<T: ScopeDefItemKind>(
@@ -636,11 +696,14 @@ impl DefMap {
         })
     }
 
+    /// `path` from `scope`, a scope of this map with the name `scope_name`. `instance` is
+    /// the name of the instance that the path has led into already, if it has.
     fn resolve_names_in<'a>(
         &self,
         mut scope: LocalScopeId,
         mut scope_name: &'a Name,
         path: &'a [Name],
+        mut instance: Option<&'a Name>,
         db: &dyn HirDefDB,
     ) -> Result<ResolvedPath, PathResolveError> {
         let (segments, name) =
@@ -666,6 +729,22 @@ impl DefMap {
                             })
                         }
                     },
+                    // "Inside any module, each module instance and named begin-end block
+                    // define a new branch of the hierarchy." (Verilog-AMS 2023, 6.7)
+                    Some(ScopeDefItem::InstantiationId(inst)) => {
+                        match current_map.instance_scope(*inst, db) {
+                            Some(module) => {
+                                scope = module;
+                                instance = Some(segment);
+                            }
+                            None => {
+                                return Err(PathResolveError::NotFoundIn {
+                                    name: path[i + 1].clone(),
+                                    scope: segment.clone(),
+                                })
+                            }
+                        }
+                    }
                     Some(ScopeDefItem::BranchId(branch))
                         if path.get(i + 1) == Some(&kw::potential) =>
                     {
@@ -714,8 +793,35 @@ impl DefMap {
             scope_name = segment;
         }
 
-        match self.scopes[scope].declarations.get(name) {
-            Some(res) => Ok(ResolvedPath::ScopeDefItem(*res)),
+        // the scope is one of the map that the names of the path have led to: the map of
+        // the last named block of them
+        match current_map.scopes[scope].declarations.get(name) {
+            Some(res) => {
+                // "Potential and flow access for named and unnamed branches (including port
+                // branches) can be done hierarchically." "Access of parameters can be done
+                // hierarchically." "Analog user-defined functions can be accessed
+                // hierarchically." "It shall be an error to access analog variables
+                // hierarchically." "It shall be an error to assign to an analog variable
+                // using hierarchical notation." (Verilog-AMS 2023, 6.7.1)
+                let reached = matches!(
+                    res,
+                    ScopeDefItem::NodeId(_)
+                        | ScopeDefItem::BranchId(_)
+                        | ScopeDefItem::ParamId(_)
+                        | ScopeDefItem::AliasParamId(_)
+                        | ScopeDefItem::FunctionId(_)
+                        | ScopeDefItem::BlockId(_)
+                        | ScopeDefItem::InstantiationId(_)
+                );
+                match instance {
+                    Some(instance) if !reached => Err(PathResolveError::NotReached {
+                        name: name.clone(),
+                        found: *res,
+                        instance: instance.clone(),
+                    }),
+                    _ => Ok(ResolvedPath::ScopeDefItem(*res)),
+                }
+            }
             None => {
                 Err(PathResolveError::NotFoundIn { name: name.clone(), scope: scope_name.clone() })
             }

@@ -90,6 +90,7 @@ impl ScopeId {
         db: &dyn HirDefDB,
         path: &Path,
     ) -> Result<ResolvedPath, PathResolveError> {
+        self.check_root_path(db, path)?;
         match self.src {
             DefMapSource::Block(_) if path.is_root_path => {
                 db.def_map(self.root_file).resolve_root_path(&path.segments, db)
@@ -109,6 +110,7 @@ impl ScopeId {
         db: &dyn HirDefDB,
         path: &Path,
     ) -> Result<T, PathResolveError> {
+        self.check_root_path(db, path)?;
         match self.src {
             DefMapSource::Block(_) if path.is_root_path => {
                 db.def_map(self.root_file).resolve_root_item_path(&path.segments, db)
@@ -123,6 +125,42 @@ impl ScopeId {
                 db,
             ),
         }
+    }
+
+    /// A path from `$root` starts with the name of a module of the file. As every path, it
+    /// leads into the module of this scope and no other one (see
+    /// [`PathResolveError::OtherModule`]).
+    fn check_root_path(&self, db: &dyn HirDefDB, path: &Path) -> Result<(), PathResolveError> {
+        let (true, Some(first)) = (path.is_root_path, path.segments.first()) else {
+            return Ok(());
+        };
+        let own = self.def_map(db).module_of(self.local_scope, db);
+        let root_map = db.def_map(self.root_file);
+        match root_map[root_map.root()].declarations.get(first) {
+            Some(nameres::ScopeDefItem::ModuleId(module)) if Some(*module) != own => {
+                Err(PathResolveError::OtherModule { module: first.clone() })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The module that this scope is in: none for the scope of the file
+    pub fn module(&self, db: &dyn HirDefDB) -> Option<ModuleId> {
+        self.def_map(db).module_of(self.local_scope, db)
+    }
+
+    /// The name of the instance that `path` leads into, if it leads into one
+    pub fn instance_of_path(&self, db: &dyn HirDefDB, path: &Path) -> Option<Name> {
+        (1..path.segments.len()).find_map(|len| {
+            let front =
+                Path { is_root_path: path.is_root_path, segments: path.segments[..len].to_vec() };
+            match self.resolve_path(db, &front) {
+                Ok(ResolvedPath::ScopeDefItem(nameres::ScopeDefItem::InstantiationId(_))) => {
+                    Some(path.segments[len - 1].clone())
+                }
+                _ => None,
+            }
+        })
     }
 
     pub fn root(root_file: FileId) -> ScopeId {

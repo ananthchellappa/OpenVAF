@@ -1,0 +1,102 @@
+error: path into the module 'other': the paths of a module lead into itself and into its instances
+   --> /hier_path_errors.va:53:13
+   |
+53 |     branch (other.q, b) hb; // error: path into the module 'other': the paths of a module lead into itself and into its instances
+   |             ^^^^^^^ not an instance
+
+error: variable 'v' cannot be reached through the instance 'x1'
+   --> /hier_path_errors.va:56:13
+   |
+56 |         t = x1.v; // error: variable 'v' cannot be reached through the instance 'x1'
+   |             ^^^^ only nets, branches, parameters and analog functions can
+
+error: variable 'loc' cannot be reached through the instance 'x1'
+   --> /hier_path_errors.va:57:13
+   |
+57 |         t = x1.blk.loc; // error: variable 'loc' cannot be reached through the instance 'x1'
+   |             ^^^^^^^^^^ only nets, branches, parameters and analog functions can
+
+error: variable 'v' cannot be reached through the instance 'x1'
+   --> /hier_path_errors.va:58:9
+   |
+58 |         x1.v = 1.0; // error: variable 'v' cannot be reached through the instance 'x1'
+   |         ^^^^ only nets, branches, parameters and analog functions can
+
+error: 'nothing' was not found in 'x1'
+   --> /hier_path_errors.va:59:15
+   |
+59 |         t = V(x1.nothing, b); // error: 'nothing' was not found in 'x1'
+   |               ^^^^^^^^^^ not found
+
+error: 'nothing' was not found in 'blk'
+   --> /hier_path_errors.va:60:13
+   |
+60 |         t = x1.blk.nothing; // error: 'nothing' was not found in 'blk'
+   |             ^^^^^^^^^^^^^^ not found
+
+error: expected a scope but found node 'mid'
+   --> /hier_path_errors.va:61:15
+   |
+61 |         t = V(x1.mid.x, b); // error: expected a scope but found node 'mid'
+   |               ^^^^^^^^ failed to resolve path
+
+error: path into the module 'other': the paths of a module lead into itself and into its instances
+   --> /hier_path_errors.va:62:15
+   |
+62 |         t = V(other.q, b); // error: path into the module 'other': the paths of a module lead into itself and into its instances
+   |               ^^^^^^^ not an instance
+
+error: path into the module 'other': the paths of a module lead into itself and into its instances
+   --> /hier_path_errors.va:63:13
+   |
+63 |         t = other.h; // error: path into the module 'other': the paths of a module lead into itself and into its instances
+   |             ^^^^^^^ not an instance
+
+error: path into the module 'other': the paths of a module lead into itself and into its instances
+   --> /hier_path_errors.va:64:13
+   |
+64 |         t = $root.other.h; // error: path into the module 'other': the paths of a module lead into itself and into its instances
+   |             ^^^^^^^^^^^^^ not an instance
+
+error: path into the module 'other': the paths of a module lead into itself and into its instances
+   --> /hier_path_errors.va:65:13
+   |
+65 |         t = other.f(1.0); // error: path into the module 'other': the paths of a module lead into itself and into its instances
+   |             ^^^^^^^^^^^^ not an instance
+
+error: variable 'v' cannot be reached through the instance 'x1'
+   --> /hier_path_errors.va:66:13
+   |
+66 |         t = top.x1.v; // error: variable 'v' cannot be reached through the instance 'x1'
+   |             ^^^^^^^^ only nets, branches, parameters and analog functions can
+
+error: the argument of $param_given leads into the instance 'x1': the function says how the module itself was instantiated
+   --> /hier_path_errors.va:67:26
+   |
+67 |         t = $param_given(x1.g) ? 1.0 : 2.0; // error: the argument of $param_given leads into the instance 'x1': the function says how the module itself was instantiated
+   |                          ^^^^ a parameter or a port of this module is expected
+
+error: the argument of $port_connected leads into the instance 'x1': the function says how the module itself was instantiated
+   --> /hier_path_errors.va:68:29
+   |
+68 |         t = $port_connected(x1.p) ? 1.0 : 2.0; // error: the argument of $port_connected leads into the instance 'x1': the function says how the module itself was instantiated
+   |                             ^^^^ a parameter or a port of this module is expected
+
+error: the declaration of a parameter refers into the instance 'x1'
+   --> /hier_path_errors.va:51:25
+   |
+51 |     parameter real q1 = x1.g; // error: the declaration of a parameter refers into the instance 'x1'
+   |                         ^^^^ out-of-module reference
+
+error: the declaration of a parameter refers into the instance 'x1'
+   --> /hier_path_errors.va:52:32
+   |
+52 |     localparam real q2 = 2.0 * x1.blk.k; // error: the declaration of a parameter refers into the instance 'x1'
+   |                                ^^^^^^^^ out-of-module reference
+
+error: path into the module 'upper': the paths of a module lead into itself and into its instances
+   --> /hier_path_errors.va:78:23
+   |
+78 |     analog I(p, n) <+ upper.h * V(p, n); // error: path into the module 'upper': the paths of a module lead into itself and into its instances
+   |                       ^^^^^^^ not an instance
+

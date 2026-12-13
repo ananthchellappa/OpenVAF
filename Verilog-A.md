@@ -830,10 +830,68 @@ That such a file is refused is a limit of this compiler and no rule of the langu
 
 Not done:
 
-- A path from outside into an instance: `V(x1.mid)`, `x1.blk.loc`, `x1.g` in the module that has `x1`. "Hierarchical references to analog branches and nets can be done in both analog as well as digital blocks." (6.7) It is refused at its place: `expected a scope but found instance 'x1'`.
 - An item of an instance that gets the name of the net of an open port of an instance that is written before it (`vee x1(a);` `kinds x1__open(a, c);`, where `vee` has the port `v` and `kinds` a variable `v`) is refused as two items with one name. In the other order the net gives way.
 
 Tests: `instance_names_scopes` (13 lists of items with `-s` and without: the nodes of the descriptor and the current at every node, among them two and three instances of a module with a named block, a block of that name in the module itself and in a module that is an instance, a path into a block, the nets of open ports), `instance_names_attributes` (the description, the units and the kind of the parameters of an instance are those of its module), `instance_names_collisions` (21 files that are refused: both items, one message, the line of the instantiation, no library), `instance_names_generated` (24 files with `-s` and without, more with `INSTANCE_SEEDS`: up to six modules with instances of each other and names that can be those of other instances; a file is refused for a name that two items have and for no other, and the others have the nodes and the currents of their instances), and in `hir` `names_of_an_instance` and `a_name_of_two_items_is_refused_at_the_instantiation` (the text that the compiler makes, and the messages). A run of the last one with 300 files and up to 300 instances (`INSTANCE_SEEDS=300 INSTANCE_LIMIT=300`): 234 files compile and 66 are refused, with `-s` and without, each as the reference has it; 15 of the files have more than 100 instances where they are flattened, the largest 298, and the deepest has six levels. In ngspice with KLU, ngspice with Sparse and VACASK: 330 checks in `local-probes/ngspice-ver_55/instance-names` (15 cases, two of them with a parameter of an instance set from the netlist on the model and on the instance, and five files that are refused). The 112 libraries of the models of `integration_tests` and the 517 of the probes have the same bytes as before.
+
+Paths into instances and through named blocks
+=============================================
+"Any named object can be referenced uniquely in its full form by concatenating the names of the module instance or named blocks that contain it. The period character (.) is used to separate names in the hierarchy." "The complete path name to any object starts at a top-level module. This path name can be used from any level in the description. The first name in a path name can also be the top of a hierarchy which starts at the level where the path is being used." (Verilog-AMS 2023, 6.7) "Potential and flow access for named and unnamed branches (including port branches) can be done hierarchically." "Access of parameters can be done hierarchically. However, parameter declaration statements shall not make out-of-module references (e.g., for setting default values)." "Analog user-defined functions can be accessed hierarchically." "It shall be an error to access analog variables hierarchically." "Potential and flow contributions to named and unnamed branches can be done hierarchically." "It shall be an error to assign to an analog variable using hierarchical notation." (6.7.1)
+
+A module reads and drives what its instances have, by the name of the instance and a period:
+
+```verilog
+module top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    leaf #(.g(2.0)) x1(a, b);
+    branch (x1.mid, c) hb;
+    analog begin
+        I(a, c) <+ x1.g * V(x1.mid, b) + x1.f(V(x1.br)) + I(x1.vb);
+        I(hb) <+ x1.blk.k * V(x1.p, x1.w[1]);
+        I(x1.mid, c) <+ 2.0 * V(x1.mid, c);
+    end
+endmodule
+```
+
+| path | what it is |
+|---|---|
+| `x1.mid`, `x1.w[1]` | a net of the instance, a bit of a bus of it |
+| `x1.p`, `x1.d[1]` | the net that the port `p` of the instance is connected to (the net that the compiler made if the port is left open), the net of a bit of a bus port |
+| `x1.br` | a named branch of the instance: `V(x1.br)`, `I(x1.br)`, and a contribution to it |
+| `x1.g`, `x1.blk.k` | a parameter, a local parameter or an alias parameter of the instance, and one of a named block of it |
+| `x1.f(...)` | an analog function of the instance |
+| `y1.y.mid` | the same through an instance of an instance, to any depth |
+| `top.x1.mid`, `$root.top.x1.mid` | the same with the name of the module in front |
+
+The path can stand wherever the name of such an item can: in an expression, as the destination of a contribution, as a net of a branch declaration, in the argument of an analog operator and of `ddx()`, and in the value that an instantiation assigns to a parameter of another instance. It can be written in front of the instantiation. It is the item of the flattened module (`x1__mid`, see "The names of an instance"), so the module is the one that has the items of its instances itself: that is what the tests compare it with.
+
+Before, every such path was refused at its place: `expected a scope but found instance 'x1'`.
+
+**What is refused**, each at its place in the file as it was written:
+
+- A variable of an instance, read or assigned (`x1.v`, `x1.blk.loc`): `variable 'v' cannot be reached through the instance 'x1'`. So is a genvar of an instance, and a named event has no hierarchical name in this compiler (`-> x1.ev;`, `@(x1.ev)`).
+- A path into an instance in the declaration of a parameter (`parameter real q = x1.g;`, also of a local parameter): `the declaration of a parameter refers into the instance 'x1'`.
+- A path in the value that an instantiation assigns to a parameter which leads into an instance that is written behind that instantiation, or into its own instance: `the value of the parameter 'g' refers into the instance 'x1', which is written behind this instantiation`. The value is the default of the parameter where the instance is flattened, and "parameters may only refer to parameters (textually) defined before them" is the rule of this compiler for every parameter.
+- `$param_given(x1.g)` and `$port_connected(x1.p)`: "$param_given ( module_parameter_identifier )", "$port_connected ( port_scalar_expression )" (Syntax 9-14), and "The behavioral code of a module can depend on the way in which it was instantiated." (9.19) The functions say how the module of the statement was instantiated, and not how it instantiates.
+- A path as a port connection (`leaf x2(x1.mid, c);`): a port is connected to a net of the module that has the instance, as before.
+- A path into a module of the file that the module has no instance of (`other.q`, `other.h`, `other.f(x)`, `$root.other.q`): `path into the module 'other': the paths of a module lead into itself and into its instances`. A compiled module is the top of what it has, and another module of the file is no part of it. **Before, such a path was compiled:** the net read 0 V, and a parameter ended the compiler (`called Option::unwrap() on a None value` in `osdi/src/eval.rs`). The release of the upstream compiler does the same, and calls a function of the other module.
+
+**Paths through named blocks.** `outer.inner.w`, a path of three names or more through named blocks, was read in the wrong block: the last name was looked up in the first block of the path. Where that block has an item of the name, the path was that item (`outer.inner.w` was `outer.w`, `outer.inner.core.k` was `outer.k`), and where it has none the path was refused (`'w' was not found in 'inner'`). A path of three names or more that starts with the name of the module (`deepm.outer.w`) or with `$root` was refused. The release of the upstream compiler has the same: of the 12 files of the probe with such paths it refuses five and reads another value in five. Now the last name is looked up in the block that the path has led to.
+
+**The name of the module in front of a path.** `leaf.g`, `leaf.blk.k` and `leaf.p` in `leaf` are its own items, and stay so where `leaf` is an instance: there the path starts with the name of the module that is being flattened (`top.x1__g`). Before, a module with such a path could not be instantiated (`'x1__g' was not found in 'leaf'`, at a line of the flattened text). The path keeps the name of the module because a block can have an item of the same name as the module: `selfm.g` is the parameter of `selfm` also in a block that declares a variable `g`. A function that names its module (`f = selfm.g * x;`) read the scope of another module where the file has more than one: a file with another module in front of that one ended the compiler, and the release of the upstream compiler ends as well or refuses the path, depending on the file. `$param_given(leaf.g)` and `$port_connected(leaf.n)` in an instance are what the instantiation says, as without the name of the module. `top.w[1]`, a bit of a bus with the name of the module in front, was refused (`invalid bus bit-select`).
+
+**No warning for the flow of a branch of an instance.** `I(x1.br)` does not get the warning `Current probe always returns zero` in the file as it was written (the messages of that text are shown where it has an error): the contributions to the branch are in the module of the instance.
+
+Not done:
+
+- A path into an element of an array of instances (`x[0].mid`) is a syntax error: the parser has no index in a path.
+- The index of a bit of a bus by a path is an integer literal (`x1.w[1]`), with a minus sign or without; an index that is computed is refused (`x1.w[i]`).
+- An upward path, from the module of an instance into the module that has it (`top.h` in `leaf`), is refused as a path into another module: every module of the file is compiled for itself as well, and has no module above it then.
+- A named block in a block of the module that has the name of an instance, or of the module: a path that starts with that name is refused where the instances are flattened (`a path of module 'top' starts with 'x1', which is an instance of it and a named block in a block of the module`). The text alone does not say which of the two is meant.
+- A hierarchical branch without a name by the syntax `x1.branch(a, b)`, and `defparam`.
+
+Tests: `hier_paths_twins` (28 modules with paths, with `-s` and without, each against the module that is written by hand without instances: the same nodes, and the same residuals and Jacobian at three operating points), `hier_paths_blocks` (12 lists of paths through three named blocks in each other, in a module by itself and from a module into its instance), `hier_paths_refused` (20 lists of items that do not compile, with `-s` and without, none by a crash of the compiler), `hier_paths_generated` (40 files, more with `HIER_PATH_FILES`: up to six modules with instances of each other and statements with paths through up to three instances to a net, a port, a parameter and a function, with the name of the module in front or without, written in front of the instantiations or behind them; every module of a file has the nodes and the currents of its instances and of what its paths read), `hier_paths_long_and_wide` (a path of 13 names, and a module with 150 instances and a path into each), the UI test `hier_path_errors.va` (17 errors, each at its line with its message), and in `hir` `paths_into_instances` and `paths_that_are_refused_where_the_instances_are_flattened` (the text that the compiler makes, and the messages). A run of the generated test with 600 files (`HIER_PATH_FILES=600`): 2424 modules with 2389 instantiations and 4861 statements, 3227 of them with paths, 9122 paths of two to five names, every module as the reference has it. 18 changes of the new code that each break one rule (the last name looked up in the first block, a variable reached through an instance, a path that stops at the first instance, a port under the name of the instance, and others) are each found by one of these tests. In ngspice with KLU, ngspice with Sparse and VACASK: 2324 checks in `local-probes/ngspice-ver_55/hier-paths` (28 files by the currents of three sources at the operating point and at 1 MHz, with the module and with its twin; 12 files with paths through named blocks; 14 that are refused, each with what is wrong). No library of the models of `integration_tests` and of the other probes has other bytes than before (629 libraries).
 
 The parameters of an instantiation, `$param_given` and `$port_connected`
 ========================================================================

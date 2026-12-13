@@ -1,0 +1,86 @@
+// Paths into instances (Verilog-AMS 2023, 6.7 and 6.7.1): "Access of parameters can be done
+// hierarchically. However, parameter declaration statements shall not make out-of-module references
+// (e.g., for setting default values)." "It shall be an error to access analog variables
+// hierarchically." "It shall be an error to assign to an analog variable using hierarchical
+// notation." "The complete path name to any object starts at a top-level module.": a module of
+// the file that the module of the path has no instance of is no part of it. "$param_given (
+// module_parameter_identifier )", "$port_connected ( port_scalar_expression )" (Syntax 9-14): "The
+// behavioral code of a module can depend on the way in which it was instantiated."
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n, mid;
+    parameter real g = 1.0;
+    real v;
+    branch (p, mid) br;
+    analog function real f;
+        input x;
+        real x;
+        f = 2.0 * x;
+    endfunction
+    analog begin : blk
+        parameter real k = 3.0;
+        real loc;
+        loc = g * V(br);
+        v = loc;
+        I(br) <+ loc;
+        I(mid, n) <+ g * V(mid, n);
+    end
+endmodule
+
+module other(p, n);
+    inout p, n;
+    electrical p, n, q;
+    parameter real h = 2.0;
+    analog function real f;
+        input x;
+        real x;
+        f = 3.0 * x;
+    endfunction
+    analog begin
+        I(p, q) <+ h * V(p, q);
+        I(q, n) <+ V(q, n);
+    end
+endmodule
+
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, b);
+    parameter real q1 = x1.g; // error: the declaration of a parameter refers into the instance 'x1'
+    localparam real q2 = 2.0 * x1.blk.k; // error: the declaration of a parameter refers into the instance 'x1'
+    branch (other.q, b) hb; // error: path into the module 'other': the paths of a module lead into itself and into its instances
+    real t;
+    analog begin
+        t = x1.v; // error: variable 'v' cannot be reached through the instance 'x1'
+        t = x1.blk.loc; // error: variable 'loc' cannot be reached through the instance 'x1'
+        x1.v = 1.0; // error: variable 'v' cannot be reached through the instance 'x1'
+        t = V(x1.nothing, b); // error: 'nothing' was not found in 'x1'
+        t = x1.blk.nothing; // error: 'nothing' was not found in 'blk'
+        t = V(x1.mid.x, b); // error: expected a scope but found node 'mid'
+        t = V(other.q, b); // error: path into the module 'other': the paths of a module lead into itself and into its instances
+        t = other.h; // error: path into the module 'other': the paths of a module lead into itself and into its instances
+        t = $root.other.h; // error: path into the module 'other': the paths of a module lead into itself and into its instances
+        t = other.f(1.0); // error: path into the module 'other': the paths of a module lead into itself and into its instances
+        t = top.x1.v; // error: variable 'v' cannot be reached through the instance 'x1'
+        t = $param_given(x1.g) ? 1.0 : 2.0; // error: the argument of $param_given leads into the instance 'x1': the function says how the module itself was instantiated
+        t = $port_connected(x1.p) ? 1.0 : 2.0; // error: the argument of $port_connected leads into the instance 'x1': the function says how the module itself was instantiated
+        t = top.q1 + $root.top.q2 + x1.g + x1.f(top.x1.blk.k) + V(top.x1.mid, top.b) + I(x1.br);
+        I(a, b) <+ t * V(a, b);
+    end
+endmodule
+
+// a module that an instance of is in another module names that one
+module lower(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ upper.h * V(p, n); // error: path into the module 'upper': the paths of a module lead into itself and into its instances
+endmodule
+
+module upper(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real h = 2.0;
+    lower x1(a, b);
+endmodule

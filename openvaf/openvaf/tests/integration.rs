@@ -19,6 +19,7 @@ use crate::mock_sim::{MockSimulation, ALPHA};
 
 mod arrays;
 mod branch_direction;
+mod conversions;
 mod ddt;
 mod ddx;
 mod display;
@@ -28,7 +29,7 @@ mod expressions;
 mod functions;
 mod genvar;
 mod ground;
-mod conversions;
+mod hier_paths;
 mod instance_names;
 mod instances;
 mod jacobian_const;
@@ -3086,6 +3087,11 @@ harness! {
         Test::new("instances_implicit_nets", &instances::implicit_nets),
         Test::new("instances_detection", &instances::detection),
         Test::new("instances_parameter_lists", &instances::parameter_lists),
+        Test::new("hier_paths_twins", &hier_paths::twins),
+        Test::new("hier_paths_blocks", &hier_paths::blocks),
+        Test::new("hier_paths_refused", &hier_paths::refused),
+        Test::new("hier_paths_generated", &hier_paths::generated),
+        Test::new("hier_paths_long_and_wide", &hier_paths::long_and_wide),
         Test::new("instance_names_scopes", &instance_names::scopes),
         Test::new("instance_names_attributes", &instance_names::attributes),
         Test::new("instance_names_collisions", &instance_names::collisions),

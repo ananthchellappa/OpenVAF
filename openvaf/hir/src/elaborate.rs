@@ -205,6 +205,7 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         path: Vec::new(),
         at: None,
         reported: HashSet::new(),
+        scopes: HashMap::new(),
     };
 
     let mut out = String::new();
@@ -331,6 +332,10 @@ struct ElabCtx<'a> {
     at: Option<TextRange>,
     /// What has a name that an item of that instance gets, once a message has said so
     reported: HashSet<String>,
+    /// The names of the instances whose items are written into the module that is being
+    /// flattened, each by its place in it (see [`ElabCtx::path`]): what a path into an
+    /// instance leads to (see [`ElabCtx::write_paths`])
+    scopes: HashMap<Vec<String>, Scope>,
 }
 
 /// What has a name of the module that is being flattened
@@ -508,7 +513,32 @@ struct Scope {
     /// The ports of the module, a bus port by the name of the bus, and whether the
     /// instantiation connects them
     connected: HashMap<String, bool>,
+    /// The name of the module whose text is written with this scope
+    module: String,
+    /// The names of the instances of that module that a path can start with: every
+    /// instance but the elements of an array of instances
+    instances: HashSet<String>,
+    /// The instance whose items are written with this scope, as [`ElabCtx::path`] has it:
+    /// empty for the module that is being flattened
+    path: Vec<String>,
+    /// The identifier of the module that is being flattened, where the items of an
+    /// instance are written; empty for that module itself
+    top: String,
+    /// The names among `instances` and `module` that a named block in a block of the
+    /// module has as well (see [`ElabCtx::path_names`])
+    ambiguous: HashSet<String>,
 }
+
+/// A path into an instance in the text that [`render_with_holes`] writes: this character,
+/// the names of the instances down to the module that the path is written in with
+/// [`PATH_NAME`] between them, [`PATH_FROM`], the names of the path with [`PATH_NAME`]
+/// between them, and this character again. [`ElabCtx::write_paths`] writes the name that
+/// the item has in the flattened module in its place, once every instance of the module
+/// has its names: the path can be written in front of the instantiation. None of the
+/// three characters is one of a Verilog-A source.
+const PATH_MARK: char = '\u{1}';
+const PATH_NAME: char = '\u{2}';
+const PATH_FROM: char = '\u{3}';
 
 /// Tries to constant-fold a `[msb:lsb]` instance-array range, mirroring
 /// `hir_def::item_tree::lower::fold_width_range` (private to that crate).
@@ -608,13 +638,34 @@ struct BitSelect {
 /// Scans `text` for the bit-selects of the bus ports that `is_bus_port` names. A
 /// part-select (`port[msb:lsb]`) is none: it stands in the port list of an instance,
 /// where `bind_port` reads it from the syntax tree.
-fn bus_port_selects(text: &str, is_bus_port: impl Fn(&Name) -> bool) -> Vec<BitSelect> {
+fn bus_port_selects(
+    text: &str,
+    module: &str,
+    is_bus_port: impl Fn(&Name) -> bool,
+) -> Vec<BitSelect> {
     let spans = token_spans(text);
     let next_token = |mut i: usize| {
         while i < spans.len() && is_trivia(spans[i].2) {
             i += 1;
         }
         i
+    };
+    // A name behind a period is a name of what the path has led to, and no port of the
+    // module `module`: `x1.d[0]` is a bit of the bus `d` of the instance `x1`. Behind the
+    // name of the module itself it is one (`leaf.d[0]` in `leaf`).
+    let token_before = |i: usize| (0..i).rev().find(|&i| !is_trivia(spans[i].2));
+    let behind_a_path = |i: usize| {
+        let Some(period) = token_before(i).filter(|&i| spans[i].2 == TokenKind::Dot) else {
+            return false;
+        };
+        token_before(period).map_or(true, |i| {
+            let (start, end, kind) = spans[i];
+            match kind {
+                TokenKind::SimpleIdent => &text[start..end] != module,
+                TokenKind::EscapedIdent => &text[start + 1..end] != module,
+                _ => true,
+            }
+        })
     };
 
     let mut selects = Vec::new();
@@ -627,7 +678,9 @@ fn bus_port_selects(text: &str, is_bus_port: impl Fn(&Name) -> bool) -> Vec<BitS
         }
         let port = Name::resolve(&text[start..end]);
         let open = next_token(i);
-        if !is_bus_port(&port) || spans.get(open).map(|span| span.2) != Some(TokenKind::OpenBracket)
+        if !is_bus_port(&port)
+            || spans.get(open).map(|span| span.2) != Some(TokenKind::OpenBracket)
+            || behind_a_path(i - 1)
         {
             continue;
         }
@@ -693,7 +746,8 @@ fn find_bus_port_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)>
         return Vec::new();
     }
     let mut holes = Vec::new();
-    for select in bus_port_selects(text, |port| scope.bus_ports.contains_key(port)) {
+    let is_bus_port = |port: &Name| scope.bus_ports.contains_key(port);
+    for select in bus_port_selects(text, &scope.module, is_bus_port) {
         let port = &scope.bus_ports[&select.port];
         let resolved = match select.literal {
             Some(bit) => port.bits.get(&bit).cloned(),
@@ -748,7 +802,16 @@ fn find_detection_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
             _ => continue,
         };
         let open = next_token(i + 1);
-        let arg = next_token(open + 1);
+        let mut arg = next_token(open + 1);
+        // the name of the module itself in front of the name (`$param_given(leaf.g)`)
+        let is_module = spans.get(arg).map_or(false, |&(start, end, kind)| match kind {
+            TokenKind::SimpleIdent => &text[start..end] == scope.module,
+            TokenKind::EscapedIdent => &text[start + 1..end] == scope.module,
+            _ => false,
+        });
+        if is_module && kind(next_token(arg + 1)) == Some(TokenKind::Dot) {
+            arg = next_token(next_token(arg + 1) + 1);
+        }
         let name = match (kind(open), spans.get(arg)) {
             (Some(TokenKind::OpenParen), Some(&(start, end, TokenKind::SimpleIdent))) => {
                 &text[start..end]
@@ -818,9 +881,8 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         outside
     });
 
-    let tokens = lexer::tokenize(text);
+    let spans = token_spans(text);
     let mut out = String::with_capacity(text.len());
-    let mut pos = 0usize;
     let mut holes = all_holes.iter().peekable();
     // The name of an attribute is no name of the module: `(* desc = "..." *)` at a
     // parameter of a module that has a parameter `desc`, `(* type = "instance" *)` in a
@@ -828,11 +890,52 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
     // follows a comma of the list.
     let mut attribute_name = AttributeName::default();
 
-    for tok in tokens {
-        let start = pos;
-        let end = pos + usize::from(tok.len);
-        pos = end;
-        let is_attribute_name = attribute_name.is(tok.kind);
+    // The names of the paths of the text: a name is one of the module where it is the
+    // first of its path, and what follows a period is a name of what the path has led to.
+    let name_at = |i: usize| -> Option<&str> {
+        let &(start, end, kind) = spans.get(i)?;
+        if all_holes.iter().any(|(hole, _)| start < hole.end && hole.start < end) {
+            return None;
+        }
+        match kind {
+            TokenKind::SimpleIdent if !is_keyword(&text[start..end]) => Some(&text[start..end]),
+            TokenKind::EscapedIdent => Some(&text[start + 1..end]),
+            _ => None,
+        }
+    };
+    let next_token = |mut i: usize| {
+        while spans.get(i).map_or(false, |span| is_trivia(span.2)) {
+            i += 1;
+        }
+        i
+    };
+    let token_before = |i: usize| (0..i).rev().find(|&i| !is_trivia(spans[i].2));
+    // the name that follows the name at `i` and a period, with its place
+    let name_behind = |i: usize| {
+        let period = next_token(i + 1);
+        if spans.get(period).map(|span| span.2) != Some(TokenKind::Dot) {
+            return None;
+        }
+        let name = next_token(period + 1);
+        name_at(name).map(|text| (name, text))
+    };
+    let is_root = |i: usize| {
+        spans[i].2 == TokenKind::SystemCallIdent && &text[spans[i].0..spans[i].1] == "$root"
+    };
+    let first_of_path = |i: usize| match token_before(i) {
+        Some(period) if spans[period].2 == TokenKind::Dot => {
+            token_before(period).map_or(false, is_root)
+        }
+        _ => true,
+    };
+    // the tokens up to this one are written already
+    let mut written = 0;
+
+    for (i, &(start, end, kind)) in spans.iter().enumerate() {
+        let is_attribute_name = attribute_name.is(kind);
+        if i < written {
+            continue;
+        }
 
         if let Some((range, replacement)) = holes.peek() {
             if start >= range.start && start < range.end {
@@ -847,7 +950,7 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         }
 
         let raw = &text[start..end];
-        let name = match tok.kind {
+        let name = match kind {
             _ if is_attribute_name => None,
             // a keyword is no name: a net can have the name of one (`\if `)
             TokenKind::SimpleIdent if !is_keyword(raw) => Some(raw),
@@ -860,7 +963,66 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
             out.push_str(&ended(replacement));
             continue;
         }
-        out.push_str(raw);
+
+        // "The first name in a path name can also be the top of a hierarchy which starts
+        // at the level where the path is being used." (Verilog-AMS 2023, 6.7): the name
+        // of an instance of the module, or the name of the module itself. A name of the
+        // module that an item has is that item (`scope.subst`, above).
+        let mut first = name.filter(|_| first_of_path(i)).map(|name| (i, name));
+        // a name that is also one of a named block: [`ElabCtx::write_paths`] refuses it
+        if let Some((_, name)) = first.filter(|(_, name)| scope.ambiguous.contains(*name)) {
+            let period = next_token(i + 1);
+            if spans.get(period).map(|span| span.2) == Some(TokenKind::Dot) {
+                out.push(PATH_MARK);
+                out.push_str(&scope.path.join(&PATH_NAME.to_string()));
+                out.push(PATH_FROM);
+                out.push_str(name);
+                out.push(PATH_MARK);
+                continue;
+            }
+        }
+        if first.map_or(false, |(_, name)| name == scope.module) {
+            let period = next_token(i + 1);
+            if spans.get(period).map(|span| span.2) != Some(TokenKind::Dot) {
+                out.push_str(raw);
+                continue;
+            }
+            // The items of an instance are items of the module that is being flattened:
+            // a path that starts with the name of the module of the instance starts with
+            // the name of that one.
+            match scope.path.is_empty() {
+                true => out.push_str(raw),
+                false => out.push_str(&ended(&scope.top)),
+            }
+            let Some(behind) = name_behind(i).filter(|(_, name)| scope.instances.contains(*name))
+            else {
+                continue;
+            };
+            // the period, and what is written around it
+            out.push_str(&text[end..spans[behind.0].0]);
+            first = Some(behind);
+            written = behind.0;
+        }
+        if let Some((at, name)) = first.filter(|(_, name)| scope.instances.contains(*name)) {
+            let mut names = vec![name];
+            let mut last = at;
+            while let Some((behind, name)) = name_behind(last) {
+                names.push(name);
+                last = behind;
+            }
+            if names.len() > 1 {
+                out.push(PATH_MARK);
+                out.push_str(&scope.path.join(&PATH_NAME.to_string()));
+                out.push(PATH_FROM);
+                out.push_str(&names.join(&PATH_NAME.to_string()));
+                out.push(PATH_MARK);
+                written = last + 1;
+                continue;
+            }
+        }
+        if i >= written {
+            out.push_str(raw);
+        }
     }
     out
 }
@@ -2053,6 +2215,7 @@ impl ElabCtx<'_> {
         let param_raw = self.resolve_param_bindings(&target, inst.param_overrides());
         let param_binding: HashMap<Name, String> =
             param_raw.into_iter().map(|(k, v)| (k, apply_rename(&v, scope))).collect();
+        self.check_parameter_paths(inst, &param_binding);
 
         let mut out = String::new();
         for unit in inst.instance_units() {
@@ -2413,7 +2576,7 @@ impl ElabCtx<'_> {
         if scope.bus_ports.keys().any(has_no_map) {
             let text = self.module_ast(target.ast_id).syntax().text().to_string();
             let mut reported = HashSet::new();
-            for select in bus_port_selects(&text, has_no_map) {
+            for select in bus_port_selects(&text, &target.name, has_no_map) {
                 if select.literal.is_none() && reported.insert(select.port.clone()) {
                     let connected = if scope.bus_ports[&select.port].open {
                         "left open, here or further up,"
@@ -2464,6 +2627,11 @@ impl ElabCtx<'_> {
             self.claim(&target, prefix, &name, "net");
         }
 
+        self.path_names(target_id, &mut scope);
+        scope.path = self.path.clone();
+        scope.top = self.top.map_or(String::new(), |top| ident(&self.tree[top].name));
+        self.scopes.insert(self.path.clone(), scope.clone());
+
         let body = self.render_items(target_id, &scope, param_binding, &port_names, prefix);
         let mut out = extra_decls.join("\n");
         if !out.is_empty() {
@@ -2493,6 +2661,7 @@ impl ElabCtx<'_> {
 
         self.names.clear();
         self.path.clear();
+        self.scopes.clear();
         let implicit = self.implicit.get(&module_id).into_iter().flat_map(|nets| nets.keys());
         let implicit: Vec<_> = implicit.map(|name| (name.clone(), "net")).collect();
         for (name, kind) in declared_names(self.tree, module).into_iter().chain(implicit) {
@@ -2510,19 +2679,222 @@ impl ElabCtx<'_> {
         let rel_start = rel_range(base, items.first().unwrap().syntax().text_range()).start;
         let rel_end = rel_range(base, items.last().unwrap().syntax().text_range()).end;
 
-        let mut body = self.render_items(
-            module_id,
-            &Scope::default(),
-            &HashMap::new(),
-            &Default::default(),
-            "",
-        );
+        let mut scope = Scope::default();
+        self.path_names(module_id, &mut scope);
+        let mut body =
+            self.render_items(module_id, &scope, &HashMap::new(), &Default::default(), "");
         body.push_str(&self.implicit_declarations(module_id, ""));
         for line in self.port_nets.drain(..) {
             body.push_str(&line);
             body.push('\n');
         }
+        let body = self.write_paths(&body);
         format!("{}{}{}", &full[..rel_start], body, &full[rel_end..])
+    }
+
+    /// The names that the paths of `module` can start with, for the scope that its text
+    /// is written with: its own name, and the names of its instances.
+    ///
+    /// A named block in a block of the module can have the name of an instance, or that
+    /// of the module: inside of the block around it the name is that block, and elsewhere
+    /// in the module it is the instance. The text alone does not say which of the two a
+    /// path means, so a path that starts with such a name is refused
+    /// ([`ElabCtx::write_paths`]). A named block of the module itself has a name of the
+    /// module, which no instance has.
+    fn path_names(&self, module_id: ItemTreeId<TreeModule>, scope: &mut Scope) {
+        let module = &self.tree[module_id];
+        scope.module = module.name.to_string();
+        scope.instances = module
+            .items
+            .iter()
+            .filter_map(|item| match *item {
+                ModuleItem::Instantiation(id) if self.tree[id].array_index.is_none() => {
+                    Some(self.tree[id].name.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        let blocks: HashSet<String> = self
+            .module_ast(module.ast_id)
+            .syntax()
+            .descendants()
+            .filter_map(ast::BlockStmt::cast)
+            .filter_map(|block| block.block_scope()?.name())
+            .map(|name| name.as_name().to_string())
+            .collect();
+        let names = scope.instances.iter().chain([&scope.module]);
+        scope.ambiguous = names.filter(|name| blocks.contains(*name)).cloned().collect();
+    }
+
+    /// A value that an instantiation assigns to a parameter is the default value of that
+    /// parameter where the instance is flattened, and a parameter refers to parameters
+    /// that are written before it: a path in such a value leads into an instance that is
+    /// written in front of the instantiation. One that is written behind it is refused
+    /// here, with the place of the instantiation, and not as an error of the flattened
+    /// text.
+    fn check_parameter_paths(
+        &mut self,
+        inst: &ast::Instantiation,
+        param_binding: &HashMap<Name, String>,
+    ) {
+        let mut params: Vec<_> = param_binding.iter().collect();
+        params.sort();
+        for (param, value) in params {
+            let mut marks = value.split(PATH_MARK).skip(1).step_by(2);
+            let behind = marks.find_map(|mark| {
+                let (from, names) = mark.split_once(PATH_FROM)?;
+                let first = names.split(PATH_NAME).next()?;
+                let mut at: Vec<String> = from
+                    .split(PATH_NAME)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                at.push(first.to_owned());
+                (!self.scopes.contains_key(&at)).then(|| first.to_owned())
+            });
+            if let Some(instance) = behind {
+                let error = format!(
+                    "the value of the parameter '{param}' refers into the instance '{instance}', \
+                     which is written behind this instantiation: a parameter refers to what is \
+                     written before it"
+                );
+                self.errors.push((Some(inst.syntax().text_range()), error));
+            }
+        }
+    }
+
+    /// `text` with every path into an instance as the name that its item has in the module
+    /// that is being flattened (see [`PATH_MARK`]): `x1.mid` is `x1__mid`, `x1.p` the net
+    /// that the port `p` of `x1` is connected to, `x1.y.g` is `x1__y__g`, and `x1.blk.k`
+    /// is `x1__blk.k`, the parameter `k` of the named block that `blk` of `x1` is there.
+    fn write_paths(&mut self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find(PATH_MARK) {
+            out.push_str(&rest[..start]);
+            let marked = &rest[start + PATH_MARK.len_utf8()..];
+            let Some(len) = marked.find(PATH_MARK) else {
+                rest = &rest[start..];
+                break;
+            };
+            let (from, names) = marked[..len].split_once(PATH_FROM).unwrap_or_default();
+            let from = from.split(PATH_NAME).filter(|name| !name.is_empty());
+            let from: Vec<String> = from.map(str::to_owned).collect();
+            let names: Vec<&str> = names.split(PATH_NAME).collect();
+            rest = &marked[len + PATH_MARK.len_utf8()..];
+            match self.flat_bus_port_bit(&from, &names, rest) {
+                Some((net, index)) => {
+                    out.push_str(&ended(&net));
+                    rest = &rest[index..];
+                }
+                None => out.push_str(&self.flat_path(from, &names)),
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// The instance that the path `names` leads into, as the names that its items have,
+    /// and the names of the path that follow those of the instances. The path is written
+    /// in the module of the instance `at` (the module that is being flattened if `at` is
+    /// empty). `None` if it leads into no instance.
+    fn path_scope<'n>(
+        &self,
+        at: &[String],
+        names: &'n [&'n str],
+    ) -> Option<(&Scope, &'n [&'n str])> {
+        let mut at = at.to_vec();
+        // the last name is an item
+        let mut rest = names;
+        while rest.len() > 1 {
+            at.push(rest[0].to_owned());
+            if !self.scopes.contains_key(&at) {
+                at.pop();
+                break;
+            }
+            rest = &rest[1..];
+        }
+        let scope = self.scopes.get(&at).filter(|_| rest.len() < names.len())?;
+        Some((scope, rest))
+    }
+
+    /// `x1.d[1]`, the bit of a bus port of an instance: the net that it is connected to,
+    /// and the length of its index in `behind`, the text that follows the path. `None`
+    /// if the path leads to no bus port, or if no integer literal follows it as an index.
+    fn flat_bus_port_bit(
+        &self,
+        at: &[String],
+        names: &[&str],
+        behind: &str,
+    ) -> Option<(String, usize)> {
+        let (scope, rest) = self.path_scope(at, names)?;
+        let [port] = rest else { return None };
+        let port = scope.bus_ports.get(&Name::resolve(port))?;
+        let spans = token_spans(behind);
+        let mut tokens = spans.iter().filter(|span| !is_trivia(span.2));
+        tokens.next().filter(|span| span.2 == TokenKind::OpenBracket)?;
+        let mut literal = tokens.next()?;
+        let negative = literal.2 == TokenKind::Minus;
+        if negative {
+            literal = tokens.next()?;
+        }
+        let close = tokens.next().filter(|span| span.2 == TokenKind::CloseBracket)?;
+        let bit: i32 = behind[literal.0..literal.1].parse().ok()?;
+        let net = port.bits.get(&if negative { -bit } else { bit })?;
+        Some((net.clone(), close.1))
+    }
+
+    /// The path `names`, written in the module of the instance `at` (the module that is
+    /// being flattened if `at` is empty), as it is in the flattened module
+    fn flat_path(&mut self, at: Vec<String>, names: &[&str]) -> String {
+        let written = names.join(".");
+        if let [name] = *names {
+            // the first name of a path that can be a named block as well
+            let module = match self.scopes.get(&at) {
+                Some(scope) => scope.module.clone(),
+                None => self.top.map_or(String::new(), |top| self.tree[top].name.to_string()),
+            };
+            let what = if name == module { "the module itself" } else { "an instance of it" };
+            let error = format!(
+                "a path of module '{module}' starts with '{name}', which is {what} and a named \
+                 block in a block of the module: rename one of the two"
+            );
+            if !self.errors.iter().any(|(_, said)| *said == error) {
+                self.errors.push((None, error));
+            }
+            return ident(name);
+        }
+        let found = self.path_scope(&at, names);
+        let rest = found.map_or(names, |(_, rest)| rest);
+        let scope = found.map(|(scope, _)| scope);
+        let text = scope.and_then(|scope| {
+            // a name of the module of the instance is that item of the instance, and a
+            // name behind it is one of a named block: as in the text of the instance
+            let first = scope.subst.get(rest[0])?;
+            let behind = rest[1..]
+                .iter()
+                .map(|name| scope.subst.get(*name).cloned().unwrap_or_else(|| ident(name)));
+            let names: Vec<String> = [first.clone()].into_iter().chain(behind).collect();
+            Some(names.iter().map(|name| ended(name)).collect::<Vec<_>>().join("."))
+        });
+        match text {
+            Some(text) => ended(&text),
+            None => {
+                let is_bus_port = scope
+                    .map_or(false, |scope| scope.bus_ports.contains_key(&Name::resolve(rest[0])));
+                let message = if is_bus_port {
+                    format!(
+                        "path '{written}': '{}' is a bus port of an instance, and a path leads \
+                         to one bit of it that an integer selects ('{written}[0]')",
+                        rest[0],
+                    )
+                } else {
+                    format!("path '{written}' leads to no item of an instance")
+                };
+                self.errors.push((None, message));
+                written
+            }
+        }
     }
 }
 
@@ -4852,5 +5224,131 @@ endmodule
             let line = 1 + source.lines().position(|line| line.trim() == at).unwrap();
             assert!(error.contains(&format!("--> /root.va:{line}:")), "{items}: {error}");
         }
+    }
+
+    const PATHS: &str = r#"`include "disciplines.vams"
+module leaf(p, n, d);
+    inout p, n;
+    inout [0:1] d;
+    electrical p, n, mid;
+    electrical [0:1] d, w;
+    parameter real g = 1.0;
+    branch (p, mid) br;
+    analog function real f;
+        input x;
+        real x;
+        f = leaf.g * x;
+    endfunction
+    analog begin : blk
+        parameter real k = 3.0;
+        I(br) <+ leaf.g * V(leaf.p, leaf.mid) + ($param_given(leaf.g) ? 1.0 : 2.0) * V(leaf.d[1], n);
+        I(mid, n) <+ leaf.blk.k * V(mid, n) + f(V(w[0], w[1]));
+    end
+endmodule
+module midm(p, n, w);
+    inout p, n;
+    inout [0:1] w;
+    electrical p, n;
+    electrical [0:1] v, w;
+    leaf #(.g(4.0)) y(p, n, v);
+    analog I(p, n) <+ y.g * V(y.mid, n) + V(y.w[1], w[1]) + V(midm.w[0], y.d[0]);
+endmodule
+module top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    electrical [0:1] u;
+    ITEMS
+endmodule
+"#;
+
+    // "Any named object can be referenced uniquely in its full form by concatenating the
+    // names of the module instance or named blocks that contain it." (Verilog-AMS 2023,
+    // 6.7): a path into an instance is the name that its item has where the instances are
+    // flattened, and the net that a port of the instance is connected to.
+    #[test]
+    fn paths_into_instances() {
+        let items = "analog I(a, c) <+ x1.g * V(x1.mid, b) + V(x1 . w [ 1 ], c);
+    leaf #(.g(2.0)) x1(a, b, u);
+    midm y1(a, c, u);
+    branch (x1.mid, x1.d[1]) hb;
+    analog begin
+        I(hb) <+ x1.blk.k * V(x1.p, x1.n) + x1.f(V(x1.br)) + I(top.x1.br) + V($root.top.x1.d[0]);
+        I(a, b) <+ y1.y.g * V(y1.y.mid, y1.y.d[1]) + V(y1.v[0], top.y1.y.w[1]);
+    end";
+        let out = flattened(&PATHS.replace("ITEMS", items));
+        let top = module_of(&out, "top");
+        for text in [
+            "analog I(a, c) <+ x1__g * V(x1__mid, b) + V(x1__w [ 1 ], c);",
+            "branch (x1__mid, u[1]) hb;",
+            "I(hb) <+ x1__blk.k * V(a, b) + x1__f(V(x1__br)) + I(top.x1__br) + V($root.top.u[0]);",
+            "I(a, b) <+ y1__y__g * V(y1__y__mid, y1__v[1]) + V(y1__v[0], top.y1__y__w[1]);",
+            // the paths of the module of an instance: into its instance, and those that
+            // start with the name of that module
+            // a bus of an instance has the name of a bus port of the module
+            "analog I(a, c) <+ y1__y__g * V(y1__y__mid, c) + V(y1__y__w[1], u[1]) + V(top.u[0], \
+             y1__v[0]);",
+            "x1__f = top.x1__g * x;",
+            "I(x1__br) <+ top.x1__g * V(top.a, top.x1__mid) + (1 ? 1.0 : 2.0) * V(top.u[1], b);",
+            "I(x1__mid, b) <+ top.x1__blk.k * V(x1__mid, b) + x1__f(V(x1__w[0], x1__w[1]));",
+            "y1__y__f = top.y1__y__g * x;",
+        ] {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+        // every module of the file is flattened for itself
+        let midm = module_of(&out, "midm");
+        for text in [
+            "analog I(p, n) <+ y__g * V(y__mid, n) + V(y__w[1], w[1]) + V(midm.w[0], v[0]);",
+            "y__f = midm.y__g * x;",
+        ] {
+            assert_eq!(midm.matches(text).count(), 1, "{text}: {midm}");
+        }
+        assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{out}");
+    }
+
+    // What the text of a module does not say, and what a parameter cannot refer to: said
+    // with the names of the source, and not as an error of the flattened text.
+    #[test]
+    fn paths_that_are_refused_where_the_instances_are_flattened() {
+        let wrong = [
+            (
+                "leaf #(.g(2.0 * x2.g)) x1(a, b, u);\n    leaf x2(a, c, u);",
+                Some("leaf #(.g(2.0 * x2.g)) x1(a, b, u);"),
+                "the value of the parameter 'g' refers into the instance 'x2', which is written \
+                 behind this instantiation: a parameter refers to what is written before it",
+            ),
+            (
+                "leaf #(.g(2.0 * x1.g)) x1(a, b, u);",
+                Some("leaf #(.g(2.0 * x1.g)) x1(a, b, u);"),
+                "the value of the parameter 'g' refers into the instance 'x1', which is written \
+                 behind this instantiation",
+            ),
+            (
+                "leaf x1(a, b, u);\n    analog begin : outer\n        begin : x1\n            \
+                 parameter real g = 7.0;\n        end\n        I(a, c) <+ x1.g * V(a, c);\n    end",
+                None,
+                "a path of module 'top' starts with 'x1', which is an instance of it and a named \
+                 block in a block of the module: rename one of the two",
+            ),
+        ];
+        for (items, at, message) in wrong {
+            let source = PATHS.replace("ITEMS", items);
+            let error = match CompilationDB::new_virtual(&source) {
+                Ok(_) => panic!("{items} was accepted"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains(message), "{items}: {error}");
+            assert_eq!(error.matches("error: ").count(), 0, "{items}: {error}");
+            if let Some(at) = at {
+                let line = 1 + source.lines().position(|line| line.trim() == at).unwrap();
+                assert!(error.contains(&format!("--> /root.va:{line}:")), "{items}: {error}");
+            }
+        }
+
+        // a named block of that name which no path starts with is no reason to refuse
+        let items = "leaf x1(a, b, u);\n    analog begin : outer\n        begin : x1\n            \
+                     parameter real g = 7.0;\n        end\n        I(a, c) <+ outer.x1.g * V(a, \
+                     c);\n    end";
+        let out = flattened(&PATHS.replace("ITEMS", items));
+        assert!(out.contains("I(a, c) <+ outer.x1.g * V(a, c);"), "{out}");
     }
 }

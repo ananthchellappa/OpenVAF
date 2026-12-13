@@ -790,6 +790,23 @@ impl ExprValidator<'_, '_> {
 
     fn lint_trivial_branch(&mut self, branch: BranchWrite, call: BuiltIn, expr: ExprId) {
         let is_flow = call == BuiltIn::flow;
+        // The contributions to a branch of an instance are in the module of the instance,
+        // and not in this body: nothing says here that its flow is zero.
+        let db = self.parent.db.upcast();
+        let own = match self.parent.owner {
+            DefWithBodyId::ModuleId { module, .. } => Some(module),
+            _ => None,
+        };
+        let of_an_instance = match branch {
+            BranchWrite::Named(branch) => branch.lookup(db).scope.module(db) != own,
+            BranchWrite::Unnamed { hi, lo } => {
+                let other = |node: NodeId| Some(node.lookup(db).module) != own;
+                other(hi) && lo.map_or(true, other)
+            }
+        };
+        if of_an_instance && !self.write {
+            return;
+        }
         if self.write {
             self.parent.non_trivial_branches.insert(branch);
             self.parent.trivial_probes.remove(&branch);

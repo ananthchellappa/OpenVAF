@@ -18,6 +18,17 @@ pub enum PathResolveError {
     ExpectedScope { name: Name, found: ScopeDefItem },
     ExpectedItemKind { name: Name, expected: &'static str, found: ResolvedPath },
     ExpectedNatureAttributeIdent { found: Box<[Name]> },
+    // The path starts with the name of a module that is not the module of the path
+    OtherModule { module: Name },
+    // What a path cannot lead to through an instance: a variable
+    NotReached { name: Name, found: ScopeDefItem, instance: Name },
+    // "parameter declaration statements shall not make out-of-module references"
+    // (Verilog-AMS 2023, 6.7.1)
+    ParamDeclOutOfModule { instance: Name },
+    // "$param_given ( module_parameter_identifier )", "$port_connected (
+    // port_scalar_expression )" (Verilog-AMS 2023, Syntax 9-14): the hierarchy detection
+    // functions say how the module of the statement was instantiated
+    DetectionOfInstance { function: &'static str, instance: Name },
 }
 
 impl_display! {
@@ -27,6 +38,10 @@ impl_display! {
         PathResolveError::ExpectedScope {name, found} => "expected a scope but found {} '{}'", found.item_kind(), name;
         PathResolveError::ExpectedItemKind{name, expected, found} => "expected {} but found {} '{}'", expected, found, name;
         PathResolveError::ExpectedNatureAttributeIdent{found} => "expected a nature attribute identifier found path {}",  pretty::List::path(found.deref());
+        PathResolveError::OtherModule {module} => "path into the module '{}': the paths of a module lead into itself and into its instances", module;
+        PathResolveError::NotReached {name, found, instance} => "{} '{}' cannot be reached through the instance '{}'", found.item_kind(), name, instance;
+        PathResolveError::ParamDeclOutOfModule {instance} => "the declaration of a parameter refers into the instance '{}'", instance;
+        PathResolveError::DetectionOfInstance {function, instance} => "the argument of {} leads into the instance '{}': the function says how the module itself was instantiated", function, instance;
     }
 }
 
@@ -41,6 +56,14 @@ impl PathResolveError {
                 "failed to resolve path".to_owned()
             }
             PathResolveError::ExpectedItemKind { expected, .. } => format!("expected {}", expected),
+            PathResolveError::OtherModule { .. } => "not an instance".to_owned(),
+            PathResolveError::NotReached { .. } => {
+                "only nets, branches, parameters and analog functions can".to_owned()
+            }
+            PathResolveError::ParamDeclOutOfModule { .. } => "out-of-module reference".to_owned(),
+            PathResolveError::DetectionOfInstance { .. } => {
+                "a parameter or a port of this module is expected".to_owned()
+            }
         }
     }
 }

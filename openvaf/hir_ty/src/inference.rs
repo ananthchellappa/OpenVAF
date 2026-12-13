@@ -1325,8 +1325,32 @@ impl Ctx<'_> {
                 Cow::Borrowed(TiSlice::from_ref(info.signatures))
             }
 
-            BuiltIn::param_given => {
-                self.whole_array_params.insert(args[0]);
+            BuiltIn::param_given | BuiltIn::port_connected => {
+                if builtin == BuiltIn::param_given {
+                    self.whole_array_params.insert(args[0]);
+                }
+                // "The behavioral code of a module can depend on the way in which it was
+                // instantiated." (Verilog-AMS 2023, 9.19): the argument is a parameter or
+                // a port of the module, and none of an instance of it
+                let body = self.body;
+                let path = match &body.exprs[args[0]] {
+                    Expr::Path { path, .. } => Some(path),
+                    Expr::BitSelect { base, .. } => Some(base),
+                    _ => None,
+                };
+                let instance = path.filter(|path| path.segments.len() > 1).and_then(|path| {
+                    body.stmt_scopes[stmt].instance_of_path(self.db.upcast(), path)
+                });
+                if let Some(instance) = instance {
+                    let function = match builtin {
+                        BuiltIn::param_given => "$param_given",
+                        _ => "$port_connected",
+                    };
+                    let err = PathResolveError::DetectionOfInstance { function, instance };
+                    self.result
+                        .diagnostics
+                        .push(InferenceDiagnostic::PathResolveError { err, expr: args[0] });
+                }
                 Cow::Borrowed(TiSlice::from_ref(info.signatures))
             }
 
@@ -2062,8 +2086,23 @@ impl Ctx<'_> {
         res
     }
 
+    /// "Access of parameters can be done hierarchically. However, parameter declaration
+    /// statements shall not make out-of-module references (e.g., for setting default
+    /// values)." (Verilog-AMS 2023, 6.7.1): whether `path` is refused for that
+    fn out_of_module(&mut self, stmt: StmtId, expr: ExprId, path: &Path) -> bool {
+        if !matches!(self.owner, DefWithBodyId::ParamId(_)) || path.segments.len() < 2 {
+            return false;
+        }
+        let instance = self.body.stmt_scopes[stmt].instance_of_path(self.db.upcast(), path);
+        let Some(instance) = instance else { return false };
+        let err = PathResolveError::ParamDeclOutOfModule { instance };
+        self.result.diagnostics.push(InferenceDiagnostic::PathResolveError { err, expr });
+        true
+    }
+
     fn resolve_path(&mut self, stmt: StmtId, expr: ExprId, path: &Path) -> Option<ScopeDefItem> {
         let resolved_path = match self.body.stmt_scopes[stmt].resolve_path(self.db.upcast(), path) {
+            Ok(_) if self.out_of_module(stmt, expr, path) => return None,
             Ok(resolved_path) => resolved_path,
             Err(err) => {
                 self.result.diagnostics.push(InferenceDiagnostic::PathResolveError { err, expr });
@@ -2115,8 +2154,7 @@ impl Ctx<'_> {
         indices: &[ExprId],
     ) -> Option<Ty> {
         let Some(base_name) = base.as_ident() else {
-            self.result.diagnostics.push(InferenceDiagnostic::InvalidBusReference { expr });
-            return None;
+            return self.infere_bit_select_of_path(stmt, expr, base, indices);
         };
 
         // a bus (the bits are nodes) or an array (the elements are variables or parameters)
@@ -2267,6 +2305,52 @@ impl Ctx<'_> {
         }
     }
 
+    /// A bit of a bus, or an element of an array, by a path: `x1.w[1]` is the bit 1 of the
+    /// bus `w` of the instance `x1`, and `top.w[1]` in `top` the bit of its own bus. The
+    /// bits of a bus and the elements of an array are items of their scope, each with the
+    /// name of the bus or the array and its index: the path leads to that one. The index
+    /// is an integer literal, as that of a bus is.
+    fn infere_bit_select_of_path(
+        &mut self,
+        stmt: StmtId,
+        expr: ExprId,
+        base: &Path,
+        indices: &[ExprId],
+    ) -> Option<Ty> {
+        let mut consts = Vec::with_capacity(indices.len());
+        for &index in indices {
+            self.infere_expr(stmt, index);
+            let idx = match self.body.exprs[index] {
+                Expr::Literal(Literal::Int(i)) => Some(i),
+                Expr::UnaryOp { expr: inner, op: UnaryOp::Neg } => match self.body.exprs[inner] {
+                    Expr::Literal(Literal::Int(i)) => Some(-i),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(idx) = idx else {
+                self.result
+                    .diagnostics
+                    .push(InferenceDiagnostic::NonConstantBitSelectIndex { expr });
+                return None;
+            };
+            consts.push(idx);
+        }
+        let (name, front) = base.segments.split_last()?;
+        let mut segments = front.to_vec();
+        segments.push(hir_def::ArrayDims::elem_name(name, &consts));
+        let path = Path { is_root_path: base.is_root_path, segments };
+        match self.resolve_path(stmt, expr, &path)? {
+            ScopeDefItem::NodeId(node) => Some(Ty::Node(node)),
+            ScopeDefItem::VarId(var) => Some(Ty::Var(self.db.var_data(var).ty.clone(), var)),
+            ScopeDefItem::ParamId(param) => Some(Ty::Param(self.db.param_ty(param), param)),
+            _ => {
+                self.result.diagnostics.push(InferenceDiagnostic::InvalidBusReference { expr });
+                None
+            }
+        }
+    }
+
     fn resolve_item_path<T: ScopeDefItemKind>(
         &mut self,
         stmt: StmtId,
@@ -2274,6 +2358,7 @@ impl Ctx<'_> {
         path: &Path,
     ) -> Option<T> {
         match self.body.stmt_scopes[stmt].resolve_item_path(self.db.upcast(), path) {
+            Ok(_) if self.out_of_module(stmt, expr, path) => None,
             Ok(item) => Some(item),
             Err(err) => {
                 self.result.diagnostics.push(InferenceDiagnostic::PathResolveError { err, expr });

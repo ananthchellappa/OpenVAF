@@ -585,7 +585,10 @@ impl Ctx {
         match endpoint {
             ast::BranchEndpoint::Plain(path) => Path::resolve(path),
             ast::BranchEndpoint::BitSelect(base, index) => {
-                let base_name = Path::resolve(base)?.as_ident()?;
+                // the bit of a bus of the module, or of one that a path leads to: of an
+                // instance (`x1.w[1]`)
+                let mut path = Path::resolve(base)?;
+                let base_name = path.segments.pop()?;
                 let idx = match index.as_constexprval() {
                     Some(ConstExprValue::Int(i)) => i,
                     _ => {
@@ -595,7 +598,8 @@ impl Ctx {
                         return None;
                     }
                 };
-                Some(Path::new_ident(super::bus_bit_name(&base_name, idx)))
+                path.segments.push(super::bus_bit_name(&base_name, idx));
+                Some(path)
             }
         }
     }
