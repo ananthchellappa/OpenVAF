@@ -20,6 +20,7 @@ use crate::mock_sim::{MockSimulation, ALPHA};
 mod arrays;
 mod ddt;
 mod display;
+mod escaped;
 mod events;
 mod functions;
 mod genvar;
@@ -3029,6 +3030,8 @@ harness! {
         Test::new("jumps_endless", &jumps::endless),
         Test::new("loops_prints", &loops::prints),
         Test::new("output_vars_blocks", &output_vars::blocks),
+        Test::new("escaped_nets", &escaped::nets),
+        Test::new("escaped_other_names", &escaped::other_names),
         Test::new("ground_nets", &ground::nets),
         Test::new("ground_unconnected", &ground::unconnected),
         Test::new("not_written_folder_read_only", &not_written::folder_read_only),

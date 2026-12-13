@@ -39,6 +39,7 @@ Verilog-A constructs that do not introduce hidden state
 - `analysis()` with one name or with a list: `analysis("ac", "noise")` is 1 if one of the names is the analysis that runs (Verilog-AMS 2023, 4.6.1). Which names are true in which evaluation is the simulator's side
 - `$clog2(n)`, `$rtoi(x)` and `$itor(n)` (see [`$clog2`, `$rtoi` and `$itor`](#clog2-rtoi-and-itor))
 - module instantiation (via flattening). A port is connected to a net, to a bit or a part of a bus, or to a concatenation of these: `bus4 x1({a, c, w[1:0]}, b);`. A net between instances need not be declared (see [Instantiations](#instantiations-port-connections-and-the-messages-of-a-file-that-has-one))
+- escaped identifiers, `` \\net+1 ``: the name is the text between the backslash and the white space (see [Escaped identifiers](#escaped-identifiers))
 - a net that is declared ground, `ground gnd;`: its node is the reference node of the simulator; a net that nothing is connected to is no unknown of the simulator either (see [A net that is declared ground](#a-net-that-is-declared-ground))
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
@@ -991,6 +992,23 @@ Special characters in strings
 - A backslash in front of any other character stays, with that character (`"50\%"`), as before. A backslash at the end of a line leaves the end of the line, as before.
 
 Tests: `escape_sequences_are_read_from_the_left` in `openvaf/syntax/src/ast/expr_ext.rs` (18 literals). In ngspice and VACASK: the line `string|a\nb|AB|c\td` of `local-probes/ngspice-ver_55/file-line/run.py`.
+
+Escaped identifiers
+===================
+"Escaped identifiers shall start with the backslash character (\\) and end with white space (space, tab, newline, or formfeed). They provide a means of including any of the printable ASCII characters in an identifier", and "Neither the leading backslash character nor the terminating white space is considered to be part of the identifier. Therefore, an escaped identifier \\cpu3 is treated the same as a non-escaped identifier cpu3." (Verilog-AMS 2023, 2.8.1) "A Verilog-AMS HDL keyword preceded by an escape character is not interpreted as a keyword." (2.8.2)
+
+- The name of `` \net+1 `` is `net+1`: that is the name of the node in the descriptor, and what a simulator shows (`n1#net+1` in ngspice). It holds for every name: a net, a parameter, a variable, a branch, an analog function, a block, a module.
+- `` \cpu3 `` and `cpu3` are one identifier. A net that is declared as the one is used as the other, and one that is declared as both is declared twice.
+- `` \if `` is an identifier with the name `if`. `if` without the backslash stays the keyword.
+- A backslash inside the name is a character of it: the name of `` \net1/\net2 `` is `net1/\net2`.
+
+Before, the name was the text without the backslash and without its last character. `` \cpu3 `` was `cpu`, and not `cpu3` ("'cpu' was not found in the current scope"). The nets `` \n1 `` and `` \n2 `` were one net `n` ("multiple discipline declarations for net 'n'"). `` \x `` had a name of no character.
+
+The discipline `` \logic `` of the standard header `disciplines.vams` (`logic` is a keyword) was one of these names: it was `logi` in the table of disciplines that every library has, and is `logic` now. That is the only change in the 629 recorded libraries: compiled with the header changed to `` \logi ``, each has the same bytes as before.
+
+Not done. An escaped identifier at a port of an instance, `leaf x1(a, \n$1 );`, is not read back from the text that the compiler writes for a module with instances: the blank that ends the name is lost there.
+
+Tests: `an_escaped_identifier_is_its_text_without_the_backslash` in `openvaf/syntax/src/name.rs`, `escaped_nets` (eight modules with `-s` and without: the names of the nodes of the descriptor and the current at every node) and `escaped_other_names` (a module, a parameter, a variable, a branch, an analog function and a block with such names).
 
 Integer arithmetic at the edges
 ===============================

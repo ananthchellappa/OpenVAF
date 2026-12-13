@@ -22,11 +22,15 @@ impl Name {
     }
 
     /// Resolve a name from the text of token.
+    ///
+    /// "Neither the leading backslash character nor the terminating white space is
+    /// considered to be part of the identifier. Therefore, an escaped identifier \cpu3 is
+    /// treated the same as a non-escaped identifier cpu3." (Verilog-AMS 2023, 2.8.1) The
+    /// token of an escaped identifier ends in front of that white space.
     pub fn resolve(raw_text: &str) -> Name {
-        if raw_text.starts_with('\\') {
-            Name(SmolStr::new(&raw_text[1..raw_text.len() - 1]))
-        } else {
-            Name(raw_text.into())
+        match raw_text.strip_prefix('\\') {
+            Some(escaped) => Name(SmolStr::new(escaped.trim_end())),
+            None => Name(raw_text.into()),
         }
     }
 
@@ -555,5 +559,31 @@ pub mod sysfun {
         analog_port_alias,
 
         table_model,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Name;
+
+    /// "Neither the leading backslash character nor the terminating white space is
+    /// considered to be part of the identifier. Therefore, an escaped identifier \cpu3 is
+    /// treated the same as a non-escaped identifier cpu3." (Verilog-AMS 2023, 2.8.1) The
+    /// token of an escaped identifier ends in front of the white space.
+    #[test]
+    fn an_escaped_identifier_is_its_text_without_the_backslash() {
+        for (token, name) in [
+            ("cpu3", "cpu3"),
+            ("\\cpu3", "cpu3"),
+            ("\\x", "x"),
+            ("\\net+1", "net+1"),
+            ("\\net1/\\net2", "net1/\\net2"),
+            ("\\if", "if"),
+            ("$strobe", "$strobe"),
+        ] {
+            assert_eq!(Name::resolve(token).to_string(), name, "{token}");
+        }
+        assert_eq!(Name::resolve("\\cpu3"), Name::resolve("cpu3"));
+        assert_ne!(Name::resolve("\\n1"), Name::resolve("\\n2"));
     }
 }
