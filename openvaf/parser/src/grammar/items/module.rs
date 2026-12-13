@@ -346,12 +346,25 @@ fn instantiation(p: &mut Parser, m: Marker) {
     m.complete(p, INSTANTIATION);
 }
 
+/// "named_parameter_assignment ::= . parameter_identifier ( [ mintypmax_expression ] )
+/// | . system_parameter_identifier ( [ constant_expression ] )" (Verilog-AMS 2023, Syntax
+/// 6-2). "The parameter expression is optional so the instantiating module can document the
+/// existence of a parameter without assigning anything to it. The parentheses are
+/// required" (6.3.3).
 fn param_assign(p: &mut Parser) {
     let m = p.start();
     if p.eat(T![.]) {
-        name_r(p, TokenSet::unique(T!['(']));
+        if p.at(SYSFUN) {
+            let m = p.start();
+            p.bump_any();
+            m.complete(p, SYS_FUN);
+        } else {
+            name_r(p, TokenSet::unique(T!['(']));
+        }
         p.expect(T!['(']);
-        expr(p);
+        if !p.at(T![')']) {
+            expr(p);
+        }
         p.expect(T![')']);
     } else {
         expr(p);

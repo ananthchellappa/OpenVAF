@@ -635,8 +635,18 @@ impl DefCollector<'_> {
 
         if let Some(overrides) = ast.param_overrides() {
             let assigns: Vec<_> = overrides.param_assigns().collect();
-            let all_positional = assigns.iter().all(|a| a.name().is_none());
-            if all_positional {
+            let by_name = assigns.iter().filter(|assign| assign.dot_token().is_some()).count();
+            if by_name != 0 && by_name != assigns.len() {
+                // "list_of_parameter_assignments ::= ordered_parameter_assignment { ,
+                // ordered_parameter_assignment } | named_parameter_assignment { ,
+                // named_parameter_assignment }" (Syntax 6-2). What stands by order beside a
+                // name was dropped without a word.
+                self.map.diagnostics.push(DefDiagnostic::MixedInstanceParams {
+                    ast_id,
+                    instance: inst.name.clone(),
+                    module: inst.module.clone(),
+                });
+            } else if by_name == 0 {
                 if assigns.len() > expected_params.len() {
                     self.map.diagnostics.push(DefDiagnostic::TooManyInstanceParams {
                         ast_id,
@@ -647,24 +657,84 @@ impl DefCollector<'_> {
                     });
                 }
             } else {
-                for assign in &assigns {
-                    if let Some(name) = assign.name() {
-                        let name = name.as_name();
-                        if local_params.contains(&name) {
-                            self.map.diagnostics.push(DefDiagnostic::LocalInstanceParam {
-                                ast_id,
-                                instance: inst.name.clone(),
-                                module: inst.module.clone(),
-                                param: name,
-                            });
-                        } else if !expected_params.contains(&name) {
-                            self.map.diagnostics.push(DefDiagnostic::UnknownInstanceParam {
-                                ast_id,
-                                instance: inst.name.clone(),
-                                module: inst.module.clone(),
-                                param: name,
-                            });
+                // An alias "allows an alternate name to be used when overriding module
+                // parameter values" (3.4.7): the name and what it stands for, a parameter or
+                // a hierarchical system parameter (`aliasparam m = $mfactor;`)
+                let aliases: Vec<(Name, Option<Name>)> = target_module
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        ModuleItem::AliasParameter(alias) => {
+                            let alias = &self.tree[*alias];
+                            let src =
+                                alias.src.as_ref().and_then(|path| match &path.segments[..] {
+                                    [name] if !path.is_root_path => Some(name.clone()),
+                                    _ => None,
+                                });
+                            Some((alias.name.clone(), src))
                         }
+                        _ => None,
+                    })
+                    .collect();
+                // the parameters that are named, each with the name that is written
+                let mut named: Vec<(Name, Name)> = Vec::new();
+                let mut twice: Vec<Name> = Vec::new();
+                for assign in &assigns {
+                    if let Some(param) = assign.sys_fun() {
+                        self.map.diagnostics.push(DefDiagnostic::InstanceSystemParam {
+                            ast_id,
+                            instance: inst.name.clone(),
+                            param: param.as_name(),
+                            alias: None,
+                        });
+                        continue;
+                    }
+                    let Some(name) = assign.name() else { continue };
+                    let name = name.as_name();
+                    let param = match aliases.iter().find(|(alias, _)| *alias == name) {
+                        Some((_, Some(param))) => param.clone(),
+                        // its declaration has the error
+                        Some((_, None)) => continue,
+                        None => name.clone(),
+                    };
+                    if param.starts_with('$') {
+                        self.map.diagnostics.push(DefDiagnostic::InstanceSystemParam {
+                            ast_id,
+                            instance: inst.name.clone(),
+                            param,
+                            alias: Some(name),
+                        });
+                    } else if local_params.contains(&param) {
+                        self.map.diagnostics.push(DefDiagnostic::LocalInstanceParam {
+                            ast_id,
+                            instance: inst.name.clone(),
+                            module: inst.module.clone(),
+                            param: name,
+                        });
+                    } else if !expected_params.contains(&param) {
+                        self.map.diagnostics.push(DefDiagnostic::UnknownInstanceParam {
+                            ast_id,
+                            instance: inst.name.clone(),
+                            module: inst.module.clone(),
+                            param: name,
+                        });
+                    } else if let Some((_, first)) = named.iter().find(|(it, _)| *it == param) {
+                        // "Once a parameter is assigned a value, there shall not be another
+                        // assignment to this parameter name." (6.3.3); by its name and by an
+                        // alias, or by two aliases (3.4.7). The last one was taken.
+                        if !twice.contains(&param) {
+                            self.map.diagnostics.push(DefDiagnostic::InstanceParamAssignedTwice {
+                                ast_id,
+                                instance: inst.name.clone(),
+                                module: inst.module.clone(),
+                                param: param.clone(),
+                                first: first.clone(),
+                                second: name,
+                            });
+                            twice.push(param);
+                        }
+                    } else {
+                        named.push((param, name));
                     }
                 }
             }

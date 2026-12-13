@@ -337,7 +337,7 @@ ParamOverrides =
   '#' '(' (ParamAssign (',' ParamAssign)*)? ')'
 
 ParamAssign =
-  ('.' name:Name '(' val:Expr ')') | val:Expr
+  ('.' (name:Name | SysFun) '(' val:Expr? ')') | val:Expr
 
 InstanceUnit =
   name:Name width:Range? PortConns

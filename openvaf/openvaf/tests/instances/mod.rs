@@ -39,6 +39,26 @@
 //! sizes of the ports and net need to match." (6.5.7.1): a net at a bus port and a bus at a
 //! scalar port are refused. At the scalar port of an array of instances a bus has one bit
 //! for each instance ([`sizes`]).
+//!
+//! The hierarchy detection functions (9.19): "the value is fixed during elaboration".
+//! `$param_given`: "The return value shall be one (1) if the parameter was overridden, either
+//! by a defparam statement or by a module instance parameter value assignment, and zero (0)
+//! otherwise." `$port_connected`: "The return value shall be one (1) if the port was
+//! connected to a net (by order or by name) when the module was instantiated, and zero (0)
+//! otherwise. Note that the port may be connected to a net that has no other connections,
+//! but $port_connected() shall still return one." In the module of an instance they have the
+//! value that the instantiation gives them ([`detection`]).
+//!
+//! The parameter assignments of an instantiation are all by order or all by name (Syntax
+//! 6-2). By name: "The parameter expression is optional so the instantiating module can
+//! document the existence of a parameter without assigning anything to it. The parentheses
+//! are required and in this case the parameter retains its default value. Once a parameter is
+//! assigned a value, there shall not be another assignment to this parameter name." (6.3.3)
+//! An alias "allows an alternate name to be used when overriding module parameter values",
+//! and "it shall be an error to specify an override for a parameter by its original name and
+//! one or more aliases, or by more than one alias" (3.4.7) ([`parameter_lists`]).
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -491,5 +511,472 @@ pub fn port_errors() -> Result<()> {
             assert!(!compiles(&root_file, compact), "compact={compact}: {inst} compiles");
         }
     }
+    Ok(())
+}
+
+/// `top(a, b, c, w)` with an instantiation of one of these modules. The conductance of each
+/// from `p` to `n` says what the instantiation told it:
+///
+/// - `unit`: 1 mS, `g` is assigned; 2 mS, `h` is; 4 mS, `s` is connected; 8 mS, the default
+///   value of a parameter saw `g` assigned; 16 mS, a local parameter saw `h` assigned; and
+///   `g + 3 * h` (7 uS with the default values)
+/// - `mid`, which has an instance of `unit`: 32 mS, `q` is assigned; 64 mS, `t` is connected
+/// - `top` itself: 128 mS, the simulator gives `k`; 256 mS, it connects `c`
+fn detection_src(inst: &str) -> String {
+    format!(
+        r#"`include "disciplines.vams"
+module unit(p, n, s);
+    inout p, n, s;
+    electrical p, n, s;
+    parameter real g = 1u;
+    parameter real h = 2u;
+    parameter real seen = $param_given(g) ? 8m : 0.0;
+    localparam real loc = $param_given(h) ? 16m : 0.0;
+    analog begin
+        I(p, n) <+ (($param_given(g) ? 1m : 0.0) + ($param_given ( /* of */ h ) ? 2m : 0.0)
+            + ($port_connected(s) ? 4m : 0.0) + seen + loc + g + 3 * h) * V(p, n);
+        I(s, n) <+ 5u * V(s, n);
+    end
+endmodule
+module mid(p, n, t);
+    inout p, n, t;
+    electrical p, n, t;
+    parameter real q = 4u;
+    analog I(p, n) <+ (($param_given(q) ? 32m : 0.0) + ($port_connected(t) ? 64m : 0.0)) * V(p, n);
+    unit #(.g($param_given(q) ? q : 9u)) u(p, n, t);
+endmodule
+// the port is driven where it is connected
+module drv(p, n, s);
+    inout p, n, s;
+    electrical p, n, s;
+    analog begin
+        if ($port_connected(s))
+            I(s, n) <+ 2m * V(s, n);
+        else
+            I(p, n) <+ 1m * V(p, n);
+    end
+endmodule
+module esc(p, n, \s.x );
+    inout p, n, \s.x ;
+    electrical p, n, \s.x ;
+    parameter real \g-1 = 1u;
+    analog begin
+        I(p, n) <+ (($param_given(\g-1 ) ? 1m : 0.0) + ($port_connected(\s.x ) ? 4m : 0.0)
+            + \g-1 ) * V(p, n);
+        I(\s.x , n) <+ 5u * V(\s.x , n);
+    end
+endmodule
+module busd(p, n, d);
+    inout p, n;
+    inout [1:0] d;
+    electrical p, n;
+    electrical [1:0] d;
+    analog begin
+        I(p, n) <+ (($port_connected(d[0]) ? 1m : 0.0) + ($port_connected( d [ 1 ] ) ? 2m : 0.0))
+            * V(p, n);
+        I(d[0], n) <+ 5u * V(d[0], n);
+        I(d[1], n) <+ 5u * V(d[1], n);
+    end
+endmodule
+module top(a, b, c, w);
+    inout a, b, c;
+    inout [1:0] w;
+    electrical a, b, c, inner;
+    electrical [1:0] w;
+    parameter real k = 3u;
+    analog begin
+        I(a, b) <+ (1u + ($param_given(k) ? 128m : 0.0) + ($port_connected(c) ? 256m : 0.0))
+            * V(a, b);
+        I(c, b) <+ 1u * V(c, b);
+        I(w[0], b) <+ 1u * V(w[0], b);
+        I(w[1], b) <+ 1u * V(w[1], b);
+        I(inner, b) <+ 1u * V(inner, b);
+    end
+    {inst}
+endmodule
+"#
+    )
+}
+
+/// One instantiation in `top`, the parameters that the simulator gives the model, the number
+/// of terminals that it connects, and what the instantiation adds to the circuit
+type Told = (&'static str, &'static [(&'static str, f64)], u32, Vec<Branch>);
+
+/// `$param_given` and `$port_connected` in the module of an instance.
+///
+/// Before, `$param_given` of a parameter that the instantiation assigns was 0 (it asked
+/// whether the simulator had set the parameter of the instance), `$port_connected` of a port
+/// that is connected to a port of the module with the instance asked whether the simulator
+/// had connected that terminal, and of a port that is left open or connected to a net of
+/// that module it was an error at a line of the flattened text ("expected a port reference
+/// but no direction was declared for net 'x1__open__s'").
+pub fn detection() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // the conductance of `unit` from p to n
+    let unit = |code: u32, g: f64, h: f64| f64::from(code) * 1e-3 + g + 3.0 * h;
+    let cases: Vec<Told> = vec![
+        // nothing assigned, the port connected
+        ("unit x1(a, b, c);", &[], 5, vec![(unit(4, 1e-6, 2e-6), "a", "b"), (5e-6, "c", "b")]),
+        // by name
+        (
+            "unit #(.g(2u)) x1(a, b, c);",
+            &[],
+            5,
+            vec![(unit(13, 2e-6, 2e-6), "a", "b"), (5e-6, "c", "b")],
+        ),
+        (
+            "unit #(.h(4u)) x1(a, b);",
+            &[],
+            5,
+            vec![(unit(18, 1e-6, 4e-6), "a", "b"), (5e-6, "x1__open__s", "b")],
+        ),
+        // by order
+        (
+            "unit #(3u) x1(a, b);",
+            &[],
+            5,
+            vec![(unit(9, 3e-6, 2e-6), "a", "b"), (5e-6, "x1__open__s", "b")],
+        ),
+        // a port that is named and not connected
+        (
+            "unit #(3u, 4u) x1(.p(a), .n(b), .s());",
+            &[],
+            5,
+            vec![(unit(27, 3e-6, 4e-6), "a", "b"), (5e-6, "x1__open__s", "b")],
+        ),
+        (
+            "unit x1(a, b, );",
+            &[],
+            5,
+            vec![(unit(0, 1e-6, 2e-6), "a", "b"), (5e-6, "x1__open__s", "b")],
+        ),
+        (
+            "unit x1(.s(c), .n(b), .p(a));",
+            &[],
+            5,
+            vec![(unit(4, 1e-6, 2e-6), "a", "b"), (5e-6, "c", "b")],
+        ),
+        // a parameter of the module with the instance: assigned, whether that one is given
+        // or not; a net of that module: connected, with nothing else at it or not
+        (
+            "unit #(.g(k)) x1(a, b, inner);",
+            &[],
+            5,
+            vec![(unit(13, 3e-6, 2e-6), "a", "b"), (5e-6, "inner", "b")],
+        ),
+        (
+            "unit #(.g(k)) x1(a, b, inner);",
+            &[("k", 6e-6)],
+            5,
+            vec![(unit(13, 6e-6, 2e-6) + 128e-3, "a", "b"), (5e-6, "inner", "b")],
+        ),
+        // a terminal that the simulator does not connect: the port of the instance is
+        // connected, "because it [...] is connected on clk2's instantiation line" (9.19)
+        (
+            "unit x1(a, b, c);",
+            &[],
+            2,
+            vec![(unit(4, 1e-6, 2e-6) - 256e-3, "a", "b"), (5e-6, "c", "b")],
+        ),
+        // the simulator sets a parameter of the instance: that one is given
+        (
+            "unit x1(a, b, c);",
+            &[("x1__h", 4e-6)],
+            5,
+            vec![(unit(22, 1e-6, 4e-6), "a", "b"), (5e-6, "c", "b")],
+        ),
+        (
+            "unit #(.g(2u)) x1(a, b, c);",
+            &[("x1__g", 5e-6)],
+            5,
+            vec![(unit(13, 5e-6, 2e-6), "a", "b"), (5e-6, "c", "b")],
+        ),
+        // an array of instances, and two instances
+        (
+            "unit #(.g(2u)) x[0:1](a, b, c);",
+            &[],
+            5,
+            vec![(2.0 * unit(13, 2e-6, 2e-6), "a", "b"), (10e-6, "c", "b")],
+        ),
+        (
+            "unit #(.g(2u)) x1(a, b, c), x2(a, b);",
+            &[],
+            5,
+            vec![
+                (unit(13, 2e-6, 2e-6) + unit(9, 2e-6, 2e-6), "a", "b"),
+                (5e-6, "c", "b"),
+                (5e-6, "x2__open__s", "b"),
+            ],
+        ),
+        // through two levels: the port of `unit` is connected to the port of `mid`,
+        // which is left open; its parameter is assigned an expression that reads
+        // `$param_given` of the parameter of `mid`
+        (
+            "mid #(.q(7u)) x1(a, b);",
+            &[],
+            5,
+            vec![(32e-3 + unit(13, 7e-6, 2e-6), "a", "b"), (5e-6, "x1__open__t", "b")],
+        ),
+        (
+            "mid x1(a, b, c);",
+            &[],
+            5,
+            vec![(64e-3 + unit(13, 9e-6, 2e-6), "a", "b"), (5e-6, "c", "b")],
+        ),
+        (
+            "mid #(.q(k)) x1(a, b, inner);",
+            &[("k", 6e-6)],
+            5,
+            vec![(96e-3 + 128e-3 + unit(13, 6e-6, 2e-6), "a", "b"), (5e-6, "inner", "b")],
+        ),
+        // a statement that the function switches
+        ("drv x1(a, b, c);", &[], 5, vec![(2e-3, "c", "b")]),
+        ("drv x1(a, b);", &[], 5, vec![(1e-3, "a", "b")]),
+        ("drv x1(.p(a), .n(b), .s());", &[], 5, vec![(1e-3, "a", "b")]),
+        // escaped names
+        (
+            r"esc #(.\g-1 (2u)) x1(a, b, c);",
+            &[],
+            5,
+            vec![(5e-3 + 2e-6, "a", "b"), (5e-6, "c", "b")],
+        ),
+        ("esc x1(a, b);", &[], 5, vec![(1e-6, "a", "b"), (5e-6, "x1__open__s.x", "b")]),
+        // the bits of a bus port
+        (
+            "busd x1(a, b, w);",
+            &[],
+            5,
+            vec![(3e-3, "a", "b"), (5e-6, "w[0]", "b"), (5e-6, "w[1]", "b")],
+        ),
+        (
+            "busd x1(a, b);",
+            &[],
+            5,
+            vec![(0.0, "a", "b"), (5e-6, "x1__open__d_0_", "b"), (5e-6, "x1__open__d_1_", "b")],
+        ),
+    ];
+
+    let mut wrong: Vec<String> = Vec::new();
+    for compact in [true, false] {
+        for (k, (inst, given, connected, added)) in cases.iter().enumerate() {
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_instances_detection_{compact}_{k}.va"));
+            std::fs::write(&root_file, detection_src(inst))?;
+            let what = format!("compact={compact} {inst} {given:?} {connected} terminals");
+            let compiled =
+                catch_unwind(AssertUnwindSafe(|| compile_and_load_modules(&root_file, compact)));
+            let Ok(libs) = compiled else {
+                wrong.push(format!("{what}: does not compile"));
+                continue;
+            };
+            let desc = module(libs, "top");
+            assert_eq!(desc.num_terminals, 5, "{what}");
+
+            // what `top` has without an instance: 256 mS for all of its terminals
+            let mut branches: Vec<Branch> = vec![
+                (1e-6 + 256e-3, "a", "b"),
+                (1e-6, "c", "b"),
+                (1e-6, "w[0]", "b"),
+                (1e-6, "w[1]", "b"),
+                (1e-6, "inner", "b"),
+            ];
+            branches.extend(added.iter().copied());
+
+            let model = desc.new_model();
+            let params: Vec<_> =
+                desc.params().iter().map(|param| unsafe { osdi_str(*param.name) }).collect();
+            if let Some((name, _)) = given.iter().find(|(name, _)| !params.contains(name)) {
+                wrong.push(format!("{what}: no parameter {name} in {params:?}"));
+                continue;
+            }
+            for &(name, val) in *given {
+                model.set_real_param(desc.param_id(name), val);
+            }
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, *connected, 300.0)?;
+            // the unknowns of the simulation: a net of the instance that nothing is
+            // connected to (the port that `drv` does not drive) is none
+            let nodes: Vec<&str> =
+                sim.nodes.iter().copied().filter(|node| *node != "gnd").collect();
+            for node in &nodes {
+                sim.set_voltage(node, voltage(node));
+            }
+            instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+            instance.load_dae(&model, &mut sim);
+            if let Some(node) =
+                branches.iter().flat_map(|&(_, hi, lo)| [hi, lo]).find(|node| !nodes.contains(node))
+            {
+                wrong.push(format!("{what}: no node {node} in {nodes:?}"));
+                continue;
+            }
+            for node in &nodes {
+                let (i, i_exp) = (sim.read_residual(node).0, current(&branches, node));
+                if (i - i_exp).abs() > 1e-12 * i_exp.abs().max(1e-9) {
+                    wrong.push(format!("{what}: {i:e} A leaves {node}, expected {i_exp:e} A"));
+                }
+            }
+
+            // `unit` by itself, with what the simulator tells it: the numbers above
+            if k == 0 {
+                let desc = module(libs, "unit");
+                let told: [(&[(&str, f64)], u32, f64); 4] = [
+                    (&[], 3, unit(4, 1e-6, 2e-6)),
+                    (&[("g", 2e-6)], 3, unit(13, 2e-6, 2e-6)),
+                    (&[("h", 4e-6)], 2, unit(18, 1e-6, 4e-6)),
+                    (&[("g", 3e-6), ("h", 4e-6)], 2, unit(27, 3e-6, 4e-6)),
+                ];
+                for (given, connected, g) in told {
+                    let model = desc.new_model();
+                    for &(name, val) in given {
+                        model.set_real_param(desc.param_id(name), val);
+                    }
+                    model.process_params()?;
+                    let mut instance = model.new_instance();
+                    let mut sim = instance.mock_simulation(&model, connected, 300.0)?;
+                    sim.set_voltage("p", 1.0);
+                    sim.set_voltage("n", 0.25);
+                    sim.set_voltage("s", 0.25);
+                    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+                    instance.load_dae(&model, &mut sim);
+                    let (i, i_exp) = (sim.read_residual("p").0, 0.75 * g);
+                    assert!(
+                        (i - i_exp).abs() <= 1e-12 * i_exp,
+                        "compact={compact} unit {given:?} {connected} terminals: {i:e} A \
+                         leaves p, expected {i_exp:e} A"
+                    );
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} differences:\n{}", wrong.len(), wrong.join("\n"));
+    Ok(())
+}
+
+/// `top(a, b)` with an instantiation of `res(p, n)`: `g + 3 * h` from `p` to `n` (7 uS with
+/// the default values), and 1 mS more where `g` is assigned
+fn parameter_src(inst: &str) -> String {
+    format!(
+        r#"`include "disciplines.vams"
+module res(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1u;
+    parameter real h = 2u;
+    localparam real twice = 2 * g;
+    aliasparam conductance = g;
+    aliasparam gg = g;
+    aliasparam m = $mfactor;
+    analog I(p, n) <+ (g + 3 * h + ($param_given(g) ? 1m : 0.0)) * V(p, n);
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real k = 3u;
+    {inst}
+endmodule
+"#
+    )
+}
+
+/// The parameter assignments of an instantiation.
+///
+/// Before, an alias was refused ("module 'res' has no parameter named 'conductance'"), and
+/// so was a name without a value (a syntax error). `#(4u, .h(5u))` dropped the value that
+/// stands by order, and `#(.g(4u), .g(5u))` took the last one, both without a word.
+pub fn parameter_lists() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // the instantiation and the conductance from a to b
+    let right = [
+        ("res x1(a, b);", 7e-6),
+        ("res #() x1(a, b);", 7e-6),
+        ("res #(4u) x1(a, b);", 1e-3 + 4e-6 + 6e-6),
+        ("res #(4u, 5u) x1(a, b);", 1e-3 + 4e-6 + 15e-6),
+        ("res #(.h(5u), .g(4u)) x1(a, b);", 1e-3 + 4e-6 + 15e-6),
+        // an alias, as in the example of the standard: `nmos2 #(.trise(5)) m1(...)`
+        ("res #(.conductance(4u)) x1(a, b);", 1e-3 + 4e-6 + 6e-6),
+        ("res #(.gg(5u), .h(1u)) x1(a, b);", 1e-3 + 5e-6 + 3e-6),
+        ("res #(.h(1u), .conductance(2 * k)) x1(a, b);", 1e-3 + 6e-6 + 3e-6),
+        // a name without a value: "in this case the parameter retains its default value"
+        ("res #(.g()) x1(a, b);", 7e-6),
+        ("res #(.g(), .h(4u)) x1(a, b);", 1e-6 + 12e-6),
+        ("res #(.h(), .g(4u)) x1(a, b);", 1e-3 + 4e-6 + 6e-6),
+        ("res #(.conductance()) x1(a, b);", 7e-6),
+        ("res #( .g ( ) , .h ( /* none */ ) ) x1(a, b);", 7e-6),
+    ];
+    // what is refused: the messages are tested where they are made (`hir`,
+    // `parameter_assignment_errors_are_reported`)
+    let wrong = [
+        // "list_of_parameter_assignments ::= ordered_parameter_assignment { , ... }
+        // | named_parameter_assignment { , ... }" (Syntax 6-2)
+        "res #(4u, .h(5u)) x1(a, b);",
+        "res #(.g(4u), 5u) x1(a, b);",
+        // "there shall not be another assignment to this parameter name" (6.3.3)
+        "res #(.g(4u), .g(5u)) x1(a, b);",
+        "res #(.g(), .h(1u), .g(5u)) x1(a, b);",
+        // "it shall be an error to specify an override for a parameter by its original name
+        // and one or more aliases, or by more than one alias" (3.4.7)
+        "res #(.g(4u), .conductance(5u)) x1(a, b);",
+        "res #(.conductance(4u), .gg(5u)) x1(a, b);",
+        // a hierarchical system parameter of an instance is not supported
+        "res #(.m(3)) x1(a, b);",
+        "res #(.$mfactor(3)) x1(a, b);",
+        "res #(.g(4u), .$xposition(1u)) x1(a, b);",
+        // as before
+        "res #(.twice(3u)) x1(a, b);",
+        "res #(.nosuch(3u)) x1(a, b);",
+        "res #(1u, 2u, 3u) x1(a, b);",
+        "res #(, 5u) x1(a, b);",
+    ];
+
+    let mut differences: Vec<String> = Vec::new();
+    for compact in [true, false] {
+        for (k, (inst, g)) in right.iter().enumerate() {
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_instances_parameter_lists_{compact}_{k}.va"));
+            std::fs::write(&root_file, parameter_src(inst))?;
+            let compiled =
+                catch_unwind(AssertUnwindSafe(|| compile_and_load_modules(&root_file, compact)));
+            let Ok(libs) = compiled else {
+                differences.push(format!("compact={compact} {inst}: does not compile"));
+                continue;
+            };
+            let desc = module(libs, "top");
+            let model = desc.new_model();
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            sim.set_voltage("a", 1.0);
+            sim.set_voltage("b", 0.25);
+            instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+            instance.load_dae(&model, &mut sim);
+            let (i, i_exp) = (sim.read_residual("a").0, 0.75 * g);
+            if (i - i_exp).abs() > 1e-12 * i_exp {
+                differences.push(format!(
+                    "compact={compact} {inst}: {i:e} A leaves a, expected {i_exp:e} A"
+                ));
+            }
+        }
+        for (k, inst) in wrong.iter().enumerate() {
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_instances_parameter_lists_errors_{compact}_{k}.va"));
+            std::fs::write(&root_file, parameter_src(inst))?;
+            if compiles(&root_file, compact) {
+                differences.push(format!("compact={compact} {inst}: compiles"));
+            }
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "{} differences:\n{}",
+        differences.len(),
+        differences.join("\n")
+    );
     Ok(())
 }

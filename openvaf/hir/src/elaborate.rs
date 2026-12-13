@@ -450,10 +450,19 @@ fn bus_bit(net: &str) -> Option<(&str, i64)> {
 /// bus *base* names, ...); `bus_ports` covers bus-typed ports, which need
 /// the token-sequence-aware substitution described in this module's doc
 /// comment instead.
+///
+/// `given` and `connected` are what the instantiation says about the parameters and the
+/// ports of the instance: the values of the hierarchy detection functions in its module
+/// (see `find_detection_holes`).
 #[derive(Default, Clone)]
 struct Scope {
     subst: HashMap<String, String>,
     bus_ports: HashMap<Name, BusPort>,
+    /// The parameters that the instantiation assigns a value
+    given: HashSet<String>,
+    /// The ports of the module, a bus port by the name of the bus, and whether the
+    /// instantiation connects them
+    connected: HashMap<String, bool>,
 }
 
 /// Tries to constant-fold a `[msb:lsb]` instance-array range, mirroring
@@ -656,6 +665,88 @@ fn find_bus_port_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)>
     holes
 }
 
+/// Finds the hierarchy detection functions in `text` whose value the instantiation
+/// fixes, producing one hole for each call with its value. "Note that the return values
+/// of these functions shall be constant during a simulation; the value is fixed during
+/// elaboration." (Verilog-AMS 2023, 9.19)
+///
+/// `$param_given`: "The return value shall be one (1) if the parameter was overridden,
+/// either by a defparam statement or by a module instance parameter value assignment,
+/// and zero (0) otherwise." A parameter that the instantiation does not assign keeps
+/// its function, of the parameter of the instance (`$param_given(x1__g)`): the
+/// simulator can set that one.
+///
+/// `$port_connected`: "The return value shall be one (1) if the port was connected to a
+/// net (by order or by name) when the module was instantiated, and zero (0) otherwise.
+/// Note that the port may be connected to a net that has no other connections, but
+/// $port_connected() shall still return one." Whether the net is connected further up
+/// does not count either: in the example of the standard "the filter for vout_q of clk2
+/// is implemented, because it vout_q is connected on clk2's instantiation line".
+fn find_detection_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)> {
+    if scope.given.is_empty() && scope.connected.is_empty() {
+        return Vec::new();
+    }
+    let spans = token_spans(text);
+    let next_token = |mut i: usize| {
+        while i < spans.len() && is_trivia(spans[i].2) {
+            i += 1;
+        }
+        i
+    };
+    let kind = |i: usize| spans.get(i).map(|span| span.2);
+
+    let mut holes = Vec::new();
+    for (i, &(start, end, _)) in spans.iter().enumerate() {
+        let of_a_port = match (spans[i].2, &text[start..end]) {
+            (TokenKind::SystemCallIdent, "$param_given") => false,
+            (TokenKind::SystemCallIdent, "$port_connected") => true,
+            _ => continue,
+        };
+        let open = next_token(i + 1);
+        let arg = next_token(open + 1);
+        let name = match (kind(open), spans.get(arg)) {
+            (Some(TokenKind::OpenParen), Some(&(start, end, TokenKind::SimpleIdent))) => {
+                &text[start..end]
+            }
+            // without the backslash: see `render_with_holes`
+            (Some(TokenKind::OpenParen), Some(&(start, end, TokenKind::EscapedIdent))) => {
+                &text[start + 1..end]
+            }
+            _ => continue,
+        };
+        // the parenthesis that closes the call: behind the name, or behind the index of
+        // a bit of a bus port (`$port_connected(d[0])`)
+        let mut close = next_token(arg + 1);
+        if of_a_port && kind(close) == Some(TokenKind::OpenBracket) {
+            let mut depth = 0;
+            while let Some(kind) = kind(close) {
+                match kind {
+                    TokenKind::OpenBracket => depth += 1,
+                    TokenKind::CloseBracket => depth -= 1,
+                    _ => (),
+                }
+                close += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            close = next_token(close);
+        }
+        if kind(close) != Some(TokenKind::CloseParen) {
+            continue;
+        }
+        let value = if of_a_port {
+            scope.connected.get(name).copied()
+        } else {
+            scope.given.contains(name).then_some(true)
+        };
+        if let Some(value) = value {
+            holes.push((start..spans[close].1, if value { "1" } else { "0" }.to_owned()));
+        }
+    }
+    holes
+}
+
 /// Rewrites `text`'s `SimpleIdent` tokens using `scope.subst` (exact
 /// whole-token match only), while replacing each byte range in `holes`
 /// (given relative to the start of `text`; combined with `scope`'s own
@@ -667,8 +758,20 @@ fn find_bus_port_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)>
 /// accidentally re-renamed using the wrong scope's `subst`.
 fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope) -> String {
     let mut all_holes = find_bus_port_holes(text, scope);
+    all_holes.extend(find_detection_holes(text, scope));
     all_holes.extend(holes.iter().cloned());
     all_holes.sort_by_key(|(r, _)| r.start);
+    // A hole inside of another one is a part of what that one replaces: the bit of a bus
+    // port in `$port_connected(d[0])`, a function in the default value of a parameter
+    // that the instantiation assigns.
+    let mut end = 0;
+    all_holes.retain(|(range, _)| {
+        let outside = range.start >= end;
+        if outside {
+            end = range.end;
+        }
+        outside
+    });
 
     let tokens = lexer::tokenize(text);
     let mut out = String::with_capacity(text.len());
@@ -1653,7 +1756,22 @@ impl ElabCtx<'_> {
             })
             .collect();
 
-        if assigns.iter().all(|a| a.name().is_none()) {
+        // An alias "allows an alternate name to be used when overriding module parameter
+        // values" (Verilog-AMS 2023, 3.4.7)
+        let aliased = |name: Name| -> Name {
+            target
+                .items
+                .iter()
+                .find_map(|it| match it {
+                    ModuleItem::AliasParameter(alias) if self.tree[*alias].name == name => {
+                        self.tree[*alias].src.as_ref().and_then(|src| src.segments.last().cloned())
+                    }
+                    _ => None,
+                })
+                .unwrap_or(name)
+        };
+
+        if assigns.iter().all(|a| a.dot_token().is_none()) {
             for (name, assign) in param_names.iter().zip(assigns.iter()) {
                 if let Some(val) = assign.val() {
                     result.insert(name.clone(), ended(&val.syntax().text().to_string()));
@@ -1661,8 +1779,10 @@ impl ElabCtx<'_> {
             }
         } else {
             for assign in &assigns {
+                // a name without a value: "in this case the parameter retains its default
+                // value" (6.3.3), and nothing is assigned to it
                 if let (Some(name), Some(val)) = (assign.name(), assign.val()) {
-                    let name = name.as_name();
+                    let name = aliased(name.as_name());
                     if param_names.contains(&name) {
                         result.insert(name, ended(&val.syntax().text().to_string()));
                     }
@@ -1910,6 +2030,7 @@ impl ElabCtx<'_> {
     ) -> String {
         let target = self.tree[target_id].clone();
         let mut scope = Scope::default();
+        scope.given = param_binding.keys().map(|param| param.to_string()).collect();
         let mut extra_decls = Vec::new();
         // NOTE: a vectored port's bits beyond the first are appended to
         // `nodes` wherever their `[msb:lsb]` clause is declared in the
@@ -1937,6 +2058,10 @@ impl ElabCtx<'_> {
             .filter(|n| n.is_port)
             .map(|n| bus_of.get(&n.name).unwrap_or(&n.name).clone())
             .collect();
+
+        for port in &port_names {
+            scope.connected.insert(port.to_string(), port_binding.contains_key(port));
+        }
 
         for node in target.nodes.iter() {
             if !node.is_port {
@@ -3791,6 +3916,238 @@ endmodule
         for inst in right {
             let db = CompilationDB::new_virtual(&hierarchy(inst, "")).unwrap();
             assert_eq!(diagnosed(&db), (String::new(), true), "{inst}");
+        }
+    }
+
+    // "The return value shall be one (1) if the parameter was overridden, either by a
+    // defparam statement or by a module instance parameter value assignment, and zero (0)
+    // otherwise." "The return value shall be one (1) if the port was connected to a net (by
+    // order or by name) when the module was instantiated, and zero (0) otherwise."
+    // (Verilog-AMS 2023, 9.19) In the flattened text the parameter of an instance is a
+    // parameter with the value of the instantiation for its default value, and the port is
+    // the net that it is connected to: `$param_given(x1__g)` asked whether the simulator
+    // had set that parameter, and `$port_connected(x1__open__s)` was no port.
+    #[test]
+    fn the_hierarchy_detection_functions_of_an_instance() {
+        let source = |inst: &str| {
+            format!(
+                r#"`include "disciplines.vams"
+module unit(p, n, s);
+    inout p, n, s;
+    electrical p, n, s;
+    parameter real g = 1u;
+    parameter real h = 2u;
+    parameter real seen = $param_given(g) ? 8m : 0.0;
+    analog begin
+        I(p, n) <+ (($param_given(g) ? 1m : 0.0) + ($param_given ( /* of */ h ) ? 2m : 0.0)
+            + ($port_connected(s) ? 4m : 0.0) + seen + g) * V(p, n);
+    end
+endmodule
+module busd(p, n, d);
+    inout p, n;
+    inout [1:0] d;
+    electrical p, n;
+    electrical [1:0] d;
+    analog I(p, n) <+ ($port_connected(d[0]) ? 1m : 0.0) * V(p, n) + 5u * V(d[1], n);
+endmodule
+module mid(p, n, t);
+    inout p, n, t;
+    electrical p, n, t;
+    parameter real q = 4u;
+    analog I(p, n) <+ (($param_given(q) ? 32m : 0.0) + ($port_connected(t) ? 64m : 0.0)) * V(p, n);
+    unit #(.g($param_given(q) ? q : 9u)) u(p, n, t);
+endmodule
+module top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c, inner;
+    electrical [1:0] w;
+    parameter real k = 3u;
+    analog I(a, b) <+ (($param_given(k) ? 128m : 0.0) + ($port_connected(c) ? 256m : 0.0)) * V(a, b);
+    {inst}
+endmodule
+"#
+            )
+        };
+        // the calls of the two functions in `top`, in the order of the text
+        let calls = |out: &str| -> Vec<String> {
+            let top = module_of(out, "top");
+            let mut calls = Vec::new();
+            for function in ["$param_given", "$port_connected"] {
+                for (at, _) in top.match_indices(function) {
+                    let end = at + top[at..].find(')').unwrap() + 1;
+                    calls.push((at, top[at..end].to_owned()));
+                }
+            }
+            calls.sort();
+            calls.into_iter().map(|(_, call)| call).collect()
+        };
+        // the functions of `top` itself are what they were, in every case
+        let own = ["$param_given(k)", "$port_connected(c)"];
+        // nothing is assigned: the parameters of the instance are asked for
+        let asked =
+            ["$param_given(x1__g)", "$param_given(x1__g)", "$param_given ( /* of */ x1__h )"];
+        let cases: [(&str, &[&str], &[&str]); 9] = [
+            // the port is connected
+            ("unit x1(a, b, c);", &asked, &["(1 ? 4m : 0.0)"]),
+            // assigned by name: the function of that parameter is 1, in the default value
+            // of another parameter as well
+            (
+                "unit #(.g(2u)) x1(a, b, c);",
+                &["$param_given ( /* of */ x1__h )"],
+                &["x1__seen = 1 ? 8m : 0.0;", "((1 ? 1m : 0.0)", "(1 ? 4m : 0.0)"],
+            ),
+            // by order, and the port left open
+            (
+                "unit #(3u, 4u) x1(a, b);",
+                &[],
+                &["x1__seen = 1 ? 8m : 0.0;", "((1 ? 1m : 0.0) + (1 ? 2m : 0.0)", "(0 ? 4m : 0.0)"],
+            ),
+            ("unit x1(.p(a), .n(b), .s());", &asked, &["(0 ? 4m : 0.0)"]),
+            ("unit x1(a, b, );", &asked, &["(0 ? 4m : 0.0)"]),
+            // a net of the module, and a parameter of it
+            (
+                "unit #(.h(k)) x1(a, b, inner);",
+                &["$param_given(x1__g)", "$param_given(x1__g)"],
+                &["(1 ? 2m : 0.0)", "(1 ? 4m : 0.0)", "x1__h = k;"],
+            ),
+            // a bit of a bus port
+            ("busd x1(a, b, w);", &[], &["(1 ? 1m : 0.0)"]),
+            ("busd x1(a, b);", &[], &["(0 ? 1m : 0.0)"]),
+            // through two levels: the functions of `mid` are those of its instance, also
+            // in the value that it assigns to a parameter of its own instance
+            (
+                "mid #(.q(7u)) x1(a, b);",
+                &["$param_given ( /* of */ x1__u__h )"],
+                &[
+                    "((1 ? 32m : 0.0) + (0 ? 64m : 0.0))",
+                    "x1__u__g = 1 ? x1__q : 9u;",
+                    "x1__u__seen = 1 ? 8m : 0.0;",
+                    "(1 ? 4m : 0.0)",
+                ],
+            ),
+        ];
+        for (inst, kept, has) in cases {
+            let out = flattened(&source(inst));
+            let mut expected: Vec<&str> = own.to_vec();
+            expected.extend(kept.iter());
+            let mut found = calls(&out);
+            found.sort();
+            expected.sort_unstable();
+            let top = module_of(&out, "top");
+            assert_eq!(found, expected, "{inst}: {top}");
+            for text in has {
+                assert!(top.contains(text), "{inst}: no {text} in {top}");
+            }
+        }
+        // a module that is compiled by itself keeps its functions
+        let out = flattened(&source("unit #(.g(2u)) x1(a, b, c);"));
+        let unit = module_of(&out, "unit");
+        assert!(unit.contains("seen = $param_given(g) ? 8m : 0.0;"), "{out}");
+        assert!(unit.contains("($port_connected(s) ? 4m : 0.0)"), "{out}");
+    }
+
+    // The parameter assignments of an instantiation are all by order or all by name
+    // (Syntax 6-2); "Once a parameter is assigned a value, there shall not be another
+    // assignment to this parameter name." (6.3.3); "it shall be an error to specify an
+    // override for a parameter by its original name and one or more aliases, or by more
+    // than one alias" (3.4.7). Before, `#(4u, .h(5u))` dropped the `4u` and
+    // `#(.g(4u), .g(5u))` took the `5u`, both without a word, and an alias was "no
+    // parameter" of the module.
+    #[test]
+    fn parameter_assignment_errors_are_reported() {
+        let source = |inst: &str| {
+            format!(
+                r#"`include "disciplines.vams"
+module res(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1u;
+    parameter real h = 2u;
+    localparam real twice = 2 * g;
+    aliasparam conductance = g;
+    aliasparam gg = g;
+    aliasparam m = $mfactor;
+    analog I(p, n) <+ (g + 3 * h + ($param_given(g) ? 1m : 0.0)) * V(p, n);
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    {inst}
+endmodule
+"#
+            )
+        };
+        let wrong = [
+            ("res #(4u, .h(5u)) x1(a, b);", "assigns its parameters by order and by name"),
+            ("res #(.g(4u), 5u) x1(a, b);", "assigns its parameters by order and by name"),
+            (
+                "res #(.g(4u), .g(5u)) x1(a, b);",
+                "parameter 'g' of module 'res' is assigned more than once (instance 'x1')",
+            ),
+            (
+                "res #(.g(), .h(1u), .g(5u)) x1(a, b);",
+                "parameter 'g' of module 'res' is assigned more than once (instance 'x1')",
+            ),
+            (
+                "res #(.g(4u), .conductance(5u)) x1(a, b);",
+                "parameter 'g' of module 'res' is assigned more than once (instance 'x1'): as \
+                 'g' and by its alias 'conductance'",
+            ),
+            (
+                "res #(.conductance(4u), .gg(5u)) x1(a, b);",
+                "parameter 'g' of module 'res' is assigned more than once (instance 'x1'): by \
+                 its aliases 'conductance' and 'gg'",
+            ),
+            (
+                "res #(.conductance(4u), .conductance(5u)) x1(a, b);",
+                "parameter 'g' of module 'res' is assigned more than once (instance 'x1')",
+            ),
+            (
+                "res #(.m(3)) x1(a, b);",
+                "the hierarchical system parameter '$mfactor' of an instance cannot be set \
+                 (instance 'x1', by its alias 'm')",
+            ),
+            (
+                "res #(.$mfactor(3)) x1(a, b);",
+                "the hierarchical system parameter '$mfactor' of an instance cannot be set \
+                 (instance 'x1')",
+            ),
+            (
+                "res #(.g(4u), .$xposition(1u)) x1(a, b);",
+                "the hierarchical system parameter '$xposition' of an instance cannot be set \
+                 (instance 'x1')",
+            ),
+            ("res #(.twice(3u)) x1(a, b);", "'twice' is a local parameter"),
+            ("res #(.nosuch(3u)) x1(a, b);", "module 'res' has no parameter named 'nosuch'"),
+            ("res #(1u, 2u, 3u) x1(a, b);", "but 'res' only declares 2"),
+        ];
+        for (inst, message) in wrong {
+            let db = CompilationDB::new_virtual(&source(inst)).unwrap();
+            let (diagnostics, flattened) = diagnosed(&db);
+            assert!(!flattened, "{inst} was flattened");
+            assert_eq!(diagnostics.matches("error: ").count(), 1, "{inst}: {diagnostics}");
+            assert!(diagnostics.contains(message), "{inst}: {diagnostics}");
+            assert!(diagnostics.contains("--> /root.va:16:5"), "{inst}: {diagnostics}");
+        }
+        // an alias, a name without a value, and an empty list: the default value of the
+        // parameter of the instance, and whether the instantiation assigns `g`
+        let right = [
+            ("res #() x1(a, b);", "x1__g = 1u;", false),
+            ("res #(4u, 5u) x1(a, b);", "x1__g = 4u;", true),
+            ("res #(.conductance(4u)) x1(a, b);", "x1__g = 4u;", true),
+            ("res #(.gg(5u), .h(1u)) x1(a, b);", "x1__g = 5u;", true),
+            ("res #(.g()) x1(a, b);", "x1__g = 1u;", false),
+            ("res #(.g(), .h(4u)) x1(a, b);", "x1__h = 4u;", false),
+            ("res #(.conductance()) x1(a, b);", "x1__g = 1u;", false),
+        ];
+        for (inst, default, assigned) in right {
+            let db = CompilationDB::new_virtual(&source(inst)).unwrap();
+            assert_eq!(diagnosed(&db), (String::new(), true), "{inst}");
+            let out = flattened(&source(inst));
+            assert!(module_of(&out, "top").contains(default), "{inst}: {out}");
+            let given =
+                if assigned { "(1 ? 1m : 0.0)" } else { "($param_given(x1__g) ? 1m : 0.0)" };
+            assert!(module_of(&out, "top").contains(given), "{inst}: {out}");
         }
     }
 

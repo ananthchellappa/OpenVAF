@@ -1087,6 +1087,9 @@ impl ParamAssign {
     pub fn name(&self) -> Option<Name> {
         support::child(&self.syntax)
     }
+    pub fn sys_fun(&self) -> Option<SysFun> {
+        support::child(&self.syntax)
+    }
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T!['('])
     }

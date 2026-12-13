@@ -108,6 +108,36 @@ pub enum DefDiagnostic {
         module: Name,
         param: Name,
     },
+    /// "list_of_parameter_assignments ::= ordered_parameter_assignment { ,
+    /// ordered_parameter_assignment } | named_parameter_assignment { ,
+    /// named_parameter_assignment }" (Verilog-AMS 2023, Syntax 6-2): the assignments of an
+    /// instantiation are all by order or all by name.
+    MixedInstanceParams {
+        ast_id: ErasedAstId,
+        instance: Name,
+        module: Name,
+    },
+    /// "Once a parameter is assigned a value, there shall not be another assignment to this
+    /// parameter name." (Verilog-AMS 2023, 6.3.3) "When overriding parameters, it shall be
+    /// an error to specify an override for a parameter by its original name and one or more
+    /// aliases, or by more than one alias" (3.4.7). `first` and `second` are the names as
+    /// they are written: that of the parameter or one of its aliases.
+    InstanceParamAssignedTwice {
+        ast_id: ErasedAstId,
+        instance: Name,
+        module: Name,
+        param: Name,
+        first: Name,
+        second: Name,
+    },
+    /// `#(.$mfactor(2))`, or the same by an alias of the hierarchical system parameter
+    /// (Verilog-AMS 2023, 6.3.6): not supported.
+    InstanceSystemParam {
+        ast_id: ErasedAstId,
+        instance: Name,
+        param: Name,
+        alias: Option<Name>,
+    },
     /// A positional parameter-override list is longer than the number of
     /// parameters the instantiated module declares.
     TooManyInstanceParams {
@@ -281,6 +311,77 @@ impl Diagnostic for DefDiagnosticWrapped<'_> {
                         range: span.range.into(),
                         message: format!("the value of '{param}' is that of its declaration"),
                     }])
+            }
+            DefDiagnostic::MixedInstanceParams { ast_id, instance, module } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "instance '{instance}' of module '{module}' assigns its parameters by \
+                         order and by name"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "some assignments are by order, some by name".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: the parameters of an instance are assigned all by order, \
+                         leaf #(1m, 2m) x1(a, b);, or all by name, leaf #(.g(1m), .h(2m)) x1(a, b);"
+                            .to_owned(),
+                    ])
+            }
+            DefDiagnostic::InstanceParamAssignedTwice {
+                ast_id,
+                instance,
+                module,
+                param,
+                first,
+                second,
+            } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                let names = match (first == param, second == param) {
+                    (true, true) => String::new(),
+                    (true, false) => format!(": as '{param}' and by its alias '{second}'"),
+                    (false, true) => format!(": as '{param}' and by its alias '{first}'"),
+                    (false, false) if first == second => format!(": by its alias '{first}'"),
+                    (false, false) => format!(": by its aliases '{first}' and '{second}'"),
+                };
+                Report::error()
+                    .with_message(format!(
+                        "parameter '{param}' of module '{module}' is assigned more than once \
+                         (instance '{instance}'){names}"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("'{param}' is assigned by more than one assignment"),
+                    }])
+            }
+            DefDiagnostic::InstanceSystemParam { ast_id, instance, param, alias } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                let by = match alias {
+                    Some(alias) => format!(", by its alias '{alias}'"),
+                    None => String::new(),
+                };
+                Report::error()
+                    .with_message(format!(
+                        "the hierarchical system parameter '{param}' of an instance cannot be \
+                         set (instance '{instance}'{by})"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "not supported".to_owned(),
+                    }])
+                    .with_notes(vec![format!(
+                        "note: an instance has the '{param}' of the module that it is in"
+                    )])
             }
             DefDiagnostic::TooManyInstanceParams { ast_id, instance, module, expected, found } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
