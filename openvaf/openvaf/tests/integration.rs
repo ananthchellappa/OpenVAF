@@ -18,6 +18,7 @@ use crate::load::{
 use crate::mock_sim::{MockSimulation, ALPHA};
 
 mod arrays;
+mod branch_direction;
 mod ddt;
 mod ddx;
 mod display;
@@ -3039,6 +3040,7 @@ harness! {
         Test::new("ddx_statements", &ddx::statements),
         Test::new("ddx_higher_orders", &ddx::higher_orders),
         Test::new("ddx_unknowns", &ddx::unknowns),
+        Test::new("branch_direction_unnamed", &branch_direction::unnamed),
         Test::new("jumps_loops", &jumps::loops),
         Test::new("jumps_heads", &jumps::heads),
         Test::new("jumps_newton", &jumps::newton),
@@ -3058,6 +3060,7 @@ harness! {
         Test::new("small_signal_product_at_a_node_at_zero", &small_signal::product_at_a_node_at_zero),
         Test::new("small_signal_charge_at_a_node_at_zero", &small_signal::charge_at_a_node_at_zero),
         Test::new("networks_linear", &networks::linear),
+        Test::new("networks_flow_probes", &networks::flow_probes),
         Test::new("noise_generated", &noise::generated),
         Test::new("expressions_rewritten", &expressions::rewritten),
         Test::new("expressions_generated", &expressions::generated),

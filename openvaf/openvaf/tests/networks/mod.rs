@@ -67,6 +67,9 @@ enum Stmt {
     Flow { to: Pair, g: f64, of: Option<Pair>, charge: bool },
     /// `V(to) <+ c;`: a source of potential, and with a `c` of zero the two nets are one
     Potential { to: Pair, c: f64 },
+    /// `I(to) <+ g * I(of);`: `of` is the branch of a source of potential, written as the
+    /// source writes it or, with `reversed`, the other way round with `-g`
+    FlowOfFlow { to: Pair, g: f64, of: Pair, reversed: bool },
 }
 
 /// How a statement is written
@@ -112,7 +115,8 @@ fn first(group: &[usize], mut index: usize) -> usize {
 }
 
 impl Network {
-    fn new(rng: &mut Rng) -> Network {
+    /// With `probes`, flows that depend on the flow of a source of potential are added
+    fn new(rng: &mut Rng, probes: bool) -> Network {
         let inner = 1 + rng.below(4);
         let nets = 2 + inner;
         let mut stmts = Vec::new();
@@ -216,6 +220,28 @@ impl Network {
             };
             stmts.push((stmt, form, rng.chance(6)));
         }
+        // flows of the flow of a source of potential: "There shall be at most one unnamed
+        // branch between any two nets" (Verilog-AMS 2023, 3.12), so the flow from lo to hi
+        // is the negative of the one from hi to lo, in front of the source and behind it
+        let sources: Vec<Pair> = stmts
+            .iter()
+            .filter_map(|(stmt, ..)| match stmt {
+                Stmt::Potential { to, c } if *c != 0.0 => Some(*to),
+                _ => None,
+            })
+            .collect();
+        if probes && !sources.is_empty() {
+            for _ in 0..1 + rng.below(3) {
+                let to = pair(rng);
+                if !free(to, &taken) {
+                    continue;
+                }
+                let of = sources[rng.below(sources.len())];
+                let g = rng.pick(&coefficients) * if rng.chance(3) { -1.0 } else { 1.0 };
+                let reversed = of.1.is_some() && rng.chance(2);
+                stmts.push((Stmt::FlowOfFlow { to, g, of, reversed }, Form::Plain, rng.chance(6)));
+            }
+        }
         // in any order
         for last in (1..stmts.len()).rev() {
             stmts.swap(last, rng.below(last + 1));
@@ -230,6 +256,13 @@ impl Network {
             let guard = if guarded { "if (sw > 0.5) " } else { "" };
             let line = match stmt {
                 Stmt::Potential { to, c } => format!("V({}) <+ {c:?};", nets(to)),
+                Stmt::FlowOfFlow { to, g, of, reversed } => {
+                    let (of, g) = match of {
+                        (hi, Some(lo)) if reversed => ((lo, Some(hi)), -g),
+                        of => (of, g),
+                    };
+                    format!("I({}) <+ {g:?} * I({});", nets(to), nets(of))
+                }
                 Stmt::Flow { to, g, of, charge } => {
                     let reversed = |(hi, lo): Pair| (lo.unwrap(), Some(hi));
                     let (to, g) = match form {
@@ -281,6 +314,7 @@ impl Network {
             let (to, of) = match stmt {
                 Stmt::Potential { to, .. } => (to, None),
                 Stmt::Flow { to, of, .. } => (to, of),
+                Stmt::FlowOfFlow { to, of, .. } => (to, Some(of)),
             };
             for (hi, lo) in [Some(to), of].into_iter().flatten() {
                 used[hi] = true;
@@ -326,10 +360,13 @@ impl Network {
             }
         }
         let nodes = names.len();
+        // the unknown of the flow of each source of potential
+        let mut flow_of: Vec<(Pair, usize)> = Vec::new();
         for &(stmt, ..) in &self.stmts {
             if let Stmt::Potential { to, c } = stmt {
                 if c != 0.0 {
                     names.push(format!("flow({})", nets(to).replace(", ", ",")));
+                    flow_of.push((to, names.len() - 1));
                 }
             }
         }
@@ -369,6 +406,14 @@ impl Network {
                     source += 1;
                 }
                 Stmt::Potential { .. } => (),
+                // the flow of the source, from its first net to its second one, times g
+                Stmt::FlowOfFlow { to, g, of, .. } => {
+                    let col = flow_of.iter().find(|(pair, _)| *pair == of).unwrap().1;
+                    for (row, into) in ends(to) {
+                        let Some(row) = row else { continue };
+                        flows[row][col] += into * g;
+                    }
+                }
             }
         }
 
@@ -425,12 +470,12 @@ struct Solved {
 
 /// `count` networks with one solution each, from the seed `seed` on, in one file: what is
 /// wrong with the compiled modules, a line for each
-fn wrong(seed: u64, count: usize, compact: bool) -> Result<Vec<String>> {
+fn wrong(seed: u64, count: usize, compact: bool, probes: bool) -> Result<Vec<String>> {
     let mut rng = Rng::new(seed);
     let mut networks = Vec::new();
     let mut text = "`include \"disciplines.vams\"\n".to_owned();
     while networks.len() < count {
-        let network = Network::new(&mut rng);
+        let network = Network::new(&mut rng, probes);
         if let Some(solved) = network.solved() {
             let name = format!("net{}", networks.len());
             text.push_str(&network.source(&name));
@@ -438,7 +483,7 @@ fn wrong(seed: u64, count: usize, compact: bool) -> Result<Vec<String>> {
         }
     }
     let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
-        .join(format!("openvaf_networks_{seed}_{compact}.va"));
+        .join(format!("openvaf_networks_{seed}_{compact}_{probes}.va"));
     std::fs::write(&root_file, text)?;
     let libs = compile_and_load_modules(&root_file, compact);
 
@@ -469,12 +514,31 @@ fn wrong(seed: u64, count: usize, compact: bool) -> Result<Vec<String>> {
         found.sort_unstable();
         let mut expected: Vec<&str> = solved.names.iter().map(String::as_str).collect();
         expected.sort_unstable();
-        if found != expected {
+        // The flow of a source has the direction of the first statement that names it: with
+        // probes of the flow that can be the reverse of the source's, and the unknown is
+        // then the negative one, with the name the other way round.
+        let reverse = |name: &str| -> Option<String> {
+            let (hi, lo) = name.strip_prefix("flow(")?.strip_suffix(')')?.split_once(',')?;
+            Some(format!("flow({lo},{hi})"))
+        };
+        let unknowns: Vec<Option<(String, f64)>> = solved
+            .names
+            .iter()
+            .map(|name| {
+                if found.contains(&name.as_str()) {
+                    return Some((name.clone(), 1.0));
+                }
+                let reversed = reverse(name).filter(|it| probes && found.contains(&it.as_str()));
+                reversed.map(|name| (name, -1.0))
+            })
+            .collect();
+        if found.len() != expected.len() || unknowns.iter().any(Option::is_none) {
             said(format!("the unknowns are {found:?}, expected {expected:?}"));
             continue;
         }
-        for (unknown, value) in solved.names.iter().zip(&solved.values) {
-            sim.set_voltage(unknown, *value);
+        let unknowns: Vec<(String, f64)> = unknowns.into_iter().flatten().collect();
+        for ((unknown, sign), value) in unknowns.iter().zip(&solved.values) {
+            sim.set_voltage(unknown, sign * value);
         }
         instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
         instance.load_dae(&model, &mut sim);
@@ -484,9 +548,9 @@ fn wrong(seed: u64, count: usize, compact: bool) -> Result<Vec<String>> {
         let at = |matrix: &[Vec<f64>], row: usize| -> f64 {
             matrix[row].iter().zip(&solved.values).map(|(entry, value)| entry * value).sum()
         };
-        for (row, unknown) in solved.names.iter().enumerate() {
-            let flow = at(&solved.flows, row) + solved.constant[row];
-            let charge = at(&solved.charges, row);
+        for (row, (unknown, sign)) in unknowns.iter().enumerate() {
+            let flow = sign * (at(&solved.flows, row) + solved.constant[row]);
+            let charge = sign * at(&solved.charges, row);
             let (resist, react) = sim.read_residual(unknown);
             if !near(resist, flow) {
                 said(format!("{resist:e} leaves {unknown}, expected {flow:e}"));
@@ -494,9 +558,11 @@ fn wrong(seed: u64, count: usize, compact: bool) -> Result<Vec<String>> {
             if !near(react, charge) {
                 said(format!("the charge at {unknown} is {react:e}, expected {charge:e}"));
             }
-            for (col, other) in solved.names.iter().enumerate() {
+            for (col, (other, other_sign)) in unknowns.iter().enumerate() {
                 let (resist, react) = sim.read_jacobian_entry(unknown, other).unwrap_or((0.0, 0.0));
-                let (flow, charge) = (solved.flows[row][col], solved.charges[row][col]);
+                let both = sign * other_sign;
+                let (flow, charge) =
+                    (both * solved.flows[row][col], both * solved.charges[row][col]);
                 if !near(resist, flow) || !near(react, charge) {
                     said(format!(
                         "the entry ({unknown}, {other}) of the matrix is {resist:e} and {react:e}, \
@@ -519,7 +585,30 @@ pub fn linear() -> Result<()> {
     let mut wrong_ones = Vec::new();
     for seed in 0..seeds {
         for compact in [true, false] {
-            wrong_ones.extend(wrong(seed, 40, compact)?);
+            wrong_ones.extend(wrong(seed, 40, compact, false)?);
+        }
+    }
+    assert!(
+        wrong_ones.is_empty(),
+        "{} differences, the first of them:\n{}",
+        wrong_ones.len(),
+        wrong_ones[..wrong_ones.len().min(6)].join("\n")
+    );
+    Ok(())
+}
+
+/// 240 networks in which flows depend on the flow of a source of potential, read in the
+/// direction of the source or against it, in front of the source or behind it; with `-s` and
+/// without: six seeds of 40 networks each. `NETWORK_SEEDS=n` in the environment takes n seeds.
+pub fn flow_probes() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let seeds = std::env::var("NETWORK_SEEDS").ok().and_then(|it| it.parse().ok()).unwrap_or(6);
+    let mut wrong_ones = Vec::new();
+    for seed in 1000..1000 + seeds {
+        for compact in [true, false] {
+            wrong_ones.extend(wrong(seed, 40, compact, true)?);
         }
     }
     assert!(

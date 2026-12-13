@@ -54,6 +54,7 @@ Verilog-A constructs that do not introduce hidden state
 - the escape sequences of a string literal: `\n`, `\t`, `\\`, `\"` and `\ddd` (see [Special characters in strings](#special-characters-in-strings))
 - the order of two strings, `name < other`, `<=`, `>` and `>=`, and the conditional operator with two strings, `sel ? "on" : "off"` (see [The operators of strings](#the-operators-of-strings))
 - `ddx()` by the potential of a node or by the flow of a branch, also of a value that is itself a derivative (`ddx(ddx(q, V(g)), V(d))`), with the derivatives of its value in the matrix of the simulator (see [The derivative operator ddx](#the-derivative-operator-ddx))
+- the flow of an unnamed branch read against the direction of its contribution, `x = I(c, a);` with `V(a, c) <+ ...` or `I(a, c) <+ ...`, in front of the contribution or behind it (see [The direction of an unnamed branch](#the-direction-of-an-unnamed-branch))
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
 - named events: `event a;`, `-> a;`, `@(a)` (see [Named events](#named-events))
@@ -1494,6 +1495,23 @@ Not supported: the concatenation `{a, b}` and the replication `{n{a}}` of string
 Checked in ngspice with KLU and with Sparse and in VACASK, with `-s` and without (`local-probes/ngspice-ver_55/strings`, 80 checks): twelve models with eight sets of parameters each, swept over 13 voltages.
 
 Tests: `strings_conditional` (10 statements, 4 that are refused), `strings_ordering` (11 statements, 3 that are refused) and `strings_nul_in_a_literal` (3 statements), each with `-s` and without and with 12 sets of parameters, among them an empty string, a string that is the beginning of the other, capital letters, a character that is not ASCII and two strings of 64 characters that differ in the last one; in `mir_opt` `order_of_two_string_constants` and `order_and_equality_of_string_constants`.
+
+The direction of an unnamed branch
+==================================
+"There shall be at most one unnamed branch between any two nets or between a net and implicit ground (in addition to any number of named branches)." (Verilog-AMS 2023, 3.12) "I(n1,n2)  Accesses the current flowing in the unnamed branch between n1 and n2" (Table 4-16)
+
+`I(c, a)` and `I(a, c)` are the flow of one branch, with opposite signs, and `V(c, a) <+ x;` is `V(a, c) <+ -x;`. The compiler gives the branch one direction, that of the first statement that contributes to it or reads its flow, and takes every access in the other direction as the negative one. The unknown of the simulator for the flow of a source of potential has that direction in its name: `flow(a,c)`, or `flow(c,a)` where `I(c, a)` or `V(c, a) <+` comes first.
+
+Before, a probe of the flow and a contribution agreed on the direction only where the contribution, or a probe in the direction of the contribution, came first. Otherwise the probe was the flow of a branch of its own, one that has no contribution:
+
+- `x = I(c, a); V(a, c) <+ 5.0 * I(a, c) + 3.0 * x;`, the same with `a` and `c` exchanged, and `V(a, c) <+ -2.0 * I(c, a);` had an unknown without an equation: no simulator finds an operating point (ngspice: `singular matrix: check node n1#flow(a,c)`).
+- `x = I(c, a); I(a, c) <+ V(a, c) / 2.0;` had `x` at zero, without a message, and so had `V(a, q) <+ 0.25; ... I(q, a)`, the reverse flow of a source of potential whose value has no flow in it, behind the source.
+
+A potential that is read against the direction, `V(c, a)` beside `V(a, c) <+ ...`, was right before and is unchanged, and so is a named branch, which has the direction of its declaration.
+
+Checked in ngspice with KLU and with Sparse and in VACASK, with `-s` and without (`local-probes/ngspice-ver_55/branch-direction`, 224 checks): 16 modules, each 2 ohm from a to c written in another way, with a parameter at 1 and at 0; the flow into a and the potential of a net that carries the flow are compared with 0.5. With the compiler that upstream released (v24.0.2mob) the same run has 76 of 112 checks right: 12 of the 32 runs of each simulator fail, without an operating point or with the flow at zero.
+
+Tests: `branch_direction_unnamed` (the 16 modules, with `-s` and without, the parameter at 1 and at 0: before, 24 differences in 6 of them) and `networks_flow_probes` (240 networks made by the generator of `networks_linear`, with 189 flows that depend on the flow of a source of potential, written in the direction of the source or against it, in front of it or behind it; before, 318 differences).
 
 The derivative operator ddx
 ===========================
