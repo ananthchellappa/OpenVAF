@@ -55,6 +55,7 @@ Verilog-A constructs that do not introduce hidden state
 - the order of two strings, `name < other`, `<=`, `>` and `>=`, and the conditional operator with two strings, `sel ? "on" : "off"` (see [The operators of strings](#the-operators-of-strings))
 - `ddx()` by the potential of a node or by the flow of a branch, also of a value that is itself a derivative (`ddx(ddx(q, V(g)), V(d))`), with the derivatives of its value in the matrix of the simulator (see [The derivative operator ddx](#the-derivative-operator-ddx))
 - the flow of an unnamed branch read against the direction of its contribution, `x = I(c, a);` with `V(a, c) <+ ...` or `I(a, c) <+ ...`, in front of the contribution or behind it (see [The direction of an unnamed branch](#the-direction-of-an-unnamed-branch))
+- `ddx()` of a value with a noise source in it, or with the potential of a net that carries nothing but noise: `x = white_noise(pwr, "n") * V(a); I(b) <+ k * ddx(x, V(a));` has the noise of the source in the flow, and `ddx(V(q) * V(a), V(q))` is `V(a)`; a noise source in the power of another one compiles (see [A function that reads a value of noise](#a-function-that-reads-a-value-of-noise))
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
 - named events: `event a;`, `-> a;`, `@(a)` (see [Named events](#named-events))
@@ -1531,7 +1532,7 @@ The value of `ddx()` is a value like any other. It can be an argument of another
 
 For the differentiation the value of `absdelay` or `laplace_nd` does not depend on the potentials: `ddx(absdelay(V(a) * V(a), 1n), V(a))` is zero at the operating point, where the value of the operator is `V(a) * V(a)` (measured in ngspice for the two; a `ddx()` of the value of `ddt` or `idt` is zero there as well, and was not looked at in a transient analysis). The standard has such a remark for implicit equations, "for which the simulator may create internal unknowns; derivatives with respect to these internal unknowns cannot be accessed with ddx()". The values of `transition` and `slew` are differentiated: `ddx(slew(V(a), 1e6) * V(b), V(a))` is `V(b)`.
 
-Not supported: a `ddx()` of a value with a noise source in it whose result flows into a branch, `x = white_noise(4.0, "n") * V(a); I(b, c) <+ ddx(x, V(a));`. The compiler crashes, as the one that upstream released does.
+A value with a noise source in it is differentiated like any other, and the source stays in the derivative: see [A function that reads a value of noise](#a-function-that-reads-a-value-of-noise).
 
 What was wrong before, in the order in which the checks found it:
 
@@ -1549,6 +1550,41 @@ Three models of `integration_tests` are compiled to other bytes than before, wit
 In the simulators (`local-probes/ngspice-ver_55/ddx`, 449 checks, ngspice with KLU and with Sparse and VACASK, with `-s` and without): 23 modules, each with the value over a sweep of 13 potentials, the small-signal current for 1 V at each of the three nodes (the entries of the matrix) and, for 17 of them, an operating point that the simulator has to find for a node behind a resistor. With the compiler that upstream released (v24.0.2mob, which has no `-s`) the same run has 124 of 197 checks right: 4 modules are not built, and in each simulator 6 statements have wrong values, 13 have wrong entries in the matrix, 2 loops have no operating point and 2 end at a potential that does not solve the equation.
 
 Tests: `ddx_potentials` (17 statements), `ddx_statements` (12), `ddx_higher_orders` (11) and `ddx_unknowns` (17), each with `-s` and without and for 8 sets of values of the three unknowns from millivolts to volts. For every statement the value is compared with the derivative that the test computes by the rules of differentiation, the flow with the value, and each entry of the matrix with the difference quotient of the value. In `mir_autodiff`: `ddx_by_a_minus_node_has_a_derivative`, `ddx_by_two_unknowns_has_a_derivative`, `second_derivative_of_a_subgraph`, `third_derivative_of_a_product` and `third_derivative_through_exp`, each of which fails without its correction. The ui test `ddx.va`.
+
+A function that reads a value of noise
+======================================
+"The noise functions are only active in small-signal noise analyses and return zero (0) otherwise." (Verilog-AMS 2023, 4.6.4) "A small-signal analysis computes the steady-state response of a system which has been linearized about its operating point" (4.6.3) "ddx() provides access to symbolically-computed partial derivatives of expressions in the analog block." (4.5.6)
+
+The standard has no sentence on a `ddx()` of a value with a noise function in it. The compiler takes the three sentences together: in the noise analysis the module is what its statements are, linear about the operating point in the unknowns and in the noise sources.
+
+- `ddx(white_noise(4.0, "n") * V(a), V(a))` is the derivative that the rules of differentiation give, `white_noise(4.0, "n")`. A flow of that value has the noise of the source, and is zero in every other analysis.
+- The source itself is no function of an unknown, whatever its power is: `ddx(white_noise(V(a) * V(a), "n"), V(a))` is zero.
+- An argument of another function is read at the operating point, where the source is zero: with `x = white_noise(4.0, "n");`, `white_noise(1.0 + x, "m")` is a source of the power 1.0, with nothing of the source "n" in it.
+- The potential of a net that carries nothing but noise (see [A product at a node of a noise network](#a-product-at-a-node-of-a-noise-network)) is an unknown like any other for `ddx()`. With `I(q) <+ 2.0 * V(q) + white_noise(1.0, "n"); x = V(q) * V(a);`, `ddx(x, V(q))` is `V(a)`, a value of the operating point, and `ddx(x, V(a))` is `V(q)`, which is zero at the operating point and noise in the noise analysis.
+
+Before, the compiler followed a noise source, and the potential of such a net, through the result of any function as if the function were a sum. A flow that read the source through a function alone had no place in what the compiler keeps for the source, and the compiler stopped (`no entry found for key`); beside another use of the source the part through the function was dropped without a message. For a net of noise the potential was replaced by zero in everything but the flows that are linear in it, also in the argument of a `ddx()` by that potential. All of it is in upstream's code as well.
+
+Each module below is 1/3 S from a and 1/5 S from b to the reference node, with a at 0.7 V and b at 0.3 V. The density of the noise of the flow into b, in A^2/Hz, or the value of the variable:
+
+| statements | before | now |
+|---|---|---|
+| `x = white_noise(4.0, "n") * V(a); I(b) <+ 0.5 * ddx(x, V(a));` | the compiler stops | 1 |
+| `x = white_noise(4.0, "n") * V(a); I(b) <+ x + 0.5 * ddx(x, V(a));` | 1.96 | 5.76 |
+| `x = white_noise(V(a) * V(a), "n"); I(b) <+ x + ddx(x * V(a), V(a));` | 0.49 | 1.96 |
+| `x = white_noise(4.0, "n"); I(b) <+ x + ddx(x * V(a) * V(a), V(a));` | 4 | 23.04 |
+| `x = white_noise(4.0, "n"); I(b) <+ white_noise(1.0 + x, "m");` | the compiler stops | 1 |
+| `I(q) <+ 2.0 * V(q) + white_noise(1.0, "n"); x = V(q) * V(a); w = ddx(x, V(q)); I(b) <+ x;` | `w` is 0 | `w` is 0.7 |
+| the same net, `I(b) <+ x + 0.5 * ddx(x, V(a));` | 0.1225 | 0.36 |
+| the same net, `I(b) <+ 0.5 * ddx(x, V(a));` | the compiler stops | 0.0625 |
+| `I(br) <+ white_noise(1.0, "n"); x = I(br) * V(a); I(b) <+ x + 0.5 * ddx(x, V(a));` with `br` from a to b | 0.09 | 0.04 |
+
+Now the compiler sorts the instructions that depend on a source, or on such a potential, into those that read it through operations alone, those that read it through a `ddx()`, and those that read it through the result of another function alone. The last are no readers of the source. A source whose derivative flows into a branch, or stands under a `ddt`, gets an unknown of its own (see [An operator in the argument of ddt, and the noise of a source with an unknown of its own](#an-operator-in-the-argument-of-ddt-and-the-noise-of-a-source-with-an-unknown-of-its-own)), and the derivative has that unknown in it like any other. An unknown of noise stays in the equations of the large-signal analysis where a `ddx()` by it reads it, or where the derivative of a value with it flows. A source that a `ddx()` reads for a variable alone gets no unknown for that.
+
+The 112 libraries of the models of `integration_tests` and the 517 of the probes have the same bytes as before.
+
+In the simulators (`local-probes/ngspice-ver_55/noise-readers`, 236 checks, ngspice with KLU and with Sparse and VACASK, with `-s` and without): 27 modules with a held at 0.7 V and b at 0.3 V; the flows through the two sources are read with a current-controlled voltage source each, and the density of their noise at 1 kHz is compared, and in ngspice the value of `w` at the operating point. With the compiler that upstream released (v24.0.2mob) 49 of 94 checks are right: 8 of the 27 modules are not built, and in each simulator 11 have a wrong density (9 of them have no noise at all: that compiler has none for a source with an unknown of its own, see the section named above), and `w` is 0 in the two modules where it is 0.7.
+
+Tests: `noise_readers` (the 27 modules, with `-s` and without: the flows at the operating point, `w`, the flows for a volt at a and at b, and the densities of the noise of the flows into a and b; without the change 40 of the 54 compiled modules differ: the compiler stops on 10 of the 27, 8 have a wrong density and 2 a wrong `w`; each half of the change, switched off alone, leaves the test failing). `noise_readers_generated`: 480 modules of a generator, each with one to three sources (white and flicker noise with a constant power or one of the operating point, a source times a constant, a net of noise), a value that is a polynomial in the potentials of a and b with the sources as coefficients, a chain of up to three derivatives of it by V(a) or V(b), and flows of the members of the chain; powers from 1e-22 to 2.5e3, factors from 1e-3 to 400, potentials from 5 mV to 25 V. The expected densities are worked out from the polynomial. Without the change 256 of the 480 differ; 3200 modules of 40 seeds were run once and agree.
 
 Special characters in strings
 =============================

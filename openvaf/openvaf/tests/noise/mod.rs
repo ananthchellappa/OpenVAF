@@ -1454,3 +1454,651 @@ pub fn generated() -> Result<()> {
     );
     Ok(())
 }
+
+/// A module in which a function reads a value of noise, or the potential of a net that
+/// carries nothing but noise: `ddx`, another noise function, `ddt` behind a `ddx`.
+struct Reader {
+    /// The declarations beside those of a and b, and the statements beside the two
+    /// conductances from a and from b to the reference node
+    decls: &'static str,
+    stmts: &'static str,
+    /// The densities of the noise of the flows into a and into b
+    noise: [f64; 2],
+    /// The flows into a and b for a volt at a, and for a volt at b, beside those of the
+    /// two conductances
+    flows: [[f64; 2]; 2],
+    /// The value of the variable w at the operating point
+    w: Option<f64>,
+    /// The number of unknowns, where the module needs none beside a and b
+    unknowns: Option<usize>,
+}
+
+/// The potentials of a and b at the operating point of a [`Reader`], and the frequency
+const READER_A: f64 = 0.7;
+const READER_B: f64 = 0.3;
+const READER_W: f64 = 2.0 * std::f64::consts::PI * 1e3;
+
+/// A noise function is a source of the small signal analysis and zero in every other. In
+/// the noise analysis the module is what its statements are, linear about the operating
+/// point in the unknowns and in the sources: `ddx(white_noise(4.0) * V(a), V(a))` is the
+/// derivative that the rules of differentiation give, `white_noise(4.0)`, and a flow of
+/// that value has its noise. The source itself is no function of an unknown: `ddx` of it
+/// is zero. An argument of another function (the power of a second source) is read at the
+/// operating point, where the first source is zero.
+fn readers() -> Vec<Reader> {
+    const A: f64 = READER_A;
+    const B: f64 = READER_B;
+    const NONE: [[f64; 2]; 2] = [[0.0; 2]; 2];
+    const Q: &str = "electrical q;";
+    const NET: &str = "I(q) <+ 2.0 * V(q) + white_noise(1.0, \"n\");";
+    let reader =
+        |decls, stmts, noise| Reader { decls, stmts, noise, flows: NONE, w: None, unknowns: None };
+    vec![
+        // the derivative alone is the flow
+        reader("", "x = white_noise(4.0, \"n\") * V(a); I(b) <+ 0.5 * ddx(x, V(a));", [0.0, 1.0]),
+        // beside the value itself, in one statement and in two
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a); I(b) <+ x + 0.5 * ddx(x, V(a));",
+            [0.0, 4.0 * (A + 0.5) * (A + 0.5)],
+        ),
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a); I(b) <+ x; I(b) <+ 0.5 * ddx(x, V(a));",
+            [0.0, 4.0 * (A + 0.5) * (A + 0.5)],
+        ),
+        // the source in two flows: it has an unknown of its own
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a); I(b) <+ x + 0.5 * ddx(x, V(a)); I(a) <+ 2.0 * x;",
+            [4.0 * 4.0 * A * A, 4.0 * (A + 0.5) * (A + 0.5)],
+        ),
+        // the source is no function of the unknown, whatever its power is
+        reader("", "x = white_noise(V(a) * V(a), \"n\"); I(b) <+ 0.5 * ddx(x, V(a));", [0.0, 0.0]),
+        reader(
+            "",
+            "x = white_noise(V(a) * V(a), \"n\"); I(b) <+ x + ddx(x * V(a), V(a));",
+            [0.0, 4.0 * A * A],
+        ),
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\"); I(b) <+ x + ddx(x * V(a) * V(a), V(a));",
+            [0.0, 4.0 * (1.0 + 2.0 * A) * (1.0 + 2.0 * A)],
+        ),
+        // the second derivative
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a) * V(a); I(b) <+ ddx(ddx(x, V(a)), V(a));",
+            [0.0, 16.0],
+        ),
+        // under a condition of the operating point, met and not met
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a); y = 0.0; if (V(a) > 0.5) y = ddx(x, V(a)); I(b) <+ 0.5 * y;",
+            [0.0, 1.0],
+        ),
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a); y = 0.0; if (V(a) > 0.9) y = ddx(x, V(a)); I(b) <+ 0.5 * y;",
+            [0.0, 0.0],
+        ),
+        // two sources and two unknowns
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a) + white_noise(9.0, \"m\") * V(b); \
+             I(b) <+ ddx(x, V(a)) + 2.0 * ddx(x, V(b));",
+            [0.0, 4.0 + 4.0 * 9.0],
+        ),
+        // by the net of a probe between two nets, and by the other net of it
+        reader("", "x = white_noise(4.0, \"n\") * V(a, b); I(b) <+ 0.5 * ddx(x, V(b));", [0.0, 1.0]),
+        reader("", "x = white_noise(4.0, \"n\") * V(a, b); I(a) <+ 3.0 * ddx(x, V(a));", [36.0, 0.0]),
+        // a flicker source
+        reader(
+            "",
+            "x = flicker_noise(4.0, 1.0, \"n\") * V(a); I(b) <+ 0.5 * ddx(x, V(a));",
+            [0.0, 1.0 / 1e3],
+        ),
+        // the derivative under a time derivative
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a); I(b) <+ ddt(0.5 * ddx(x, V(a)));",
+            [0.0, READER_W * READER_W],
+        ),
+        // the derivative is read by nothing that flows
+        Reader {
+            w: Some(0.0),
+            ..reader(
+                "",
+                "x = white_noise(4.0, \"n\") * V(a); w = ddx(x, V(a)); I(b) <+ x;",
+                [0.0, 4.0 * A * A],
+            )
+        },
+        // and where the source needs no unknown of its own, it gets none for that
+        Reader {
+            w: Some(0.0),
+            unknowns: Some(2),
+            ..reader(
+                "",
+                "x = 3.0 * white_noise(4.0, \"n\"); w = ddx(x, V(a)); I(b) <+ x;",
+                [0.0, 36.0],
+            )
+        },
+        reader(
+            "",
+            "x = 3.0 * white_noise(4.0, \"n\"); I(b) <+ x + 0.5 * ddx(x, V(a));",
+            [0.0, 36.0],
+        ),
+        // a source in the power, and in the exponent, of another source
+        reader("", "x = white_noise(4.0, \"n\"); I(b) <+ white_noise(1.0 + x, \"m\");", [0.0, 1.0]),
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\"); I(b) <+ x + flicker_noise(2.0 + x, x, \"m\");",
+            [0.0, 6.0],
+        ),
+        reader(
+            "",
+            "x = white_noise(4.0, \"n\") * V(a); I(b) <+ white_noise(1.0 + ddx(x, V(a)), \"m\");",
+            [0.0, 1.0],
+        ),
+        // a net that carries nothing but noise: the derivative by its potential, which is
+        // a value of the operating point
+        Reader {
+            w: Some(A),
+            ..reader(Q, "NET x = V(q) * V(a); w = ddx(x, V(q)); I(b) <+ x;", [0.0, A * A / 4.0])
+        },
+        Reader {
+            w: Some(A),
+            flows: [[0.0, 0.1 * B], [0.0, 0.1 * A]],
+            ..reader(
+                Q,
+                "NET x = V(q) * V(a); w = ddx(x, V(q)); I(b) <+ x + 0.1 * w * V(b);",
+                [0.0, A * A / 4.0],
+            )
+        },
+        // and the derivative of a value with that potential in it
+        reader(
+            Q,
+            "NET x = V(q) * V(a); I(b) <+ x + 0.5 * ddx(x, V(a));",
+            [0.0, (A + 0.5) * (A + 0.5) / 4.0],
+        ),
+        reader(Q, "NET x = V(q) * V(a); I(b) <+ 0.5 * ddx(x, V(a));", [0.0, 0.25 / 4.0]),
+        Reader {
+            w: Some(0.0),
+            ..reader(Q, "NET x = V(q) * V(a); w = ddx(x, V(a)); I(b) <+ x;", [0.0, A * A / 4.0])
+        },
+        // a flow that is nothing but noise
+        reader(
+            "branch (a, b) br;",
+            "I(br) <+ white_noise(1.0, \"n\"); x = I(br) * V(a); I(b) <+ x + 0.5 * ddx(x, V(a));",
+            [1.0, (A + 0.5 - 1.0) * (A + 0.5 - 1.0)],
+        ),
+    ]
+    .into_iter()
+    .map(|reader| Reader { stmts: Box::leak(reader.stmts.replace("NET", NET).into_boxed_str()), ..reader })
+    .collect()
+}
+
+fn reader_text(name: &str, reader: &Reader) -> String {
+    format!(
+        "module {name}(a, b);\n    inout a, b;\n    electrical a, b;\n    {}\n    real x, y;\n    \
+         (* desc = \"w\" *) real w;\n    analog begin\n        I(a) <+ V(a) / 3.0;\n        I(b) <+ \
+         V(b) / 5.0;\n        {}\n    end\nendmodule\n",
+        reader.decls, reader.stmts
+    )
+}
+
+/// What a module with the conductances 1/3 S from a and 1/5 S from b to the reference node
+/// is expected to be at 1 kHz
+struct Expected {
+    /// The potentials of a and b at the operating point
+    op: [f64; 2],
+    /// The densities of the noise of the flows into a and into b, and how far from them
+    /// rounding can leave what is found
+    noise: [f64; 2],
+    allowed: [f64; 2],
+    /// The flows into a and b for a volt at a, and for a volt at b, beside those of the
+    /// two conductances
+    flows: [[f64; 2]; 2],
+    /// The value of the variable w at the operating point
+    w: Option<f64>,
+    /// The number of unknowns
+    unknowns: Option<usize>,
+}
+
+impl Reader {
+    fn expected(&self) -> Expected {
+        Expected {
+            op: [READER_A, READER_B],
+            noise: self.noise,
+            allowed: self.noise.map(|density| 1e-9 * density.max(1.0)),
+            flows: self.flows,
+            w: self.w,
+            unknowns: self.unknowns,
+        }
+    }
+}
+
+/// What is wrong with a compiled module
+fn reader_differences(desc: &'static OsdiDescriptor, reader: &Expected) -> Result<Vec<String>> {
+    let mut wrong = Vec::new();
+    let model = desc.new_model();
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    let mut sim = instance.mock_simulation(&model, desc.num_terminals, TEMPERATURE)?;
+    let nodes: Vec<&str> = sim.nodes.iter().copied().filter(|node| *node != "gnd").collect();
+    if nodes.len() < 2 || nodes[..2] != ["a", "b"] {
+        return Ok(vec![format!("the unknowns are {nodes:?}")]);
+    }
+    if reader.unknowns.map_or(false, |unknowns| unknowns != nodes.len()) {
+        wrong.push(format!("the unknowns are {nodes:?}, expected {}", reader.unknowns.unwrap()));
+    }
+    // every unknown beside a and b is zero at the operating point: it is noise
+    let set = |sim: &mut crate::mock_sim::MockSimulation| {
+        for node in &nodes {
+            sim.set_voltage(
+                node,
+                [("a", reader.op[0]), ("b", reader.op[1])]
+                    .iter()
+                    .find(|it| it.0 == *node)
+                    .map_or(0.0, |it| it.1),
+            );
+        }
+    };
+    set(&mut sim);
+    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC | EvalFlags::CALC_OP);
+    instance.load_dae(&model, &mut sim);
+    for (node, expected) in nodes
+        .iter()
+        .zip([reader.op[0] / 3.0, reader.op[1] / 5.0 + reader.flows[1][1] * reader.op[1]])
+    {
+        let found = sim.read_residual(node).0;
+        if !((found - expected).abs() <= 1e-12) {
+            wrong.push(format!(
+                "{found:e} leaves {node} at the operating point, expected {expected:e}"
+            ));
+        }
+    }
+    if let Some(expected) = reader.w {
+        let found = instance.real_opvar(&model, desc.opvar_id("w"));
+        if !((found - expected).abs() <= 1e-12) {
+            wrong.push(format!("w is {found:e}, expected {expected:e}"));
+        }
+    }
+
+    sim.clear();
+    set(&mut sim);
+    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_NOISE);
+    instance.load_dae(&model, &mut sim);
+    let matrix: Vec<Vec<Cx>> = nodes
+        .iter()
+        .map(|row| {
+            nodes
+                .iter()
+                .map(|col| {
+                    let (g, c) = sim.read_jacobian_entry(row, col).unwrap_or((0.0, 0.0));
+                    Cx(g, READER_W * c)
+                })
+                .collect()
+        })
+        .collect();
+    let at = |node: u32| match node {
+        u32::MAX => 0,
+        node => instance.node_mapping()[node as usize].get() as usize,
+    };
+    instance.load_noise(&model, &mut sim, READER_W / (2.0 * std::f64::consts::PI));
+    let puts: Vec<(String, f64, Vec<Cx>)> = desc
+        .noise()
+        .iter()
+        .enumerate()
+        .map(|(index, source)| {
+            let (hi, lo) = (at(source.nodes.node_1), at(source.nodes.node_2));
+            let put = nodes
+                .iter()
+                .map(|node| {
+                    let node = sim.nodes.get_index_of(*node).unwrap();
+                    Cx((node == hi) as u8 as f64 - (node == lo) as u8 as f64, 0.0)
+                })
+                .collect();
+            (unsafe { osdi_str(source.name) }.to_owned(), sim.noise_dense[index], put)
+        })
+        .collect();
+    let Some(found) = seen(&matrix, &puts) else {
+        return Ok(vec![format!(
+            "the matrix of the unknowns beside a and b has no inverse; the unknowns: {nodes:?}"
+        )]);
+    };
+    let sources = || {
+        let list: Vec<String> = puts
+            .iter()
+            .map(|(name, density, put)| {
+                let ends: Vec<&str> = nodes
+                    .iter()
+                    .zip(put)
+                    .filter(|(_, put)| put.0 != 0.0)
+                    .map(|(node, _)| *node)
+                    .collect();
+                format!("{density:e} \"{name}\" at {ends:?}")
+            })
+            .collect();
+        list.join(", ")
+    };
+    for (col, at) in ["a", "b"].iter().enumerate() {
+        for (row, into) in ["a", "b"].iter().enumerate() {
+            let own = if col == row { [1.0 / 3.0, 1.0 / 5.0][col] } else { 0.0 };
+            let expected = own + reader.flows[col][row];
+            let found = found.flows[col][row];
+            if !(found.sub(Cx(expected, 0.0)).abs() <= 1e-9) {
+                wrong.push(format!(
+                    "the flow into {into} for a volt at {at} is {:e} {:+e}j, expected {expected:e}",
+                    found.0, found.1
+                ));
+            }
+        }
+    }
+    for (terminal, name) in ["a", "b"].iter().enumerate() {
+        let (found, expected) = (found.noise[terminal], reader.noise[terminal]);
+        if !((found - expected).abs() <= reader.allowed[terminal]) {
+            wrong.push(format!(
+                "the density of the noise of the flow into {name} is {found:e}, expected \
+                 {expected:e}; the sources: {}",
+                sources()
+            ));
+        }
+    }
+    Ok(wrong)
+}
+
+/// A function that reads a value of noise: the module is what its statements are (see
+/// [`readers`]), with `-s` and without.
+pub fn readers_of_noise() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let readers = readers();
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        for (index, reader) in readers.iter().enumerate() {
+            let name = format!("nr{index}");
+            let text = format!("`include \"disciplines.vams\"\n{}", reader_text(&name, reader));
+            let root_file = tmp_dir.join(format!("openvaf_noise_reader_{compact}_{index}.va"));
+            std::fs::write(&root_file, &text).unwrap();
+            let mut said = |what: String| {
+                wrong.push(format!("compact={compact}, {what}\n        {}", reader.stmts))
+            };
+            let Ok(libs) =
+                catch_unwind(AssertUnwindSafe(|| compile_and_load_modules(&root_file, compact)))
+            else {
+                said("the compiler stopped".to_owned());
+                continue;
+            };
+            let desc = libs
+                .iter()
+                .find(|desc| unsafe { osdi_str(desc.name) } == name)
+                .unwrap_or_else(|| panic!("module {name} was compiled"));
+            match catch_unwind(AssertUnwindSafe(|| reader_differences(desc, &reader.expected()))) {
+                Ok(found) => {
+                    let found = found?;
+                    if !found.is_empty() {
+                        said(found.join("\n  "));
+                    }
+                }
+                Err(_) => said("the set-up of the instance stopped".to_owned()),
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} modules differ:\n{}",
+        wrong.len(),
+        2 * readers.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+/// A module made by a generator: a value that is a polynomial in the potentials of a and b
+/// whose coefficients are noise, a chain of derivatives of it, and flows of those.
+struct Chain {
+    text: String,
+    expected: Expected,
+}
+
+impl Chain {
+    fn new(rng: &mut Rng, name: &str) -> Chain {
+        const FREQUENCY: f64 = READER_W / (2.0 * std::f64::consts::PI);
+        let op = [rng.pick(&[0.7, -0.4, 1.3, 2e-2, 25.0]), rng.pick(&[0.3, -1.1, 6.0, 5e-3])];
+        let mut decls = String::new();
+        let mut stmts = String::new();
+        // the sources: how each is read, its density and the factor between it and what is read
+        let mut sources: Vec<(String, f64, f64)> = Vec::new();
+        for k in 0..1 + rng.below(3) {
+            let power = rng.pick(&[1e-22, 4e-9, 1.0, 9.0, 2.5e3]);
+            let source = match rng.below(6) {
+                0 => {
+                    writeln!(stmts, "        n{k} = white_noise({power:e}, \"s{k}\");").unwrap();
+                    (format!("n{k}"), power, 1.0)
+                }
+                1 => {
+                    writeln!(
+                        stmts,
+                        "        n{k} = white_noise({power:e} * V(a) * V(a), \"s{k}\");"
+                    )
+                    .unwrap();
+                    (format!("n{k}"), power * op[0] * op[0], 1.0)
+                }
+                2 => {
+                    let exponent = rng.pick(&[0.0, 1.0, 1.5]);
+                    writeln!(
+                        stmts,
+                        "        n{k} = flicker_noise({power:e}, {exponent:?}, \"s{k}\");"
+                    )
+                    .unwrap();
+                    (format!("n{k}"), power / FREQUENCY.powf(exponent), 1.0)
+                }
+                3 | 4 => {
+                    let g = rng.pick(&[0.5, 2.0, 1e-3, 40.0]);
+                    writeln!(decls, "    electrical q{k};").unwrap();
+                    writeln!(
+                        stmts,
+                        "        I(q{k}) <+ {g:e} * V(q{k}) + white_noise({power:e}, \"s{k}\");"
+                    )
+                    .unwrap();
+                    (format!("V(q{k})"), power, -1.0 / g)
+                }
+                _ => {
+                    let c = rng.pick(&[3.0, -0.25, 1e2]);
+                    writeln!(stmts, "        n{k} = {c:e} * white_noise({power:e}, \"s{k}\");")
+                        .unwrap();
+                    (format!("n{k}"), power, c)
+                }
+            };
+            sources.push(source);
+        }
+        // the terms of x: the source, the powers of the potentials of a and b, the factor
+        let mut terms: Vec<(usize, i32, i32, f64)> = Vec::new();
+        let mut x = String::new();
+        for _ in 0..1 + rng.below(4) {
+            let term = (
+                rng.below(sources.len()),
+                [0, 0, 1, 2][rng.below(4)],
+                [0, 0, 1, 2][rng.below(4)],
+                rng.pick(&[1e-3, 0.5, 1.0, -2.0, 37.0, -4e2]),
+            );
+            if !x.is_empty() {
+                x.push_str(" + ");
+            }
+            write!(x, "{:e} * {}", term.3, sources[term.0].0).unwrap();
+            x.push_str(&" * V(a)".repeat(term.1 as usize));
+            x.push_str(&" * V(b)".repeat(term.2 as usize));
+            terms.push(term);
+        }
+        writeln!(stmts, "        y0 = {x};").unwrap();
+        // the chain: y1 is the derivative of y0 by the potential of a or of b, and so on
+        let chain: Vec<usize> = (0..rng.below(4)).map(|_| rng.below(2)).collect();
+        for (level, by) in chain.iter().enumerate() {
+            writeln!(stmts, "        y{} = ddx(y{level}, V({}));", level + 1, ["a", "b"][*by])
+                .unwrap();
+        }
+        // what the source `k` is in y`level`, for a unit of the source
+        let part = |k: usize, level: usize| -> f64 {
+            terms
+                .iter()
+                .filter(|term| term.0 == k)
+                .map(|&(_, i, j, c)| {
+                    let mut powers = [i, j];
+                    let mut factor = c * sources[k].2;
+                    for &by in &chain[..level] {
+                        factor *= powers[by] as f64;
+                        powers[by] -= 1;
+                    }
+                    if factor == 0.0 {
+                        0.0
+                    } else {
+                        factor * op[0].powi(powers[0]) * op[1].powi(powers[1])
+                    }
+                })
+                .sum()
+        };
+        let rough_part = |k: usize, level: usize| -> f64 {
+            terms
+                .iter()
+                .filter(|term| term.0 == k)
+                .map(|&(_, i, j, c)| {
+                    let mut powers = [i, j];
+                    let mut factor = (c * sources[k].2).abs();
+                    for &by in &chain[..level] {
+                        factor *= powers[by] as f64;
+                        powers[by] -= 1;
+                    }
+                    if factor == 0.0 {
+                        0.0
+                    } else {
+                        factor * op[0].abs().powi(powers[0]) * op[1].abs().powi(powers[1])
+                    }
+                })
+                .sum()
+        };
+        // the flows: e * y`level`, or that times the potential of a, leaves a or b
+        let mut amplitude = vec![[0.0f64; 2]; sources.len()];
+        let mut rough = vec![[0.0f64; 2]; sources.len()];
+        for _ in 0..1 + rng.below(3) {
+            let terminal = rng.below(2);
+            let level = rng.below(chain.len() + 1);
+            let e = rng.pick(&[1e-3, 0.5, 1.0, -2.0, 37.0]);
+            let times_a = rng.chance(3);
+            writeln!(
+                stmts,
+                "        I({}) <+ {e:e} * y{level}{};",
+                ["a", "b"][terminal],
+                if times_a { " * V(a)" } else { "" }
+            )
+            .unwrap();
+            let e = if times_a { e * op[0] } else { e };
+            for k in 0..sources.len() {
+                amplitude[k][terminal] += e * part(k, level);
+                rough[k][terminal] += e.abs() * rough_part(k, level);
+            }
+        }
+        let density = |of: &[[f64; 2]], terminal: usize| -> f64 {
+            sources.iter().zip(of).map(|(source, of)| source.1 * of[terminal] * of[terminal]).sum()
+        };
+        let variables: Vec<String> = (0..sources.len())
+            .map(|k| format!("n{k}"))
+            .chain((0..=chain.len()).map(|level| format!("y{level}")))
+            .collect();
+        let text = format!(
+            "module {name}(a, b);\n    inout a, b;\n    electrical a, b;\n{decls}    real {};\n    \
+             analog begin\n        I(a) <+ V(a) / 3.0;\n        I(b) <+ V(b) / 5.0;\n{stmts}    \
+             end\nendmodule\n",
+            variables.join(", ")
+        );
+        let expected = Expected {
+            op,
+            noise: [0, 1].map(|terminal| density(&amplitude, terminal)),
+            allowed: [0, 1].map(|terminal| 1e-9 * density(&rough, terminal) + 1e-300),
+            flows: [[0.0; 2]; 2],
+            w: None,
+            unknowns: None,
+        };
+        Chain { text, expected }
+    }
+}
+
+/// `count` modules from the seed `seed` on: what is wrong with the compiled modules. The
+/// modules of a seed are compiled as one file; where the compiler stops on it, each module
+/// is compiled alone, to say which it is.
+fn wrong_chains(seed: u64, count: usize, compact: bool) -> Result<Vec<String>> {
+    let mut rng = Rng::new(seed);
+    let modules: Vec<(String, Chain)> = (0..count)
+        .map(|index| {
+            let name = format!("chain{index}");
+            let chain = Chain::new(&mut rng, &name);
+            (name, chain)
+        })
+        .collect();
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let compile = |names: &[&str], file: &str| {
+        let mut text = "`include \"disciplines.vams\"\n".to_owned();
+        for (name, chain) in &modules {
+            if names.contains(&name.as_str()) {
+                text.push_str(&chain.text);
+            }
+        }
+        let root_file = tmp_dir.join(format!("openvaf_noise_chain_{seed}_{compact}_{file}.va"));
+        std::fs::write(&root_file, text).unwrap();
+        catch_unwind(AssertUnwindSafe(|| compile_and_load_modules(&root_file, compact))).ok()
+    };
+    let names: Vec<&str> = modules.iter().map(|(name, _)| name.as_str()).collect();
+    let all = compile(&names, "all");
+    let mut wrong = Vec::new();
+    for (name, chain) in &modules {
+        let mut said = |what: String| {
+            wrong.push(format!("seed {seed}, compact={compact}, {name}, {what}\n{}", chain.text))
+        };
+        let Some(libs) = all.or_else(|| compile(&[name.as_str()], name)) else {
+            said("the compiler stopped".to_owned());
+            continue;
+        };
+        let desc = libs
+            .iter()
+            .find(|desc| unsafe { osdi_str(desc.name) } == name)
+            .unwrap_or_else(|| panic!("module {name} was compiled"));
+        match catch_unwind(AssertUnwindSafe(|| reader_differences(desc, &chain.expected))) {
+            Ok(found) => {
+                let found = found?;
+                if !found.is_empty() {
+                    said(found.join("\n  "));
+                }
+            }
+            Err(_) => said("the set-up of the instance stopped".to_owned()),
+        }
+    }
+    Ok(wrong)
+}
+
+/// Chains of derivatives of a value with noise in it, made by a generator (see [`Chain`]):
+/// the densities of the noise of the flows are those that the rules of differentiation
+/// give, with `-s` and without.
+pub fn readers_generated() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let seeds = std::env::var("NOISE_SEEDS").ok().and_then(|it| it.parse().ok()).unwrap_or(6);
+    let mut wrong_ones = Vec::new();
+    for seed in 0..seeds {
+        for compact in [true, false] {
+            wrong_ones.extend(wrong_chains(2000 + seed, 40, compact)?);
+        }
+    }
+    let heads: Vec<&str> =
+        wrong_ones.iter().map(|it| it.split("\nmodule ").next().unwrap_or(it)).collect();
+    assert!(
+        wrong_ones.is_empty(),
+        "{} differences:\n{}\nthe first of them:\n{}",
+        wrong_ones.len(),
+        heads.join("\n"),
+        wrong_ones[..wrong_ones.len().min(6)].join("\n")
+    );
+    Ok(())
+}

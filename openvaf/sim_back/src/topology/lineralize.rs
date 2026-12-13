@@ -16,7 +16,7 @@ use mir::{
 use typed_indexmap::TiSet;
 
 use crate::topology::{Contribution, Noise};
-use crate::util::{add, inst_op_dependent, update_optbarrier};
+use crate::util::{add, inst_op_dependent, update_optbarrier, Readers};
 
 #[derive(Debug)]
 pub(super) enum Evaluation {
@@ -254,8 +254,39 @@ impl<'a> super::Builder<'a> {
 
         let val_visisted =
             |val| func.dfg.value_def(val).inst().map_or(false, |inst| visisted.contains(inst));
+        // How each instruction reads a noise source. The walk has everything that depends
+        // on the source, the results of the functions that read it among them, and what
+        // reads those in turn. A flow that reads the source through the power of a second
+        // source alone has nothing of the first in it; one that reads it through a `ddx`
+        // has, and the separate dimension of the source has no derivatives.
+        let readers = noise.then(|| {
+            let source = func.dfg.first_result(inst);
+            Readers::new(func, callbacks, postorder, &|val| val == source)
+        });
         let mut contributes = Vec::new();
         for &inst in postorder.iter() {
+            if let Some(readers) = &readers {
+                if readers.derived.contains(inst) {
+                    // The derivative of a value with the source in it flows, or stands
+                    // under a time derivative: with an unknown of its own, the source is
+                    // in that derivative like any other unknown.
+                    let flows = match func.dfg.insts[inst] {
+                        InstructionData::Call { func_ref, .. } => {
+                            callbacks[func_ref] == CallBackKind::TimeDerivative
+                        }
+                        InstructionData::Unary { opcode: Opcode::OptBarrier, .. } => {
+                            self.topology.as_contribution(func.dfg.first_result(inst)).is_some()
+                        }
+                        _ => false,
+                    };
+                    if flows {
+                        return Evaluation::Equation;
+                    }
+                }
+                if !readers.direct.contains(inst) {
+                    continue;
+                }
+            }
             match func.dfg.insts[inst] {
                 InstructionData::Binary { opcode: Opcode::Fadd | Opcode::Fsub, .. } => (),
                 // for noise phis don't matter at all

@@ -3062,6 +3062,8 @@ harness! {
         Test::new("networks_linear", &networks::linear),
         Test::new("networks_flow_probes", &networks::flow_probes),
         Test::new("noise_generated", &noise::generated),
+        Test::new("noise_readers", &noise::readers_of_noise),
+        Test::new("noise_readers_generated", &noise::readers_generated),
         Test::new("expressions_rewritten", &expressions::rewritten),
         Test::new("expressions_generated", &expressions::generated),
         Test::new("expressions_in_a_loop", &expressions::in_a_loop),

@@ -3,12 +3,13 @@ use std::iter::once;
 use std::mem::take;
 
 use hir::Node;
+use hir_lower::{CallBackKind, HirInterner, ParamKind};
 use indexmap::IndexMap;
 use mir::{Const, InstructionData, Opcode, Value, ValueDef, FALSE, F_ZERO};
 use rustc_hash::FxHasher;
 
 use crate::topology::Builder;
-use crate::util::{add, inst_op_dependent, update_optbarrier};
+use crate::util::{add, inst_op_dependent, update_optbarrier, Readers};
 
 const RECUSE_DEPTH: u32 = 20;
 /// This is somewhat similar to the value lattices/flat sets used during
@@ -275,12 +276,12 @@ impl Builder<'_> {
     /// Moves contributions form the small signal network to the large network
     /// into a separate dimension where possible. This avoids the creation
     /// of unneeded derivatives
-    pub(super) fn prune_small_signal(&mut self) {
+    pub(super) fn prune_small_signal(&mut self, intern: &HirInterner) {
         let mut candidates = self.collect_candidates();
         self.solve(&mut candidates);
         let small_signal_vals = take(&mut self.topology.small_signal_vals);
         for &val in &small_signal_vals {
-            if let Some(contributes) = self.collect_linear_contributes(val) {
+            if let Some(contributes) = self.collect_linear_contributes(val, intern) {
                 // create placeholder since all uses of val will be replaced with 0
                 // but we obviously still need it
                 let placeholder = self.func.dfg.make_invalid_value();
@@ -417,7 +418,19 @@ impl Builder<'_> {
     /// these contributions value into a separate dimension is valid. Specifically that
     /// means that all partial deriveves of these contrbituions (and the contributions themselves)
     /// do not changed their value if `val` zero (unless derived by itself)
-    fn collect_linear_contributes(&mut self, val: Value) -> Option<Vec<Value>> {
+    ///
+    /// A `ddx` is such a partial derivative, and one that the module reads. The derivative
+    /// by `val` itself, of a value that `val` is in, is a value of the operating point
+    /// (`ddx(V(q) * V(a), V(q))` is `V(a)`): with `val` replaced by zero it is zero. The
+    /// derivative by another unknown has `val` in it (`ddx(V(q) * V(a), V(a))` is `V(q)`),
+    /// and where it flows, the flow depends on `val`, which the separate dimension does not
+    /// have. In both cases `val` stays what it is, an unknown like any other. The result of
+    /// another function has nothing of `val` in it (see [`Readers`]).
+    fn collect_linear_contributes(
+        &mut self,
+        val: Value,
+        intern: &HirInterner,
+    ) -> Option<Vec<Value>> {
         let Self { func, scratch_buf, postorder, .. } = self;
 
         postorder.clear();
@@ -440,8 +453,40 @@ impl Builder<'_> {
             arg == val
                 || func.dfg.value_def(arg).inst().map_or(false, |inst| scratch_buf.contains(inst))
         };
+        let readers = Readers::new(func, &intern.callbacks, postorder, &|arg| arg == val);
+        let by_val = |kind: &CallBackKind| match *kind {
+            CallBackKind::Derivative(param) => func.dfg.value_def(val).as_param() == Some(param),
+            CallBackKind::NodeDerivative(node) => {
+                let kind = func
+                    .dfg
+                    .value_def(val)
+                    .as_param()
+                    .and_then(|param| intern.params.get_index(param))
+                    .map(|(kind, _)| *kind);
+                matches!(kind, Some(ParamKind::Voltage { hi, lo }) if hi == node || lo == Some(node))
+            }
+            _ => false,
+        };
         let mut res = Vec::new();
         for &inst in postorder.iter() {
+            if readers.derived.contains(inst) {
+                match func.dfg.insts[inst] {
+                    InstructionData::Call { func_ref, .. } => {
+                        if by_val(&intern.callbacks[func_ref]) {
+                            return None;
+                        }
+                    }
+                    InstructionData::Branch { .. } => (),
+                    _ => {
+                        if self.topology.as_contribution(func.dfg.first_result(inst)).is_some() {
+                            return None;
+                        }
+                    }
+                }
+            }
+            if !readers.direct.contains(inst) {
+                continue;
+            }
             match func.dfg.insts[inst] {
                 InstructionData::Call { .. } | InstructionData::Branch { .. } => {
                     continue;

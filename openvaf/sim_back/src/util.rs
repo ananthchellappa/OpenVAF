@@ -1,10 +1,11 @@
 //! various utilities used in this crate
 
 use bitset::BitSet;
-use hir_lower::HirInterner;
+use hir_lower::{CallBackKind, HirInterner};
 use mir::builder::InstBuilder;
 use mir::cursor::{Cursor, FuncCursor};
-use mir::{strip_optbarrier, Function, Inst, Value, ValueDef, F_ZERO};
+use mir::{strip_optbarrier, FuncRef, Function, Inst, InstructionData, Value, ValueDef, F_ZERO};
+use typed_indexmap::TiSet;
 
 pub fn strip_optbarrier_if_const(func: impl AsRef<Function>, val: Value) -> Value {
     let func = func.as_ref();
@@ -235,5 +236,74 @@ block7:
             assert!(ask(beside_dependent, false), "{more}");
             assert!(!ask(beside_independent, false), "{more}");
         }
+    }
+}
+
+/// How the instructions that use a value depend on it, for a value that is zero in every
+/// large signal analysis: the value of a noise source, the potential of a net that carries
+/// nothing but noise.
+pub struct Readers {
+    /// The instructions that read the value through operations alone, and not through the
+    /// result of a function
+    pub direct: BitSet<Inst>,
+    /// The instructions that read it through a `ddx`: the derivative of a value with the
+    /// source in it has the source in it (`ddx(white_noise(4.0) * V(a), V(a))` is
+    /// `white_noise(4.0)`).
+    pub derived: BitSet<Inst>,
+}
+
+impl Readers {
+    /// `uses` are the instructions that depend on the value, each before the ones whose
+    /// results it reads, and `is_source` says whether a value is the one asked about.
+    ///
+    /// The result of any other function has nothing of the source in it: its arguments are
+    /// read at the operating point, where the source is zero (the power of a second noise
+    /// source, an argument of `$limit`). An instruction that reads the source through such
+    /// a result alone is in neither set. The time derivative is no such function: it stands
+    /// for an operation on its argument.
+    pub fn new(
+        func: &Function,
+        callbacks: &TiSet<FuncRef, CallBackKind>,
+        uses: &[Inst],
+        is_source: &dyn Fn(Value) -> bool,
+    ) -> Readers {
+        let mut direct = BitSet::new_empty(func.dfg.num_insts());
+        let mut derived = BitSet::new_empty(func.dfg.num_insts());
+        // a phi can read a value that stands behind it: until nothing is added
+        loop {
+            let mut changed = false;
+            for &inst in uses.iter().rev() {
+                let mut reads_direct = false;
+                let mut reads_derived = false;
+                for &arg in func.dfg.instr_args(inst) {
+                    if is_source(arg) {
+                        reads_direct = true;
+                    } else if let Some(def) = func.dfg.value_def(arg).inst() {
+                        reads_direct |= direct.contains(def);
+                        reads_derived |= derived.contains(def);
+                    }
+                }
+                let (is_direct, is_derived) = match func.dfg.insts[inst] {
+                    InstructionData::Call { func_ref, .. } => match callbacks[func_ref] {
+                        CallBackKind::Derivative(_) | CallBackKind::NodeDerivative(_) => {
+                            (false, reads_direct || reads_derived)
+                        }
+                        CallBackKind::TimeDerivative => (reads_direct, reads_derived),
+                        _ => (false, false),
+                    },
+                    _ => (reads_direct, reads_derived),
+                };
+                if is_direct {
+                    changed |= direct.insert(inst);
+                }
+                if is_derived {
+                    changed |= derived.insert(inst);
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        Readers { direct, derived }
     }
 }

@@ -323,7 +323,7 @@ impl Topology {
         drop(postdom_frontiers);
         builder.builid_analog_operators(operators, &mut ctx.intern);
         simplify_cfg_no_phi_merge(builder.func, builder.cfg);
-        builder.prune_small_signal();
+        builder.prune_small_signal(&ctx.intern);
         topology.contributes = AHashMap::new();
         topology
     }
