@@ -273,3 +273,99 @@ pub fn sum_with_zero_times_factor() {
 
     check(raw, expect)
 }
+
+/// The pass cannot tell the order of two string constants: a string constant is its number
+/// in the table of literals, and the pass has no table. The result is a value of the compiled
+/// module, so the comparison and the phi that reads it stay. When the result counted as a
+/// value that is never computed, the phi became its other operand, `v12`.
+#[test]
+pub fn order_of_two_string_constants() {
+    let raw = r##"
+        function %bar(v20) {
+            v10 = sconst "abc"
+            v11 = sconst "var"
+            v12 = fconst 0x1.8000000000000p1
+        block0:
+            br v20, block1, block2
+        block1:
+            v21 = slt v10, v11
+            v22 = bfcast v21
+            jmp block3
+        block2:
+            jmp block3
+        block3:
+            v23 = phi [v22, block1], [v12, block2]
+            v24 = optbarrier v23
+        }
+    "##;
+
+    let expect = expect![[r#"
+        function %bar(v20) {
+            v10 = sconst "<DUMMY>"
+            v11 = sconst "<DUMMY>"
+            v12 = fconst 0x1.8000000000000p1
+        block0:
+            br v20, block1, block2
+
+        block1:
+            v21 = slt v10, v11
+            v22 = bfcast v21
+            jmp block3
+
+        block2:
+            jmp block3
+
+        block3:
+            v23 = phi [v22, block1], [v12, block2]
+            v24 = optbarrier v23
+        }
+    "#]];
+
+    check(raw, expect)
+}
+
+/// The same holds for the other three comparisons, and equality still folds: `seq` and `sne`
+/// of two constants are known from their numbers.
+#[test]
+pub fn order_and_equality_of_string_constants() {
+    let raw = r##"
+        function %bar() {
+            v10 = sconst "abc"
+            v11 = sconst "var"
+        block0:
+            v21 = sgt v10, v11
+            v22 = sge v10, v11
+            v23 = sle v10, v10
+            v24 = seq v10, v11
+            v25 = sne v10, v11
+            v26 = seq v10, v10
+            v31 = optbarrier v21
+            v32 = optbarrier v22
+            v33 = optbarrier v23
+            v34 = optbarrier v24
+            v35 = optbarrier v25
+            v36 = optbarrier v26
+        }
+    "##;
+
+    let expect = expect![[r#"
+        function %bar() {
+            // v1 = bconst false
+            // v2 = bconst true
+            v10 = sconst "<DUMMY>"
+            v11 = sconst "<DUMMY>"
+        block0:
+            v21 = sgt v10, v11
+            v22 = sge v10, v11
+            v23 = sle v10, v10
+            v31 = optbarrier v21
+            v32 = optbarrier v22
+            v33 = optbarrier v23
+            v34 = optbarrier v1
+            v35 = optbarrier v2
+            v36 = optbarrier v2
+        }
+    "#]];
+
+    check(raw, expect)
+}

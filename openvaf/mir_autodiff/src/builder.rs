@@ -815,6 +815,10 @@ impl<'a, 'u> DerivativeBuilder<'a, 'u> {
             | Opcode::Fne
             | Opcode::Sne
             | Opcode::Bne
+            | Opcode::Slt
+            | Opcode::Sgt
+            | Opcode::Sge
+            | Opcode::Sle
                 // zero no need to store the derivative
                 => return,
 

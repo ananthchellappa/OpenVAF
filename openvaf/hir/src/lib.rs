@@ -61,7 +61,7 @@ pub mod signatures {
         LIMIT_BUILTIN_FUNCTION, MAX_INT, MAX_REAL, NATURE_ACCESS_BRANCH, NATURE_ACCESS_NODES,
         NATURE_ACCESS_NODE_GND, NATURE_ACCESS_PORT_FLOW, SIMPARAM_DEFAULT, SIMPARAM_NO_DEFAULT,
     };
-    pub use hir_ty::types::{Signature, BOOL_EQ, INT_EQ, INT_OP, REAL_EQ, REAL_OP, STR_EQ};
+    pub use hir_ty::types::{Signature, BOOL_EQ, INT_EQ, INT_OP, REAL_EQ, REAL_OP, STR_EQ, STR_OP};
 }
 
 /// A root file represents a compilation root file.

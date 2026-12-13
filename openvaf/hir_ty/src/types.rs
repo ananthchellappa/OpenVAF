@@ -327,6 +327,11 @@ impl SignatureData {
         args: Cow::Borrowed(&[TyRequirement::Val(Type::Bool), TyRequirement::Val(Type::Bool)]),
         return_ty: Type::Bool,
     };
+    /// The two values of a conditional operator that selects a string.
+    pub const STR_BIN_OP: SignatureData = SignatureData {
+        args: Cow::Borrowed(&[TyRequirement::Val(Type::String), TyRequirement::Val(Type::String)]),
+        return_ty: Type::String,
+    };
 
     pub const CONDITIONAL_BIN_OP: SignatureData = SignatureData {
         args: Cow::Borrowed(&[TyRequirement::Condition, TyRequirement::Condition]),
@@ -357,8 +362,15 @@ impl SignatureData {
 
     pub const NUMERIC_BIN_OP: &'static [SignatureData] =
         &[SignatureData::INT_BIN_OP, SignatureData::REAL_BIN_OP];
-    pub const NUMERIC_COMPARISON: &'static [SignatureData] =
-        &[SignatureData::INT_COMPARISON, SignatureData::REAL_COMPARISON];
+    /// The operands of `<`, `<=`, `>` and `>=`: two numbers, or two strings, which are
+    /// compared "using the lexicographical ordering of the two strings" (Verilog-AMS 2023,
+    /// Table 3-3). The numeric signatures come first and keep their numbers
+    /// ([`INT_OP`], [`REAL_OP`]); the string signature is [`STR_OP`].
+    pub const ORDER_COMPARISON: &'static [SignatureData] = &[
+        SignatureData::INT_COMPARISON,
+        SignatureData::REAL_COMPARISON,
+        SignatureData::STR_COMPARISON,
+    ];
     pub const ANY_COMPARISON: &'static [SignatureData] = &[
         SignatureData::BOOL_COMPARISON,
         SignatureData::INT_COMPARISON,
@@ -366,8 +378,15 @@ impl SignatureData {
         SignatureData::STR_COMPARISON,
     ];
 
-    pub const SELECT: &'static [SignatureData] =
-        &[SignatureData::BOOL_BIN_OP, SignatureData::REAL_BIN_OP, SignatureData::INT_BIN_OP];
+    /// The values of the conditional operator `cond ? a : b`. The standard does not restrict
+    /// their type (Verilog-AMS 2023, 4.2.12), so two strings select a string. The string
+    /// signature is the last one: the first three keep their numbers.
+    pub const SELECT: &'static [SignatureData] = &[
+        SignatureData::BOOL_BIN_OP,
+        SignatureData::REAL_BIN_OP,
+        SignatureData::INT_BIN_OP,
+        SignatureData::STR_BIN_OP,
+    ];
 }
 
 pub const BOOL_EQ: Signature = Signature(0);
@@ -377,6 +396,8 @@ pub const STR_EQ: Signature = Signature(3);
 
 pub const INT_OP: Signature = Signature(0);
 pub const REAL_OP: Signature = Signature(1);
+/// The string signature of [`SignatureData::ORDER_COMPARISON`].
+pub const STR_OP: Signature = Signature(2);
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Signature(pub u32);

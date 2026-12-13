@@ -138,6 +138,13 @@ opcodes! {
         Hypot
         Atan2
         Pow
+
+        // The order of two strings (Verilog-AMS 2023, Table 3-3). They are the last binary
+        // opcodes so that the opcodes before them keep their numbers.
+        Slt
+        Sgt
+        Sge
+        Sle
     }
 
     Branch(1) -> 0 {

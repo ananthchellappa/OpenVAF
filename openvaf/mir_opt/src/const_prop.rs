@@ -307,7 +307,11 @@ impl ConstSolver<'_> {
             }
         }
 
-        if overdef {
+        // Two constants that do not fold (the order of two strings, see
+        // `const_eval::eval_binary`): the result is known only when the module runs. Left
+        // as it is, the result would count as a value that is never computed.
+        let both_const = matches!((lhs_lattice, rhs_lattice), (FlatSet::Elem(_), FlatSet::Elem(_)));
+        if overdef || both_const {
             self.mark_inst_overdefinied(inst)
         }
     }

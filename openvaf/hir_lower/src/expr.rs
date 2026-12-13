@@ -7,7 +7,7 @@ use hir::signatures::{
     IDTMOD_NO_IC, IDT_IC, IDT_IC_ASSERT, IDT_IC_ASSERT_NATURE, IDT_IC_ASSERT_TOL, IDT_NO_IC,
     INT_EQ, INT_OP, LIMIT_BUILTIN_FUNCTION, MAX_INT, MAX_REAL, NATURE_ACCESS_BRANCH,
     NATURE_ACCESS_NODES, NATURE_ACCESS_NODE_GND, NATURE_ACCESS_PORT_FLOW, REAL_EQ, REAL_OP,
-    SIMPARAM_DEFAULT, SIMPARAM_NO_DEFAULT, STR_EQ,
+    SIMPARAM_DEFAULT, SIMPARAM_NO_DEFAULT, STR_EQ, STR_OP,
 };
 use hir::{
     ArrayElements, ArraySelectBy, ArraySelectElements, Body, BuiltIn, Expr, ExprId, Literal,
@@ -178,16 +178,36 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     STR_EQ  => Opcode::Sne
             },
             BinaryOp::GreaterEqualTest => {
-                match_signature!(signature: INT_OP => Opcode::Ige, REAL_OP => Opcode::Fge)
+                match_signature! {
+                    signature:
+                        INT_OP => Opcode::Ige,
+                        REAL_OP => Opcode::Fge,
+                        STR_OP => Opcode::Sge
+                }
             }
             BinaryOp::GreaterTest => {
-                match_signature!(signature: INT_OP => Opcode::Igt, REAL_OP => Opcode::Fgt)
+                match_signature! {
+                    signature:
+                        INT_OP => Opcode::Igt,
+                        REAL_OP => Opcode::Fgt,
+                        STR_OP => Opcode::Sgt
+                }
             }
             BinaryOp::LesserEqualTest => {
-                match_signature!(signature: INT_OP => Opcode::Ile, REAL_OP => Opcode::Fle)
+                match_signature! {
+                    signature:
+                        INT_OP => Opcode::Ile,
+                        REAL_OP => Opcode::Fle,
+                        STR_OP => Opcode::Sle
+                }
             }
             BinaryOp::LesserTest => {
-                match_signature!(signature: INT_OP => Opcode::Ilt, REAL_OP => Opcode::Flt)
+                match_signature! {
+                    signature:
+                        INT_OP => Opcode::Ilt,
+                        REAL_OP => Opcode::Flt,
+                        STR_OP => Opcode::Slt
+                }
             }
             BinaryOp::Addition => {
                 match_signature!(signature: INT_OP => Opcode::Iadd, REAL_OP => Opcode::Fadd)

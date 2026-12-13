@@ -179,6 +179,11 @@ impl<'a> Interpreter<'a> {
             mir::Opcode::Hypot => f64::hypot(args(0).f64(), args(1).f64()).into(),
             mir::Opcode::Atan2 => f64::atan2(args(0).f64(), args(1).f64()).into(),
             mir::Opcode::Pow => f64::powf(args(0).f64(), args(1).f64()).into(),
+            // A string is its number in the table of literals here, and the interpreter
+            // has no table: it cannot tell which of two strings comes first.
+            mir::Opcode::Slt | mir::Opcode::Sgt | mir::Opcode::Sge | mir::Opcode::Sle => {
+                unimplemented!("the interpreter cannot order strings ({})", opcode)
+            }
             mir::Opcode::Br | mir::Opcode::Jmp => unreachable!(),
             mir::Opcode::Call | mir::Opcode::Phi | Opcode::Exit => return,
         };

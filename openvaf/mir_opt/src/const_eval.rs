@@ -1,7 +1,10 @@
 use mir::{arith, Const, Function, Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
 
-pub fn eval_binary(func: &mut Function, op: Opcode, lhs: Const, rhs: Const) -> Value {
-    match (lhs, rhs) {
+/// The value of a binary instruction with two constant operands. It is `None` where the
+/// value cannot be computed here: the order of two strings (a string constant is its number
+/// in the table of literals, and the table is not at hand).
+pub fn eval_binary(func: &mut Function, op: Opcode, lhs: Const, rhs: Const) -> Option<Value> {
+    let val = match (lhs, rhs) {
         (Const::Int(lhs), Const::Int(rhs)) => match op {
             // The value is the one that the instruction has when the module is evaluated:
             // an overflow wraps around, and see mir::arith for a division by zero and a
@@ -54,9 +57,11 @@ pub fn eval_binary(func: &mut Function, op: Opcode, lhs: Const, rhs: Const) -> V
         _ => match op {
             Opcode::Seq | Opcode::Beq => (lhs == rhs).into(),
             Opcode::Sne | Opcode::Bne => (lhs != rhs).into(),
+            Opcode::Slt | Opcode::Sgt | Opcode::Sge | Opcode::Sle => return None,
             _ => unreachable!("invalid operation {} {:?} {:?}", op, lhs, rhs),
         },
-    }
+    };
+    Some(val)
 }
 
 pub fn eval_unary(func: &mut Function, op: Opcode, val: Const) -> Option<Value> {

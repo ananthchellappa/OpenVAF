@@ -346,4 +346,20 @@ pub trait InstBuilder<'f>: InstBuilderBase<'f> {
         let (inst, dfg) = self.binary(Opcode::Pow, arg0, arg1);
         dfg.first_result(inst)
     }
+    fn slt(self, arg0: Value, arg1: Value) -> Value {
+        let (inst, dfg) = self.binary(Opcode::Slt, arg0, arg1);
+        dfg.first_result(inst)
+    }
+    fn sgt(self, arg0: Value, arg1: Value) -> Value {
+        let (inst, dfg) = self.binary(Opcode::Sgt, arg0, arg1);
+        dfg.first_result(inst)
+    }
+    fn sge(self, arg0: Value, arg1: Value) -> Value {
+        let (inst, dfg) = self.binary(Opcode::Sge, arg0, arg1);
+        dfg.first_result(inst)
+    }
+    fn sle(self, arg0: Value, arg1: Value) -> Value {
+        let (inst, dfg) = self.binary(Opcode::Sle, arg0, arg1);
+        dfg.first_result(inst)
+    }
 }

@@ -45,6 +45,7 @@ mod react_ref;
 mod repeat;
 mod signal_flow;
 mod small_signal;
+mod strings;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
     const SRC: &str = r#"`include "constants.vams"
@@ -3030,6 +3031,9 @@ harness! {
         Test::new("functions_strings", &functions::strings),
         Test::new("functions_array_arguments", &functions::array_arguments),
         Test::new("functions_argument_conversion", &functions::argument_conversion),
+        Test::new("strings_conditional", &strings::conditional),
+        Test::new("strings_ordering", &strings::ordering),
+        Test::new("strings_nul_in_a_literal", &strings::nul_in_a_literal),
         Test::new("jumps_loops", &jumps::loops),
         Test::new("jumps_heads", &jumps::heads),
         Test::new("jumps_newton", &jumps::newton),

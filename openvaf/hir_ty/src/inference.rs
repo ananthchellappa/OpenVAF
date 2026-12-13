@@ -1887,7 +1887,7 @@ impl Ctx<'_> {
             BinaryOp::LesserEqualTest
             | BinaryOp::GreaterEqualTest
             | BinaryOp::LesserTest
-            | BinaryOp::GreaterTest => SignatureData::NUMERIC_COMPARISON,
+            | BinaryOp::GreaterTest => SignatureData::ORDER_COMPARISON,
 
             BinaryOp::Addition
             | BinaryOp::Multiplication

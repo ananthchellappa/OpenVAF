@@ -946,8 +946,24 @@ impl<'ll> Builder<'_, '_, 'll> {
                     .as_ptr()
             }
             Opcode::FIcast => NonNull::from(self.intrinsic(args, "llvm.lround.i32.f64")).as_ptr(),
-            Opcode::Seq => NonNull::from(self.strcmp(args, false)).as_ptr(),
-            Opcode::Sne => NonNull::from(self.strcmp(args, true)).as_ptr(),
+            Opcode::Seq => {
+                NonNull::from(self.strcmp(args, llvm_sys::LLVMIntPredicate::LLVMIntEQ)).as_ptr()
+            }
+            Opcode::Sne => {
+                NonNull::from(self.strcmp(args, llvm_sys::LLVMIntPredicate::LLVMIntNE)).as_ptr()
+            }
+            Opcode::Slt => {
+                NonNull::from(self.strcmp(args, llvm_sys::LLVMIntPredicate::LLVMIntSLT)).as_ptr()
+            }
+            Opcode::Sle => {
+                NonNull::from(self.strcmp(args, llvm_sys::LLVMIntPredicate::LLVMIntSLE)).as_ptr()
+            }
+            Opcode::Sgt => {
+                NonNull::from(self.strcmp(args, llvm_sys::LLVMIntPredicate::LLVMIntSGT)).as_ptr()
+            }
+            Opcode::Sge => {
+                NonNull::from(self.strcmp(args, llvm_sys::LLVMIntPredicate::LLVMIntSGE)).as_ptr()
+            }
             Opcode::Sqrt => NonNull::from(self.intrinsic(args, "llvm.sqrt.f64")).as_ptr(),
             Opcode::Exp => NonNull::from(self.intrinsic(args, "llvm.exp.f64")).as_ptr(),
             Opcode::Ln => NonNull::from(self.intrinsic(args, "llvm.log.f64")).as_ptr(),
@@ -1070,13 +1086,15 @@ impl<'ll> Builder<'_, '_, 'll> {
         }
     }
 
-    unsafe fn strcmp(&mut self, args: &[Value], invert: bool) -> &'ll llvm_sys::LLVMValue {
+    /// Compares two strings: `predicate` is how the value of `strcmp` compares with 0.
+    /// `strcmp` orders two strings by their first bytes that differ, taken as unsigned
+    /// values, and a string comes after each of its beginnings: the lexicographical ordering.
+    unsafe fn strcmp(
+        &mut self,
+        args: &[Value],
+        predicate: llvm_sys::LLVMIntPredicate,
+    ) -> &'ll llvm_sys::LLVMValue {
         let res = self.intrinsic(args, "strcmp");
-        let predicate = if invert {
-            llvm_sys::LLVMIntPredicate::LLVMIntNE
-        } else {
-            llvm_sys::LLVMIntPredicate::LLVMIntEQ
-        };
 
         NonNull::new(llvm_sys::core::LLVMBuildICmp(
             self.llbuilder,

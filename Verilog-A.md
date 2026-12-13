@@ -52,6 +52,7 @@ Verilog-A constructs that do not introduce hidden state
 - the compiler directives of Verilog and Verilog-AMS that an analog block has no use for (`` `timescale ``, `` `default_nettype ``, `` `begin_keywords `` and the others) are read, and `__VAMS_ENABLE__` is defined (see [Compiler directives](#compiler-directives))
 - `` `__FILE__ `` and `` `__LINE__ `` (see [`__FILE__` and `__LINE__`](#__file__-and-__line__))
 - the escape sequences of a string literal: `\n`, `\t`, `\\`, `\"` and `\ddd` (see [Special characters in strings](#special-characters-in-strings))
+- the order of two strings, `name < other`, `<=`, `>` and `>=`, and the conditional operator with two strings, `sel ? "on" : "off"` (see [The operators of strings](#the-operators-of-strings))
 - `$discontinuity`
 - monitored events `cross()`, `above()`, `timer()`, and `absdelta()`, and lists of events (see [Monitored events](#monitored-events))
 - named events: `event a;`, `-> a;`, `@(a)` (see [Named events](#named-events))
@@ -1474,6 +1475,25 @@ When a module prints is the simulator's side: the module passes the text to the 
 
 Tests: `display_widths` (every width form of every format, comparisons with and without a format, null arguments, with `-s` and without), `display_formats`, the ui test `display_args.va` (21 errors, each on its line), `null_arguments.va`. In ngspice: `local-probes/ngspice-ver_55/display/run.py`, 42 checks.
 
+The operators of strings
+========================
+"Verilog-AMS provides a set of operators that can be used to manipulate combinations of string variables and string literals. The basic operators defined on the string data type are listed in Table 3-3." (Verilog-AMS 2023, 3.3)
+
+- `==` and `!=` compare two strings, as before.
+- `<`, `<=`, `>` and `>=` give the order of two strings: "Comparison. Relational operators return 1 if the corresponding condition is true using the lexicographical ordering of the two strings Str1 and Str2. Both operands can be of type string, or one of them can be a string literal which is implicitly converted to a string type for the comparison." (Table 3-3) An operand is a parameter, a variable, a literal, the value of a function or of a conditional operator. Before, each of the four was an error (`typed mismatch invalid function arguments`).
+- The order is that of the bytes of the two strings, the one of C's `strcmp`: the first byte that differs decides, by its value from 0 to 255, and a string comes after each of its beginnings. `"ab" < "abc"`, `"" < "a"`, `"Z" < "a"` (capital letters come before small ones), and the bytes of a character that is not ASCII come after every ASCII character.
+- Two literals are compared in the same way: `"b" > "abc"` is 1. The table speaks of operands of which at least one is of type string; of the literal alone the standard says that "In Verilog, string literals behave like packed arrays of a width that is a multiple of 8 bits", and two such arrays are compared as numbers, where the shorter one is the smaller one. An analog block of this compiler has no such arrays: a literal is a string wherever it stands, also in `==`.
+- A string and a number have no order: `name < 1` is an error (`type mismatch: expected string value but found integer literal`).
+- `sel ? "one" : "zero"` is a string: "If expression1 evaluates to false (0), then expression3 is evaluated and used as the result of the conditional expression. If expression1 evaluates to true (any value other than zero (0)), then expression2 is evaluated and used as the result." (4.2.12) The two values are literals, parameters, variables or any other string values; the condition is a number and can be known only when the module runs (`V(a, b) > 0.5 ? name : "lit"`). The value can be assigned, compared, be the expression of a `case`, an argument of a function or of `$strobe`, the default of a string parameter, a value of another conditional operator. Before, it was an error (`typed mismatch invalid function arguments`).
+- A string and a number are no pair of values (`sel ? "a" : 1`), a string is no value for a real variable (`y = sel ? "a" : "b";`), and a string is no condition (`name ? "a" : "b"`): each is a `type mismatch` error.
+- The order of two strings that the compiler both knows (two literals, or variables that hold literals) is computed when the module runs, not when it is compiled. Equality of two such strings is computed when the module is compiled, as before.
+
+Not supported: the concatenation `{a, b}` and the replication `{n{a}}` of strings (`type mismatch: expected string value but found string[0:1] value`). Their value is a new string that is made when the module runs, and a module has no memory of its own for one.
+
+Checked in ngspice with KLU and with Sparse and in VACASK, with `-s` and without (`local-probes/ngspice-ver_55/strings`, 80 checks): twelve models with eight sets of parameters each, swept over 13 voltages.
+
+Tests: `strings_conditional` (10 statements, 4 that are refused), `strings_ordering` (11 statements, 3 that are refused) and `strings_nul_in_a_literal` (3 statements), each with `-s` and without and with 12 sets of parameters, among them an empty string, a string that is the beginning of the other, capital letters, a character that is not ASCII and two strings of 64 characters that differ in the last one; in `mir_opt` `order_of_two_string_constants` and `order_and_equality_of_string_constants`.
+
 Special characters in strings
 =============================
 "Certain characters can only be used in a string literal when preceded by an introductory character called an escape character. Table 2-2 lists these characters in the right-hand column, with the escape sequence that represents the character in the left-hand column." (Verilog-AMS 2023, 2.7) The table has `\n` ("New line character"), `\t` ("Tab character"), `\\`, `\"` and `\ddd`, "A character specified in 1–3 octal digits".
@@ -1481,9 +1501,10 @@ Special characters in strings
 - A literal is read once, from its left end. `"C:\\new"` is `C:\new`: the two backslashes are one backslash, and the `n` behind them is a letter. Before, the sequences were replaced one kind after the other, `\n` first: the same literal was `C:\`, a new line and `ew`. `"a\\nb"` printed `a`, a new line and `b`, and `"c\\td"` a tab between `c` and `d`.
 - `"\101\102"` is `AB`. With fewer than three digits the sequence ends at the first character that is no octal digit ("If less than three characters are used, the following character shall not be an octal digit"): `"\7x"`. Before, such a sequence stayed as it was written, backslash and digits.
 - "Implementations may issue an error if the character represented is greater than \377." The compiler issues none: the value, which has nine bits at most, is the character.
+- `"hello\0world"` is `helloworld`: "All "\0" characters in the string literal are ignored (i.e., removed from the string)." (3.3, where "A string shall not contain the special character "\0"."), so `\0`, `\00` and `\000` are no character of the string. Before, the character with the value 0 stayed in the literal: where the compiler knew both strings it compared all of the text, and the compiled module compared the text up to that character, so that `s = "ab\0cd";` was equal neither to `"abcd"` nor to `"ab"` in one place and equal to `"ab"` in another.
 - A backslash in front of any other character stays, with that character (`"50\%"`), as before. A backslash at the end of a line leaves the end of the line, as before.
 
-Tests: `escape_sequences_are_read_from_the_left` in `openvaf/syntax/src/ast/expr_ext.rs` (18 literals). In ngspice and VACASK: the line `string|a\nb|AB|c\td` of `local-probes/ngspice-ver_55/file-line/run.py`.
+Tests: `escape_sequences_are_read_from_the_left` in `openvaf/syntax/src/ast/expr_ext.rs` (21 literals), `strings_nul_in_a_literal`. In ngspice and VACASK: the line `string|a\nb|AB|c\td` of `local-probes/ngspice-ver_55/file-line/run.py`.
 
 Escaped identifiers
 ===================

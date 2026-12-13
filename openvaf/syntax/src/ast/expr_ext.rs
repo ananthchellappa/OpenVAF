@@ -404,6 +404,10 @@ impl ast::StrLit {
 ///
 /// The text is read once from the left: the `\\` of `"C:\\new"` is a backslash, and the `n`
 /// behind it a letter.
+///
+/// A character with the value 0 is none of the string: "All "\0" characters in the string
+/// literal are ignored (i.e., removed from the string)." (3.3, with `"hello\0world"` that
+/// "sets s1 to "helloworld"").
 pub fn unescape(src: &str) -> String {
     let mut res = String::with_capacity(src.len());
     let mut chars = src.chars().peekable();
@@ -429,7 +433,9 @@ pub fn unescape(src: &str) -> String {
                 }
                 // "Implementations may issue an error if the character represented is
                 // greater than \377": the value has 9 bits at most and is taken as it is
-                res.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+                if code != 0 {
+                    res.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+                }
                 continue;
             }
             // not an escape sequence of the table
@@ -466,7 +472,11 @@ mod tests {
             (r"\7x", "\u{7}x"),
             (r"\1012", "A2"),
             (r"\60\061", "01"),
-            (r"\0", "\0"),
+            // the character 0 is none of the string
+            (r"\0", ""),
+            (r"hello\0world", "helloworld"),
+            (r"a\00b\000c\0", "abc"),
+            (r"\0000", "0"),
             // no escape sequence of the table: as it is written
             (r"50\% \x41 \8", "50\\% \\x41 \\8"),
             (r"end\", "end\\"),

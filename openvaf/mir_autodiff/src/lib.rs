@@ -77,6 +77,10 @@ fn zero_derivative(dfg: &DataFlowGraph, inst: Inst) -> bool {
             | Opcode::Fne
             | Opcode::Sne
             | Opcode::Bne
+            | Opcode::Slt
+            | Opcode::Sgt
+            | Opcode::Sge
+            | Opcode::Sle
             | Opcode::Br
             | Opcode::Jmp
     )
