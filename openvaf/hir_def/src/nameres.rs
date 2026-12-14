@@ -14,7 +14,7 @@ use syntax::{AstNode, Parse, SourceFile, TextRange};
 use self::diagnostics::DefDiagnostic;
 use crate::builtin::{insert_builtin_scope, BuiltIn, ParamSysFun};
 use crate::db::HirDefDB;
-use crate::item_tree::ArrayDims;
+use crate::item_tree::{bus_bit_name, ArrayDims, ModuleItem};
 use crate::nameres::diagnostics::PathResolveError;
 use crate::{
     AliasParamId, BlockId, BranchId, DisciplineId, FunctionArgId, FunctionId, GenvarId,
@@ -565,7 +565,11 @@ impl DefMap {
                             break *builtin;
                         }
 
-                        return Err(PathResolveError::NotFound { name: name.clone() });
+                        let array = self
+                            .module_of(start, db)
+                            .and_then(|module| array_of_instances(module, name, db));
+                        return Err(array
+                            .unwrap_or_else(|| PathResolveError::NotFound { name: name.clone() }));
                     }
                     DefMapSource::Function(_fun) => {
                         if let Some(builtin) = BUILTIN_SCOPE.get(name) {
@@ -781,12 +785,7 @@ impl DefMap {
                             found: *found,
                         });
                     }
-                    None => {
-                        return Err(PathResolveError::NotFoundIn {
-                            name: segment.clone(),
-                            scope: scope_name.clone(),
-                        })
-                    }
+                    None => return Err(current_map.not_found_in(scope, segment, scope_name, db)),
                 },
             }
 
@@ -822,11 +821,77 @@ impl DefMap {
                     _ => Ok(ResolvedPath::ScopeDefItem(*res)),
                 }
             }
-            None => {
-                Err(PathResolveError::NotFoundIn { name: name.clone(), scope: scope_name.clone() })
-            }
+            None => Err(current_map.not_found_in(scope, name, scope_name, db)),
         }
     }
+
+    /// What is wrong with a name that the scope `scope` of this map, with the name
+    /// `scope_name`, does not have
+    fn not_found_in(
+        &self,
+        scope: LocalScopeId,
+        name: &Name,
+        scope_name: &Name,
+        db: &dyn HirDefDB,
+    ) -> PathResolveError {
+        let array = match self.scopes[scope].origin {
+            ScopeOrigin::Module(module) => array_of_instances(module, name, db),
+            _ => None,
+        };
+        array.unwrap_or_else(|| PathResolveError::NotFoundIn {
+            name: name.clone(),
+            scope: scope_name.clone(),
+        })
+    }
+}
+
+/// What is wrong with `name`, which `module` has no item for, if it is about an array of
+/// instances of the module. The array is no item of the module: its elements are, each
+/// with the name `bus_bit_name(array, index)` (`x[0]`). `name` is the array without an
+/// index (`x`), or the array with an index that it has no element for (`x[2]`).
+fn array_of_instances(
+    module: ModuleId,
+    name: &Name,
+    db: &dyn HirDefDB,
+) -> Option<PathResolveError> {
+    let loc = module.lookup(db);
+    let tree = loc.item_tree(db);
+    // the numbers of the elements of the array `array`, in rising order
+    let elements = |array: &Name| -> Vec<i32> {
+        let mut found: Vec<i32> = tree[loc.id]
+            .items
+            .iter()
+            .filter_map(|item| match *item {
+                ModuleItem::Instantiation(id) => {
+                    let index = tree[id].array_index?;
+                    (tree[id].name == bus_bit_name(array, index)).then_some(index)
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_unstable();
+        found
+    };
+
+    if let Some(first) = elements(name).first() {
+        let element = bus_bit_name(name, *first);
+        return Some(PathResolveError::ArrayOfInstances { name: name.clone(), element });
+    }
+
+    let (array, index) = name.strip_suffix(']')?.rsplit_once('[')?;
+    index.parse::<i32>().ok()?;
+    let array = Name::resolve(array);
+    let found = elements(&array);
+    let (low, high) = (*found.first()?, *found.last()?);
+    let elements = match low == high {
+        true => format!("whose one element is '{}'", bus_bit_name(&array, low)),
+        false => format!(
+            "whose elements are '{}' to '{}'",
+            bus_bit_name(&array, low),
+            bus_bit_name(&array, high)
+        ),
+    };
+    Some(PathResolveError::NoElement { name: name.clone(), array, elements })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

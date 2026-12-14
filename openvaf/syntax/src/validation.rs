@@ -211,6 +211,15 @@ fn validate_literal(literal: ast::Literal, errors: &mut Vec<SyntaxError>) {
 }
 
 fn validate_path(path: ast::Path, errors: &mut Vec<SyntaxError>) {
+    // `x[0].mid`: the element of an array of instances is an instance by itself, with the
+    // number that the range of the array gives it, and the nodes of a module are fixed
+    // when it is compiled. The range is written with integer numbers, and so is the index.
+    if let Some(index) = path.qualifier_index() {
+        if !matches!(index.as_constexprval(), Some(ast::ConstExprValue::Int(_))) {
+            errors.push(SyntaxError::InstanceIndex { range: index.syntax().text_range() })
+        }
+    }
+
     if path.segment_kind() == Some(PathSegmentKind::Root) && path.parent_path().is_none() {
         errors.push(SyntaxError::IllegalRootSegment {
             path_segment: path.segment_token().unwrap().text_range(),

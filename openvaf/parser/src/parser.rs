@@ -8,7 +8,9 @@ use stdx::pretty::List;
 use crate::event::Event;
 use crate::token_set::TokenSet;
 use crate::SyntaxError;
-use crate::SyntaxKind::{self, EOF, ERROR, EVENT_KW, GENVAR_KW, IDENT, TOMBSTONE};
+use crate::SyntaxKind::{
+    self, DOT, EOF, ERROR, EVENT_KW, GENVAR_KW, IDENT, L_BRACK, R_BRACK, SEMICOLON, TOMBSTONE,
+};
 
 /// `Parser` struct provides the low-level API for
 /// navigating through the stream of tokens and
@@ -72,6 +74,27 @@ impl<'t> Parser<'t> {
 
     pub(crate) fn nth_at(&self, n: usize, kind: SyntaxKind) -> bool {
         self.nth(n) == kind
+    }
+
+    /// Whether the parser is at the bracket that opens the index of a name in a path
+    /// (`x[0].mid`): a period follows the bracket that closes it. This looks as far ahead
+    /// as the index is long, which `nth` does not; the end of a statement ends the search.
+    pub(crate) fn at_path_index(&self) -> bool {
+        let rest = self.tokens.get(self.pos as usize..).unwrap_or_default();
+        if rest.first() != Some(&L_BRACK) {
+            return false;
+        }
+        let mut depth = 0u32;
+        for (i, kind) in rest.iter().enumerate() {
+            match kind {
+                L_BRACK => depth += 1,
+                R_BRACK if depth == 1 => return rest.get(i + 1) == Some(&DOT),
+                R_BRACK => depth -= 1,
+                SEMICOLON => break,
+                _ => (),
+            }
+        }
+        false
     }
 
     /// Checks if the current token is the word `kw`. Such a word is a keyword only

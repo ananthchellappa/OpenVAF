@@ -26,6 +26,13 @@
 //! written by hand without instances: the same nodes, residuals and Jacobian. [`blocks`] has
 //! the paths through named blocks, [`refused`] what is an error, and [`generated`] makes
 //! files of modules with instances of each other and paths into them at every depth.
+//!
+//! "hierarchical_identifier ::= [ $root . ] { identifier [ [ constant_expression ] ] . }
+//! identifier" (Syntax 6-9), "Hierarchical names consist of instance names separated by
+//! periods, where an instance name can be an array element." (6.7), with the example
+//! `adder1[5].sum`. Before, the period behind the index was a syntax error. [`arrays`],
+//! [`refused_arrays`] and [`generated_arrays`] are the same tests with arrays of instances
+//! and paths into their elements (`x[0].mid`).
 
 use std::collections::HashMap;
 
@@ -422,10 +429,10 @@ fn different(found: &Seen, expected: &Seen) -> Option<String> {
 }
 
 /// What is wrong with a file of `top` and `twin`: `None` if the two are the same
-fn difference(name: &str, top: &str, twin: &str, compact: bool) -> Result<Option<String>> {
+fn difference(name: &str, src: &str, compact: bool) -> Result<Option<String>> {
     let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
         .join(format!("openvaf_hier_paths_{name}_{compact}.va"));
-    std::fs::write(&root_file, src(top, twin))?;
+    std::fs::write(&root_file, src)?;
     if let Some(said) = refusal(&root_file, compact) {
         return Ok(Some(format!("refused: {}", said.lines().next().unwrap_or_default())));
     }
@@ -449,7 +456,284 @@ pub fn twins() -> Result<()> {
     let mut wrong = Vec::new();
     for compact in [true, false] {
         for (k, (top, twin)) in cases.iter().enumerate() {
-            if let Some(what) = difference(&format!("twins_{k}"), top, twin, compact)? {
+            if let Some(what) = difference(&format!("twins_{k}"), &src(top, twin), compact)? {
+                wrong.push(format!("compact={compact} {top:?}: {what}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), 2 * cases.len(), wrong.join("\n"));
+    Ok(())
+}
+
+/// A module with an array of instances and paths into its elements
+const ARRAY_MODULES: &str = r#"module arrm(p, n);
+    inout p, n;
+    electrical p, n, mid;
+    parameter real q = 7.0;
+    leaf #(.g(4.0)) y[0:1](p, mid);
+    analog begin
+        I(mid, n) <+ q * V(mid, n);
+        I(p, n) <+ y[1].g * V(y[0].mid, n) + y[0].f(V(y[1].w[1], n)) + arrm.y[1].blk.k * V(arrm.y[0].br);
+    end
+endmodule
+"#;
+
+/// The front of the names that the items of the element `index` of the array of instances
+/// `name` have where it is flattened, without the two underscores: `x_0` and `x_m1`
+fn element(name: &str, index: i32) -> String {
+    match index < 0 {
+        true => format!("{name}_m{}", index.unsigned_abs()),
+        false => format!("{name}_{index}"),
+    }
+}
+
+/// What an instance `x` of `arrm` between `p` and `n` is in the module that has it
+fn arrm_twin(x: &str, p: &str, n: &str, q: &str) -> String {
+    let (y0, y1) = (format!("{x}__y_0"), format!("{x}__y_1"));
+    format!(
+        "electrical {x}__mid;\nparameter real {x}__q = {q};\n{}{}analog begin\n    I({x}__mid, {n}) \
+         <+ {x}__q * V({x}__mid, {n});\n    I({p}, {n}) <+ {y1}__g * V({y0}__mid, {n}) + \
+         {y0}__f(V({y1}__w[1], {n})) + 3.0 * V({y0}__br);\nend\n",
+        leaf_twin(&y0, p, &format!("{x}__mid"), "4.0"),
+        leaf_twin(&y1, p, &format!("{x}__mid"), "4.0")
+    )
+}
+
+/// The file of a case with an array of instances: [`src`] with [`ARRAY_MODULES`]
+fn array_src(top: &str, twin: &str) -> String {
+    src(top, twin).replacen("module top(", &format!("{ARRAY_MODULES}module top("), 1)
+}
+
+/// The items of `top` with paths into the elements of arrays of instances, and the items
+/// of `twin` that they are
+fn array_cases() -> Vec<(String, String)> {
+    // `leaf #(.g(2.0)) x[left:right](a, b);` and what its elements are
+    let x = |left: i32, right: i32| format!("leaf #(.g(2.0)) x[{left}:{right}](a, b);\n");
+    let x_flat = |indices: &[i32]| -> String {
+        indices.iter().map(|i| leaf_twin(&element("x", *i), "a", "b", "2.0")).collect()
+    };
+    // the paths of a statement as they are where the elements of `x` are flattened
+    let flat = |stmt: &str, indices: &[i32]| {
+        let mut stmt = stmt.replace("top.", "").replace("$root.", "");
+        for i in indices {
+            stmt = stmt
+                .replace(&format!("x[{i}].p"), "a")
+                .replace(&format!("x[{i}].n"), "b")
+                .replace(&format!("x[{i}]."), &format!("{}__", element("x", *i)));
+        }
+        stmt
+    };
+    let case = |left: i32, right: i32, stmt: &str| {
+        let indices: Vec<i32> = (left.min(right)..=left.max(right)).collect();
+        (
+            format!("{}{stmt}", x(left, right)),
+            format!("{}{}", x_flat(&indices), flat(stmt, &indices)),
+        )
+    };
+    let both = x_flat(&[0, 1]);
+    let busm =
+        "I(a, u[0]) <+ 2.0 * V(a, u[0]);\nI(u[0], u[1]) <+ 3.0 * V(u[0], u[1]);\nI(u[1], b) \
+                <+ 4.0 * V(u[1], b);\n";
+
+    vec![
+        // the potential of a net of an element: between two nets, and of one
+        case(0, 1, "analog I(a, c) <+ 3.0 * V(x[0].mid, b) + V(x[1].mid) + V(c, x[1].mid);"),
+        // an index below zero, a range that falls, and an array of one element
+        case(-1, 0, "analog I(a, c) <+ x[-1].g * V(x[-1].mid, x[0].mid) + x[-1].f(V(x[0].w[1]));"),
+        case(1, -1, "analog I(a, c) <+ 3.0 * V(x[-1].mid, x[1].mid) + x[0].h * V(x[0].w[1], b);"),
+        case(3, 3, "analog I(a, c) <+ x[3].g * V(x[3].mid, b) + I(x[3].br);"),
+        case(-2, -3, "analog I(a, c) <+ x[-3].g * V(x[-2].mid, b) + V(x[-3].w[0], x[-2].w[1]);"),
+        // a port of an element is the net that it is connected to
+        case(0, 1, "analog I(a, c) <+ 3.0 * V(x[0].p, x[1].n) + 2.0 * V(x[1].p, x[0].mid) + V(x[0].n);"),
+        // a bit of a bus of an element
+        case(0, 1, "analog I(a, c) <+ 3.0 * V(x[1].w[1], b) + V(x[0].w[0]) + V(x[0].w[0], x[1].w[1]);"),
+        // the potential and the flow of the named branches of an element
+        case(0, 1, "analog I(a, c) <+ 3.0 * V(x[0].br) + 2.0 * I(x[1].br) + I(x[1].vb) + V(x[0].vb);"),
+        // a parameter, a local parameter, an alias, and the parameter of a named block
+        case(
+            0,
+            1,
+            "analog I(a, c) <+ (x[1].g + 10.0 * x[0].h + 100.0 * x[1].ga + 1e3 * x[0].blk.k) * V(a, c);",
+        ),
+        // an analog function of an element
+        case(0, 1, "analog I(a, c) <+ x[1].f(V(c)) + x[0].f(x[1].g) * V(a, c);"),
+        // a contribution to an unnamed branch between the nets of two elements, and the
+        // flow of that branch
+        case(
+            0,
+            1,
+            "analog begin\nI(x[0].mid, x[1].mid) <+ 2.0 * V(x[0].mid, x[1].mid);\nI(a, c) <+ 0.5 * \
+             I(x[0].mid, x[1].mid);\nend",
+        ),
+        // contributions to the named branches of the elements
+        case(0, 1, "analog begin\nI(x[1].br) <+ 3.0 * V(c);\nV(x[0].vb) <+ 0.25 * V(c);\nend"),
+        // a branch of the module between the nets of two elements
+        case(0, 1, "branch (x[0].mid, x[1].w[1]) hb;\nanalog I(hb) <+ 2.0 * V(hb) + I(x[1].vb);"),
+        case(0, 1, "branch (x[1].p, x[0].w[0]) hb;\nanalog I(hb) <+ 2.0 * V(hb);"),
+        // the path starts with the name of the module, and with $root
+        case(
+            0,
+            1,
+            "analog I(a, c) <+ 3.0 * top.x[1].g * V(top.x[1].mid, top.b) + $root.top.x[0].g * \
+             V($root.top.x[0].mid, b);",
+        ),
+        // in a named block of the module, in a condition and in a loop
+        case(
+            0,
+            1,
+            "analog begin : tb\nreal t;\ninteger i;\nt = x[1].g;\nif (x[0].h > 1.0)\nI(a, c) <+ t * \
+             V(x[1].mid, c);\nfor (i = 0; i < x[0].blk.k; i = i + 1)\nI(a, c) <+ V(x[1].w[1], \
+             c);\nend",
+        ),
+        // in an analog operator and in ddx()
+        case(
+            0,
+            1,
+            "analog I(a, c) <+ ddt(1n * V(x[1].mid, b)) + ddx(V(x[0].mid, b) * V(x[0].mid, b), \
+             V(x[0].mid));",
+        ),
+        // blanks and comments around the index, a sign in front of it, and a macro as it
+        (
+            format!(
+                "`define K 1\n{}analog I(a, c) <+ 3.0 * V(x [ 0 ] . mid, b) + x/* the */[ +1 ]/* one \
+                 */./* gain */g * V(x[`K]\n.\nmid) + V(x\n[\n0\n]\n.\nw\n[\n1\n]\n, c);",
+                x(0, 1)
+            ),
+            format!(
+                "{both}analog I(a, c) <+ 3.0 * V(x_0__mid, b) + x_1__g * V(x_1__mid) + V(x_0__w[1], c);"
+            ),
+        ),
+        // the path is written before the instantiation
+        (
+            format!("analog I(a, c) <+ x[1].g * V(x[0].mid, b);\n{}", x(0, 1)),
+            format!("analog I(a, c) <+ x_1__g * V(x_0__mid, b);\n{both}"),
+        ),
+        // in the value that an instantiation assigns to a parameter of an instance that is
+        // written behind the array, and of the elements of a second array
+        (
+            format!("{}leaf #(.g(2.0 * x[1].g + x[0].blk.k)) x2(c, b);", x(0, 1)),
+            format!("{both}{}", leaf_twin("x2", "c", "b", "2.0 * x_1__g + 3.0")),
+        ),
+        (
+            format!(
+                "{}leaf #(.g(2.0 * x[1].g)) z[5:4](c, b);\nanalog I(a, c) <+ z[5].g * V(z[4].mid, \
+                 x[1].mid);",
+                x(0, 1)
+            ),
+            format!(
+                "{both}{}{}analog I(a, c) <+ z_5__g * V(z_4__mid, x_1__mid);",
+                leaf_twin("z_4", "c", "b", "2.0 * x_1__g"),
+                leaf_twin("z_5", "c", "b", "2.0 * x_1__g")
+            ),
+        ),
+        // two arrays and an instance in one instantiation
+        (
+            "leaf #(.g(2.0)) x[0:1](a, b), x2(c, b), w[2:3](c, a);\nanalog I(a, c) <+ x[1].g * \
+             V(w[3].mid, x2.mid) + w[2].h * V(w[2].w[1], x[0].w[0]);"
+                .to_owned(),
+            format!(
+                "{both}{}{}{}analog I(a, c) <+ x_1__g * V(w_3__mid, x2__mid) + w_2__h * \
+                 V(w_2__w[1], x_0__w[0]);",
+                leaf_twin("x2", "c", "b", "2.0"),
+                leaf_twin("w_2", "c", "a", "2.0"),
+                leaf_twin("w_3", "c", "a", "2.0")
+            ),
+        ),
+        // the elements are connected to the bits of a bus: the net of a port of an element
+        (
+            "electrical [0:1] u;\nleaf #(.g(2.0)) x[0:1](a, u);\nanalog I(a, c) <+ 3.0 * V(x[1].n, \
+             c) + V(x[0].n, x[1].mid) + V(x[0].p, top.x[1].n);"
+                .to_owned(),
+            format!(
+                "electrical [0:1] u;\n{}{}analog I(a, c) <+ 3.0 * V(u[1], c) + V(u[0], x_1__mid) + \
+                 V(a, u[1]);",
+                leaf_twin("x_0", "a", "u[0]", "2.0"),
+                leaf_twin("x_1", "a", "u[1]", "2.0")
+            ),
+        ),
+        // the bits of a bus port of an element are the nets that they are connected to
+        (
+            "electrical [0:1] u;\nbusm z[0:1](a, b, u);\nanalog I(a, c) <+ 5.0 * V(z[1].d[1], c) + \
+             V(z [ 0 ] . d [ 0 ], top.z[1].d[1]);"
+                .to_owned(),
+            format!(
+                "electrical [0:1] u;\nanalog begin\n{busm}{busm}I(a, c) <+ 5.0 * V(u[1], c) + V(u[0], \
+                 u[1]);\nend"
+            ),
+        ),
+        // an array of instances of a module with an instance
+        (
+            "midm #(.q(5.0)) y[0:1](a, c);\nanalog I(a, b) <+ y[1].y.g * V(y[0].y.mid, c) + y[1].q * \
+             V(y[0].mid, b) + y[0].y.blk.k * V(y[1].y.vb) + y[0].y.f(V(y[1].y.p, y[1].y.n));"
+                .to_owned(),
+            format!(
+                "{}{}analog I(a, b) <+ y_1__y__g * V(y_0__y__mid, c) + y_1__q * V(y_0__mid, b) + 3.0 \
+                 * V(y_1__y__vb) + y_0__y__f(V(a, y_1__mid));",
+                midm_twin("y_0", "a", "c", "5.0"),
+                midm_twin("y_1", "a", "c", "5.0")
+            ),
+        ),
+        // an instance of a module with an array of instances, and the paths of that module
+        (
+            "arrm #(.q(5.0)) z1(a, c);\nanalog I(a, b) <+ z1.y[1].g * V(z1.y[0].mid, c) + z1.q * \
+             V(z1.mid, b) + z1.y[0].f(V(z1.y[1].p, z1.y[1].n)) + top.z1.y[1].blk.k * \
+             V($root.top.z1.y[0].w[1]);"
+                .to_owned(),
+            format!(
+                "{}analog I(a, b) <+ z1__y_1__g * V(z1__y_0__mid, c) + z1__q * V(z1__mid, b) + \
+                 z1__y_0__f(V(a, z1__mid)) + 3.0 * V(z1__y_0__w[1]);",
+                arrm_twin("z1", "a", "c", "5.0")
+            ),
+        ),
+        // an array of instances of such a module: two indices in a path
+        (
+            "arrm z[-1:0](a, c);\nanalog I(a, b) <+ V(z[-1].y[1].mid, z[0].y[0].mid) + z[0].y[1].h * \
+             V(z[0].mid, z[-1].mid) + V(z[-1].y[0].w[0], c);"
+                .to_owned(),
+            format!(
+                "{}{}analog I(a, b) <+ V(z_m1__y_1__mid, z_0__y_0__mid) + z_0__y_1__h * V(z_0__mid, \
+                 z_m1__mid) + V(z_m1__y_0__w[0], c);",
+                arrm_twin("z_m1", "a", "c", "7.0"),
+                arrm_twin("z_0", "a", "c", "7.0")
+            ),
+        ),
+        // a module that names itself in its paths, as the elements of an array
+        (
+            "selfm #(.g(2.0)) s[0:1](a, c);\nanalog I(a, b) <+ s[0].g * V(s[0].mid, s[1].mid) + \
+             s[1].blk.k * V(s[1].mid);"
+                .to_owned(),
+            format!(
+                "{}{}analog I(a, b) <+ s_0__g * V(s_0__mid, s_1__mid) + 3.0 * V(s_1__mid);",
+                selfm_twin("s_0", "a", "c", "2.0", true, true),
+                selfm_twin("s_1", "a", "c", "2.0", true, true)
+            ),
+        ),
+        // a named block in a block has the name of the array: a path with an index leads
+        // into an element, and one without into the block
+        (
+            format!(
+                "{}analog begin : outer\nbegin : x\nparameter real k = 5.0;\nend\nI(a, c) <+ x.k * \
+                 V(x[0].mid, b) + outer.x.k * V(x[1].mid, c);\nend",
+                x(0, 1)
+            ),
+            format!("{both}analog I(a, c) <+ 5.0 * V(x_0__mid, b) + 5.0 * V(x_1__mid, c);"),
+        ),
+    ]
+}
+
+/// A module with paths into the elements of its arrays of instances is the module that has
+/// the items of the elements itself
+pub fn arrays() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let cases = array_cases();
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        for (k, (top, twin)) in cases.iter().enumerate() {
+            let src = array_src(top, twin);
+            if let Some(what) = difference(&format!("arrays_{k}"), &src, compact)? {
                 wrong.push(format!("compact={compact} {top:?}: {what}"));
             }
         }
@@ -618,6 +902,83 @@ pub fn refused() -> Result<()> {
     Ok(())
 }
 
+/// What is no path into an element of an array of instances: the items of `top` of each
+/// file are refused. The messages are in `test_data/ui/hier_path_array_errors.va`.
+pub fn refused_arrays() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let x = "leaf #(.g(2.0)) x[0:1](a, b);\n";
+    let x1 = "leaf #(.g(2.0)) x1(a, b);\n";
+    let cases = [
+        // the array has no element of that number
+        format!("{x}analog I(a, c) <+ V(x[2].mid, c);"),
+        format!("{x}analog I(a, c) <+ x[-1].g * V(a, c);"),
+        // the array itself has no items
+        format!("{x}analog I(a, c) <+ V(x.mid, c);"),
+        format!("{x}analog I(a, c) <+ x.g * V(a, c);"),
+        // an index that is not written as a number
+        format!("{x}integer i;\nanalog begin\ni = 1;\nI(a, c) <+ V(x[i].mid, c);\nend"),
+        format!("{x}parameter integer k = 1;\nanalog I(a, c) <+ V(x[k].mid, c);"),
+        format!("{x}analog I(a, c) <+ V(x[1 - 1].mid, c);"),
+        format!("{x}analog I(a, c) <+ V(x[(1)].mid, c);"),
+        format!("{x}analog I(a, c) <+ V(x[1.0].mid, c);"),
+        format!("{x}analog I(a, c) <+ V(x[\"0\"].mid, c);"),
+        format!("{x}analog I(a, c) <+ V(x[0:1].mid, c);"),
+        format!("{x}analog I(a, c) <+ V(x[].mid, c);"),
+        // two indices
+        format!("{x}analog I(a, c) <+ V(x[0][1].mid, c);"),
+        // an index at what is no array of instances
+        format!("{x1}analog I(a, c) <+ V(x1[0].mid, c);"),
+        format!("{x1}analog I(a, c) <+ V(x1.mid[0].w, c);"),
+        format!("{x1}analog I(a, c) <+ x1.blk[0].k * V(a, c);"),
+        format!("{x1}analog I(a, c) <+ V(top[0].x1.mid, c);"),
+        format!("{x1}analog I(a, c) <+ V($root[0].top.x1.mid, c);"),
+        "analog I(a, c) <+ V(leaf[0].mid, c);".to_owned(),
+        // "It shall be an error to access analog variables hierarchically."
+        format!("{x}analog I(a, c) <+ x[0].v * V(a, c);"),
+        format!("{x}analog begin\nx[1].v = 1.0;\nI(a, c) <+ V(a, c);\nend"),
+        // "parameter declaration statements shall not make out-of-module references"
+        format!("{x}parameter real q = x[0].g;\nanalog I(a, c) <+ q * V(a, c);"),
+        // what the element does not have
+        format!("{x}analog I(a, c) <+ V(x[0].nothing, c);"),
+        format!("{x}analog I(a, c) <+ V(x[0].mid.x, c);"),
+        // an element is no value and no net
+        format!("{x}analog I(a, c) <+ x[0] * V(a, c);"),
+        format!("{x}analog I(a, c) <+ V(x[0], c);"),
+        // a port is connected to a net of the module
+        format!("{x}leaf x2(x[0].mid, c);"),
+        // the hierarchy detection functions say how the module itself was instantiated
+        format!("{x}analog I(a, c) <+ ($param_given(x[0].g) ? 1.0 : 2.0) * V(a, c);"),
+        format!("{x}analog I(a, c) <+ ($port_connected(x[1].p) ? 1.0 : 2.0) * V(a, c);"),
+        // a parameter refers to what is written before it: the value that an instantiation
+        // assigns leads into an element that is written behind it, or into its own array
+        format!("leaf #(.g(2.0 * x[0].g)) x2(c, b);\n{x}"),
+        "leaf #(.g(2.0 * x[1].h)) x[0:1](c, b);".to_owned(),
+        // the items of the element 0 of `x` and those of an instance `x_0` have one name
+        format!("{x}leaf x_0(c, b);\nanalog I(a, c) <+ V(x[0].mid, x_0.mid);"),
+    ];
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        for (k, items) in cases.iter().enumerate() {
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_hier_paths_refused_arrays_{k}_{compact}.va"));
+            std::fs::write(&root_file, array_src(items, ""))?;
+            let accepted = std::panic::catch_unwind(|| {
+                refusal(&root_file, compact).is_none() && compiles(&root_file, compact)
+            });
+            match accepted {
+                Ok(false) => (),
+                Ok(true) => wrong.push(format!("compact={compact} {items:?}: compiles")),
+                Err(_) => wrong.push(format!("compact={compact} {items:?}: the compiler panics")),
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), 2 * cases.len(), wrong.join("\n"));
+    Ok(())
+}
+
 /// A generated module `m<k>(p, n)`: a conductance `g` between `p` and its net `mid`, one of
 /// `c` between `mid` and `n`, a function `f(x) = fc * x`, instances of the modules before
 /// it, and statements with paths into them
@@ -639,6 +1000,17 @@ struct Instance {
     /// `#(.g(factor * g))` with the `g` of the module that has the instance, the value of
     /// its own parameter without
     factor: Option<f64>,
+    /// For an element of an array of instances its index, and for the first element the
+    /// range `[left:right]` of the array as it is declared
+    element: Option<(i32, Option<(i32, i32)>)>,
+}
+
+impl Instance {
+    /// The front of the names of its items in the module that has it, without the two
+    /// underscores
+    fn front(&self) -> String {
+        self.element.map_or(self.name.to_owned(), |(index, _)| element(self.name, index))
+    }
 }
 
 /// `I(p, n) <+ coef * <param>.g * <fun>.f(V(<hi>, <lo>));`: each of the four is a path of
@@ -670,8 +1042,9 @@ fn descent<'a>(rng: &mut Rng, all: &'a [Made], instances: &'a [Instance]) -> Vec
 }
 
 /// The modules of a file: each has up to three instances of the modules before it, and no
-/// more than `limit` where they are flattened
-fn made(rng: &mut Rng, modules: usize, limit: usize) -> Vec<Made> {
+/// more than `limit` where they are flattened. With `arrays` one instantiation in two is an
+/// array of one to three instances, with a range that rises or falls and starts at -2 to 2.
+fn made(rng: &mut Rng, modules: usize, limit: usize, arrays: bool) -> Vec<Made> {
     const NAMES: [&str; 6] = ["x", "y", "u", "x_0", "xy", "mid_"];
     let mut all: Vec<Made> = Vec::new();
     let mut sizes: Vec<usize> = Vec::new();
@@ -689,13 +1062,28 @@ fn made(rng: &mut Rng, modules: usize, limit: usize) -> Vec<Made> {
             }
             let first = rng.below(3);
             let second = (first + 1 + rng.below(2)) % 3;
-            size += sizes[module] + 1;
-            instances.push(Instance {
-                module,
-                name,
-                nets: [first, second],
-                factor: (!rng.chance(3)).then(|| rng.pick(&[0.5, 2.0, 3.0])),
-            });
+            let factor = (!rng.chance(3)).then(|| rng.pick(&[0.5, 2.0, 3.0]));
+            let mut elements = vec![None];
+            if arrays && rng.chance(2) {
+                let len = 1 + rng.below(3);
+                let low = rng.below(5) as i32 - 2;
+                let high = low + len as i32 - 1;
+                let range = if rng.chance(2) { (low, high) } else { (high, low) };
+                if size + len * (sizes[module] + 1) <= limit {
+                    elements =
+                        (low..=high).map(|i| Some((i, (i == low).then_some(range)))).collect();
+                }
+            }
+            let new: Vec<Instance> = elements
+                .into_iter()
+                .map(|element| Instance { module, name, nets: [first, second], factor, element })
+                .collect();
+            // `x_0__mid` is an item of the element 0 of `x` and of an instance `x_0`
+            if new.iter().any(|new| instances.iter().any(|inst| inst.front() == new.front())) {
+                continue;
+            }
+            size += new.len() * (sizes[module] + 1);
+            instances.extend(new);
         }
         let mut reads = Vec::new();
         for _ in 0..rng.below(5) {
@@ -730,6 +1118,9 @@ fn written(all: &[Made], k: usize, path: &[usize]) -> String {
     for &pos in path {
         let inst = &all[module].instances[pos];
         text.push_str(inst.name);
+        if let Some((index, _)) = inst.element {
+            text.push_str(&format!("[{index}]"));
+        }
         text.push('.');
         module = inst.module;
     }
@@ -748,8 +1139,14 @@ fn text(all: &[Made]) -> String {
         let mut instances = String::new();
         for inst in &made.instances {
             let assignment = inst.factor.map_or(String::new(), |f| format!(" #(.g({f:?} * g))"));
+            let range = match inst.element {
+                None => String::new(),
+                Some((_, Some((left, right)))) => format!("[{left}:{right}]"),
+                // an element behind the first one of its array
+                Some((_, None)) => continue,
+            };
             instances.push_str(&format!(
-                "    m{}{assignment} {}({}, {});\n",
+                "    m{}{assignment} {}{range}({}, {});\n",
                 inst.module, inst.name, NETS[inst.nets[0]], NETS[inst.nets[1]]
             ));
         }
@@ -823,7 +1220,7 @@ fn elaborate(
                 inst.module,
                 &nets[inst.nets[0]],
                 &nets[inst.nets[1]],
-                &format!("{prefix}{}__", inst.name),
+                &format!("{prefix}{}__", inst.front()),
                 value,
                 terms,
             )
@@ -900,6 +1297,15 @@ fn check(all: &[Made], k: usize, desc: &'static OsdiDescriptor) -> Result<Option
 /// file has the nodes and the currents of its instances and of what its paths read.
 /// `HIER_PATH_FILES` is the number of files.
 pub fn generated() -> Result<()> {
+    generated_files(false)
+}
+
+/// The same with arrays of instances and paths into their elements
+pub fn generated_arrays() -> Result<()> {
+    generated_files(true)
+}
+
+fn generated_files(arrays: bool) -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
     }
@@ -907,14 +1313,16 @@ pub fn generated() -> Result<()> {
     let files: usize =
         std::env::var("HIER_PATH_FILES").ok().and_then(|n| n.parse().ok()).unwrap_or(40);
     let mut wrong = Vec::new();
-    let (mut modules, mut paths) = (0, 0);
+    let (mut modules, mut paths, mut indexed) = (0, 0, 0);
     for seed in 0..files {
-        let mut rng = Rng::new(7700 + seed as u64);
+        let mut rng = Rng::new(if arrays { 9900 } else { 7700 } + seed as u64);
         let count = 2 + rng.below(5);
-        let all = made(&mut rng, count, 40);
+        let all = made(&mut rng, count, 40, arrays);
         let compact = seed % 2 == 0;
-        let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
-            .join(format!("openvaf_hier_paths_generated_{seed}.va"));
+        let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?.join(format!(
+            "openvaf_hier_paths_generated_{}{seed}.va",
+            if arrays { "arrays_" } else { "" }
+        ));
         std::fs::write(&root_file, text(&all))?;
         if let Some(said) = refusal(&root_file, compact) {
             wrong
@@ -929,6 +1337,25 @@ pub fn generated() -> Result<()> {
         for k in 0..all.len() {
             modules += 1;
             paths += all[k].reads.len();
+            // the statements with a path through an element of an array
+            indexed += all[k]
+                .reads
+                .iter()
+                .filter(|read| {
+                    let fun = read.fun.as_ref();
+                    [Some(&read.param), fun, Some(&read.hi.0), Some(&read.lo.0)]
+                        .into_iter()
+                        .flatten()
+                        .any(|path| {
+                            let mut module = k;
+                            path.iter().any(|&pos| {
+                                let inst = &all[module].instances[pos];
+                                module = inst.module;
+                                inst.element.is_some()
+                            })
+                        })
+                })
+                .count();
             if let Some(what) = check(&all, k, module(libs, &format!("m{k}")))? {
                 wrong.push(format!("seed {seed} module m{k}: {what}"));
             }
@@ -942,6 +1369,10 @@ pub fn generated() -> Result<()> {
     );
     // the generator makes what it is for
     assert!(paths >= 2 * files, "{paths} statements with paths in {files} files");
+    assert!(
+        if arrays { indexed >= files } else { indexed == 0 },
+        "{indexed} statements with a path through an element of an array in {files} files"
+    );
     Ok(())
 }
 
@@ -1013,6 +1444,103 @@ pub fn long_and_wide() -> Result<()> {
             let v = 0.3 + 0.001 * k as f64;
             sim.set_voltage(&format!("x{k}__mid"), v);
             expected += (k as f64 + 0.5) * (1.0 - v) + (k as f64 + 0.5) * (v - 0.25);
+        }
+        instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+        instance.load_dae(&model, &mut sim);
+        let i = sim.read_residual("p").0;
+        assert!(
+            close(i, expected),
+            "wide, compact={compact}: {i:e} A leaves p, expected {expected:e}"
+        );
+    }
+    Ok(())
+}
+
+/// A chain of modules, each with an array of two instances of the one before it, and a
+/// module with an array of many instances: a path with `depth + 1` indices, and a path
+/// into each of `width` elements, with numbers below zero and above
+pub fn long_and_wide_arrays() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let (depth, width) = (6usize, 300i32);
+    let mut src = String::from(
+        "`include \"disciplines.vams\"\nmodule c0(p, n);\n    inout p, n;\n    electrical p, n, \
+         mid;\n    parameter real g = 2.0;\n    analog begin\n        I(p, mid) <+ g * V(p, \
+         mid);\n        I(mid, n) <+ 3.0 * V(mid, n);\n    end\nendmodule\n",
+    );
+    for k in 1..=depth {
+        src.push_str(&format!(
+            "module c{k}(p, n);\n    inout p, n;\n    electrical p, n;\n    c{} u[0:1](p, \
+             n);\nendmodule\n",
+            k - 1
+        ));
+    }
+    // u[1].u[0].u[1]. and so on
+    let path: String = (0..=depth).map(|k| format!("u[{}].", (k + 1) % 2)).collect();
+    src.push_str(&format!(
+        "module chain(p, n);\n    inout p, n;\n    electrical p, n;\n    c{depth} u[0:1](p, n);\n    \
+         analog I(p, n) <+ {path}g * V({path}mid, n);\nendmodule\n"
+    ));
+    let low = -width / 2;
+    src.push_str(&format!(
+        "module wide(p, n);\n    inout p, n;\n    electrical p, n;\n    c0 #(.g(0.5)) x[{}:{low}](p, \
+         n);\n",
+        low + width - 1
+    ));
+    for k in low..low + width {
+        src.push_str(&format!(
+            "    analog I(p, n) <+ {}.0 * x[{k}].g * V(x[{k}].mid, n);\n",
+            k - low
+        ));
+    }
+    src.push_str("endmodule\n");
+
+    for compact in [true, false] {
+        let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf_hier_paths_long_and_wide_arrays_{compact}.va"));
+        std::fs::write(&root_file, &src)?;
+        assert_eq!(refusal(&root_file, compact), None);
+        let libs = compile_and_load_modules(&root_file, compact);
+
+        // `chain`: 2 S between p and the net `mid` of each of the 2^(depth + 1) modules at
+        // the end, and 2 * V(mid, n) of the one that the path leads to
+        let desc = module(libs, "chain");
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        let mids = sim.nodes.iter().filter(|node| node.ends_with("__mid")).count();
+        assert_eq!(mids, 1 << (depth + 1), "chain, compact={compact}");
+        let mid: String =
+            (0..=depth).map(|k| format!("u_{}__", (k + 1) % 2)).collect::<String>() + "mid";
+        sim.set_voltage("p", 1.0);
+        sim.set_voltage("n", 0.25);
+        sim.set_voltage(&mid, 0.5);
+        instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+        instance.load_dae(&model, &mut sim);
+        let i = sim.read_residual("p").0;
+        let expected = 2.0 * (mids - 1) as f64 + 2.0 * 0.5 + 2.0 * 0.25;
+        assert!(
+            close(i, expected),
+            "chain, compact={compact}: {i:e} A leaves p, expected {expected:e}"
+        );
+
+        // `wide`: the conductance 0.5 of each element, and its number above the lowest
+        // one times 0.5 * V(mid, n) of it
+        let desc = module(libs, "wide");
+        let model = desc.new_model();
+        model.process_params()?;
+        let mut instance = model.new_instance();
+        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+        sim.set_voltage("p", 1.0);
+        sim.set_voltage("n", 0.25);
+        let mut expected = 0.0;
+        for k in low..low + width {
+            let v = 0.3 + 0.001 * (k - low) as f64;
+            sim.set_voltage(&format!("{}__mid", element("x", k)), v);
+            expected += 0.5 * (1.0 - v) + (k - low) as f64 * 0.5 * (v - 0.25);
         }
         instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
         instance.load_dae(&model, &mut sim);

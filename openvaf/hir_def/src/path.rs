@@ -1,6 +1,8 @@
 use stdx::{impl_debug, pretty};
-use syntax::ast::{self, PathSegmentKind};
+use syntax::ast::{self, ConstExprValue, PathSegmentKind};
 use syntax::name::{AsIdent, AsName, Name};
+
+use crate::item_tree::bus_bit_name;
 
 #[derive(PartialEq, Eq, Clone, Hash)]
 pub struct Path {
@@ -26,6 +28,14 @@ impl Path {
             }
 
             (Some(mut prefix), PathSegmentKind::Name) => {
+                // `x[0].mid`: the element 0 of the array of instances `x` is an instance
+                // with the name `x[0]`, as the item tree has it. An index that is not
+                // written as an integer number is a syntax error.
+                if let Some(index) = syntax.qualifier_index() {
+                    let ConstExprValue::Int(index) = index.as_constexprval()? else { return None };
+                    let array = prefix.segments.pop()?;
+                    prefix.segments.push(bus_bit_name(&array, index));
+                }
                 prefix.segments.push(segment.as_name());
                 Some(prefix)
             }

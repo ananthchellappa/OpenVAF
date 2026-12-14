@@ -1,0 +1,164 @@
+error: the index of an instance in a path must be an integer number
+   --> /hier_path_array_errors.va:48:17
+   |
+48 |         t = V(x[i].mid, b); // error: the index of an instance in a path must be an integer number
+   |                 ^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+
+error: the index of an instance in a path must be an integer number
+   --> /hier_path_array_errors.va:49:15
+   |
+49 |         t = x[k].g; // error: the index of an instance in a path must be an integer number
+   |               ^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+
+error: the index of an instance in a path must be an integer number
+   --> /hier_path_array_errors.va:50:17
+   |
+50 |         t = V(x[1 - 1].mid, b); // error: the index of an instance in a path must be an integer number
+   |                 ^^^^^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+
+error: the index of an instance in a path must be an integer number
+   --> /hier_path_array_errors.va:51:15
+   |
+51 |         t = x[1.0].g; // error: the index of an instance in a path must be an integer number
+   |               ^^^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+
+error: the index of an instance in a path must be an integer number
+   --> /hier_path_array_errors.va:52:17
+   |
+52 |         t = V(x[x[1].g].mid, b); // error: the index of an instance in a path must be an integer number
+   |                 ^^^^^^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+
+error: the index of an instance in a path must be an integer number
+   --> /hier_path_array_errors.va:53:17
+   |
+53 |         t = V(x[u[0]].mid, b); // error: the index of an instance in a path must be an integer number
+   |                 ^^^^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+
+error: the index of an instance in a path must be an integer number
+   --> /hier_path_array_errors.va:54:15
+   |
+54 |         t = x[(0)].g; // error: the index of an instance in a path must be an integer number
+   |               ^^^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+
+error: 'x[2]' is no element of the array of instances 'x', whose elements are 'x[0]' to 'x[1]'
+   --> /hier_path_array_errors.va:41:15
+   |
+41 |         t = V(x[2].mid, b); // error: 'x[2]' is no element of the array of instances 'x', whose elements are 'x[0]' to 'x[1]'
+   |               ^^^^^^^^ no element
+
+error: 'x[-1]' is no element of the array of instances 'x', whose elements are 'x[0]' to 'x[1]'
+   --> /hier_path_array_errors.va:42:13
+   |
+42 |         t = x[-1].g; // error: 'x[-1]' is no element of the array of instances 'x', whose elements are 'x[0]' to 'x[1]'
+   |             ^^^^^^^ no element
+
+error: 'x[5]' is no element of the array of instances 'x', whose elements are 'x[0]' to 'x[1]'
+   --> /hier_path_array_errors.va:43:13
+   |
+43 |         t = top.x[5].g; // error: 'x[5]' is no element of the array of instances 'x', whose elements are 'x[0]' to 'x[1]'
+   |             ^^^^^^^^^^ no element
+
+error: 'z[3]' is no element of the array of instances 'z', whose one element is 'z[-2]'
+   --> /hier_path_array_errors.va:44:15
+   |
+44 |         t = V(z[3].mid, b); // error: 'z[3]' is no element of the array of instances 'z', whose one element is 'z[-2]'
+   |               ^^^^^^^^ no element
+
+error: 'x' is an array of instances: a path names one of them ('x[0]')
+   --> /hier_path_array_errors.va:45:15
+   |
+45 |         t = V(x.mid, b); // error: 'x' is an array of instances: a path names one of them ('x[0]')
+   |               ^^^^^ without an index
+
+error: 'x' is an array of instances: a path names one of them ('x[0]')
+   --> /hier_path_array_errors.va:46:13
+   |
+46 |         t = x.g; // error: 'x' is an array of instances: a path names one of them ('x[0]')
+   |             ^^^ without an index
+
+error: 'x' is an array of instances: a path names one of them ('x[0]')
+   --> /hier_path_array_errors.va:47:13
+   |
+47 |         t = top.x.g; // error: 'x' is an array of instances: a path names one of them ('x[0]')
+   |             ^^^^^^^ without an index
+
+error: 'x1[0]' was not found in the current scope
+   --> /hier_path_array_errors.va:55:15
+   |
+55 |         t = V(x1[0].mid, b); // error: 'x1[0]' was not found in the current scope
+   |               ^^^^^^^^^ not found
+
+error: 'blk[0]' was not found in 'x1'
+   --> /hier_path_array_errors.va:56:13
+   |
+56 |         t = x1.blk[0].k; // error: 'blk[0]' was not found in 'x1'
+   |             ^^^^^^^^^^^ not found
+
+error: 'top[0]' was not found in the current scope
+   --> /hier_path_array_errors.va:57:15
+   |
+57 |         t = V(top[0].x1.mid, b); // error: 'top[0]' was not found in the current scope
+   |               ^^^^^^^^^^^^^ not found
+
+error: variable 'v' cannot be reached through the instance 'x[0]'
+   --> /hier_path_array_errors.va:58:13
+   |
+58 |         t = x[0].v; // error: variable 'v' cannot be reached through the instance 'x[0]'
+   |             ^^^^^^ only nets, branches, parameters and analog functions can
+
+error: variable 'v' cannot be reached through the instance 'x[1]'
+   --> /hier_path_array_errors.va:59:9
+   |
+59 |         x[1].v = 1.0; // error: variable 'v' cannot be reached through the instance 'x[1]'
+   |         ^^^^^^ only nets, branches, parameters and analog functions can
+
+error: variable 'loc' cannot be reached through the instance 'x[1]'
+   --> /hier_path_array_errors.va:60:13
+   |
+60 |         t = x[1].blk.loc; // error: variable 'loc' cannot be reached through the instance 'x[1]'
+   |             ^^^^^^^^^^^^ only nets, branches, parameters and analog functions can
+
+error: 'nothing' was not found in 'x[0]'
+   --> /hier_path_array_errors.va:61:15
+   |
+61 |         t = V(x[0].nothing, b); // error: 'nothing' was not found in 'x[0]'
+   |               ^^^^^^^^^^^^ not found
+
+error: expected a scope but found node 'mid'
+   --> /hier_path_array_errors.va:62:15
+   |
+62 |         t = V(x[0].mid.x, b); // error: expected a scope but found node 'mid'
+   |               ^^^^^^^^^^ failed to resolve path
+
+error: the argument of $param_given leads into the instance 'x[0]': the function says how the module itself was instantiated
+   --> /hier_path_array_errors.va:63:26
+   |
+63 |         t = $param_given(x[0].g) ? 1.0 : 2.0; // error: the argument of $param_given leads into the instance 'x[0]': the function says how the module itself was instantiated
+   |                          ^^^^^^ a parameter or a port of this module is expected
+
+error: the argument of $port_connected leads into the instance 'x[1]': the function says how the module itself was instantiated
+   --> /hier_path_array_errors.va:64:29
+   |
+64 |         t = $port_connected(x[1].p) ? 1.0 : 2.0; // error: the argument of $port_connected leads into the instance 'x[1]': the function says how the module itself was instantiated
+   |                             ^^^^^^ a parameter or a port of this module is expected
+
+error: the declaration of a parameter refers into the instance 'x[0]'
+   --> /hier_path_array_errors.va:36:25
+   |
+36 |     parameter real q1 = x[0].g; // error: the declaration of a parameter refers into the instance 'x[0]'
+   |                         ^^^^^^ out-of-module reference
+

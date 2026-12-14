@@ -29,6 +29,12 @@ pub enum PathResolveError {
     // port_scalar_expression )" (Verilog-AMS 2023, Syntax 9-14): the hierarchy detection
     // functions say how the module of the statement was instantiated
     DetectionOfInstance { function: &'static str, instance: Name },
+    // The name of an array of instances without an index: the array is no item of the
+    // module, its elements are (`element` is the first one)
+    ArrayOfInstances { name: Name, element: Name },
+    // An index that the array of instances `array` has no element for: `elements` says
+    // which ones it has
+    NoElement { name: Name, array: Name, elements: String },
 }
 
 impl_display! {
@@ -42,6 +48,8 @@ impl_display! {
         PathResolveError::NotReached {name, found, instance} => "{} '{}' cannot be reached through the instance '{}'", found.item_kind(), name, instance;
         PathResolveError::ParamDeclOutOfModule {instance} => "the declaration of a parameter refers into the instance '{}'", instance;
         PathResolveError::DetectionOfInstance {function, instance} => "the argument of {} leads into the instance '{}': the function says how the module itself was instantiated", function, instance;
+        PathResolveError::ArrayOfInstances {name, element} => "'{}' is an array of instances: a path names one of them ('{}')", name, element;
+        PathResolveError::NoElement {name, array, elements} => "'{}' is no element of the array of instances '{}', {}", name, array, elements;
     }
 }
 
@@ -64,6 +72,8 @@ impl PathResolveError {
             PathResolveError::DetectionOfInstance { .. } => {
                 "a parameter or a port of this module is expected".to_owned()
             }
+            PathResolveError::ArrayOfInstances { .. } => "without an index".to_owned(),
+            PathResolveError::NoElement { .. } => "no element".to_owned(),
         }
     }
 }

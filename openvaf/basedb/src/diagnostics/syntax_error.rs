@@ -384,6 +384,17 @@ impl Diagnostic for SyntaxError {
                     }])
                     .with_notes(vec!["help: a named event is triggered and waited for by its name, in the module that declares it".to_owned()])
             }
+            SyntaxError::InstanceIndex { range } => {
+                let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id,
+                        range: range.into(),
+                        message: "not an integer number".to_owned(),
+                    }])
+                    .with_notes(vec!["help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')".to_owned()])
+            }
             SyntaxError::IllegalInfToken { range } => {
                 let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
                 Report::error().with_labels(vec![Label {

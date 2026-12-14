@@ -53,6 +53,13 @@ impl ast::Path {
         successors(Some(self.clone()), ast::Path::parent_path).last().unwrap()
     }
 
+    /// `x[0].mid`: the index of the name in front of the period, which selects one element
+    /// of an array of instances. The names in front of the period are the
+    /// [`qualifier`](ast::Path::qualifier).
+    pub fn qualifier_index(&self) -> Option<ast::Expr> {
+        self.syntax().children().find_map(ast::Expr::cast)
+    }
+
     pub fn segment_token(&self) -> Option<SyntaxToken> {
         self.syntax()
             .children_with_tokens()

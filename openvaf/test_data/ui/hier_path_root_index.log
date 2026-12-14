@@ -1,0 +1,15 @@
+error: unexpected token '.'; expected ','
+   --> /hier_path_root_index.va:18:33
+   |
+18 |     analog I(a, b) <+ V($root[0].top.x1.mid, b);
+   |                                 ^ expected ','
+
+error: $root is only allowed as a prefix
+   --> /hier_path_root_index.va:18:25
+   |
+18 |     analog I(a, b) <+ V($root[0].top.x1.mid, b);
+   |                         ^^^^^
+   |                         |   |
+   |                         |   .<identifier> might be missing here
+   |                         '$root' must be a prefix
+

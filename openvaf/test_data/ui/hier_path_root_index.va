@@ -1,0 +1,19 @@
+// "hierarchical_identifier ::= [ $root . ] { identifier [ [ constant_expression ] ] . } identifier"
+// (Verilog-AMS 2023, Syntax 6-9): a name of a path can have an index, $root has none.
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n, mid;
+    analog begin
+        I(p, mid) <+ V(p, mid);
+        I(mid, n) <+ V(mid, n);
+    end
+endmodule
+
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, b);
+    analog I(a, b) <+ V($root[0].top.x1.mid, b);
+endmodule

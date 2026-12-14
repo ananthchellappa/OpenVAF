@@ -71,6 +71,11 @@ pub enum SyntaxError {
     HierarchicalEventName {
         range: TextRange,
     },
+    /// `x[i].mid`: the index of an element of an array of instances that is not written
+    /// as an integer number
+    InstanceIndex {
+        range: TextRange,
+    },
     IllegalInfToken {
         range: TextRange,
     },
@@ -147,6 +152,7 @@ impl_display! {
         IllegalNullArg{fun, pos, ..} => "argument {} of '{}' must be given", pos, fun;
         EventArray{name, ..} => "named event '{}' is declared as an array, which is not supported", name;
         HierarchicalEventName{..} => "a hierarchical name of a named event is not supported";
+        InstanceIndex{..} => "the index of an instance in a path must be an integer number";
         IllegalInfToken{..} => "unexpected token 'inf'; expected an expression";
         UnitsExpectedStringLiteral{..} => "'units' attribute must be a string literal";
         IllegalDisciplineAttrIdent{..} => "illegal discipline attribute identifier!";

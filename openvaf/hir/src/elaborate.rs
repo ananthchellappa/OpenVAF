@@ -73,6 +73,7 @@
 //! names the net the bit is bound to. Any other index stays an index, of
 //! the bus that the port is connected to (see [`ByIndex`]).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
@@ -515,8 +516,8 @@ struct Scope {
     connected: HashMap<String, bool>,
     /// The name of the module whose text is written with this scope
     module: String,
-    /// The names of the instances of that module that a path can start with: every
-    /// instance but the elements of an array of instances
+    /// The names of the instances of that module that a path can start with: an element
+    /// of an array of instances has its index in its name (`x[0]`)
     instances: HashSet<String>,
     /// The instance whose items are written with this scope, as [`ElabCtx::path`] has it:
     /// empty for the module that is being flattened
@@ -910,14 +911,54 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         i
     };
     let token_before = |i: usize| (0..i).rev().find(|&i| !is_trivia(spans[i].2));
-    // the name that follows the name at `i` and a period, with its place
-    let name_behind = |i: usize| {
-        let period = next_token(i + 1);
+    // "Hierarchical names consist of instance names separated by periods, where an instance
+    // name can be an array element." (Verilog-AMS 2023, 6.7): the name at `i` with an index
+    // that a period follows is the element of an array of instances that has this number
+    // (`x[0].mid`), under the name that [`ElabCtx::path`] has for it. The index is an
+    // integer number with or without a sign: any other one is a syntax error of the source.
+    // An index that no period follows selects a bit of a bus, and is no part of the name.
+    // The place of the last token of the name with its index, and the name.
+    let segment_at = |i: usize| -> Option<(usize, Cow<str>)> {
+        let name = name_at(i)?;
+        let index = || {
+            let open = next_token(i + 1);
+            if spans.get(open)?.2 != TokenKind::OpenBracket {
+                return None;
+            }
+            let mut number = next_token(open + 1);
+            let sign = spans.get(number)?.2;
+            if matches!(sign, TokenKind::Minus | TokenKind::Plus) {
+                number = next_token(number + 1);
+            }
+            let &(start, end, TokenKind::Literal { kind: LiteralKind::Int }) = spans.get(number)?
+            else {
+                return None;
+            };
+            let value: i32 = text[start..end].replace('_', "").parse().ok()?;
+            let close = next_token(number + 1);
+            if spans.get(close)?.2 != TokenKind::CloseBracket {
+                return None;
+            }
+            let period = next_token(close + 1);
+            if spans.get(period)?.2 != TokenKind::Dot {
+                return None;
+            }
+            Some((close, if sign == TokenKind::Minus { -value } else { value }))
+        };
+        Some(match index() {
+            Some((close, index)) => (close, Cow::Owned(format!("{name}[{index}]"))),
+            None => (i, Cow::Borrowed(name)),
+        })
+    };
+    // the name that follows a period behind the token at `last`: its place, the place of
+    // its last token, and the name
+    let name_behind = |last: usize| {
+        let period = next_token(last + 1);
         if spans.get(period).map(|span| span.2) != Some(TokenKind::Dot) {
             return None;
         }
         let name = next_token(period + 1);
-        name_at(name).map(|text| (name, text))
+        segment_at(name).map(|(end, text)| (name, end, text))
     };
     let is_root = |i: usize| {
         spans[i].2 == TokenKind::SystemCallIdent && &text[spans[i].0..spans[i].1] == "$root"
@@ -968,9 +1009,12 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         // at the level where the path is being used." (Verilog-AMS 2023, 6.7): the name
         // of an instance of the module, or the name of the module itself. A name of the
         // module that an item has is that item (`scope.subst`, above).
-        let mut first = name.filter(|_| first_of_path(i)).map(|name| (i, name));
+        let mut first = name
+            .filter(|_| first_of_path(i))
+            .and_then(|_| segment_at(i))
+            .map(|(last, name)| (i, last, name));
         // a name that is also one of a named block: [`ElabCtx::write_paths`] refuses it
-        if let Some((_, name)) = first.filter(|(_, name)| scope.ambiguous.contains(*name)) {
+        if let Some(name) = name.filter(|name| first.is_some() && scope.ambiguous.contains(*name)) {
             let period = next_token(i + 1);
             if spans.get(period).map(|span| span.2) == Some(TokenKind::Dot) {
                 out.push(PATH_MARK);
@@ -981,7 +1025,7 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
                 continue;
             }
         }
-        if first.map_or(false, |(_, name)| name == scope.module) {
+        if first.as_ref().map_or(false, |(_, _, name)| *name == scope.module) {
             let period = next_token(i + 1);
             if spans.get(period).map(|span| span.2) != Some(TokenKind::Dot) {
                 out.push_str(raw);
@@ -994,21 +1038,22 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
                 true => out.push_str(raw),
                 false => out.push_str(&ended(&scope.top)),
             }
-            let Some(behind) = name_behind(i).filter(|(_, name)| scope.instances.contains(*name))
-            else {
+            let is_instance = |name: &Cow<str>| scope.instances.contains(&**name);
+            let Some(behind) = name_behind(i).filter(|(_, _, name)| is_instance(name)) else {
                 continue;
             };
             // the period, and what is written around it
             out.push_str(&text[end..spans[behind.0].0]);
-            first = Some(behind);
             written = behind.0;
+            first = Some(behind);
         }
-        if let Some((at, name)) = first.filter(|(_, name)| scope.instances.contains(*name)) {
+        if let Some((_, end, name)) = first.filter(|(_, _, name)| scope.instances.contains(&**name))
+        {
             let mut names = vec![name];
-            let mut last = at;
-            while let Some((behind, name)) = name_behind(last) {
+            let mut last = end;
+            while let Some((_, end, name)) = name_behind(last) {
                 names.push(name);
-                last = behind;
+                last = end;
             }
             if names.len() > 1 {
                 out.push(PATH_MARK);
@@ -2708,9 +2753,7 @@ impl ElabCtx<'_> {
             .items
             .iter()
             .filter_map(|item| match *item {
-                ModuleItem::Instantiation(id) if self.tree[id].array_index.is_none() => {
-                    Some(self.tree[id].name.to_string())
-                }
+                ModuleItem::Instantiation(id) => Some(self.tree[id].name.to_string()),
                 _ => None,
             })
             .collect();
@@ -5305,6 +5348,59 @@ endmodule
         assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{out}");
     }
 
+    // "Hierarchical names consist of instance names separated by periods, where an
+    // instance name can be an array element." (Verilog-AMS 2023, 6.7): a name with an
+    // index in front of a period is the element of an array of instances that has this
+    // number, and its items have the names of that element.
+    #[test]
+    fn paths_into_the_elements_of_an_array_of_instances() {
+        let items = "analog I(a, c) <+ x[1].g * V(x[0].mid, b) + V(x [ -0 ] . w [ 1 ], c);
+    leaf #(.g(2.0)) x[0:1](a, b, u), z[-1:-1](a, c, u), t[1_0:9](c, b, u);
+    midm y[2:1](a, c, u);
+    arrm r1(a, b);
+    branch (x[0].mid, x[1].d[1]) hb;
+    analog begin
+        I(hb) <+ x[1].blk.k * V(x[0].p, x[1].n) + x[0].f(V(x[1].br)) + I(top.x[0].br) + V($root.top.x[1].d[0]);
+        I(a, b) <+ y[2].y.g * V(y[1].y.mid, y[2].y.d[1]) + V(y[1].v[0], top.y[2].y.w[1]);
+        I(a, c) <+ z[-1].g * V(z[ - 1 ].mid, top.z/* the last */[-1]/* one */.w[0]) + r1.e[+3].g * V(r1.e[3].mid, r1.e[4].w[1]);
+        I(c, b) <+ t[1_0].g * V(t[9].mid, t[10].mid);
+    end";
+        let arrm = "module arrm(p, n);
+    inout p, n;
+    electrical p, n;
+    electrical [0:1] v;
+    leaf e[4:3](p, n, v);
+    analog I(p, n) <+ e[3].g * V(e[4].mid, n) + V(arrm.e[3].w[1], e[4].d[0]);
+endmodule
+module top(";
+        let out = flattened(&PATHS.replace("ITEMS", items).replace("module top(", arrm));
+        let top = module_of(&out, "top");
+        for text in [
+            "analog I(a, c) <+ x_1__g * V(x_0__mid, b) + V(x_0__w [ 1 ], c);",
+            "branch (x_0__mid, u[1]) hb;",
+            "I(hb) <+ x_1__blk.k * V(a, b) + x_0__f(V(x_1__br)) + I(top.x_0__br) + \
+             V($root.top.u[0]);",
+            "I(a, b) <+ y_2__y__g * V(y_1__y__mid, y_2__v[1]) + V(y_1__v[0], top.y_2__y__w[1]);",
+            "I(a, c) <+ z_m1__g * V(z_m1__mid, top.z_m1__w[0]) + r1__e_3__g * V(r1__e_3__mid, \
+             r1__e_4__w[1]);",
+            "I(c, b) <+ t_10__g * V(t_9__mid, t_10__mid);",
+            // the paths of the module of an instance into the elements of its array
+            "analog I(a, b) <+ r1__e_3__g * V(r1__e_4__mid, b) + V(top.r1__e_3__w[1], r1__v[0]);",
+            "x_0__f = top.x_0__g * x;",
+            "x_1__f = top.x_1__g * x;",
+            "z_m1__f = top.z_m1__g * x;",
+            "y_2__y__f = top.y_2__y__g * x;",
+            "r1__e_4__f = top.r1__e_4__g * x;",
+        ] {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+        // every module of the file is flattened for itself
+        let arrm = module_of(&out, "arrm");
+        let text = "analog I(p, n) <+ e_3__g * V(e_4__mid, n) + V(arrm.e_3__w[1], v[0]);";
+        assert_eq!(arrm.matches(text).count(), 1, "{text}: {arrm}");
+        assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{out}");
+    }
+
     // What the text of a module does not say, and what a parameter cannot refer to: said
     // with the names of the source, and not as an error of the flattened text.
     #[test]
@@ -5321,6 +5417,19 @@ endmodule
                 Some("leaf #(.g(2.0 * x1.g)) x1(a, b, u);"),
                 "the value of the parameter 'g' refers into the instance 'x1', which is written \
                  behind this instantiation",
+            ),
+            (
+                "leaf #(.g(2.0 * x[1].g)) x1(a, b, u);\n    leaf x[0:1](a, c, u);",
+                Some("leaf #(.g(2.0 * x[1].g)) x1(a, b, u);"),
+                "the value of the parameter 'g' refers into the instance 'x[1]', which is \
+                 written behind this instantiation: a parameter refers to what is written \
+                 before it",
+            ),
+            (
+                "leaf #(.g(2.0 * x[0].g)) x[0:1](a, b, u);",
+                Some("leaf #(.g(2.0 * x[0].g)) x[0:1](a, b, u);"),
+                "the value of the parameter 'g' refers into the instance 'x[0]', which is \
+                 written behind this instantiation",
             ),
             (
                 "leaf x1(a, b, u);\n    analog begin : outer\n        begin : x1\n            \

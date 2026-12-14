@@ -1,0 +1,68 @@
+// Paths into the elements of an array of instances (Verilog-AMS 2023, 6.7): "hierarchical_identifier
+// ::= [ $root . ] { identifier [ [ constant_expression ] ] . } identifier" (Syntax 6-9), "Hierarchical
+// names consist of instance names separated by periods, where an instance name can be an array
+// element." An element has the number that the range of its array gives it, and the path names it
+// with that number: the nodes of a module are fixed when it is compiled.
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n, mid;
+    parameter real g = 1.0;
+    real v;
+    branch (p, mid) br;
+    analog function real f;
+        input x;
+        real x;
+        f = 2.0 * x;
+    endfunction
+    analog begin : blk
+        parameter real k = 3.0;
+        real loc;
+        loc = g * V(br);
+        v = loc;
+        I(br) <+ loc;
+        I(mid, n) <+ g * V(mid, n);
+    end
+endmodule
+
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:1] u;
+    leaf x[0:1](a, b), z[-2:-2](a, b);
+    leaf x1(a, b);
+    parameter integer k = 1;
+    parameter real q1 = x[0].g; // error: the declaration of a parameter refers into the instance 'x[0]'
+    real t;
+    integer i;
+    analog begin
+        i = 1;
+        t = V(x[2].mid, b); // error: 'x[2]' is no element of the array of instances 'x', whose elements are 'x[0]' to 'x[1]'
+        t = x[-1].g; // error: 'x[-1]' is no element of the array of instances 'x', whose elements are 'x[0]' to 'x[1]'
+        t = top.x[5].g; // error: 'x[5]' is no element of the array of instances 'x', whose elements are 'x[0]' to 'x[1]'
+        t = V(z[3].mid, b); // error: 'z[3]' is no element of the array of instances 'z', whose one element is 'z[-2]'
+        t = V(x.mid, b); // error: 'x' is an array of instances: a path names one of them ('x[0]')
+        t = x.g; // error: 'x' is an array of instances: a path names one of them ('x[0]')
+        t = top.x.g; // error: 'x' is an array of instances: a path names one of them ('x[0]')
+        t = V(x[i].mid, b); // error: the index of an instance in a path must be an integer number
+        t = x[k].g; // error: the index of an instance in a path must be an integer number
+        t = V(x[1 - 1].mid, b); // error: the index of an instance in a path must be an integer number
+        t = x[1.0].g; // error: the index of an instance in a path must be an integer number
+        t = V(x[x[1].g].mid, b); // error: the index of an instance in a path must be an integer number
+        t = V(x[u[0]].mid, b); // error: the index of an instance in a path must be an integer number
+        t = x[(0)].g; // error: the index of an instance in a path must be an integer number
+        t = V(x1[0].mid, b); // error: 'x1[0]' was not found in the current scope
+        t = x1.blk[0].k; // error: 'blk[0]' was not found in 'x1'
+        t = V(top[0].x1.mid, b); // error: 'top[0]' was not found in the current scope
+        t = x[0].v; // error: variable 'v' cannot be reached through the instance 'x[0]'
+        x[1].v = 1.0; // error: variable 'v' cannot be reached through the instance 'x[1]'
+        t = x[1].blk.loc; // error: variable 'loc' cannot be reached through the instance 'x[1]'
+        t = V(x[0].nothing, b); // error: 'nothing' was not found in 'x[0]'
+        t = V(x[0].mid.x, b); // error: expected a scope but found node 'mid'
+        t = $param_given(x[0].g) ? 1.0 : 2.0; // error: the argument of $param_given leads into the instance 'x[0]': the function says how the module itself was instantiated
+        t = $port_connected(x[1].p) ? 1.0 : 2.0; // error: the argument of $port_connected leads into the instance 'x[1]': the function says how the module itself was instantiated
+        t = x[0].g + x[1].f(top.x[0].blk.k) + V(top.x[1].mid, top.b) + I(x[0].br) + V($root.top.x[ -0 ].mid) + x [ +1 ] . g + z[-2].g;
+        I(a, b) <+ t * V(a, b);
+    end
+endmodule
