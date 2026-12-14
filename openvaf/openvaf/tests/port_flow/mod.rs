@@ -412,6 +412,12 @@ fn operating_point_from(
                 row.iter().zip(&values).map(|(entry, value)| (entry.0 * value).abs()).sum();
             leaves.abs() < 1e-13 * (mfactor.max(1.0) + (size + outside).min(1e6))
         });
+        // Such a matrix can also be solved by numbers beyond every flow of the circuit, where
+        // what is left of a row is rounded away (a terminal at 2^54 V): no point of the
+        // circuit either. Its sources are of 1 V.
+        if values.iter().any(|value| value.abs() > 1e9) {
+            return Ok(Err(format!("the matrix of {nodes:?} has no inverse but for rounding")));
+        }
         if solved {
             return Ok(Ok(Point { nodes, values, matrix, variables }));
         }
@@ -1438,7 +1444,9 @@ struct Generated {
 /// resistance and behind it: noise alone (in either direction), a capacitance, a
 /// conductance, and by chance a potential that is not zero in front of those behind it.
 /// With the resistance at zero the two nets are one node and the flow between them is
-/// nothing, also where the potential of zero stays a branch.
+/// nothing, also where the potential of zero stays a branch. By chance a flow of zero
+/// under the parameter of the other resistance is behind them, and flows behind that: it
+/// opens the branch (see `switch`).
 fn generated(rng: &mut Rng, on_ties: bool) -> Generated {
     const PORTS: [&str; 3] = ["a", "b", "c"];
     const NETS: [&str; 5] = ["a", "b", "c", "n1", "n2"];
@@ -1491,6 +1499,8 @@ fn generated(rng: &mut Rng, on_ties: bool) -> Generated {
         if rng.chance(3) {
             stmts.push(flow_on_tie(rng, x, y));
         }
+        // the parameter of the other series resistance
+        let other = if stmt.contains("r1 >") { "r2" } else { "r1" };
         stmts.push(stmt);
         let behind = rng.below(3);
         // a potential that is not zero in front of the flows behind the statement: the
@@ -1500,6 +1510,14 @@ fn generated(rng: &mut Rng, on_ties: bool) -> Generated {
         }
         for _ in 0..behind {
             stmts.push(flow_on_tie(rng, x, y));
+        }
+        // a flow of zero under the other parameter: with that one above zero the potential
+        // of zero is discarded, and the branch is the flows behind this
+        if rng.chance(5) {
+            stmts.push(format!("if ({other} > 0.0) I({}) <+ 0.0;", nets(x, y)));
+            for _ in 0..rng.below(2) {
+                stmts.push(flow_on_tie(rng, x, y));
+            }
         }
     };
 

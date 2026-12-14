@@ -50,6 +50,19 @@ pub struct BranchId(u32);
 impl_idx_from!(BranchId(u32));
 impl_debug_display! {match BranchId{BranchId(id) => "branch{id}";}}
 
+/// See `BranchInfo::tie`
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Tie {
+    /// `PlaceKind::IsTie`
+    pub is_tie: Value,
+    /// `PlaceKind::IsVoltageSrcOrTie`
+    pub is_voltage_src_or_tie: Value,
+    /// the potential of zero stays a branch, for the flow into a port
+    pub stays: bool,
+    /// a flow of zero opens the branch
+    pub openable: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct BranchInfo {
     pub is_voltage_src: Value,
@@ -64,7 +77,11 @@ pub(crate) struct BranchInfo {
     /// stays a branch is the same wherever the simulator would have made the one node: a
     /// source of 0 V wherever its statement is reached at the set-up. As `is_voltage_src`
     /// has it, the branch is the flow alone there, and its two nets have no connection.
-    pub tie: Option<(Value, Value)>,
+    ///
+    /// The same for a branch that a flow of zero opens (`HirInterner::openable`) where
+    /// that depends on the solution: its nets are no node that a simulator makes, and
+    /// the branch is a source of 0 V while it is closed.
+    pub tie: Option<Tie>,
     pub voltage_src: Contribution,
     pub current_src: Contribution,
 }
@@ -249,13 +266,21 @@ impl Topology {
                         let is_voltage_src = val;
                         // a potential of zero that stays a branch, with a flow contributed
                         // to the branch behind it: see `BranchInfo::tie`
-                        let tie = if port_flows.keeps_between(ctx.db, hi, lo) {
+                        let stays = port_flows.keeps_between(ctx.db, hi, lo);
+                        let openable = ctx.intern.openable.contains(&branch);
+                        let tie = if stays || openable {
                             let output = |kind: PlaceKind| {
                                 let val = ctx.intern.outputs.get(&kind)?.expand()?;
                                 Some(strip_optbarrier_if_const(&ctx.func, val))
                             };
                             output(PlaceKind::IsTie(branch))
                                 .zip(output(PlaceKind::IsVoltageSrcOrTie(branch)))
+                                .map(|(is_tie, is_voltage_src_or_tie)| Tie {
+                                    is_tie,
+                                    is_voltage_src_or_tie,
+                                    stays,
+                                    openable,
+                                })
                         } else {
                             None
                         };

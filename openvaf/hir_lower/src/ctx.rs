@@ -39,6 +39,12 @@ pub struct LoweringCtx<'a, 'c> {
     /// The transition time of the `` `default_transition `` directive that precedes the
     /// module (`Module::default_transition`)
     pub default_transition: Option<f64>,
+    /// The collapse hints that were lowered: the branch, the nodes of the hint, and the
+    /// call
+    pub hints: Vec<(BranchWrite, Node, Option<Node>, Inst)>,
+    /// The branches that a flow of zero was contributed to (`I(a, b) <+ 0;`), see
+    /// `HirInterner::openable`
+    pub opened: Vec<BranchWrite>,
     /// Number of random number generators with hidden state (site ids) so far
     pub num_randoms: u32,
     /// Lowering an initializer: random number generators are pure
@@ -89,6 +95,8 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             num_last_crossings: 0,
             num_transitions: 0,
             default_transition: None,
+            hints: Vec::new(),
+            opened: Vec::new(),
             num_randoms: 0,
             pure_random: false,
             random_seeds: Vec::new(),

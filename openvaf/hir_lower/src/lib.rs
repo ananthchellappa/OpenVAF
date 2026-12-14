@@ -327,9 +327,10 @@ pub enum PlaceKind {
     CollapseImplicitEquation(ImplicitEquation),
     IsVoltageSrc(BranchWrite),
     /// Whether a potential of zero was contributed to the branch (`V(a, b) <+ 0;`, the
-    /// statement of a collapse hint): whether the hint of the branch was reached. Neither a
-    /// flow nor another potential that is contributed to the branch behind it changes
-    /// this. An output where `IsVoltageSrcOrTie` is one.
+    /// statement of a collapse hint) and no flow of zero behind it (`I(a, b) <+ 0;`, the
+    /// statement of an open switch): whether the two nets are one node. No other flow and
+    /// no other potential that is contributed to the branch behind it changes this. An
+    /// output where `IsVoltageSrcOrTie` is one.
     IsTie(BranchWrite),
     /// Whether the branch is a source of potential, or was made one node by a potential of
     /// zero with a flow contributed to it behind that (`IsVoltageSrc` or `IsTie`).
@@ -345,8 +346,12 @@ pub enum PlaceKind {
     /// potential wherever the hint is reached at the set-up of the instance (`IsTie` does
     /// not depend on the solution), of 0 V where a flow was contributed last, which is
     /// where the simulator has the one node (a branch that is a source of potential at the
-    /// end is that source, with or without the hint). A place of the modules that read the
-    /// flow into a port only, and of the branches where it is not `IsVoltageSrc`.
+    /// end is that source, with or without the hint). The same holds for a branch that a
+    /// flow of zero opens under a condition that depends on the solution
+    /// (`HirInterner::openable`): no simulator makes one node of its nets, and it is a
+    /// source of 0 V while it is closed. A place of the modules that read the flow into a
+    /// port and of the branches that a flow of zero opens only, and of the branches where
+    /// it is not `IsVoltageSrc`.
     IsVoltageSrcOrTie(BranchWrite),
     /// A parameter during param initiliztion is mutable (write default in case its not given)
     Param(Parameter),
@@ -492,6 +497,21 @@ pub struct HirInterner {
     /// every named event that is waited for (where its first `@` stands), in the
     /// order of the source
     pub events: Vec<EventSite>,
+    /// The branches with a potential of zero and a flow of zero:
+    /// `V(a, b) <+ 0; if (open) I(a, b) <+ 0;`.
+    ///
+    /// "contributing a flow to a branch which already has a value retained for the potential
+    /// results in the potential being discarded and the branch being converted to a flow
+    /// source" (Verilog-AMS 2023, 5.6.1.3), and a flow of zero is the standard's statement
+    /// of an open switch (`if (closed) V(p,n) <+ 0; else I(p,n) <+ 0;`, same section). The
+    /// collapse hint of such a branch is not where its potential of zero is but at the end
+    /// of the analog block, under `PlaceKind::IsTie`: the simulator makes one node of the
+    /// two nets where the branch is closed at the set-up of the instance, and none where
+    /// that depends on the solution (the hint is no part of the set-up then).
+    ///
+    /// Any other flow behind a potential of zero leaves the hint as it is: the nets are one
+    /// node, the flow is nothing, and models are written for that.
+    pub openable: Vec<BranchWrite>,
 }
 
 pub type LiveParams<'a> = FilterMap<
@@ -512,6 +532,7 @@ impl Default for HirInterner {
             absdelay_equations: Vec::default(),
             indirect_branch_equations: Vec::default(),
             events: Vec::default(),
+            openable: Vec::default(),
         }
     }
 }
@@ -842,9 +863,40 @@ impl<'a> MirBuilder<'a> {
         for var in self.required_vars {
             ctx.dec_place(PlaceKind::Var(var));
         }
-        // `PlaceKind::IsVoltageSrcOrTie`, for a module that reads the flow into a port: a
-        // potential of zero can stay a branch there. No other module has an instruction
-        // or a value from this.
+        // The branches that a flow of zero opens (`HirInterner::openable`): the hint is at
+        // the end, where the branch is closed. No module without such a branch has an
+        // instruction or a value from this.
+        let mut openable: Vec<BranchWrite> = Vec::new();
+        let mut stale_hints: Vec<mir::Inst> = Vec::new();
+        for branch in std::mem::take(&mut ctx.opened) {
+            let hints: Vec<_> =
+                ctx.hints.iter().filter(|hint| hint.0 == branch).copied().collect();
+            let Some(&(_, hi, lo, _)) = hints.first() else { continue };
+            openable.push(branch);
+            let tie = ctx.use_place(PlaceKind::IsTie(branch));
+            // closed at the end whatever was reached: the last statement of the branch
+            // that is reached is a potential of zero, and its hint with it
+            if tie == mir::TRUE {
+                continue;
+            }
+            stale_hints.extend(hints.iter().map(|hint| hint.3));
+            if tie != mir::FALSE {
+                let hint = ctx.dec_callback(CallBackKind::CollapseHint(hi, lo));
+                let mut call = None;
+                ctx.func.make_cond(tie, |func, closed| {
+                    if closed {
+                        call = Some(func.ins().call(hint, &[]));
+                    }
+                });
+                if !ctx.no_equations {
+                    ctx.intern.callback_uses[hint].extend(call);
+                }
+            }
+        }
+
+        // `PlaceKind::IsVoltageSrcOrTie`, for a module that reads the flow into a port (a
+        // potential of zero can stay a branch there) and for the branches that a flow of
+        // zero opens. No other module has an instruction or a value from this.
         let reads_port_flow = ctx
             .intern
             .params
@@ -852,15 +904,18 @@ impl<'a> MirBuilder<'a> {
             .keys()
             .any(|kind| matches!(kind, ParamKind::Current(CurrentKind::Port(_))));
         let mut with_tie: Vec<BranchWrite> = Vec::new();
-        if reads_port_flow {
-            let ties: Vec<BranchWrite> = ctx
-                .places
-                .iter()
-                .filter_map(|kind| match *kind {
-                    PlaceKind::IsTie(branch) => Some(branch),
-                    _ => None,
-                })
-                .collect();
+        {
+            let ties: Vec<BranchWrite> = if reads_port_flow {
+                ctx.places
+                    .iter()
+                    .filter_map(|kind| match *kind {
+                        PlaceKind::IsTie(branch) => Some(branch),
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                openable.clone()
+            };
             for branch in ties {
                 let tie = ctx.use_place(PlaceKind::IsTie(branch));
                 let is_voltage_src = ctx.use_place(PlaceKind::IsVoltageSrc(branch));
@@ -907,6 +962,15 @@ impl<'a> MirBuilder<'a> {
         ctx.intern.outputs.extend(hidden_state_init);
         ctx.func.ins().ret();
         ctx.func.finalize();
+        // the hints of the branches that a flow of zero opens are at the end
+        for &inst in &stale_hints {
+            func.dfg.zap_inst(inst);
+            func.layout.remove_inst(inst);
+        }
+        for uses in interner.callback_uses.iter_mut() {
+            uses.retain(|inst| !stale_hints.contains(inst));
+        }
+        interner.openable = openable;
         (func, interner)
     }
 }

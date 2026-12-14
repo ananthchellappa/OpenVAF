@@ -23,7 +23,7 @@ use crate::context::Context;
 use crate::dae::{DaeSystem, MatrixEntry, Residual, ResidualNatureKind, SimUnknown};
 use crate::noise::NoiseSource;
 use crate::port_flow::PortFlows;
-use crate::topology::{BranchInfo, Contribution};
+use crate::topology::{BranchInfo, Contribution, Tie};
 use crate::util::{add, is_op_dependent, update_optbarrier};
 use crate::SimUnknownKind;
 
@@ -475,15 +475,23 @@ impl<'a> Builder<'a> {
         // reached, if that is known at the set-up, where the simulator would have made one
         // node of the two nets. One that depends on the solution, or on hidden state, is
         // what the standard has, here as everywhere: the flow discards the potential.
+        //
+        // A branch that a flow of zero opens: where that depends on the solution no
+        // simulator makes one node of its nets (the hint is no part of the set-up), and
+        // the branch is a source of 0 V while it is closed, whatever other flow is
+        // contributed to it. Where it is known at the set-up the hint does it.
         let with_tie;
         let contributions = match contributions.tie {
-            Some((tie, is_voltage_src_or_tie))
-                if !is_op_dependent(
-                    &self.cursor,
-                    strip_optbarrier(&self.cursor, tie),
-                    self.op_dependent_insts,
-                    self.intern,
-                ) =>
+            Some(Tie { is_tie, is_voltage_src_or_tie, stays, openable })
+                if {
+                    let op_dependent = is_op_dependent(
+                        &self.cursor,
+                        strip_optbarrier(&self.cursor, is_tie),
+                        self.op_dependent_insts,
+                        self.intern,
+                    );
+                    (stays && !op_dependent) || (openable && op_dependent)
+                } =>
             {
                 with_tie = BranchInfo {
                     is_voltage_src: is_voltage_src_or_tie,

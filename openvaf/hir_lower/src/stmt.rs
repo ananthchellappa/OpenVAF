@@ -505,9 +505,17 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
         self.ctx.def_place(PlaceKind::IsVoltageSrc(write), voltage_src.into());
         if voltage_src && is_zero {
-            // Nothing that is contributed to the branch behind it changes this, as nothing
-            // takes the collapse hint back: see `PlaceKind::IsVoltageSrcOrTie`
+            // Nothing that is contributed to the branch behind it changes this but a flow
+            // of zero: see `PlaceKind::IsVoltageSrcOrTie`
             self.ctx.def_place(PlaceKind::IsTie(write), TRUE);
+        } else if !voltage_src && is_zero {
+            // "if (closed) V(p,n) <+ 0; else I(p,n) <+ 0;" (Verilog-AMS 2023, 5.6.1.3): a
+            // flow of zero is the statement of an open switch, and behind a potential of
+            // zero it takes the hint back (`HirInterner::openable`)
+            self.ctx.def_place(PlaceKind::IsTie(write), FALSE);
+            if !self.ctx.opened.contains(&write) {
+                self.ctx.opened.push(write);
+            }
         }
 
         let (mut hi, mut lo) = write.nodes(self.ctx.db);
@@ -516,7 +524,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 self.lower_contribute_unnamed_branch(&mut negate, &mut hi, &mut lo, voltage_src)
             }
             // TODO: make this a place instead?
-            self.ctx.call(CallBackKind::CollapseHint(hi, lo), &[]);
+            let call = self.ctx.call(CallBackKind::CollapseHint(hi, lo), &[]);
+            self.ctx.hints.push((write, hi, lo, call));
         }
 
         self.ctx.def_place(
