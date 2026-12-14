@@ -26,6 +26,7 @@ mod display;
 mod escaped;
 mod events;
 mod expressions;
+mod flow_probe;
 mod functions;
 mod genvar;
 mod ground;
@@ -3080,6 +3081,8 @@ harness! {
         Test::new("switch_later", &switch::later),
         Test::new("tie_flow_read", &tie_flow::read),
         Test::new("tie_flow_collapsible", &tie_flow::collapsible),
+        Test::new("flow_probe_read", &flow_probe::read),
+        Test::new("flow_probe_pairs", &flow_probe::pairs),
         Test::new("noise_generated", &noise::generated),
         Test::new("noise_readers", &noise::readers_of_noise),
         Test::new("noise_readers_generated", &noise::readers_generated),

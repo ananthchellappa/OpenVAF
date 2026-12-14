@@ -1,12 +1,13 @@
 use basedb::diagnostics::{Diagnostic, Label, LabelStyle, Report};
 use basedb::lints::builtin::{
     const_simparam, contribution_discarded, event_value_not_kept, event_value_not_solved,
-    infinite_loop, trivial_probe, variant_const_simparam,
+    infinite_loop, probe_potential_and_flow, trivial_probe, variant_const_simparam,
 };
 use basedb::lints::{self, Lint, LintSrc};
 use basedb::{AstIdMap, BaseDB, FileId};
 pub use body::BodyValidationDiagnostic;
 use hir_def::body::BodySourceMap;
+use hir_def::db::HirDefDB;
 use hir_def::nameres::ScopeDefItem;
 use hir_def::{
     DisciplineAttr, ExprId, ItemLoc, ItemTree, ItemTreeNode, Lookup, NatureAttr, NodeId,
@@ -28,6 +29,23 @@ mod body;
 mod contribution_discarded;
 mod event_value;
 mod types;
+
+/// A branch in a message: `branch 'br'`, `the unnamed branch between 'a' and 'b'`, or
+/// `the unnamed branch from 'a' to the reference node`
+fn branch_description(db: &dyn HirDefDB, branch: BranchWrite) -> String {
+    match branch {
+        BranchWrite::Named(branch) => format!("branch '{}'", branch.lookup(db).name(db)),
+        // the nets in the order of their declarations (the key has the later one first)
+        BranchWrite::Unnamed { hi, lo: Some(lo) } => format!(
+            "the unnamed branch between '{}' and '{}'",
+            db.node_data(lo).name,
+            db.node_data(hi).name
+        ),
+        BranchWrite::Unnamed { hi, lo: None } => {
+            format!("the unnamed branch from '{}' to the reference node", db.node_data(hi).name)
+        }
+    }
+}
 
 #[derive(PartialEq, Eq, Clone, Debug)]
 struct IncompatibleBranchDiagnostic {
@@ -224,6 +242,10 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
             BodyValidationDiagnostic::TrivialBranchAccess { stmt, .. } => {
                 let src = self.body_sm.lint_src(stmt, trivial_probe);
                 Some((trivial_probe, src))
+            }
+            BodyValidationDiagnostic::ProbePotentialAndFlow { stmt, .. } => {
+                let src = self.body_sm.lint_src(stmt, probe_potential_and_flow);
+                Some((probe_potential_and_flow, src))
             }
             BodyValidationDiagnostic::EventValueNotKept { stmt, event, .. } => {
                 let src = self.event_value_lint_src(stmt, event, event_value_not_kept, root_file);
@@ -869,41 +891,73 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                 }
                 .into_report(self.db, self.parse, self.map, self.sm)
             }
-            BodyValidationDiagnostic::TrivialBranchAccess { branch, expr, .. } => {
+            BodyValidationDiagnostic::TrivialBranchAccess { branch, expr, across, .. } => {
                 let FileSpan { range, file } = self.expr_src(expr);
                 let db = self.db.upcast();
-                let branch_name = match branch {
-                    BranchWrite::Named(branch) => {
-                        let branch = branch.lookup(db).name(db);
-                        branch.to_string()
-                    }
-                    BranchWrite::Unnamed { hi, lo: Some(lo) } => {
-                        format!("({}, {})", db.node_data(hi).name, db.node_data(lo).name)
-                    }
-                    BranchWrite::Unnamed { hi, lo: None } => {
-                        format!("({})", db.node_data(hi).name)
-                    }
-                };
-                let branch_probe = match branch {
-                    BranchWrite::Named(_) => &branch_name,
-                    BranchWrite::Unnamed { .. } => &branch_name[1..branch_name.len() - 1],
-                };
-
-                let mut res = Report::error()
-                    .with_message("Current probe always returns zero".to_owned())
+                let mut notes = vec![format!(
+                    "help: {} is between the same two nets and has a contribution",
+                    branch_description(db, across)
+                )];
+                if let BranchWrite::Named(across) = across {
+                    let name = across.lookup(db).name(db);
+                    notes.push(format!("help: the flow of that branch is I({name})"));
+                }
+                notes.push(
+                    "info: \"The branch potential of a flow probe is zero (0).\" (Verilog-AMS \
+                     2023, 5.4.2.1)"
+                        .to_owned(),
+                );
+                Report::error()
+                    .with_message(
+                        "a flow probe is a short across a branch with a contribution".to_owned(),
+                    )
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: file,
                         range: range.into(),
-                        message: "always returns zero".to_owned(),
-                    }]);
-
-                res = res.with_notes(vec![
-                    format!("help: there are no contributions to branch {branch_name}",),
-                    format!("info: branches are open circuted by default: I({branch_probe}) <+ 0"),
-                ]);
-
-                res
+                        message: format!(
+                            "nothing is contributed to {}: it is a flow probe, with a \
+                             potential of zero",
+                            branch_description(db, branch)
+                        ),
+                    }])
+                    .with_notes(notes)
+            }
+            BodyValidationDiagnostic::ProbePotentialAndFlow { branch, expr, flow, .. } => {
+                let FileSpan { range, file } = self.expr_src(expr);
+                let flow = self.expr_src(flow);
+                let db = self.db.upcast();
+                Report::error()
+                    .with_message(
+                        "both the potential and the flow of a probe branch are used".to_owned(),
+                    )
+                    .with_labels(vec![
+                        Label {
+                            style: LabelStyle::Primary,
+                            file_id: file,
+                            range: range.into(),
+                            message: format!(
+                                "the potential of {}, which nothing is contributed to",
+                                branch_description(db, branch)
+                            ),
+                        },
+                        Label {
+                            style: LabelStyle::Secondary,
+                            file_id: flow.file,
+                            range: flow.range.into(),
+                            message: "its flow is read here: the branch is a flow probe, with \
+                                      a potential of zero"
+                                .to_owned(),
+                        },
+                    ])
+                    .with_notes(vec![
+                        "info: \"Using both the potential and the flow of a probe branch is \
+                         illegal.\" (Verilog-AMS 2023, 5.4.2.1)"
+                            .to_owned(),
+                        "help: a branch with a contribution is a source, and both its potential \
+                         and its flow can be used"
+                            .to_owned(),
+                    ])
             }
             BodyValidationDiagnostic::EventValueNotKept {
                 var,

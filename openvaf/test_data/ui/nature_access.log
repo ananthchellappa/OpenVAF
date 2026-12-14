@@ -76,13 +76,3 @@ error: nodes 'a' and 'e' of branch '(a,e)' have incompatible disciplines!
    |
    = help: disciplines are compatible if they have the same domain and their potential and flow natures have the same 'units' attribute
 
-warning[L017]: Current probe always returns zero
-   --> /nature_access.va:86:13
-   |
-86 |         x = flow(a, b);
-   |             ^^^^^^^^^^ always returns zero
-   |
-   = help: there are no contributions to branch (b, a)
-   = info: branches are open circuted by default: I(b, a) <+ 0
-   = trivial_probe is set to warn by default
-

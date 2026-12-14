@@ -62,6 +62,7 @@ Verilog-A constructs that do not introduce hidden state
 - a flow of zero behind a potential of zero (`V(a, b) <+ 0; if (open) I(a, b) <+ 0;`): the branch is open where the flow of zero is reached, under a condition of parameters or one that depends on the solution, see [A flow on the branch of a potential of zero](#a-flow-on-the-branch-of-a-potential-of-zero)
 - a potential of zero that is not known at the set-up of the instance (its condition depends on the solution, or on a variable that an event statement assigns, as the choices of the BSIM4 do with `-s`): a source of 0 V while it holds, with a flow behind it nothing, as on the one node that the simulator makes where it is known; BSIM4 with `-s` drew no current at all, see [A flow on the branch of a potential of zero](#a-flow-on-the-branch-of-a-potential-of-zero)
 - the flow of a potential of zero (`V(a, n) <+ 0; I(c) <+ 2.0 * I(a, n);`, the ammeter of the language): what the rest of the circuit sends through the branch, where it read 0 A; and the flow of a branch beside a potential of zero, which read 0 A as well (see [The flow of a potential of zero](#the-flow-of-a-potential-of-zero))
+- a flow probe (`I(c) <+ 2.0 * I(a, b);` with nothing contributed to the branch between `a` and `b`, the input of a source that a current controls): the branch has a potential of zero, as the standard says, where it was open and its flow read 0 A; a warning where such a probe is a short across a branch with a contribution, and an error for the potential of a branch that is a flow probe (see [A flow probe](#a-flow-probe))
 - a warning where a contribution discards what was contributed to its branch before, a potential behind a flow or a flow behind a potential (the lint `contribution_discarded`): the BSIM4 as it is distributed loses the resistances of its body network that way, and has no solution with `rbodymod=1` (see [A contribution that discards another](#a-contribution-that-discards-another))
 - the noise of a branch whose flow is an unknown, for devices in parallel: a flow with noise that the module reads (`I(a, b) <+ ... + white_noise(...); x = I(a, b);`), and a branch that is a flow in one arm of an `if` and a potential in the other. m devices have m times the noise power of one, where they had m * m * m times (see [The noise of a branch whose flow is an unknown](#the-noise-of-a-branch-whose-flow-is-an-unknown))
 - `$discontinuity`
@@ -902,7 +903,7 @@ Before, the period behind the index was a syntax error (`unexpected token '.'; e
 
 **The name of the module in front of a path.** `leaf.g`, `leaf.blk.k` and `leaf.p` in `leaf` are its own items, and stay so where `leaf` is an instance: there the path starts with the name of the module that is being flattened (`top.x1__g`). Before, a module with such a path could not be instantiated (`'x1__g' was not found in 'leaf'`, at a line of the flattened text). The path keeps the name of the module because a block can have an item of the same name as the module: `selfm.g` is the parameter of `selfm` also in a block that declares a variable `g`. A function that names its module (`f = selfm.g * x;`) read the scope of another module where the file has more than one: a file with another module in front of that one ended the compiler, and the release of the upstream compiler ends as well or refuses the path, depending on the file. `$param_given(leaf.g)` and `$port_connected(leaf.n)` in an instance are what the instantiation says, as without the name of the module. `top.w[1]`, a bit of a bus with the name of the module in front, was refused (`invalid bus bit-select`).
 
-**No warning for the flow of a branch of an instance.** `I(x1.br)` does not get the warning `Current probe always returns zero` in the file as it was written (the messages of that text are shown where it has an error): the contributions to the branch are in the module of the instance.
+**Nothing is said about the flow of a branch of an instance.** `I(x1.br)` got the warning `Current probe always returns zero` in the file as it was written (the messages of that text are shown where it has an error). The contributions to the branch are in the module of the instance, and nothing says in the body that reads its flow that the branch is a probe: the two lints of [a flow probe](#a-flow-probe) leave such a probe alone.
 
 Not done:
 
@@ -1039,6 +1040,73 @@ The correlated noise of the BSIM4 of VACASK (`devices/spice/bsim4v8.va`) is writ
 **The flow of a potential of zero between two terminals.** ngspice makes no node of two terminals, and the loader of the ngspice of this work makes the branch of such a potential of zero itself, with the module's own equation where the module has the current of the branch as a node (`make_ties()` in `osdisetup.c`). With a library of this compiler an instance that reads the current has no pair that is on between the two terminals: the module's equation is the branch, in every simulator. The standard's own form of it, `V(a, b) <+ 0; I(c) <+ 2.0 * I(a, b);`, read 0 A in VACASK with the release of the upstream compiler.
 
 Tests: `tie_flow_collapsible` (10 modules, with `-s` and without: the pairs of nodes that the descriptor has for the simulator, by name; none for a potential of zero whose flow every instance reads or one that reads it under a condition that depends on the solution, the two nets and the flow with the reference node where it is read under a parameter, the same for the flow of a branch beside it, and no pair for such a flow between two ports or a port and the reference node) and `tie_flow_read` (35 modules, each against the module that reads the same flow in another way, in the circuit of the tests of the flow into a port: from a port to a net of the module, between two such nets, to the reference node, on a branch that is declared, in either direction, in front of the potential of zero and behind it, in a variable, in a loop, under a parameter and under a condition that depends on the solution; a resistance or a conductance in the other arm; a flow and a flow of zero behind the potential of zero; two potentials of zero in a row; a branch beside the potential of zero, read always, under a parameter, under a condition that depends on the solution, declared in the other direction, beside a potential of zero under a parameter, beside one whose own flow is read, and beside one that stays a branch for the flow into a port; and a network as that of the BSIM4 of VACASK. The potentials of the terminals and the density of the noise at each terminal, whether the two nets are one node, and how many flows are unknowns of the instance; with r1 at zero and above, with one device and with three in parallel, with `-s` and without.) Before the change 23 of the first 25 modules differed (2956 differences); the two that did not are the two with a resistance in one arm and nothing else that reads the flow, which are one node without the resistance now as then. 19 changes of the code that take one part of this away each make one of the two tests fail.
+
+A flow probe
+============
+
+```verilog
+I(c) <+ 2.0 * I(a, b);
+```
+
+with nothing contributed to the branch between `a` and `b`. "If no value is specified for either the potential or the flow, the branch is a probe. If the flow of the branch appears in an expression anywhere in the module, the branch is a flow probe, otherwise the branch is a potential probe." and "The branch potential of a flow probe is zero (0)." (Verilog-AMS 2023, 5.4.2.1) The statement is the source that a current controls: `a` and `b` are at one potential, and the flow of the branch is what the rest of the circuit sends through it.
+
+Such a branch was an open one, and its flow read 0 A, with the warning `Current probe always returns zero` and the note `branches are open circuted by default`. It is so in the release of the upstream compiler. Measured in ngspice (with KLU and with its other solver) and in VACASK, with 3 V at `a`, 1 kOhm from the net behind the probe to `b` and 1 kOhm from `b` to the reference node: 1.5 mA flow, and the module sends 3 mA into `c`. With the release of the upstream compiler no current flows into `a`, and none into `c`.
+
+**A flow probe is the branch with `V(a, b) <+ 0;`**, in every instance. Each branch whose flow is read somewhere in the module and that no statement of the module contributes to has a potential of zero at the end of the analog block, where all the probes and all the contributions of the module are known. What holds for the statement holds for it (see [The flow of a potential of zero](#the-flow-of-a-potential-of-zero)): an instance that reaches a probe of the flow has the branch, a source of 0 V with its flow as an unknown, and one that reaches none (`if (sense) I(c) <+ 2.0 * I(a, b);` with `sense` at 0) has one node for the two nets. The branch is a short in both: "anywhere in the module" is said of the module, and not of the instance. The module has the nodes, the pairs of nodes for the simulator and the entries of the matrix of the module with the statement.
+
+A probe is one whatever is done with its value: in a variable that nothing reads, and as the second argument of `ddx()`, the unknown of a derivative.
+
+**A branch with a contribution somewhere in the module is no probe**, also in an instance that reaches none of its contributions: "If a value is not assigned to a branch, and it is not a probe branch, the branch flow is set to zero (0)." (5.4.4) `if (on) I(a, b) <+ V(a, b) / r; x = I(a, b);` is open with `on` at 0, as it was. The unnamed branch between two nets is one branch in both directions, and a branch that is declared is another one (3.12): a contribution to the one makes no source of the other.
+
+**A short across a branch** (the lint `trivial_probe`, L017, a warning by default: the name and the number of the warning above).
+
+```verilog
+branch (a, b) res;
+...
+I(res) <+ V(res) / 1k;
+I(c) <+ 2.0 * I(a, b);
+```
+
+reads the flow of the unnamed branch where that of `res` is meant. Nothing is contributed to the unnamed branch: it is a flow probe, and the resistance has a short across it. That was no warning: the warning above was for two nets that no branch of the module has a contribution between.
+
+```
+warning[L017]: a flow probe is a short across a branch with a contribution
+   --> /flow_probe.va:44:23
+   |
+44 |         I(c) <+ 2.0 * I(a, b);
+   |                       ^^^^^^^ nothing is contributed to the unnamed branch between 'a' and 'b': it is a flow probe, with a potential of zero
+   |
+   = help: branch 'res' is between the same two nets and has a contribution
+   = help: the flow of that branch is I(res)
+   = info: "The branch potential of a flow probe is zero (0)." (Verilog-AMS 2023, 5.4.2.1)
+   = trivial_probe is set to warn by default
+```
+
+Each probe of such a flow has the warning. `--allow trivial_probe` (`-A`) turns it off, and so does `(* openvaf_allow = "trivial_probe" *)` in front of the statement. A flow probe between two nets that no other branch of the module has a contribution between has no message: it is what the standard writes.
+
+**The potential of a flow probe** (the lint `probe_potential_and_flow`, L024, an error by default). "Using both the potential and the flow of a probe branch is illegal." (5.4.2.1)
+
+```
+error[L024]: both the potential and the flow of a probe branch are used
+    --> /flow_probe.va:137:33
+    |
+137 |         I(c) <+ 2.0 * I(a, b) + V(a, b) / 1k;
+    |                       -------   ^^^^^^^ the potential of the unnamed branch between 'a' and 'b', which nothing is contributed to
+    |                       |
+    |                       its flow is read here: the branch is a flow probe, with a potential of zero
+    |
+    = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+    = help: a branch with a contribution is a source, and both its potential and its flow can be used
+    = probe_potential_and_flow is set to deny by default
+```
+
+Each probe of the potential of such a branch has the error. The potential of the unnamed branch and the flow of a branch that is declared between the same two nets are those of two branches, a potential probe and a flow probe, and no error. With the lint as a warning or allowed (`--warn probe_potential_and_flow`, `(* openvaf_warn = "probe_potential_and_flow" *)`) the branch is the flow probe, and its potential is zero. An access that the branch does not have (the flow of a branch of a discipline without one) is an error of its own, and no probe.
+
+Both lints are about the body of one module, as the warning above was.
+
+**What it changes.** No model at hand has a flow probe. The compiler was asked about the 879 Verilog-A files of [The flow of a potential of zero](#the-flow-of-a-potential-of-zero), before the change and behind it. Before it, the warning above (for a probe between two nets that no branch of the module has a contribution between) is in one of them, a test of the diagnostics of the compiler, at an access that is an error. Behind it, the new warning is in one probe of this work (`repeat (I(br)) ...` with a contribution to the unnamed branch between the nets of `br`, in a file that is compiled and not simulated), the error in one test of the diagnostics of the compiler (`ui/ddx.va`, with `ddx(1.0, V(a))` and `ddx(1.0, I(a))` in one module; it has the old warning allowed by an attribute), and every file ends with the status that it ended with before. The 112 libraries of the models of `integration_tests` have the same bytes as before, and 515 of the 517 of the probes: the two others are that one probe, with `-s` and without.
+
+Tests: `flow_probe_read` (27 modules, 23 with a flow probe and 4 with a branch that is none, each against a module that has the potential of zero as a statement and reads the same flow in another way, in the circuit of the tests of the flow into a port: from a port to a net of the module, between two such nets, between two ports, to the reference node, on a branch that is declared, in either direction and in both, in a variable, in a variable that nothing reads, in a loop, under a parameter in either arm, under a condition that depends on the solution, beside a branch with a conductance and beside a source of flow, two in a row, behind a potential of zero, as the argument of `ddt()` and as the potential of a source; the potentials of the terminals and the density of the noise at each terminal, whether the two nets are one node, and how many flows are unknowns of the instance; with r1 at zero and above, with one device and with three in parallel, with `-s` and without), `flow_probe_pairs` (7 modules with the pairs of the descriptor by name, and 29 against the module with the statement in front of the same statements: the same nodes, pairs and entries of the matrix), and `ui/flow_probe.va` for the two lints (18 modules, with the line of each warning and of each error marked in the source, and no other line with one). Before the change the 23 modules with a flow probe differed from their twins (4048 differences) and the 4 others did not. 17 changes of the code that take one part of this away each make one of these tests fail. In ngspice with both solvers and in VACASK: 18 modules, with 1 mV and 3 V at `a`, with 1, 3 and 250 devices in parallel, with `-s` and without, the currents into `a` and into `c` against their formulas: 1694 checks, none of them wrong; with the release of the upstream compiler, without `-s`, 630 of 841 are.
 
 A contribution that discards another
 ====================================

@@ -52,10 +52,24 @@ pub enum BodyValidationDiagnostic {
         expr: ExprId,
         node: NodeId,
     },
+    /// The lint `trivial_probe`: `expr` in `stmt` reads the flow of `branch`, which nothing
+    /// contributes to. It is a flow probe, with a potential of zero ("The branch potential
+    /// of a flow probe is zero (0).", Verilog-AMS 2023, 5.4.2.1), between the two nets of
+    /// the branch `across`, which has a contribution: a short across that one.
     TrivialBranchAccess {
         branch: BranchWrite,
         expr: ExprId,
         stmt: StmtId,
+        across: BranchWrite,
+    },
+    /// The lint `probe_potential_and_flow`: `expr` in `stmt` reads the potential of
+    /// `branch`, which nothing contributes to and whose flow `flow` reads. "Using both the
+    /// potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+    ProbePotentialAndFlow {
+        branch: BranchWrite,
+        expr: ExprId,
+        stmt: StmtId,
+        flow: ExprId,
     },
     PotentialOfPortFlow {
         expr: ExprId,
@@ -325,20 +339,49 @@ impl BodyValidationDiagnostic {
             in_repeat: None,
             in_refused_event_control: false,
             non_const_dominator: Box::default(),
-            non_trivial_branches: HashSet::default(),
-            trivial_probes: HashMap::default(),
+            contributed: Vec::new(),
+            flow_reads: Vec::new(),
+            potential_reads: Vec::new(),
+            branch_nets: HashMap::default(),
         };
 
         for stmt in &*body.entry_stmts {
             validator.validate_stmt(*stmt)
         }
 
-        for (branch, exprs) in validator.trivial_probes {
-            for (stmt, expr) in exprs {
+        // The flow probes: the branches whose flow is read and that nothing contributes to.
+        // "If no value is specified for either the potential or the flow, the branch is a
+        // probe. If the flow of the branch appears in an expression anywhere in the module,
+        // the branch is a flow probe, otherwise the branch is a potential probe. Using both
+        // the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023,
+        // 5.4.2.1)
+        for &(branch, stmt, expr) in &validator.flow_reads {
+            if validator.contributed.contains(&branch) {
+                continue;
+            }
+            // a short across a branch between the same two nets that has a contribution
+            let nets = validator.branch_nets[&branch];
+            let across =
+                validator.contributed.iter().find(|other| validator.branch_nets[*other] == nets);
+            if let Some(&across) = across {
                 validator.diagnostics.push(BodyValidationDiagnostic::TrivialBranchAccess {
                     branch,
                     expr,
                     stmt,
+                    across,
+                })
+            }
+        }
+        for &(branch, stmt, expr) in &validator.potential_reads {
+            if validator.contributed.contains(&branch) {
+                continue;
+            }
+            if let Some(&(_, _, flow)) = validator.flow_reads.iter().find(|it| it.0 == branch) {
+                validator.diagnostics.push(BodyValidationDiagnostic::ProbePotentialAndFlow {
+                    branch,
+                    expr,
+                    stmt,
+                    flow,
                 })
             }
         }
@@ -424,8 +467,16 @@ struct BodyValidator<'a> {
     /// (`ctx` is then not `BodyCtx::EventControl`): a trigger there is in its place
     in_refused_event_control: bool,
     non_const_dominator: Box<[ExprId]>,
-    non_trivial_branches: HashSet<BranchWrite>,
-    trivial_probes: HashMap<BranchWrite, Vec<(StmtId, ExprId)>>,
+    /// The branches of the module that this body contributes to, a potential or a flow, in
+    /// the order of the first contribution. The unnamed branch between two nets is one
+    /// branch in both directions, and a branch that is declared is another one.
+    contributed: Vec<BranchWrite>,
+    /// The probes of the flow of a branch of the module, in the order of the source
+    flow_reads: Vec<(BranchWrite, StmtId, ExprId)>,
+    /// The probes of the potential of a branch of the module, in the order of the source
+    potential_reads: Vec<(BranchWrite, StmtId, ExprId)>,
+    /// The two nets of each branch of the lists above, the larger one first
+    branch_nets: HashMap<BranchWrite, (NodeId, Option<NodeId>)>,
 }
 
 impl BodyValidator<'_> {
@@ -801,10 +852,18 @@ impl ExprValidator<'_, '_> {
         true
     }
 
-    fn lint_trivial_branch(&mut self, branch: BranchWrite, call: BuiltIn, expr: ExprId) {
-        let is_flow = call == BuiltIn::flow;
+    /// Keeps an access of a branch for what is said about the flow probes of the module at
+    /// the end of the body: a contribution to the branch, or a probe of its potential or of
+    /// its flow. `nets` are the nets of the branch.
+    fn branch_access(
+        &mut self,
+        branch: BranchWrite,
+        nets: (NodeId, Option<NodeId>),
+        call: BuiltIn,
+        expr: ExprId,
+    ) {
         // The contributions to a branch of an instance are in the module of the instance,
-        // and not in this body: nothing says here that its flow is zero.
+        // and not in this body: nothing says here that the branch is a probe.
         let db = self.parent.db.upcast();
         let own = match self.parent.owner {
             DefWithBodyId::ModuleId { module, .. } => Some(module),
@@ -820,26 +879,40 @@ impl ExprValidator<'_, '_> {
         if of_an_instance && !self.write {
             return;
         }
+        let nets = match nets {
+            (hi, Some(lo)) if hi < lo => (lo, Some(hi)),
+            nets => nets,
+        };
+        self.parent.branch_nets.insert(branch, nets);
         if self.write {
-            self.parent.non_trivial_branches.insert(branch);
-            self.parent.trivial_probes.remove(&branch);
-        } else if is_flow && !self.parent.non_trivial_branches.contains(&branch) {
-            self.parent.trivial_probes.entry(branch).or_default().push((self.stmt, expr))
+            if !self.parent.contributed.contains(&branch) {
+                self.parent.contributed.push(branch);
+            }
+        } else if call == BuiltIn::flow {
+            self.parent.flow_reads.push((branch, self.stmt, expr))
+        } else {
+            self.parent.potential_reads.push((branch, self.stmt, expr))
         }
     }
 
-    /// Checks `potential(...)` / `flow(...)` of a branch between `nets`
-    fn validate_flow_or_pot(&mut self, expr: ExprId, call: BuiltIn, nets: &[NodeId]) {
+    /// Checks `potential(...)` / `flow(...)` of a branch between `nets`: whether the branch
+    /// has that
+    fn validate_flow_or_pot(&mut self, expr: ExprId, call: BuiltIn, nets: &[NodeId]) -> bool {
         let db = self.parent.db;
         // nets without a discipline are reported elsewhere
         if nets.iter().all(|&net| db.node_discipline(net).is_none()) {
-            return;
+            return false;
         }
         let is_pot = call == BuiltIn::potential;
         let slot = if is_pot { DisciplineSlot::Potential } else { DisciplineSlot::Flow };
         if !nets_slot_ok(db, nets, slot) {
-            self.report(BodyValidationDiagnostic::IllegalNatureAccess { is_pot, access_expr: expr })
+            self.report(BodyValidationDiagnostic::IllegalNatureAccess {
+                is_pot,
+                access_expr: expr,
+            });
+            return false;
         }
+        true
     }
 
     fn validate_nature_access(
@@ -1155,21 +1228,24 @@ impl ExprValidator<'_, '_> {
                 } else {
                     BranchWrite::Unnamed { hi: lo, lo: Some(hi) }
                 };
-                self.lint_trivial_branch(branch, call, expr);
-                if self.validate_implicit_branch(expr, hi, lo) {
-                    self.validate_flow_or_pot(expr, call, &[hi, lo])
+                if self.validate_implicit_branch(expr, hi, lo)
+                    && self.validate_flow_or_pot(expr, call, &[hi, lo])
+                {
+                    self.branch_access(branch, (hi, Some(lo)), call, expr);
                 }
             }
 
             (BuiltIn::potential | BuiltIn::flow, Some(NATURE_ACCESS_NODE_GND)) => {
                 let node = self.parent.infer.expr_types[args[0]].unwrap_node();
                 if self.parent.db.node_discipline(node).is_some() {
-                    self.lint_trivial_branch(
-                        BranchWrite::Unnamed { hi: node, lo: None },
-                        call,
-                        expr,
-                    );
-                    self.validate_flow_or_pot(expr, call, &[node])
+                    if self.validate_flow_or_pot(expr, call, &[node]) {
+                        self.branch_access(
+                            BranchWrite::Unnamed { hi: node, lo: None },
+                            (node, None),
+                            call,
+                            expr,
+                        );
+                    }
                 }
             }
 
@@ -1180,7 +1256,7 @@ impl ExprValidator<'_, '_> {
                     self.report(BodyValidationDiagnostic::ExpectedPort { node, expr })
                 }
 
-                self.validate_flow_or_pot(expr, BuiltIn::flow, &[node])
+                self.validate_flow_or_pot(expr, BuiltIn::flow, &[node]);
             }
 
             (BuiltIn::potential, Some(NATURE_ACCESS_PORT_FLOW)) => {
@@ -1203,25 +1279,22 @@ impl ExprValidator<'_, '_> {
                                     expr,
                                     BuiltIn::flow,
                                     &branch_info.kind.nets(),
-                                )
+                                );
                             }
                         }
+                        // a branch that is declared is a branch of its own, beside
+                        // the unnamed branch between its two nets
                         BranchKind::NodeGnd(node) => {
-                            self.lint_trivial_branch(
-                                BranchWrite::Unnamed { hi: node, lo: None },
-                                call,
-                                expr,
-                            );
-                            self.validate_flow_or_pot(expr, call, &[node])
+                            if self.validate_flow_or_pot(expr, call, &[node]) {
+                                let branch = BranchWrite::Named(branch);
+                                self.branch_access(branch, (node, None), call, expr);
+                            }
                         }
                         BranchKind::Nodes(hi, lo) => {
-                            let branch = if hi >= lo {
-                                BranchWrite::Unnamed { hi, lo: Some(lo) }
-                            } else {
-                                BranchWrite::Unnamed { hi: lo, lo: Some(hi) }
-                            };
-                            self.lint_trivial_branch(branch, call, expr);
-                            self.validate_flow_or_pot(expr, call, &[hi, lo])
+                            if self.validate_flow_or_pot(expr, call, &[hi, lo]) {
+                                let branch = BranchWrite::Named(branch);
+                                self.branch_access(branch, (hi, Some(lo)), call, expr);
+                            }
                         }
                     }
                 }

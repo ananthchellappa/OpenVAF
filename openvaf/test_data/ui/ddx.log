@@ -80,3 +80,42 @@ error: access of port-branch potential
    |
    = help: only the flow of port branches like <foo> can be accessed
 
+error[L024]: both the potential and the flow of a probe branch are used
+   --> /ddx.va:12:21
+   |
+12 |         x = ddx(1.0,V(a));
+   |                     ^^^^ the potential of the unnamed branch from 'a' to the reference node, which nothing is contributed to
+   .
+16 |         x = ddx(1.0,I(a));
+   |                     ---- its flow is read here: the branch is a flow probe, with a potential of zero
+   |
+   = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+   = help: a branch with a contribution is a source, and both its potential and its flow can be used
+   = probe_potential_and_flow is set to deny by default
+
+error[L024]: both the potential and the flow of a probe branch are used
+   --> /ddx.va:19:21
+   |
+15 |         x = ddx(1.0,I(a,c));
+   |                     ------ its flow is read here: the branch is a flow probe, with a potential of zero
+   .
+19 |         x = ddx(1.0,V(a,c));
+   |                     ^^^^^^ the potential of the unnamed branch between 'a' and 'c', which nothing is contributed to
+   |
+   = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+   = help: a branch with a contribution is a source, and both its potential and its flow can be used
+   = probe_potential_and_flow is set to deny by default
+
+error[L024]: both the potential and the flow of a probe branch are used
+   --> /ddx.va:23:21
+   |
+13 |         x = ddx(1.0,I(br_ac));
+   |                     -------- its flow is read here: the branch is a flow probe, with a potential of zero
+   .
+23 |         x = ddx(1.0,V(br_ac));
+   |                     ^^^^^^^^ the potential of branch 'br_ac', which nothing is contributed to
+   |
+   = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+   = help: a branch with a contribution is a source, and both its potential and its flow can be used
+   = probe_potential_and_flow is set to deny by default
+

@@ -1,0 +1,148 @@
+warning[L017]: a flow probe is a short across a branch with a contribution
+   --> /flow_probe.va:44:23
+   |
+44 |         I(c) <+ 2.0 * I(a, b); // warns: trivial_probe
+   |                       ^^^^^^^ nothing is contributed to the unnamed branch between 'a' and 'b': it is a flow probe, with a potential of zero
+   |
+   = help: branch 'res' is between the same two nets and has a contribution
+   = help: the flow of that branch is I(res)
+   = info: "The branch potential of a flow probe is zero (0)." (Verilog-AMS 2023, 5.4.2.1)
+   = trivial_probe is set to warn by default
+
+warning[L017]: a flow probe is a short across a branch with a contribution
+   --> /flow_probe.va:56:13
+   |
+56 |         x = I(b, a); // warns: trivial_probe
+   |             ^^^^^^^ nothing is contributed to the unnamed branch between 'a' and 'b': it is a flow probe, with a potential of zero
+   |
+   = help: branch 'res' is between the same two nets and has a contribution
+   = help: the flow of that branch is I(res)
+   = info: "The branch potential of a flow probe is zero (0)." (Verilog-AMS 2023, 5.4.2.1)
+   = trivial_probe is set to warn by default
+
+warning[L017]: a flow probe is a short across a branch with a contribution
+   --> /flow_probe.va:58:21
+   |
+58 |         I(c) <+ x + I(a, b); // warns: trivial_probe
+   |                     ^^^^^^^ nothing is contributed to the unnamed branch between 'a' and 'b': it is a flow probe, with a potential of zero
+   |
+   = help: branch 'res' is between the same two nets and has a contribution
+   = help: the flow of that branch is I(res)
+   = info: "The branch potential of a flow probe is zero (0)." (Verilog-AMS 2023, 5.4.2.1)
+   = trivial_probe is set to warn by default
+
+warning[L017]: a flow probe is a short across a branch with a contribution
+   --> /flow_probe.va:69:17
+   |
+69 |         I(c) <+ I(probe); // warns: trivial_probe
+   |                 ^^^^^^^^ nothing is contributed to branch 'probe': it is a flow probe, with a potential of zero
+   |
+   = help: the unnamed branch between 'a' and 'b' is between the same two nets and has a contribution
+   = info: "The branch potential of a flow probe is zero (0)." (Verilog-AMS 2023, 5.4.2.1)
+   = trivial_probe is set to warn by default
+
+warning[L017]: a flow probe is a short across a branch with a contribution
+   --> /flow_probe.va:80:17
+   |
+80 |         I(c) <+ I(a); // warns: trivial_probe
+   |                 ^^^^ nothing is contributed to the unnamed branch from 'a' to the reference node: it is a flow probe, with a potential of zero
+   |
+   = help: branch 'ga' is between the same two nets and has a contribution
+   = help: the flow of that branch is I(ga)
+   = info: "The branch potential of a flow probe is zero (0)." (Verilog-AMS 2023, 5.4.2.1)
+   = trivial_probe is set to warn by default
+
+warning[L017]: a flow probe is a short across a branch with a contribution
+   --> /flow_probe.va:93:17
+   |
+93 |         I(c) <+ I(probe); // warns: trivial_probe
+   |                 ^^^^^^^^ nothing is contributed to branch 'probe': it is a flow probe, with a potential of zero
+   |
+   = help: branch 'res' is between the same two nets and has a contribution
+   = help: the flow of that branch is I(res)
+   = info: "The branch potential of a flow probe is zero (0)." (Verilog-AMS 2023, 5.4.2.1)
+   = trivial_probe is set to warn by default
+
+error[L024]: both the potential and the flow of a probe branch are used
+    --> /flow_probe.va:137:33
+    |
+137 |         I(c) <+ 2.0 * I(a, b) + V(a, b) / 1k; // denied: probe_potential_and_flow
+    |                       -------   ^^^^^^^ the potential of the unnamed branch between 'a' and 'b', which nothing is contributed to
+    |                       |          
+    |                       its flow is read here: the branch is a flow probe, with a potential of zero
+    |
+    = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+    = help: a branch with a contribution is a source, and both its potential and its flow can be used
+    = probe_potential_and_flow is set to deny by default
+
+error[L024]: both the potential and the flow of a probe branch are used
+    --> /flow_probe.va:148:13
+    |
+148 |         x = V(b, a); // denied: probe_potential_and_flow
+    |             ^^^^^^^ the potential of the unnamed branch between 'a' and 'b', which nothing is contributed to
+149 |         I(c) <+ 2.0 * I(a, b);
+    |                       ------- its flow is read here: the branch is a flow probe, with a potential of zero
+    |
+    = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+    = help: a branch with a contribution is a source, and both its potential and its flow can be used
+    = probe_potential_and_flow is set to deny by default
+
+error[L024]: both the potential and the flow of a probe branch are used
+    --> /flow_probe.va:150:17
+    |
+149 |         I(c) <+ 2.0 * I(a, b);
+    |                       ------- its flow is read here: the branch is a flow probe, with a potential of zero
+150 |         x = x + V(a, b); // denied: probe_potential_and_flow
+    |                 ^^^^^^^ the potential of the unnamed branch between 'a' and 'b', which nothing is contributed to
+    |
+    = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+    = help: a branch with a contribution is a source, and both its potential and its flow can be used
+    = probe_potential_and_flow is set to deny by default
+
+error[L024]: both the potential and the flow of a probe branch are used
+    --> /flow_probe.va:160:25
+    |
+160 |         I(c) <+ I(br) + V(br) / 1k; // denied: probe_potential_and_flow
+    |                 -----   ^^^^^ the potential of branch 'br', which nothing is contributed to
+    |                 |        
+    |                 its flow is read here: the branch is a flow probe, with a potential of zero
+    |
+    = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+    = help: a branch with a contribution is a source, and both its potential and its flow can be used
+    = probe_potential_and_flow is set to deny by default
+
+error[L024]: both the potential and the flow of a probe branch are used
+    --> /flow_probe.va:161:24
+    |
+161 |         I(c) <+ I(b) * V(b); // denied: probe_potential_and_flow
+    |                 ----   ^^^^ the potential of the unnamed branch from 'b' to the reference node, which nothing is contributed to
+    |                 |       
+    |                 its flow is read here: the branch is a flow probe, with a potential of zero
+    |
+    = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+    = help: a branch with a contribution is a source, and both its potential and its flow can be used
+    = probe_potential_and_flow is set to deny by default
+
+warning[L024]: both the potential and the flow of a probe branch are used
+    --> /flow_probe.va:171:81
+    |
+171 |         (* openvaf_warn = "probe_potential_and_flow" *) I(c) <+ 2.0 * I(a, b) + V(a, b) / 1k; // warns: probe_potential_and_flow
+    |                                                                       -------   ^^^^^^^ the potential of the unnamed branch between 'a' and 'b', which nothing is contributed to
+    |                                                                       |          
+    |                                                                       its flow is read here: the branch is a flow probe, with a potential of zero
+    |
+    = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+    = help: a branch with a contribution is a source, and both its potential and its flow can be used
+
+error[L024]: both the potential and the flow of a probe branch are used
+    --> /flow_probe.va:203:13
+    |
+203 |         x = V(br) * I(br); // denied: probe_potential_and_flow
+    |             ^^^^^   ----- its flow is read here: the branch is a flow probe, with a potential of zero
+    |             |        
+    |             the potential of branch 'br', which nothing is contributed to
+    |
+    = info: "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS 2023, 5.4.2.1)
+    = help: a branch with a contribution is a source, and both its potential and its flow can be used
+    = probe_potential_and_flow is set to deny by default
+

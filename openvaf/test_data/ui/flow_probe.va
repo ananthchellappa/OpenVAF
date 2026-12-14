@@ -1,0 +1,216 @@
+`include "disciplines.vams"
+
+// A flow probe: a branch whose flow is read and that nothing contributes to. "If no value
+// is specified for either the potential or the flow, the branch is a probe. If the flow of
+// the branch appears in an expression anywhere in the module, the branch is a flow probe,
+// otherwise the branch is a potential probe. Using both the potential and the flow of a
+// probe branch is illegal." and "The branch potential of a flow probe is zero (0)."
+// (Verilog-AMS 2023, 5.4.2.1)
+//
+// A line with the comment "warns: <lint>" gets one warning of that lint, a line with
+// "denied: <lint>" one error of it, and no other line gets a diagnostic of the two lints of
+// this file (trivial_probe and probe_potential_and_flow).
+
+// The source that a current controls. Nothing is said about it.
+module cccs(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog I(c) <+ 2.0 * I(a, b);
+endmodule
+
+// On a branch that is declared, to the reference node, and in a variable that nothing reads
+module quiet(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    electrical n;
+    branch (a, b) ab;
+    branch (n) gn;
+    real x;
+    analog begin
+        I(a, n) <+ V(a, n) / 1k;
+        I(c) <+ 2.0 * I(ab) + I(gn);
+        x = I(b, c);
+    end
+endmodule
+
+// A short across a resistance: the flow of the unnamed branch is read where that of the
+// declared one is meant
+module shorted(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    branch (a, b) res;
+    analog begin
+        I(res) <+ V(res) / 1k;
+        I(c) <+ 2.0 * I(a, b); // warns: trivial_probe
+    end
+endmodule
+
+// Each probe of that flow has the warning: in the other direction, and in front of the
+// contribution
+module shorted_twice(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    branch (a, b) res;
+    real x;
+    analog begin
+        x = I(b, a); // warns: trivial_probe
+        I(res) <+ V(res) / 1k;
+        I(c) <+ x + I(a, b); // warns: trivial_probe
+    end
+endmodule
+
+// The declared branch is the probe, and the unnamed one has the contribution
+module shorted_unnamed(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    branch (a, b) probe;
+    analog begin
+        I(a, b) <+ V(a, b) / 1k;
+        I(c) <+ I(probe); // warns: trivial_probe
+    end
+endmodule
+
+// To the reference node
+module shorted_to_ground(a, c);
+    inout a, c;
+    electrical a, c;
+    branch (a) ga;
+    analog begin
+        I(ga) <+ V(ga) / 1k;
+        I(c) <+ I(a); // warns: trivial_probe
+    end
+endmodule
+
+// Two branches that are declared between the same two nets, in two directions, and a
+// potential on the one that has the contribution
+module shorted_declared(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    branch (a, b) res;
+    branch (b, a) probe;
+    analog begin
+        V(res) <+ 1k * I(res);
+        I(c) <+ I(probe); // warns: trivial_probe
+    end
+endmodule
+
+// The lint is allowed at the statement
+module shorted_allowed(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    branch (a, b) res;
+    analog begin
+        I(res) <+ V(res) / 1k;
+        (* openvaf_allow = "trivial_probe" *) I(c) <+ 2.0 * I(a, b);
+    end
+endmodule
+
+// A contribution under a condition is a contribution: the branch is a source, and no probe
+module source(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter integer on = 0;
+    branch (a, b) res;
+    analog begin
+        I(res) <+ V(res) / 1k;
+        if (on)
+            I(a, b) <+ V(a, b) / 1k;
+        I(c) <+ I(a, b);
+    end
+endmodule
+
+// A branch between two other nets has nothing to do with the probe
+module elsewhere(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog begin
+        I(a, c) <+ V(a, c) / 1k;
+        I(c) <+ I(a, b);
+    end
+endmodule
+
+// Both the potential and the flow of a probe branch
+module both(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog begin
+        I(c) <+ 2.0 * I(a, b) + V(a, b) / 1k; // denied: probe_potential_and_flow
+    end
+endmodule
+
+// Each probe of the potential has the error: in front of the probe of the flow and behind
+// it, in either direction
+module both_twice(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    real x;
+    analog begin
+        x = V(b, a); // denied: probe_potential_and_flow
+        I(c) <+ 2.0 * I(a, b);
+        x = x + V(a, b); // denied: probe_potential_and_flow
+    end
+endmodule
+
+// On a branch that is declared, and to the reference node
+module both_declared(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    branch (a, b) br;
+    analog begin
+        I(c) <+ I(br) + V(br) / 1k; // denied: probe_potential_and_flow
+        I(c) <+ I(b) * V(b); // denied: probe_potential_and_flow
+    end
+endmodule
+
+// The lint as a warning at the statement: the branch is the flow probe, and its potential
+// is zero
+module both_warned(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog begin
+        (* openvaf_warn = "probe_potential_and_flow" *) I(c) <+ 2.0 * I(a, b) + V(a, b) / 1k; // warns: probe_potential_and_flow
+    end
+endmodule
+
+// The unnamed branch between two nets and a branch that is declared between them are two
+// branches: a potential probe and a flow probe
+module two_branches(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    branch (a, b) br;
+    analog I(c) <+ I(br) + V(a, b) / 1k;
+endmodule
+
+// The potential and the flow of a source
+module source_both(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog begin
+        I(a, b) <+ V(a, b) / 1k;
+        I(c) <+ I(a, b) * V(a, b);
+    end
+endmodule
+
+// The two lints are about the body of one module. The branch of this module has its
+// contribution in the module that has an instance of it, and the module by itself has none:
+// its branch is a probe here.
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    branch (p, n) br;
+    real x;
+    analog begin
+        x = V(br) * I(br); // denied: probe_potential_and_flow
+    end
+endmodule
+
+// The flow of a branch of an instance: nothing is said in the body that reads it
+module top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    leaf x1(a, b);
+    analog begin
+        I(x1.br) <+ V(a, b) / 1k;
+        I(c) <+ I(x1.br) * V(x1.br);
+    end
+endmodule

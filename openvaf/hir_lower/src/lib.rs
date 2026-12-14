@@ -875,6 +875,9 @@ impl<'a> MirBuilder<'a> {
         // ... and normal analog blocks afterwards
         body_ctx.body = analog_body.borrow();
         body_ctx.lower_entry_stmts();
+        // the branches whose flow is read and that nothing contributes to: flow probes,
+        // with a potential of zero
+        body_ctx.lower_flow_probes();
 
         // Seeds of $arandom(constant), lowered at the end so that they are
         // computed unconditionally (by init, they depend only on parameters)

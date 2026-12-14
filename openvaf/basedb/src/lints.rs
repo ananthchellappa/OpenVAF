@@ -180,6 +180,9 @@ pub mod builtin {
         pub const const_simparam = LintData{default_lvl: Allow, documentation_id: 14};
         pub const variant_const_simparam = LintData{default_lvl: Warn, documentation_id: 15};
         pub const port_without_direction = LintData{default_lvl: Deny, documentation_id: 16};
+        // a flow probe (a branch whose flow is read and that nothing contributes to, with a
+        // potential of zero: Verilog-AMS 2023, 5.4.2.1) between the two nets of a branch
+        // that has a contribution: a short across that branch
         pub const trivial_probe = LintData{default_lvl: Warn, documentation_id: 17};
         // off by default, enable with `--warn reserved_module_name`
         pub const reserved_module_name = LintData{default_lvl: Allow, documentation_id: 18};
@@ -200,5 +203,9 @@ pub mod builtin {
         // to it before, and a flow the potential (Verilog-AMS 2023, 5.6.1.3): a part of the
         // model is lost, unless one of the two is the literal zero
         pub const contribution_discarded = LintData{default_lvl: Warn, documentation_id: 23};
+        // "Using both the potential and the flow of a probe branch is illegal." (Verilog-AMS
+        // 2023, 5.4.2.1): the potential of a branch that nothing contributes to and whose
+        // flow is read
+        pub const probe_potential_and_flow = LintData{default_lvl: Deny, documentation_id: 24};
     }
 }

@@ -114,6 +114,14 @@ fn contribution_discarded_test(file: &Path) -> Result {
     lint_lines_test(file, &["contribution_discarded"], false)
 }
 
+/// A UI test of the lints about flow probes (`flow_probe*.va`), with the comments of
+/// [`event_value_test`]: `trivial_probe`, a flow probe that is a short across a branch with
+/// a contribution, and `probe_potential_and_flow`, the potential and the flow of a probe
+/// branch. The lints are the same with `-s` and without, and both are compiled.
+fn flow_probe_test(file: &Path) -> Result {
+    lint_lines_test(file, &["trivial_probe", "probe_potential_and_flow"], false)
+}
+
 /// The lines of `file` with a `// warns: <lint>` or `// denied: <lint>` comment, and no other
 /// line, get a diagnostic of one of `lints`, compiled as a compact model and with full
 /// Verilog-A semantics (see [`event_value_test`]). `full_log` records the diagnostics of
@@ -266,12 +274,21 @@ fn is_contribution_discarded_test(file: &Path) -> bool {
             .map_or(false, |stem| stem.starts_with("contribution_discarded"))
 }
 
+fn is_flow_probe_test(file: &Path) -> bool {
+    is_va_file(file)
+        && file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map_or(false, |stem| stem.starts_with("flow_probe"))
+}
+
 harness! {
     Test::from_dir_filtered("integration", &integration_test, &Path::is_dir, &ignore_dev_tests, &project_root().join("integration_tests")),
     Test::from_dir_filtered("ui", &ui_test, &is_va_file, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("annotated", &annotated_test, &is_annotated, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("event_value", &event_value_test, &is_event_value_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("contribution_discarded", &contribution_discarded_test, &is_contribution_discarded_test, &ignore_never, &openvaf_test_data("ui")),
+    Test::from_dir_filtered("flow_probe", &flow_probe_test, &is_flow_probe_test, &ignore_never, &openvaf_test_data("ui")),
     Test::new("event_value_nested_loops", &event_value_nested_loops),
     Test::new("contribution_discarded_nested_loops", &contribution_discarded_nested_loops)
 }

@@ -472,6 +472,40 @@ impl BodyLoweringCtx<'_, '_, '_> {
         self.ctx.switch_to_block(loop_end);
     }
 
+    /// The flow probes of the module: the branches whose flow is read and that nothing
+    /// contributes to.
+    ///
+    /// "If no value is specified for either the potential or the flow, the branch is a
+    /// probe. If the flow of the branch appears in an expression anywhere in the module,
+    /// the branch is a flow probe, otherwise the branch is a potential probe." and "The
+    /// branch potential of a flow probe is zero (0)." (Verilog-AMS 2023, 5.4.2.1)
+    ///
+    /// Each of them has a potential of zero at the end of the analog block, where all the
+    /// probes and all the contributions of the module are known: it is the branch of
+    /// `V(a, b) <+ 0;` in every instance. One that has reached no probe of the flow has the
+    /// one node, and one that has reached one has the branch, with its flow as an unknown
+    /// (see `PlaceKind::FlowRead`).
+    ///
+    /// A branch with a contribution somewhere in the module is a source, also in an
+    /// instance that reaches none of them: "If a value is not assigned to a branch, and it
+    /// is not a probe branch, the branch flow is set to zero (0)." (5.4.4)
+    pub(crate) fn lower_flow_probes(&mut self) {
+        let probes: Vec<BranchWrite> = self
+            .ctx
+            .places
+            .iter()
+            .filter_map(|kind| match *kind {
+                PlaceKind::FlowRead(branch) => Some(branch),
+                _ => None,
+            })
+            .collect();
+        for branch in probes {
+            if !self.ctx.contributes_to(branch) {
+                self.contribute_value(true, branch, F_ZERO, true);
+            }
+        }
+    }
+
     fn contribute(&mut self, voltage_src: bool, write: BranchWrite, rhs: ExprId) {
         let is_zero = self.body.get_expr(rhs).is_zero();
         let rhs = self.lower_expr(rhs);
