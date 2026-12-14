@@ -25,20 +25,20 @@ function %(v16, v17, v35, v52) {
                                     v29 = phi [v4, block4], [v30, block10]
                                     v26 = phi [v22, block4], [v40, block10]
                                     v27 = igt v26, v4
-@000a                               br v27, block6[loop], block7
+                                    br v27, block6[loop], block7
 
                                 block6:
-                                    v30 = iadd v29, v5
+@000a                               v30 = iadd v29, v5
                                     jmp block8
 
                                 block8:
                                     v34 = phi [v39, block6], [v36, block9]
                                     v31 = phi [v30, block6], [v37, block9]
                                     v32 = igt v31, v4
-@0011                               br v32, block9[loop], block10
+                                    br v32, block9[loop], block10
 
                                 block9:
-                                    v36 = fadd v34, v35
+@0011                               v36 = fadd v34, v35
                                     v37 = isub v31, v5
                                     jmp block8
 

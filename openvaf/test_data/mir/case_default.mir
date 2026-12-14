@@ -44,12 +44,12 @@ function %(v16, v17, v19, v24, v45) {
 
                                 block11:
                                     v39 = phi [v29, block10], [v40, block12]
-@0023                               v36 = phi [v35, block10], [v41, block12]
+                                    v36 = phi [v35, block10], [v41, block12]
                                     v37 = igt v36, v4
                                     br v37, block12[loop], block13
 
                                 block12:
-                                    v40 = fadd v39, v19
+@0023                               v40 = fadd v39, v19
                                     v41 = isub v36, v5
                                     jmp block11
 

@@ -10,8 +10,8 @@ function %(v16, v17, v18, v26, v37) {
                                     jmp block2
 
                                 block2:
-@0017                               v29 = phi [v5, block0], [v31, block3]
-@0016                               v25 = phi [v3, block0], [v27, block3]
+                                    v29 = phi [v5, block0], [v31, block3]
+                                    v25 = phi [v3, block0], [v27, block3]
                                     v22 = phi [v21, block0], [v32, block3]
                                     v23 = igt v22, v4
                                     br v23, block3[loop], block4
@@ -23,8 +23,8 @@ function %(v16, v17, v18, v26, v37) {
                                     jmp block2
 
                                 block4:
-                                    v35 = ifcast v29
-                                    v36 = fadd v25, v35
+@0016                               v35 = ifcast v29
+@0017                               v36 = fadd v25, v35
                                     v41 = optbarrier v29
                                     v42 = optbarrier v25
                                     v43 = optbarrier v36
