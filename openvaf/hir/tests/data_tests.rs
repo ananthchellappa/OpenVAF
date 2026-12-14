@@ -104,6 +104,21 @@ fn is_annotated(file: &Path) -> bool {
 /// `<name>.log`, and with full Verilog-A semantics (`-s`), which is recorded here in
 /// `<name>.full.log`.
 fn event_value_test(file: &Path) -> Result {
+    lint_lines_test(file, &["event_value_not_kept", "event_value_not_solved"], true)
+}
+
+/// A UI test of the lint `contribution_discarded` (`contribution_discarded*.va`), with the
+/// comments of [`event_value_test`]. The lint is the same with `-s` and without, and both
+/// are compiled.
+fn contribution_discarded_test(file: &Path) -> Result {
+    lint_lines_test(file, &["contribution_discarded"], false)
+}
+
+/// The lines of `file` with a `// warns: <lint>` or `// denied: <lint>` comment, and no other
+/// line, get a diagnostic of one of `lints`, compiled as a compact model and with full
+/// Verilog-A semantics (see [`event_value_test`]). `full_log` records the diagnostics of
+/// the latter in `<name>.full.log`.
+fn lint_lines_test(file: &Path, lints: &[&str], full_log: bool) -> Result {
     let src = std::fs::read_to_string(file).unwrap();
     let code = |lint: &str| {
         let data = basedb::lints::builtin::ALL
@@ -143,7 +158,7 @@ fn event_value_test(file: &Path) -> Result {
 
         // warning[L019]: <message>
         //   --> /<file>:<line>:<column>
-        let codes = [code("event_value_not_kept"), code("event_value_not_solved")];
+        let codes: Vec<String> = lints.iter().map(|lint| code(lint)).collect();
         let place = format!("--> /{}:", file.file_name().unwrap().to_str().unwrap());
         let mut found = Vec::new();
         let mut lines = actual.lines();
@@ -169,7 +184,7 @@ fn event_value_test(file: &Path) -> Result {
             file.display(),
             if full { "with full semantics (-s)" } else { "as a compact model" }
         );
-        if full {
+        if full && full_log {
             expect_file![file.with_extension("full.log")].assert_eq(&actual);
         }
     }
@@ -206,6 +221,35 @@ fn event_value_nested_loops() -> Result {
     Ok(())
 }
 
+/// The lint `contribution_discarded` walks the statement of a loop once, and looks through
+/// it once more for what the pass before has contributed: its time grows with the depth of
+/// the loops times the size of the block, not by a factor with every level.
+fn contribution_discarded_nested_loops() -> Result {
+    const DEPTH: usize = 24;
+    let mut src = String::from(
+        "`include \"disciplines.vams\"\nmodule m(a, b);\n    inout a, b;\n    electrical a, b;\n",
+    );
+    let counters: Vec<String> = (0..DEPTH).map(|k| format!("i{k}")).collect();
+    src += &format!("    integer {};\n    analog begin\n", counters.join(", "));
+    for i in &counters {
+        src += &format!("        for ({i} = 0; {i} < 1; {i} = {i} + 1) begin\n");
+    }
+    src += "        I(a, b) <+ V(a, b) * 1m;\n        V(a, b) <+ 1.0;\n";
+    src += &"        end\n".repeat(DEPTH);
+    src += "    end\nendmodule\n";
+
+    let start = std::time::Instant::now();
+    let db = CompilationDB::new_virtual(&src).unwrap();
+    let actual = db.compilation_unit().test_diagnostics(&db);
+    let elapsed = start.elapsed();
+    // the potential discards the flow of its pass, and the flow the potential of the pass
+    // before
+    assert_eq!(actual.matches("warning[L023]").count(), 2, "{actual}");
+    assert_eq!(actual.matches("warning[").count() + actual.matches("error").count(), 2, "{actual}");
+    assert!(elapsed.as_secs() < 30, "{DEPTH} nested loops took {elapsed:?}");
+    Ok(())
+}
+
 fn is_event_value_test(file: &Path) -> bool {
     is_va_file(file)
         && file
@@ -214,10 +258,20 @@ fn is_event_value_test(file: &Path) -> bool {
             .map_or(false, |stem| stem.starts_with("event_value"))
 }
 
+fn is_contribution_discarded_test(file: &Path) -> bool {
+    is_va_file(file)
+        && file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map_or(false, |stem| stem.starts_with("contribution_discarded"))
+}
+
 harness! {
     Test::from_dir_filtered("integration", &integration_test, &Path::is_dir, &ignore_dev_tests, &project_root().join("integration_tests")),
     Test::from_dir_filtered("ui", &ui_test, &is_va_file, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("annotated", &annotated_test, &is_annotated, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("event_value", &event_value_test, &is_event_value_test, &ignore_never, &openvaf_test_data("ui")),
-    Test::new("event_value_nested_loops", &event_value_nested_loops)
+    Test::from_dir_filtered("contribution_discarded", &contribution_discarded_test, &is_contribution_discarded_test, &ignore_never, &openvaf_test_data("ui")),
+    Test::new("event_value_nested_loops", &event_value_nested_loops),
+    Test::new("contribution_discarded_nested_loops", &contribution_discarded_nested_loops)
 }

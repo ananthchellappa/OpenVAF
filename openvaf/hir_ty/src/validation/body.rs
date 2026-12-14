@@ -25,6 +25,7 @@ use crate::db::HirTyDB;
 use crate::inference::{AssignDst, BranchWrite, InferenceResult, ResolvedFun};
 use crate::lower::{nets_slot_ok, BranchKind, DisciplineSlot, DisciplineTy, NatureKey};
 use crate::types::{Signature, Ty};
+use crate::validation::contribution_discarded;
 use crate::validation::event_value::{self, NotKeptCause};
 
 #[derive(PartialEq, Eq, Clone, Debug)]
@@ -78,6 +79,16 @@ pub enum BodyValidationDiagnostic {
     InfiniteLoop {
         stmt: StmtId,
         cond: ExprId,
+    },
+    /// The lint `contribution_discarded`: the contribution `stmt`, a potential if `potential`
+    /// and a flow otherwise, discards what the contributions `discarded` of the other kind
+    /// have contributed to the same branch: those that may be retained there, in the order
+    /// of the source. See [`contribution_discarded`](super::contribution_discarded) for the
+    /// rule.
+    ContributionDiscarded {
+        stmt: StmtId,
+        discarded: Box<[StmtId]>,
+        potential: bool,
     },
     /// `@(name)` in the statement of another event control
     NestedNamedEvent {
@@ -335,6 +346,8 @@ impl BodyValidationDiagnostic {
         // a value from the statement of an event that the rest of the module does not get
         let mut diagnostics = validator.diagnostics;
         event_value::collect(db, def, &body, &infere, &mut diagnostics);
+        // a contribution that discards what was contributed to its branch before
+        contribution_discarded::collect(def, &body, &infere, &mut diagnostics);
 
         diagnostics
     }

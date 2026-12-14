@@ -1,0 +1,297 @@
+`include "disciplines.vams"
+`include "constants.vams"
+
+// The lint contribution_discarded: a potential that is contributed to a branch discards the flow
+// that was contributed to it before, and a flow discards the potential ("contributing a flow to a
+// branch which already has a value retained for the potential results in the potential being
+// discarded and the branch being converted to a flow source. Conversely, contributing a potential
+// to a branch which already has a value retained for the flow results in the flow being discarded
+// and the branch being converted into a potential source.", Verilog-AMS 2023, 5.6.1.3). A line
+// with a "warns:" comment gets a warning of the lint, one with a "denied:" comment an error, and
+// no other line gets one (see hir/tests/data_tests.rs).
+
+// The body resistances of the BSIM4 as it is distributed (with `define __XYCE_VAMS__): the
+// resistance is a flow, its noise a potential in the other direction. The resistance is gone, and
+// a ring of such branches has no solution.
+module d_resistance_then_noise(a, b);
+    inout a, b;
+    electrical a, b, n;
+    parameter integer on = 1;
+    parameter real g = 0.02;
+    analog begin
+        I(a, n) <+ V(a, n) * 1m;
+        if (on) begin
+            I(n, b) <+ V(n, b) * g;
+        end
+        if (on) begin
+            V(b, n) <+ white_noise(4 * `P_K * $temperature / g, "r");    // warns: contribution_discarded
+        end
+    end
+endmodule
+
+// The other way round: the resistance is a potential, its noise a flow.
+module d_potential_then_flow(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real r = 50.0;
+    analog begin
+        V(a, b) <+ I(a, b) * r;
+        I(a, b) <+ white_noise(4 * `P_K * $temperature / r, "r");    // warns: contribution_discarded
+    end
+endmodule
+
+// Contributions of one kind add up, in either direction of the branch.
+module d_same_kind(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real r = 50.0;
+    analog begin
+        I(a, b) <+ V(a, b) / r;
+        I(b, a) <+ white_noise(4 * `P_K * $temperature / r, "r");
+        I(a, b) <+ ddt(1p * V(a, b));
+        V(b, c) <+ I(b, c) * r;
+        V(c, b) <+ white_noise(4 * `P_K * $temperature * r, "r");
+        V(b, c) <+ ddt(1n * I(b, c));
+    end
+endmodule
+
+// A switch: the two kinds are on different paths.
+module d_switch(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter integer closed = 1;
+    parameter integer source = 1;
+    parameter real r = 50.0;
+    analog begin
+        if (closed)
+            V(a, b) <+ 0;
+        else
+            I(a, b) <+ 0;
+        if (source)
+            V(b, c) <+ 1.0;
+        else
+            I(b, c) <+ 1m;
+        case (source)
+            0: I(a, c) <+ V(a, c) / r;
+            1: V(a, c) <+ I(a, c) * r;
+            default: I(a, c) <+ 1u;
+        endcase
+    end
+endmodule
+
+// A potential of zero makes one node of the two nets: what flows between them is nothing, before
+// it and behind it. And a flow of zero is the statement of an open switch.
+module d_zero(a, b, c, d);
+    inout a, b, c, d;
+    electrical a, b, c, d;
+    parameter real r = 0.0;
+    parameter integer open = 0;
+    analog begin
+        I(a, b) <+ V(a, b) * 1m;
+        if (r == 0.0)
+            V(a, b) <+ 0;
+        V(b, c) <+ 0.0;
+        I(b, c) <+ white_noise(1e-20, "w");
+        V(c, d) <+ 1.0;
+        if (open)
+            I(c, d) <+ 0;
+    end
+endmodule
+
+// A branch that is declared is another branch than the unnamed one between its nets ("There shall
+// be at most one unnamed branch between any two nets or between a net and implicit ground (in
+// addition to any number of named branches).", Verilog-AMS 2023, 3.12).
+module d_named(a, b);
+    inout a, b;
+    electrical a, b;
+    branch (a, b) br, other;
+    analog begin
+        I(br) <+ V(br) * 1m;
+        V(br) <+ white_noise(1e-18, "w");    // warns: contribution_discarded
+        I(a, b) <+ V(a, b) * 1m;
+        V(other) <+ I(other) * 1k;
+    end
+endmodule
+
+// A branch to the reference node.
+module d_ground(a);
+    inout a;
+    electrical a;
+    analog begin
+        I(a) <+ V(a) * 1m;
+        V(a) <+ 1.0;    // warns: contribution_discarded
+    end
+endmodule
+
+// On some path: the flow is contributed under a condition, the potential behind it.
+module d_paths(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter integer p = 1;
+    analog begin
+        if (p == 1)
+            I(a, b) <+ V(a, b) * 1m;
+        else if (p == 2)
+            I(a, b) <+ V(a, b) * 2m;
+        V(a, b) <+ 1.0;    // warns: contribution_discarded
+        // what is discarded once is not retained any more
+        V(a, b) <+ 2.0;
+        I(a, b) <+ 1m;    // warns: contribution_discarded
+        case (p)
+            1: I(b, c) <+ V(b, c) * 1m;
+            2: begin
+                V(b, c) <+ 1.0;
+            end
+        endcase
+        I(b, c) <+ 1m;    // warns: contribution_discarded
+    end
+endmodule
+
+// A loop: a pass discards what the pass before it has contributed.
+module d_loop(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    integer i;
+    analog begin
+        for (i = 0; i < 2; i = i + 1) begin
+            V(a, b) <+ 1.0;    // warns: contribution_discarded
+            I(a, b) <+ 1m;    // warns: contribution_discarded
+        end
+        i = 0;
+        while (i < 2) begin
+            I(b, c) <+ 1m;
+            i = i + 1;
+        end
+    end
+endmodule
+
+// Behind a loop: what a pass has contributed is retained.
+module d_behind_loop(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    integer i, j;
+    analog begin
+        for (i = 0; i < 2; i = i + 1)
+            for (j = 0; j < 2; j = j + 1)
+                I(a, b) <+ V(a, b) * 1m;
+        V(a, b) <+ 1.0;    // warns: contribution_discarded
+        for (i = 0; i < 2; i = i + 1) begin
+            if (i == 1) begin
+                V(b, c) <+ 1.0;    // warns: contribution_discarded
+                break;
+            end
+            I(b, c) <+ V(b, c) * 1m;
+        end
+    end
+endmodule
+
+// Jumps: `continue` ends a pass, and what is contributed in front of it is retained in the next
+// one. What is contributed in front of a `break` is retained behind the loop.
+module d_jumps(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    integer i;
+    analog begin
+        for (i = 0; i < 3; i = i + 1) begin
+            if (i == 0) begin
+                I(a, b) <+ V(a, b) * 1m;    // warns: contribution_discarded
+                continue;
+            end
+            V(a, b) <+ 1.0;    // warns: contribution_discarded
+        end
+        i = 0;
+        while (1) begin
+            if (i > 1) begin
+                I(b, c) <+ V(b, c) * 1m;
+                break;
+            end
+            i = i + 1;
+        end
+        V(b, c) <+ 1.0;    // warns: contribution_discarded
+    end
+endmodule
+
+// A condition that is an integer literal: the branch that never runs contributes nothing.
+module d_literal(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog begin
+        if (0)
+            I(a, b) <+ V(a, b) * 1m;
+        V(a, b) <+ 1.0;
+        if (1)
+            I(b, c) <+ V(b, c) * 1m;
+        else
+            V(b, c) <+ 2.0;
+        V(b, c) <+ 1.0;    // warns: contribution_discarded
+    end
+endmodule
+
+// A case statement with a default: one of its arms runs, and what all of them discard is not
+// retained behind it.
+module d_case_default(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter integer p = 0;
+    analog begin
+        I(a, b) <+ V(a, b) * 1m;
+        case (p)
+            1: V(a, b) <+ 0;
+            default: V(a, b) <+ 0.0;
+        endcase
+        V(a, b) <+ 1.0;
+        I(b, c) <+ V(b, c) * 1m;
+        case (p)
+            1: V(b, c) <+ 1.0;    // warns: contribution_discarded
+            2: ;
+        endcase
+        V(b, c) <+ 2.0;    // warns: contribution_discarded
+    end
+endmodule
+
+// Every contribution that may be retained is named, the first three of them with a label: a
+// model can have one for each choice of a parameter. (The gate resistance of the BSIM4 without
+// `define __XYCE_VAMS__ is a potential in two arms of a case statement, and its noise is a flow.)
+module d_several(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter integer p = 1;
+    analog begin
+        case (p)
+            1: V(a, b) <+ I(a, b) * 1k;
+            2: V(a, b) <+ 0;
+            3: V(a, b) <+ I(a, b) * 2k;
+        endcase
+        if (p == 3)
+            I(b, a) <+ white_noise(1e-20, "w");    // warns: contribution_discarded
+        case (p)
+            1: V(b, c) <+ 1.0;
+            2: V(b, c) <+ 2.0;
+            3: V(b, c) <+ 3.0;
+            4: V(b, c) <+ 4.0;
+            5: V(b, c) <+ 5.0;
+        endcase
+        I(b, c) <+ 1m;    // warns: contribution_discarded
+    end
+endmodule
+
+// The level of the lint, set by an attribute.
+module d_levels(a, b, c, d);
+    inout a, b, c, d;
+    electrical a, b, c, d;
+    analog begin
+        I(a, b) <+ V(a, b) * 1m;
+        (* openvaf_allow = "contribution_discarded" *) V(a, b) <+ 1.0;
+        I(b, c) <+ V(b, c) * 1m;
+        (* openvaf_deny = "contribution_discarded" *) V(b, c) <+ 1.0;    // denied: contribution_discarded
+    end
+endmodule
+
+(* openvaf_allow = "contribution_discarded" *) module d_allowed(a, b);
+    inout a, b;
+    electrical a, b;
+    analog begin
+        I(a, b) <+ V(a, b) * 1m;
+        V(a, b) <+ 1.0;
+    end
+endmodule

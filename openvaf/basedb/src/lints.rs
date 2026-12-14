@@ -196,5 +196,9 @@ pub mod builtin {
         // a net that the port connections of a module use and the module does not declare
         // (Verilog-AMS 2023, 3.6.5): a name that is misspelled is such a net
         pub const undeclared_net = LintData{default_lvl: Warn, documentation_id: 22};
+        // a potential that is contributed to a branch discards the flow that was contributed
+        // to it before, and a flow the potential (Verilog-AMS 2023, 5.6.1.3): a part of the
+        // model is lost, unless one of the two is the literal zero
+        pub const contribution_discarded = LintData{default_lvl: Warn, documentation_id: 23};
     }
 }

@@ -452,7 +452,7 @@ fn functions_without_equations() {
             endfunction
             analog begin
                 x = stim(2.0);
-                V(a, b) <+ ac_stim("ac", 2.0, 0.5);
+                I(a, b) <+ ac_stim("ac", 2.0, 0.5);
                 I(a, b) <+ noise_table({1, 2, 10, 3}, "n") + noise_table_log({1, 2, 10, 3});
                 I(a, b) <+ white_noise(1e-20, "w") + flicker_noise(1e-20, 1.0, "f");
             end
@@ -478,7 +478,7 @@ fn functions_without_equations() {
         error: function 'ac_stim' is currently not supported by OpenVAF
            --> /root.va:13:20
            |
-        13 |         V(a, b) <+ ac_stim("ac", 2.0, 0.5);
+        13 |         I(a, b) <+ ac_stim("ac", 2.0, 0.5);
            |                    ^^^^^^^^^^^^^^^^^^^^^^^ unsupported function
            |
            = help: OSDI has no small-signal stimulus that a module could set

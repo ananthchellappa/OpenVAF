@@ -1,0 +1,264 @@
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+   --> /contribution_discarded.va:27:13
+   |
+24 |             I(n, b) <+ V(n, b) * g;
+   |             ----------------------- the flow that is contributed here is discarded
+   .
+27 |             V(b, n) <+ white_noise(4 * `P_K * $temperature / g, "r");    // warns: contribution_discarded
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+   |
+   = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+   = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+   = contribution_discarded is set to warn by default
+
+warning[L023]: a flow is contributed to a branch that a potential was contributed to: the potential is discarded
+   --> /contribution_discarded.va:39:9
+   |
+38 |         V(a, b) <+ I(a, b) * r;
+   |         ----------------------- the potential that is contributed here is discarded
+39 |         I(a, b) <+ white_noise(4 * `P_K * $temperature / r, "r");    // warns: contribution_discarded
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this flow makes the branch a source of flow
+   |
+   = "contributing a flow to a branch which already has a value retained for the potential results in the potential being discarded and the branch being converted to a flow source" (Verilog-AMS 2023, 5.6.1.3)
+   = help: contribute both as flows or both as potentials: the noise of a resistance that is a potential is a potential as well, V(a, b) <+ white_noise(4 * `P_K * $temperature * r);
+   = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:110:9
+    |
+109 |         I(br) <+ V(br) * 1m;
+    |         -------------------- the flow that is contributed here is discarded
+110 |         V(br) <+ white_noise(1e-18, "w");    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:122:9
+    |
+121 |         I(a) <+ V(a) * 1m;
+    |         ------------------ the flow that is contributed here is discarded
+122 |         V(a) <+ 1.0;    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:136:9
+    |
+133 |             I(a, b) <+ V(a, b) * 1m;
+    |             ------------------------ the flow that is contributed here is discarded
+134 |         else if (p == 2)
+135 |             I(a, b) <+ V(a, b) * 2m;
+    |             ------------------------ the flow that is contributed here is discarded
+136 |         V(a, b) <+ 1.0;    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a flow is contributed to a branch that a potential was contributed to: the potential is discarded
+    --> /contribution_discarded.va:139:9
+    |
+136 |         V(a, b) <+ 1.0;    // warns: contribution_discarded
+    |         --------------- the potential that is contributed here is discarded
+137 |         // what is discarded once is not retained any more
+138 |         V(a, b) <+ 2.0;
+    |         --------------- the potential that is contributed here is discarded
+139 |         I(a, b) <+ 1m;    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^^^ this flow makes the branch a source of flow
+    |
+    = "contributing a flow to a branch which already has a value retained for the potential results in the potential being discarded and the branch being converted to a flow source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a potential is a potential as well, V(a, b) <+ white_noise(4 * `P_K * $temperature * r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a flow is contributed to a branch that a potential was contributed to: the potential is discarded
+    --> /contribution_discarded.va:146:9
+    |
+143 |                 V(b, c) <+ 1.0;
+    |                 --------------- the potential that is contributed here is discarded
+    .
+146 |         I(b, c) <+ 1m;    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^^^ this flow makes the branch a source of flow
+    |
+    = "contributing a flow to a branch which already has a value retained for the potential results in the potential being discarded and the branch being converted to a flow source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a potential is a potential as well, V(a, b) <+ white_noise(4 * `P_K * $temperature * r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:157:13
+    |
+157 |             V(a, b) <+ 1.0;    // warns: contribution_discarded
+    |             ^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+158 |             I(a, b) <+ 1m;    // warns: contribution_discarded
+    |             -------------- the flow that is contributed here is discarded
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a flow is contributed to a branch that a potential was contributed to: the potential is discarded
+    --> /contribution_discarded.va:158:13
+    |
+157 |             V(a, b) <+ 1.0;    // warns: contribution_discarded
+    |             --------------- the potential that is contributed here is discarded
+158 |             I(a, b) <+ 1m;    // warns: contribution_discarded
+    |             ^^^^^^^^^^^^^^ this flow makes the branch a source of flow
+    |
+    = "contributing a flow to a branch which already has a value retained for the potential results in the potential being discarded and the branch being converted to a flow source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a potential is a potential as well, V(a, b) <+ white_noise(4 * `P_K * $temperature * r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:177:9
+    |
+176 |                 I(a, b) <+ V(a, b) * 1m;
+    |                 ------------------------ the flow that is contributed here is discarded
+177 |         V(a, b) <+ 1.0;    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:180:17
+    |
+180 |                 V(b, c) <+ 1.0;    // warns: contribution_discarded
+    |                 ^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    .
+183 |             I(b, c) <+ V(b, c) * 1m;
+    |             ------------------------ the flow that is contributed here is discarded
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a flow is contributed to a branch that a potential was contributed to: the potential is discarded
+    --> /contribution_discarded.va:197:17
+    |
+197 |                 I(a, b) <+ V(a, b) * 1m;    // warns: contribution_discarded
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^ this flow makes the branch a source of flow
+    .
+200 |             V(a, b) <+ 1.0;    // warns: contribution_discarded
+    |             --------------- the potential that is contributed here is discarded
+    |
+    = "contributing a flow to a branch which already has a value retained for the potential results in the potential being discarded and the branch being converted to a flow source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a potential is a potential as well, V(a, b) <+ white_noise(4 * `P_K * $temperature * r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:200:13
+    |
+197 |                 I(a, b) <+ V(a, b) * 1m;    // warns: contribution_discarded
+    |                 ------------------------ the flow that is contributed here is discarded
+    .
+200 |             V(a, b) <+ 1.0;    // warns: contribution_discarded
+    |             ^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:210:9
+    |
+205 |                 I(b, c) <+ V(b, c) * 1m;
+    |                 ------------------------ the flow that is contributed here is discarded
+    .
+210 |         V(b, c) <+ 1.0;    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:226:9
+    |
+223 |             I(b, c) <+ V(b, c) * 1m;
+    |             ------------------------ the flow that is contributed here is discarded
+    .
+226 |         V(b, c) <+ 1.0;    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:245:16
+    |
+243 |         I(b, c) <+ V(b, c) * 1m;
+    |         ------------------------ the flow that is contributed here is discarded
+244 |         case (p)
+245 |             1: V(b, c) <+ 1.0;    // warns: contribution_discarded
+    |                ^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:248:9
+    |
+243 |         I(b, c) <+ V(b, c) * 1m;
+    |         ------------------------ the flow that is contributed here is discarded
+    .
+248 |         V(b, c) <+ 2.0;    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a flow is contributed to a branch that a potential was contributed to: the potential is discarded
+    --> /contribution_discarded.va:266:13
+    |
+261 |             1: V(a, b) <+ I(a, b) * 1k;
+    |                ------------------------ the potential that is contributed here is discarded
+262 |             2: V(a, b) <+ 0;
+263 |             3: V(a, b) <+ I(a, b) * 2k;
+    |                ------------------------ the potential that is contributed here is discarded
+    .
+266 |             I(b, a) <+ white_noise(1e-20, "w");    // warns: contribution_discarded
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this flow makes the branch a source of flow
+    |
+    = "contributing a flow to a branch which already has a value retained for the potential results in the potential being discarded and the branch being converted to a flow source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a potential is a potential as well, V(a, b) <+ white_noise(4 * `P_K * $temperature * r);
+    = contribution_discarded is set to warn by default
+
+warning[L023]: a flow is contributed to a branch that a potential was contributed to: the potential is discarded
+    --> /contribution_discarded.va:274:9
+    |
+268 |             1: V(b, c) <+ 1.0;
+    |                --------------- the potential that is contributed here is discarded
+269 |             2: V(b, c) <+ 2.0;
+    |                --------------- the potential that is contributed here is discarded
+270 |             3: V(b, c) <+ 3.0;
+    |                --------------- the potential that is contributed here is discarded
+    .
+274 |         I(b, c) <+ 1m;    // warns: contribution_discarded
+    |         ^^^^^^^^^^^^^^ this flow makes the branch a source of flow
+    |
+    = 2 more contributions of a potential to the branch can be discarded here
+    = "contributing a flow to a branch which already has a value retained for the potential results in the potential being discarded and the branch being converted to a flow source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a potential is a potential as well, V(a, b) <+ white_noise(4 * `P_K * $temperature * r);
+    = contribution_discarded is set to warn by default
+
+error[L023]: a potential is contributed to a branch that a flow was contributed to: the flow is discarded
+    --> /contribution_discarded.va:286:9
+    |
+285 |         I(b, c) <+ V(b, c) * 1m;
+    |         ------------------------ the flow that is contributed here is discarded
+286 |         (* openvaf_deny = "contribution_discarded" *) V(b, c) <+ 1.0;    // denied: contribution_discarded
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this potential makes the branch a source of potential
+    |
+    = "contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source" (Verilog-AMS 2023, 5.6.1.3)
+    = help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);
+

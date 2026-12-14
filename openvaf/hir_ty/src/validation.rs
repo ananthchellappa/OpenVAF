@@ -1,7 +1,7 @@
 use basedb::diagnostics::{Diagnostic, Label, LabelStyle, Report};
 use basedb::lints::builtin::{
-    const_simparam, event_value_not_kept, event_value_not_solved, infinite_loop, trivial_probe,
-    variant_const_simparam,
+    const_simparam, contribution_discarded, event_value_not_kept, event_value_not_solved,
+    infinite_loop, trivial_probe, variant_const_simparam,
 };
 use basedb::lints::{self, Lint, LintSrc};
 use basedb::{AstIdMap, BaseDB, FileId};
@@ -25,6 +25,7 @@ pub use crate::validation::event_value::NotKeptCause;
 use crate::validation::types::{DuplicateItem, NatureDisciplineError};
 
 mod body;
+mod contribution_discarded;
 mod event_value;
 mod types;
 
@@ -121,6 +122,13 @@ impl BodyValidationDiagnosticWrapped<'_> {
     /// A label at `expr`, if it has a place in the source
     fn expr_label(&self, expr: ExprId, style: LabelStyle, message: String) -> Option<Label> {
         let FileSpan { range, file } = self.expr_span(expr)?;
+        Some(Label { style, file_id: file, range: range.into(), message })
+    }
+
+    /// A label at the statement `stmt`, if it has a place in the source
+    fn stmt_label(&self, stmt: StmtId, style: LabelStyle, message: String) -> Option<Label> {
+        let ptr = self.body_sm.stmt_map_back[stmt].as_ref()?;
+        let FileSpan { range, file } = self.parse.to_file_span(ptr.range(), self.sm);
         Some(Label { style, file_id: file, range: range.into(), message })
     }
 
@@ -228,6 +236,10 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
             BodyValidationDiagnostic::InfiniteLoop { stmt, .. } => {
                 let src = self.body_sm.lint_src(stmt, infinite_loop);
                 Some((infinite_loop, src))
+            }
+            BodyValidationDiagnostic::ContributionDiscarded { stmt, .. } => {
+                let src = self.body_sm.lint_src(stmt, contribution_discarded);
+                Some((contribution_discarded, src))
             }
             _ => None,
         }
@@ -341,6 +353,52 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     .with_message(format!("event control is not allowed in {}", ctx))
                     .with_labels(self.refused_stmt_labels(stmt, ctx))
                     .with_notes(notes)
+            }
+            BodyValidationDiagnostic::ContributionDiscarded { stmt, ref discarded, potential } => {
+                let (this, other) =
+                    if potential { ("potential", "flow") } else { ("flow", "potential") };
+                let mut labels = Vec::new();
+                labels.extend(self.stmt_label(
+                    stmt,
+                    LabelStyle::Primary,
+                    format!("this {this} makes the branch a source of {this}"),
+                ));
+                // the first of them: a model can have one for each choice of a parameter
+                const SHOWN: usize = 3;
+                for &discarded in discarded.iter().take(SHOWN) {
+                    labels.extend(self.stmt_label(
+                        discarded,
+                        LabelStyle::Secondary,
+                        format!("the {other} that is contributed here is discarded"),
+                    ));
+                }
+                let (rule, help) = if potential {
+                    (
+                        "\"contributing a potential to a branch which already has a value retained for the flow results in the flow being discarded and the branch being converted into a potential source\" (Verilog-AMS 2023, 5.6.1.3)",
+                        "help: contribute both as flows or both as potentials: the noise of a resistance that is a flow is a flow as well, I(a, b) <+ white_noise(4 * `P_K * $temperature / r);",
+                    )
+                } else {
+                    (
+                        "\"contributing a flow to a branch which already has a value retained for the potential results in the potential being discarded and the branch being converted to a flow source\" (Verilog-AMS 2023, 5.6.1.3)",
+                        "help: contribute both as flows or both as potentials: the noise of a resistance that is a potential is a potential as well, V(a, b) <+ white_noise(4 * `P_K * $temperature * r);",
+                    )
+                };
+                Report::warning()
+                    .with_message(format!(
+                        "a {this} is contributed to a branch that a {other} was contributed to: the {other} is discarded"
+                    ))
+                    .with_labels(labels)
+                    .with_notes(if discarded.len() > SHOWN {
+                        let more = discarded.len() - SHOWN;
+                        let them = if more == 1 { "contribution" } else { "contributions" };
+                        vec![
+                            format!("{more} more {them} of a {other} to the branch can be discarded here"),
+                            rule.to_owned(),
+                            help.to_owned(),
+                        ]
+                    } else {
+                        vec![rule.to_owned(), help.to_owned()]
+                    })
             }
             BodyValidationDiagnostic::InfiniteLoop { cond, .. } => {
                 let FileSpan { range, file } = self.expr_src(cond);
