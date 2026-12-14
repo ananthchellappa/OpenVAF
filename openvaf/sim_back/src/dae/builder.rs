@@ -1,6 +1,9 @@
+use ahash::AHashSet;
 use bitset::BitSet;
 use hir::{BranchWrite, CompilationDB, Node, ParamSysFun};
-use hir_lower::{CallBackKind, CurrentKind, HirInterner, ImplicitEquation, ParamKind};
+use hir_lower::{
+    CallBackKind, CurrentKind, HirInterner, ImplicitEquation, ImplicitEquationKind, ParamKind,
+};
 use indexmap::IndexSet;
 use mir::builder::InstBuilder;
 use mir::cursor::{Cursor, FuncCursor};
@@ -439,6 +442,7 @@ impl<'a> Builder<'a> {
     /// in indirect assignments, shall be divided by $mfactor" (Verilog-AMS 2023, 6.3.6)
     pub(super) fn build_port_flows(&mut self) {
         let groups = std::mem::take(&mut self.port_flows.groups);
+        self.build_port_flow_noise(&groups);
         for (port, group) in &groups {
             let kind = CurrentKind::Port(*port);
             let flow = self.intern.ensure_param(&mut self.cursor, ParamKind::Current(kind));
@@ -475,7 +479,7 @@ impl<'a> Builder<'a> {
                 // branch
                 let requires_unknown =
                     self.intern.is_param_live(&self.cursor, &ParamKind::Current(current));
-                let contrib = self.current_branch(contributions);
+                let contrib = self.current_branch(contributions, requires_unknown);
                 if requires_unknown {
                     // A branch with current contributions only, its current must remain an unknown
                     // The residual of the added quation is discipline.flow
@@ -581,7 +585,7 @@ impl<'a> Builder<'a> {
                     )
                 } else {
                     // Not a real switch branch
-                    let contrib = self.current_branch(contributions);
+                    let contrib = self.current_branch(contributions, false);
                     self.add_kirchoff_law(&contrib, branch);
                 }
             }
@@ -613,6 +617,100 @@ impl<'a> Builder<'a> {
             }
             self.add_noise(&contrib, SimUnknownKind::Implicit(eq), None);
         }
+    }
+
+    /// The noise in the flow into a port.
+    ///
+    /// A source of noise between a net of the group of a port and a net that is not of it
+    /// (another port, a net of the module that is never one node with the port, the
+    /// reference node) is a flow that leaves the port. The module has no value for it: the
+    /// simulator puts it into the two rows of the source, and the equation of the flow into
+    /// the port, which is made of the values of the rows, is without it. That is of no
+    /// consequence where the flow into the port is read at the operating point (a variable,
+    /// a condition, the power of a source of noise). Where it is in an equation, what the
+    /// noise of the module is at its terminals depends on it.
+    ///
+    /// For a port whose flow is in an equation, each net of the group that such sources
+    /// leave gets an unknown `y`: what the sources deliver to that net, for one of the
+    /// devices in parallel.
+    ///
+    /// ```text
+    /// the row of y:    -$mfactor * y  (and the sources: their end at the net is at y now)
+    /// the row of net:  ... + y
+    /// ```
+    ///
+    /// The row of the net is multiplied with `$mfactor` like every row of a net, so the net
+    /// receives from `y` what it received from the sources. The equation of the flow into
+    /// the port is made of the rows of the group after this, and has `y` in it. Without
+    /// noise `y` is zero.
+    fn build_port_flow_noise(&mut self, groups: &[(Node, Vec<Node>)]) {
+        if self.system.noise_sources.is_empty() {
+            return;
+        }
+        for (port, group) in groups {
+            let flow = ParamKind::Current(CurrentKind::Port(*port));
+            let flow = self.intern.ensure_param(&mut self.cursor, flow);
+            if !self.in_an_equation(flow) {
+                continue;
+            }
+            let rows: Vec<SimUnknown> = group
+                .iter()
+                .filter_map(|&net| self.system.unknowns.index(&SimUnknownKind::KirchoffLaw(net)))
+                .collect();
+            for &row in &rows {
+                // a source with one end at this net and the other one outside the group
+                let hi_leaves = |src: &NoiseSource| {
+                    src.hi == row && !src.lo.map_or(false, |lo| rows.contains(&lo))
+                };
+                let lo_leaves = |src: &NoiseSource| src.lo == Some(row) && !rows.contains(&src.hi);
+                if !self.system.noise_sources.iter().any(|src| hi_leaves(src) || lo_leaves(src)) {
+                    continue;
+                }
+                let eq =
+                    self.intern.implicit_equations.push_and_get_key(ImplicitEquationKind::NoiseSrc);
+                let noise =
+                    self.intern.ensure_param(&mut self.cursor, ParamKind::ImplicitUnknown(eq));
+                let unknown = self.ensure_unknown(SimUnknownKind::Implicit(eq));
+                let mfactor = self
+                    .intern
+                    .ensure_param(&mut self.cursor, ParamKind::ParamSysFun(ParamSysFun::mfactor));
+                let of_all = self.cursor.ins().fmul(mfactor, noise);
+                add(&mut self.cursor, &mut self.system.residual[unknown].resist, of_all, true);
+                add(&mut self.cursor, &mut self.system.residual[row].resist, noise, false);
+                for src in &mut self.system.noise_sources {
+                    if hi_leaves(src) {
+                        src.hi = unknown;
+                    } else if lo_leaves(src) {
+                        src.lo = Some(unknown);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether `value` is in an equation: whether a row of the system, as the rows are now,
+    /// is computed from it. A condition that depends on `value` is not that: the rows that
+    /// it chooses between are computed from other values.
+    fn in_an_equation(&self, value: Value) -> bool {
+        let dfg = &self.cursor.func.dfg;
+        let mut computed_from: AHashSet<Value> = AHashSet::new();
+        computed_from.insert(value);
+        let mut next = vec![value];
+        while let Some(value) = next.pop() {
+            for use_ in dfg.uses(value) {
+                let (inst, _) = dfg.use_to_operand(use_);
+                for &result in dfg.inst_results(inst) {
+                    if computed_from.insert(result) {
+                        next.push(result);
+                    }
+                }
+            }
+        }
+        self.system.residual.iter().any(|row| {
+            [row.resist, row.react, row.resist_small_signal, row.react_small_signal]
+                .iter()
+                .any(|part| computed_from.contains(part))
+        })
     }
 
     fn mfactor_multiply(&mut self, mfactor: Value, srcfactor: Value) -> Value {
@@ -651,14 +749,32 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn current_branch(&mut self, BranchInfo { current_src, .. }: &BranchInfo) -> Contribution {
+    /// The contribution of a branch that is a flow, with its noise for the devices in
+    /// parallel (`$mfactor`): m devices have m times the noise power of one.
+    ///
+    /// Where the flow of the branch is no unknown, the noise is in the rows of the two nets,
+    /// beside the flow that is multiplied with m there: its factor is multiplied with
+    /// sqrt(m). Where the flow is an unknown (`flow_is_unknown`: the module reads it), the
+    /// noise is in the row of that unknown, which is the flow of one device, and the rows of
+    /// the nets have the unknown times m: the factor is divided by sqrt(m). (It was
+    /// multiplied in both cases, and m devices whose flow is read had the noise of
+    /// m * m * m.)
+    fn current_branch(
+        &mut self,
+        BranchInfo { current_src, .. }: &BranchInfo,
+        flow_is_unknown: bool,
+    ) -> Contribution {
         let mfactor = self
             .intern
             .ensure_param(&mut self.cursor, ParamKind::ParamSysFun(ParamSysFun::mfactor));
         let mut noise = Vec::with_capacity(current_src.noise.len());
         let current_noise = current_src.noise.iter().map(|src| {
             let mut src = src.clone();
-            src.factor = self.mfactor_multiply(mfactor, src.factor);
+            src.factor = if flow_is_unknown {
+                self.mfactor_divide(mfactor, src.factor)
+            } else {
+                self.mfactor_multiply(mfactor, src.factor)
+            };
             src
         });
         noise.extend(current_noise);
@@ -743,17 +859,20 @@ impl<'a> Builder<'a> {
         // Scale noise
         // Must do this after all phi commands
         // because all phi commands must be listed at block beginning
+        //
+        // The noise of the branch, of a potential or of a flow, is in the row of the flow of
+        // the branch (`add_source_equation`), and that flow is the flow of one of the devices
+        // in parallel: the rows of its nets have it times the multiplier. The noise of the
+        // potential of m devices in parallel has one m-th of the power, and the noise of
+        // their flow has m times the power, which is one m-th in the flow of one of them:
+        // one sqrt(m)-th of the factor for both. (The noise of a flow that is in the rows of
+        // the nets is multiplied with sqrt(m), see `current_branch`. That was done here as
+        // well, and m devices had the noise of m * m * m.)
         let mfactor = self
             .intern
             .ensure_param(&mut self.cursor, ParamKind::ParamSysFun(ParamSysFun::mfactor));
-        for ii in 0..voltage_src.noise.len() + current_src.noise.len() {
-            if ii < voltage_src.noise.len() {
-                // Voltage noise
-                noise[ii].factor = self.mfactor_divide(mfactor, noise[ii].factor);
-            } else {
-                // Current noise
-                noise[ii].factor = self.mfactor_multiply(mfactor, noise[ii].factor);
-            }
+        for ii in 0..noise.len() {
+            noise[ii].factor = self.mfactor_divide(mfactor, noise[ii].factor);
         }
 
         Contribution {

@@ -2114,3 +2114,168 @@ pub fn readers_generated() -> Result<()> {
     );
     Ok(())
 }
+
+/// A branch with noise whose flow is an unknown of the module: `stmts`, and in `plain` the
+/// same branch written so that its flow is none, with r1 at this value. The branch is a flow
+/// or a potential, by a parameter or by the operating point (a switch branch), or it is a
+/// flow whose value is read.
+struct SwitchCase {
+    what: &'static str,
+    stmts: &'static str,
+    plain: &'static str,
+    r1: f64,
+}
+
+const SWITCH_CASES: &[SwitchCase] = &[
+    SwitchCase {
+        what: "a flow with white noise, where the branch can be a potential",
+        stmts: "if (r1 > 0.0) I(a, b) <+ V(a, b) / r1 + white_noise(1e-18, \"w\"); \
+                else V(a, b) <+ 1e-3; I(b, c) <+ V(b, c) / 4.0;",
+        plain: "I(a, b) <+ V(a, b) / r1 + white_noise(1e-18, \"w\"); I(b, c) <+ V(b, c) / 4.0;",
+        r1: 2.0,
+    },
+    SwitchCase {
+        what: "a potential with white noise, where the branch can be a flow with noise",
+        stmts: "if (r1 > 0.0) I(a, b) <+ V(a, b) / r1 + white_noise(1e-18, \"w\"); \
+                else V(a, b) <+ 1e-3 + white_noise(4e-18, \"v\"); I(b, c) <+ V(b, c) / 4.0;",
+        plain: "V(a, b) <+ 1e-3 + white_noise(4e-18, \"v\"); I(b, c) <+ V(b, c) / 4.0;",
+        r1: 0.0,
+    },
+    SwitchCase {
+        what: "a flow with flicker noise to the reference node, where the branch can be a \
+               potential",
+        stmts: "if (r1 > 0.0) I(a) <+ V(a) / r1 + flicker_noise(1e-17, 1.0, \"f\"); \
+                else V(a) <+ 1e-3; I(a, b) <+ V(a, b) / 4.0;",
+        plain: "I(a) <+ V(a) / r1 + flicker_noise(1e-17, 1.0, \"f\"); I(a, b) <+ V(a, b) / 4.0;",
+        r1: 2.0,
+    },
+    SwitchCase {
+        what: "a flow with noise, where the operating point makes the branch a flow",
+        stmts: "if (V(c) > -10.0) I(a, b) <+ V(a, b) / 2.0 + white_noise(1e-18, \"w\") \
+                + flicker_noise(1e-17, 1.5, \"f\"); \
+                else V(a, b) <+ 1e-3; I(b, c) <+ V(b, c) / 4.0;",
+        plain: "I(a, b) <+ V(a, b) / 2.0 + white_noise(1e-18, \"w\") \
+                + flicker_noise(1e-17, 1.5, \"f\"); I(b, c) <+ V(b, c) / 4.0;",
+        r1: 0.0,
+    },
+    SwitchCase {
+        what: "a potential with noise, where the branch can be a flow",
+        stmts: "if (r1 > 0.0) V(a, b) <+ r1 * I(a, b) + white_noise(4e-18, \"v\"); \
+                else I(a, b) <+ 0.5 * V(a, b) + white_noise(1e-18, \"w\"); \
+                I(b, c) <+ V(b, c) / 4.0;",
+        plain: "V(a, b) <+ r1 * I(a, b) + white_noise(4e-18, \"v\"); I(b, c) <+ V(b, c) / 4.0;",
+        r1: 2.0,
+    },
+    SwitchCase {
+        what: "a flow with noise, where the branch can be a potential with noise",
+        stmts: "if (r1 > 0.0) V(a, b) <+ r1 * I(a, b) + white_noise(4e-18, \"v\"); \
+                else I(a, b) <+ 0.5 * V(a, b) + white_noise(1e-18, \"w\"); \
+                I(b, c) <+ V(b, c) / 4.0;",
+        plain: "I(a, b) <+ 0.5 * V(a, b) + white_noise(1e-18, \"w\"); I(b, c) <+ V(b, c) / 4.0;",
+        r1: 0.0,
+    },
+    // a flow that is read: its flow is an unknown, and its noise is in the row of that unknown
+    SwitchCase {
+        what: "a flow with white noise that a variable reads",
+        stmts: "I(a, b) <+ V(a, b) / 2.0 + white_noise(1e-18, \"w\"); I(b, c) <+ V(b, c) / 4.0; \
+                ia = I(a, b);",
+        plain: "I(a, b) <+ V(a, b) / 2.0 + white_noise(1e-18, \"w\"); I(b, c) <+ V(b, c) / 4.0;",
+        r1: 0.0,
+    },
+    SwitchCase {
+        what: "a flow with flicker noise to the reference node that a variable reads",
+        stmts: "I(a) <+ V(a) / 2.0 + flicker_noise(1e-17, 1.0, \"f\"); I(a, b) <+ V(a, b) / 4.0; \
+                ia = I(a);",
+        plain: "I(a) <+ V(a) / 2.0 + flicker_noise(1e-17, 1.0, \"f\"); I(a, b) <+ V(a, b) / 4.0;",
+        r1: 0.0,
+    },
+    SwitchCase {
+        what: "a flow with noise on a named branch that a condition reads",
+        stmts:
+            "I(br) <+ V(br) / 2.0 + white_noise(1e-18, \"w\") + flicker_noise(1e-17, 1.5, \"f\"); \
+                if (I(br) > -10.0) I(b, c) <+ V(b, c) / 4.0; else I(b, c) <+ V(b, c) / 8.0;",
+        plain:
+            "I(br) <+ V(br) / 2.0 + white_noise(1e-18, \"w\") + flicker_noise(1e-17, 1.5, \"f\"); \
+                I(b, c) <+ V(b, c) / 4.0;",
+        r1: 0.0,
+    },
+    SwitchCase {
+        what: "a flow with noise that is in another flow",
+        stmts: "I(a, b) <+ V(a, b) / 2.0 + white_noise(1e-18, \"w\"); \
+                I(b, c) <+ V(b, c) / 4.0 + 0.5 * I(a, b);",
+        plain: "n = white_noise(1e-18, \"w\"); I(a, b) <+ V(a, b) / 2.0 + n; \
+                I(b, c) <+ V(b, c) / 4.0 + 0.5 * (V(a, b) / 2.0 + n);",
+        r1: 0.0,
+    },
+    // a potential of zero that stays a branch, for the flow into a port (`I(<a>)`)
+    SwitchCase {
+        what: "the noise of a series resistance between two ports, where the flow into one of \
+               them is read",
+        stmts: "if (r1 > 0.0) I(a, b) <+ V(a, b) / r1 + white_noise(1e-18, \"rs\"); \
+                else V(a, b) <+ 0.0; I(b, c) <+ V(b, c) / 2.0; ia = I(<a>);",
+        plain: "I(a, b) <+ V(a, b) / r1 + white_noise(1e-18, \"rs\"); I(b, c) <+ V(b, c) / 2.0;",
+        r1: 2.0,
+    },
+];
+
+/// The noise of a branch whose flow is an unknown (see [`SwitchCase`]) is the noise of the
+/// same branch where its flow is none: in the circuit of the tests of the flow into a port
+/// ([`crate::port_flow`]), the densities of the noise at the three terminals are the same
+/// for the two modules, in all and for the sources of each name, at three frequencies, for
+/// one device and for three in parallel, with `-s` and without.
+///
+/// The noise of such a branch is in the row of the flow of the branch, which is the flow of
+/// one of the devices in parallel. The noise of a flow was multiplied with the root of the
+/// multiplier there, as it is where it is in the rows of the nets, which are multiplied
+/// with the multiplier: the noise of m devices was that of m * m * m.
+pub fn switch_branches() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut differences: Vec<String> = Vec::new();
+    for compact in [true, false] {
+        for (k, case) in SWITCH_CASES.iter().enumerate() {
+            let descriptor = |kind: &str, stmts: &str| -> Result<&'static OsdiDescriptor> {
+                let root_file =
+                    tmp_dir.join(format!("openvaf_noise_switch_{kind}_{compact}_{k}.va"));
+                let decls = "branch (a, b) br; real n;";
+                std::fs::write(&root_file, crate::port_flow::text(decls, stmts))?;
+                let libs = compile_and_load_modules(&root_file, compact);
+                Ok(libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == "pf").unwrap())
+            };
+            let module = descriptor("choice", case.stmts)?;
+            let plain = descriptor("plain", case.plain)?;
+            for mfactor in [1.0, 3.0] {
+                let at = format!(
+                    "compact={compact} r1={} $mfactor={mfactor} {}: {}",
+                    case.r1, case.what, case.stmts
+                );
+                let setting = (case.r1, 0.0, mfactor);
+                match crate::port_flow::against_twin(module, plain, setting, &[], &at)? {
+                    crate::port_flow::Compared::NoOperatingPoint => {
+                        differences.push(format!("{at}: the circuit has no operating point"))
+                    }
+                    crate::port_flow::Compared::Done { differences: wrong, .. } => {
+                        differences.extend(wrong)
+                    }
+                }
+            }
+        }
+    }
+    let by_case: Vec<String> = SWITCH_CASES
+        .iter()
+        .filter_map(|case| {
+            let count = differences.iter().filter(|it| it.contains(case.what)).count();
+            (count != 0).then(|| format!("{count} of \"{}\"", case.what))
+        })
+        .collect();
+    assert!(
+        differences.is_empty(),
+        "{} differences ({}), the first of them:\n{}",
+        differences.len(),
+        by_case.join(", "),
+        differences[..differences.len().min(8)].join("\n")
+    );
+    Ok(())
+}
