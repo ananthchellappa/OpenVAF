@@ -173,7 +173,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 PlaceKind::CollapseImplicitEquation(_) => TRUE,
                 PlaceKind::IsVoltageSrc(_)
                 | PlaceKind::IsTie(_)
-                | PlaceKind::IsVoltageSrcOrTie(_) => FALSE,
+                | PlaceKind::IsVoltageSrcOrTie(_)
+                | PlaceKind::FlowRead(_)
+                | PlaceKind::CollapseFlow(_) => FALSE,
                 PlaceKind::BoundStep => INFINITY,
                 PlaceKind::AbsDelayTime(_) => F_ZERO,
                 PlaceKind::AbsDelayMax(_) => F_ZERO,
@@ -286,9 +288,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         let hi = self.node(hi);
         let lo = lo.and_then(|lo| self.node(lo));
         match (hi, lo) {
-            (Some(hi), None) => self.use_param(kind(hi, None)),
+            (Some(hi), None) => self.read_param(kind(hi, None)),
             (None, Some(lo)) => {
-                let lo = self.use_param(kind(lo, None));
+                let lo = self.read_param(kind(lo, None));
                 self.func.ins().fneg(lo)
             }
             (Some(hi), Some(lo)) => {
@@ -305,14 +307,25 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                         && self.get_param(forward).is_none()
                         && self.contributes_to(BranchWrite::Unnamed { hi: lo, lo: Some(hi) }));
                 if reversed {
-                    let inverted = self.use_param(reverse);
+                    let inverted = self.read_param(reverse);
                     self.func.ins().fneg(inverted)
                 } else {
-                    self.use_param(forward)
+                    self.read_param(forward)
                 }
             }
             (None, None) => F_ZERO,
         }
+    }
+
+    /// The parameter of a probe that is read here: the flow of a branch is marked as read
+    /// (`PlaceKind::FlowRead`)
+    pub fn read_param(&mut self, kind: ParamKind) -> Value {
+        if let ParamKind::Current(flow) = kind {
+            if let Ok(branch) = BranchWrite::try_from(flow) {
+                self.def_place(PlaceKind::FlowRead(branch), TRUE);
+            }
+        }
+        self.use_param(kind)
     }
 
     /// Start lowering a `$limit` function by allocating a state slot

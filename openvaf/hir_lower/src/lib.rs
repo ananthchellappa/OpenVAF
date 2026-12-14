@@ -354,6 +354,34 @@ pub enum PlaceKind {
     /// `IsVoltageSrc`, and where `IsTie` is not the constant true but in a module that
     /// reads the flow into a port (there the hint does it, at the set-up).
     IsVoltageSrcOrTie(BranchWrite),
+    /// Whether a probe of the flow of the branch was reached (`I(a, b)`, `I(br)`).
+    ///
+    /// A potential of zero is a source of potential, and its flow is what the rest of the
+    /// circuit sends through it (the ammeter of the language: `V(a, n) <+ 0;` with
+    /// `I(a, n)` read). Where the simulator makes one node of the two nets there is no
+    /// branch that the flow is an unknown of. The hint of such a branch is not where its
+    /// potential of zero is but at the end of the analog block, where no probe of its flow
+    /// was reached: an instance that reads the flow keeps the branch, and one that does not
+    /// (`if (r > 0) V(a, n) <+ r * I(a, n); else V(a, n) <+ 0;` without a resistance) has
+    /// the one node. A probe under a condition that depends on the solution is not known
+    /// at the set-up, and the hint is no part of the set-up then. Never an output: see
+    /// `HirInterner::flow_read_ties` for what the equations are built with.
+    FlowRead(BranchWrite),
+    /// Whether the flow of the branch is no unknown in this instance: the branch is a source
+    /// of flow whose flow is read somewhere in the module, its two nets are one node here
+    /// (by the potential of zero of another branch between them), and no probe of its flow
+    /// was reached.
+    ///
+    /// The flow of a source of flow that is read is an unknown, and its equation holds with
+    /// the one node as well: the flow is what is contributed to the branch, with a potential
+    /// of zero across it (`V(br) <+ 0; I(a, n) <+ V(a, n) / r + is; x = I(a, n);` has `is`
+    /// in `x`). An instance that reaches no probe of it needs no unknown for it there, and
+    /// has none: the simulator takes it away with the one node, as it did in every instance
+    /// before (the BSIM4 of VACASK has the three branches of its noise network between a
+    /// net and the reference node, a potential of zero there unless the network is used,
+    /// and the flows read where it is). An output of the set-up only, as
+    /// `CollapseImplicitEquation` is: where it is not known at the set-up, the unknown stays.
+    CollapseFlow(BranchWrite),
     /// A parameter during param initiliztion is mutable (write default in case its not given)
     Param(Parameter),
     ParamMin(Parameter),
@@ -437,6 +465,8 @@ impl PlaceKind {
             PlaceKind::IsVoltageSrc(_)
             | PlaceKind::IsTie(_)
             | PlaceKind::IsVoltageSrcOrTie(_)
+            | PlaceKind::FlowRead(_)
+            | PlaceKind::CollapseFlow(_)
             | PlaceKind::CollapseImplicitEquation(_)
             | PlaceKind::EventReached { .. } => Type::Bool,
             PlaceKind::RandomOutput(_) | PlaceKind::RandomInit(_) => Type::Integer,
@@ -446,7 +476,10 @@ impl PlaceKind {
     pub fn is_init_only(&self) -> bool {
         matches!(
             self,
-            Self::CollapseImplicitEquation(_) | Self::HiddenStateInit(_) | Self::RandomInit(_)
+            Self::CollapseImplicitEquation(_)
+                | Self::CollapseFlow(_)
+                | Self::HiddenStateInit(_)
+                | Self::RandomInit(_)
         )
     }
 }
@@ -498,6 +531,12 @@ pub struct HirInterner {
     /// every named event that is waited for (where its first `@` stands), in the
     /// order of the source
     pub events: Vec<EventSite>,
+    /// The branches with a potential of zero whose flow is read: the hint of each is where
+    /// no probe of its flow was reached (`PlaceKind::FlowRead`), or nowhere. An instance
+    /// that reads the flow has no hint, so the branch has its equation (a source of 0 V
+    /// while the potential of zero holds) whether the hint makes one node of its nets in
+    /// another instance or not.
+    pub flow_read_ties: Vec<BranchWrite>,
 }
 
 pub type LiveParams<'a> = FilterMap<
@@ -518,6 +557,7 @@ impl Default for HirInterner {
             absdelay_equations: Vec::default(),
             indirect_branch_equations: Vec::default(),
             events: Vec::default(),
+            flow_read_ties: Vec::default(),
         }
     }
 }
@@ -848,39 +888,123 @@ impl<'a> MirBuilder<'a> {
         for var in self.required_vars {
             ctx.dec_place(PlaceKind::Var(var));
         }
+        // The hint of a potential of zero is where its statement is, but for two kinds of
+        // branch that have it at the end of the analog block, under what the block has
+        // reached by then. No module without such a branch has an instruction or a value
+        // from this.
+        //
         // The branches with a potential of zero and a flow of zero (`LoweringCtx::opened`):
-        // the hint is at the end, where the branch is closed. No module without such a
-        // branch has an instruction or a value from this.
+        // the hint is where the branch is closed at the end (`PlaceKind::IsTie`).
+        //
+        // The branches with a potential of zero whose flow is read: the hint is where no
+        // probe of the flow was reached (`PlaceKind::FlowRead`).
         let mut stale_hints: Vec<mir::Inst> = Vec::new();
-        for branch in std::mem::take(&mut ctx.opened) {
-            let hints: Vec<_> =
-                ctx.hints.iter().filter(|hint| hint.0 == branch).copied().collect();
+        let mut at_the_end = std::mem::take(&mut ctx.opened);
+        for k in 0..ctx.hints.len() {
+            let branch = ctx.hints[k].0;
+            if ctx.get_place(PlaceKind::FlowRead(branch)).is_some() && !at_the_end.contains(&branch)
+            {
+                at_the_end.push(branch);
+            }
+        }
+        for branch in at_the_end {
+            let hints: Vec<_> = ctx.hints.iter().filter(|hint| hint.0 == branch).copied().collect();
             let Some(&(_, hi, lo, _)) = hints.first() else { continue };
             let tie = ctx.use_place(PlaceKind::IsTie(branch));
-            // closed at the end whatever was reached: the last statement of the branch
-            // that is reached is a potential of zero, and its hint with it
-            if tie == mir::TRUE {
+            let read = if ctx.get_place(PlaceKind::FlowRead(branch)).is_some() {
+                ctx.use_place(PlaceKind::FlowRead(branch))
+            } else {
+                mir::FALSE
+            };
+            if read != mir::FALSE && !ctx.intern.flow_read_ties.contains(&branch) {
+                ctx.intern.flow_read_ties.push(branch);
+            }
+            // closed at the end whatever was reached, and its flow read nowhere: the last
+            // statement of the branch that is reached is a potential of zero, and its hint
+            // with it
+            if tie == mir::TRUE && read == mir::FALSE {
                 continue;
             }
             stale_hints.extend(hints.iter().map(|hint| hint.3));
-            if tie != mir::FALSE {
-                let hint = ctx.dec_callback(CallBackKind::CollapseHint(hi, lo));
-                let mut call = None;
+            // open at the end, or its flow read, whatever was reached: no hint
+            if tie == mir::FALSE || read == mir::TRUE {
+                continue;
+            }
+            let hint = ctx.dec_callback(CallBackKind::CollapseHint(hi, lo));
+            let call = std::cell::Cell::new(None);
+            let not_read = |func: &mut FunctionBuilder| {
+                if read == mir::FALSE {
+                    call.set(Some(func.ins().call(hint, &[])));
+                } else {
+                    func.make_cond(read, |func, read| {
+                        if !read {
+                            call.set(Some(func.ins().call(hint, &[])));
+                        }
+                    });
+                }
+            };
+            if tie == mir::TRUE {
+                not_read(&mut ctx.func);
+            } else {
                 ctx.func.make_cond(tie, |func, closed| {
                     if closed {
-                        call = Some(func.ins().call(hint, &[]));
+                        not_read(func);
                     }
                 });
-                if !ctx.no_equations {
-                    ctx.intern.callback_uses[hint].extend(call);
+            }
+            if !ctx.no_equations {
+                ctx.intern.callback_uses[hint].extend(call.get());
+            }
+        }
+
+        // `PlaceKind::CollapseFlow`, for the branches whose flow is read and that have no
+        // potential of zero of their own, between two nets that the potential of zero of
+        // another branch can make one node: where one of those holds at the end with its
+        // hint, and no probe of the flow of this branch was reached.
+        let read_flows: Vec<BranchWrite> = ctx
+            .places
+            .iter()
+            .filter_map(|kind| match *kind {
+                PlaceKind::FlowRead(branch) => Some(branch),
+                _ => None,
+            })
+            .collect();
+        for branch in read_flows {
+            if ctx.hints.iter().any(|hint| hint.0 == branch) {
+                continue;
+            }
+            let (hi, lo) = branch.nodes(ctx.db);
+            let nets = (ctx.node(hi), lo.and_then(|lo| ctx.node(lo)));
+            let mut ties: Vec<BranchWrite> = Vec::new();
+            for &(tie, hi, lo, _) in &ctx.hints {
+                let of_tie = (Some(hi), lo);
+                if (of_tie == nets || of_tie == (nets.1, nets.0)) && !ties.contains(&tie) {
+                    ties.push(tie);
                 }
+            }
+            let mut one_node = mir::FALSE;
+            for tie in ties {
+                let closed = ctx.use_place(PlaceKind::IsTie(tie));
+                let read = if ctx.get_place(PlaceKind::FlowRead(tie)).is_some() {
+                    ctx.use_place(PlaceKind::FlowRead(tie))
+                } else {
+                    mir::FALSE
+                };
+                let with_hint = and_not(&mut ctx.func, closed, read);
+                one_node = or(&mut ctx.func, one_node, with_hint);
+            }
+            let read = ctx.use_place(PlaceKind::FlowRead(branch));
+            let collapse = and_not(&mut ctx.func, one_node, read);
+            if collapse != mir::FALSE {
+                ctx.def_place(PlaceKind::CollapseFlow(branch), collapse);
             }
         }
 
         // `PlaceKind::IsVoltageSrcOrTie`, for the branches with a potential of zero that
         // can be one that the simulator makes no node of: where it is not known at the
-        // set-up (which is not known here: every potential of zero under a condition), and
-        // in a module that reads the flow into a port, where it can stay a branch.
+        // set-up (which is not known here: every potential of zero under a condition), in
+        // a module that reads the flow into a port, where it can stay a branch, and where
+        // the flow of the branch itself is read, where it stays one.
         let reads_port_flow = ctx
             .intern
             .params
@@ -902,7 +1026,10 @@ impl<'a> MirBuilder<'a> {
                 let is_voltage_src = ctx.use_place(PlaceKind::IsVoltageSrc(branch));
                 // reached whatever the parameters and the solution are: the hint is part
                 // of the set-up, and the simulator makes the one node
-                if tie == mir::TRUE && !reads_port_flow {
+                if tie == mir::TRUE
+                    && !reads_port_flow
+                    && !ctx.intern.flow_read_ties.contains(&branch)
+                {
                     continue;
                 }
                 let either =
@@ -958,4 +1085,39 @@ impl<'a> MirBuilder<'a> {
         }
         (func, interner)
     }
+}
+
+/// `a && !b` of two flags
+fn and_not(func: &mut FunctionBuilder, a: Value, b: Value) -> Value {
+    if a == mir::FALSE || b == mir::TRUE {
+        return mir::FALSE;
+    }
+    if b == mir::FALSE {
+        return a;
+    }
+    let not_b = func.ins().bnot(b);
+    if a == mir::TRUE {
+        return not_b;
+    }
+    let a = func.ins().bicast(a);
+    let not_b = func.ins().bicast(not_b);
+    let both = func.ins().iand(a, not_b);
+    func.ins().ibcast(both)
+}
+
+/// `a || b` of two flags
+fn or(func: &mut FunctionBuilder, a: Value, b: Value) -> Value {
+    if a == mir::TRUE || b == mir::TRUE {
+        return mir::TRUE;
+    }
+    if a == mir::FALSE {
+        return b;
+    }
+    if b == mir::FALSE {
+        return a;
+    }
+    let a = func.ins().bicast(a);
+    let b = func.ins().bicast(b);
+    let either = func.ins().ior(a, b);
+    func.ins().ibcast(either)
 }

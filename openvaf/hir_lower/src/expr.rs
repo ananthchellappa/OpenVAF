@@ -847,7 +847,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                                 hir::BranchKind::PortFlow(port) => CurrentKind::Port(port),
                                 _ => CurrentKind::Branch(branch),
                             };
-                            self.ctx.use_param(ParamKind::Current(kind))
+                            self.ctx.read_param(ParamKind::Current(kind))
                         },
                         NATURE_ACCESS_PORT_FLOW => self.ctx.use_param(ParamKind::Current(
                             CurrentKind::Port(self.body.into_port_flow(args[0]))

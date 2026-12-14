@@ -680,9 +680,22 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
 
         builder.select_bb(exit_bb);
         for (&kind, val) in module.init.intern.outputs.iter() {
-            if let PlaceKind::CollapseImplicitEquation(eq) = kind {
+            // The flags of the set-up that take an unknown away: that of an implicit
+            // equation, and the flow of a branch that is a source of flow between two nets
+            // that are one node in this instance (`PlaceKind::CollapseFlow`).
+            let pair_of = match kind {
+                PlaceKind::CollapseImplicitEquation(eq) => {
+                    Some(module.dae_system.unknowns.unwrap_index(&SimUnknownKind::Implicit(eq)))
+                }
+                PlaceKind::CollapseFlow(branch) => module
+                    .dae_system
+                    .unknowns
+                    .index(&SimUnknownKind::Current(branch.into()))
+                    .filter(|&flow| module.node_collapse.flow(flow).is_some()),
+                _ => None,
+            };
+            if let Some(eq) = pair_of {
                 let should_collapse = val.unwrap_unchecked();
-                let eq = module.dae_system.unknowns.unwrap_index(&SimUnknownKind::Implicit(eq));
 
                 let llcx = cx.llcx;
                 let llbuilder = &*builder.llbuilder;

@@ -57,7 +57,8 @@ pub(crate) struct Tie {
     pub is_tie: Value,
     /// `PlaceKind::IsVoltageSrcOrTie`
     pub is_voltage_src_or_tie: Value,
-    /// the potential of zero stays a branch, for the flow into a port
+    /// the potential of zero stays a branch: for the flow into a port, or in the instances
+    /// that read the flow of the branch itself (`HirInterner::flow_read_ties`)
     pub stays: bool,
 }
 
@@ -76,12 +77,14 @@ pub(crate) struct BranchInfo {
     /// is reached. As `is_voltage_src` has it, the branch is the flow alone there, and its
     /// two nets have no connection.
     ///
-    /// There are two such potentials of zero. One that stays a branch for the flow into a
-    /// port (see `PortFlows`). And one that is not known at the set-up: its statement is
-    /// under a condition that depends on the solution, or on a variable that is kept from
-    /// one evaluation to the next (with `-s` every variable that `@(initial_step)` assigns
-    /// is one: the BSIM4 has its choices from there). Its collapse hint is no part of the
-    /// set-up, so no simulator makes one node of its nets.
+    /// There are three such potentials of zero. One that stays a branch for the flow into a
+    /// port (see `PortFlows`). One whose own flow is read: the instances that reach a probe
+    /// of it have no collapse hint (`HirInterner::flow_read_ties`). And one that is not
+    /// known at the set-up: its statement is under a condition that depends on the
+    /// solution, or on a variable that is kept from one evaluation to the next (with `-s`
+    /// every variable that `@(initial_step)` assigns is one: the BSIM4 has its choices from
+    /// there). Its collapse hint is no part of the set-up, so no simulator makes one node
+    /// of its nets.
     pub tie: Option<Tie>,
     pub voltage_src: Contribution,
     pub current_src: Contribution,
@@ -290,7 +293,8 @@ impl Topology {
                         let is_voltage_src = val;
                         // a potential of zero that the simulator makes no node of, with a
                         // flow contributed to the branch behind it: see `BranchInfo::tie`
-                        let stays = port_flows.keeps_between(ctx.db, hi, lo);
+                        let stays = port_flows.keeps_between(ctx.db, hi, lo)
+                            || ctx.intern.flow_read_ties.contains(&branch);
                         let tie = if stays || later.contains(&branch) {
                             let output = |kind: PlaceKind| {
                                 let val = ctx.intern.outputs.get(&kind)?.expand()?;

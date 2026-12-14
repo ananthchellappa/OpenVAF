@@ -54,6 +54,7 @@ mod simparam;
 mod small_signal;
 mod strings;
 mod switch;
+mod tie_flow;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
     const SRC: &str = r#"`include "constants.vams"
@@ -3077,6 +3078,8 @@ harness! {
         Test::new("port_flow_ties_generated", &port_flow::ties_generated),
         Test::new("switch_opens", &switch::opens),
         Test::new("switch_later", &switch::later),
+        Test::new("tie_flow_read", &tie_flow::read),
+        Test::new("tie_flow_collapsible", &tie_flow::collapsible),
         Test::new("noise_generated", &noise::generated),
         Test::new("noise_readers", &noise::readers_of_noise),
         Test::new("noise_readers_generated", &noise::readers_generated),

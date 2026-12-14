@@ -394,20 +394,30 @@ impl<'a> Builder<'a> {
         let mut collapse_implicit = AHashSet::new();
         let mut collapse_flags = AHashSet::new();
         for (&kind, val) in &mut self.intern.outputs {
-            if let PlaceKind::CollapseImplicitEquation(eq) = kind {
-                if let Some(mut val) = val.take() {
-                    collapse_flags.insert(val);
-                    collapse_flags.insert(strip_optbarrier(&*self.func, val));
-                    val = strip_optbarrier_if_const(&self.func, val);
+            // the unknown that the flag takes away: that of an implicit equation, or the
+            // flow of a branch (`PlaceKind::CollapseFlow`)
+            let unknown = match kind {
+                PlaceKind::CollapseImplicitEquation(eq) => ParamKind::ImplicitUnknown(eq),
+                PlaceKind::CollapseFlow(branch) => ParamKind::Current(branch.into()),
+                _ => continue,
+            };
+            if let Some(mut val) = val.take() {
+                collapse_flags.insert(val);
+                collapse_flags.insert(strip_optbarrier(&*self.func, val));
+                val = strip_optbarrier_if_const(&self.func, val);
 
-                    let eq_val = *self.intern.params.get(&ParamKind::ImplicitUnknown(eq)).unwrap();
-                    if self.func.dfg.value_dead(eq_val) || val == FALSE {
-                        continue;
-                    }
-                    if let Some(&val) = self.val_map.get(&val) {
-                        collapse_implicit.insert(val);
-                        self.init.intern.outputs.insert(kind, val.into());
-                    }
+                // the flow of a branch that nothing reads any more is no unknown
+                let dead = match self.intern.params.get(&unknown) {
+                    Some(&unknown) => self.func.dfg.value_dead(unknown),
+                    None => true,
+                };
+                if dead || val == FALSE {
+                    continue;
+                }
+                // a flag that is not known at the set-up is none: the unknown stays
+                if let Some(&val) = self.val_map.get(&val) {
+                    collapse_implicit.insert(val);
+                    self.init.intern.outputs.insert(kind, val.into());
                 }
             }
         }

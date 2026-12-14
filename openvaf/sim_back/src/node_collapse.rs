@@ -7,7 +7,7 @@ use typed_index_collections::TiVec;
 use typed_indexmap::TiSet;
 
 use crate::context::Context;
-use crate::dae::{DaeSystem, SimUnknown};
+use crate::dae::{DaeSystem, ResidualNatureKind, SimUnknown};
 use crate::init::Initialization;
 use crate::port_flow::PortFlows;
 use crate::SimUnknownKind;
@@ -27,6 +27,9 @@ pub struct NodeCollapse {
     /// The potentials of zero that have no pair: they stay branches, for the flow into a
     /// port (`I(<a>)`)
     kept: AHashSet<(SimUnknown, Option<SimUnknown>)>,
+    /// The flows of branches that are sources of flow, each a pair with the reference node
+    /// that a flag of the set-up collapses (`PlaceKind::CollapseFlow`)
+    flows: AHashSet<SimUnknown>,
 }
 
 impl NodeCollapse {
@@ -169,13 +172,15 @@ impl NodeCollapse {
             }
         }
         let mut extra_pairs = TiVec::from(vec![HybridBitSet::default(); pairs.len()]);
+        let mut flows: AHashSet<SimUnknown> = AHashSet::new();
+        let ports = ctx.module.module.ports(ctx.db);
         for (unknown, &kind) in dae_system.unknowns.iter_enumerated() {
             if let SimUnknownKind::Current(kind) = kind {
-                let (hi, lo) = if let Ok(branch) = BranchWrite::try_from(kind) {
-                    branch.nodes(ctx.db)
-                } else {
-                    continue;
-                };
+                let Ok(branch) = BranchWrite::try_from(kind) else { continue };
+                let (hi, lo) = branch.nodes(ctx.db);
+                // a net of the module: no port, and not the reference node
+                let own_net = |node: Node| !node.is_gnd(ctx.db) && !ports.contains(&node);
+                let has_own_net = own_net(hi) || lo.is_some_and(own_net);
                 let lo =
                     lo.map(|lo| dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(lo)));
                 let hi = dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(hi));
@@ -183,15 +188,48 @@ impl NodeCollapse {
                     let lo = lo?;
                     pairs.index(&(lo, Some(hi)))
                 });
-                if let Some(source_pair) = source_pair {
-                    // careful, if we insert extra derivatives for currents then we need to
-                    // check that we are not overwriting that list here
-                    let pair = pairs.ensure((unknown, None)).0;
-                    extra_pairs[source_pair].insert(pair, pairs.len());
+                let Some(source_pair) = source_pair else { continue };
+                // The flow of a branch that is a source of flow in every instance has its
+                // equation with the one node as well: the flow is what is contributed to
+                // the branch, with a potential of zero across it. (The flow of a source of
+                // potential has none there: its equation says that the potential is what
+                // the one node has already.) Such a branch is beside the potential of zero
+                // that makes the one node: a branch with a potential of zero of its own
+                // whose flow is read is a source of potential where that is reached. Its
+                // unknown is taken away with the one node in the instances that reach no
+                // probe of its flow (`PlaceKind::CollapseFlow`, a flag of the set-up), and
+                // in none where that is not known at the set-up.
+                //
+                // Between two ports, or a port and the reference node, it is never taken
+                // away. A simulator that makes no node of two terminals has a branch of its
+                // own for a potential of zero between them, or the module's: a node of the
+                // module that is the flow of a branch between the two terminals and that
+                // the module says is the reference node while the pair is on is the flow
+                // of that potential of zero for it, with the module's equation as the
+                // branch (ngspice: `tie_of_flow()` in `osdisetup.c`). The descriptor does
+                // not say which branch a flow belongs to, and the equation of a source of
+                // flow is no potential of zero: the two terminals had the source of flow
+                // between them and nothing else.
+                if dae_system.residual[unknown].nature_kind == ResidualNatureKind::Flow {
+                    if has_own_net
+                        && init.intern.outputs.contains_key(&PlaceKind::CollapseFlow(branch))
+                    {
+                        pairs.ensure((unknown, None));
+                        flows.insert(unknown);
+                    }
+                    continue;
                 }
+                // careful, if we insert extra derivatives for currents then we need to
+                // check that we are not overwriting that list here
+                let pair = pairs.ensure((unknown, None)).0;
+                extra_pairs[source_pair].insert(pair, pairs.len());
             }
         }
-        NodeCollapse { pairs, extra_pairs, always, kept }
+        // a pair of a flow has no pairs that go with it
+        while extra_pairs.len() < pairs.len() {
+            extra_pairs.push(HybridBitSet::default());
+        }
+        NodeCollapse { pairs, extra_pairs, always, kept, flows }
     }
 
     /// The pairs that are collapsed in every instance, whatever its parameters are: the
@@ -218,6 +256,12 @@ impl NodeCollapse {
         for extra_pair in self.extra_pairs[pair].iter() {
             f(extra_pair)
         }
+    }
+
+    /// The pair of the flow of a branch that a flag of the set-up collapses
+    /// (`PlaceKind::CollapseFlow`), where the flow has one
+    pub fn flow(&self, flow: SimUnknown) -> Option<CollapsePair> {
+        self.flows.contains(&flow).then(|| self.pairs.unwrap_index(&(flow, None)))
     }
 
     /// Returns an iterator that yields all possible combination of
