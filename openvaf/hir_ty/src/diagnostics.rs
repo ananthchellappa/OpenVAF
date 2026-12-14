@@ -112,6 +112,29 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     None => res,
                 }
             }
+            InferenceDiagnostic::PortFlowDst { e, assignment_kind } => {
+                let src = self
+                    .parse
+                    .to_file_span(self.body_sm.expr_map_back[e].as_ref().unwrap().range(), self.sm);
+                let statement = match assignment_kind {
+                    AssignOp::IndirectBranch => "an indirect branch assignment",
+                    _ => "a contribution",
+                };
+
+                Report::error()
+                    .with_message(format!("the flow into a port is the destination of {statement}"))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: "the flow into a port".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: the flow into a port is read (I(<a>)); contribute to a branch \
+                         of the port: I(a, b) or I(a)"
+                            .to_owned(),
+                    ])
+            }
             InferenceDiagnostic::PathResolveError { ref err, expr } => {
                 let src = self.parse.to_file_span(
                     self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),

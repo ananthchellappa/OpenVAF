@@ -1,0 +1,72 @@
+error: the flow into a port is the destination of a contribution
+   --> /port_flow_errors.va:18:9
+   |
+18 |         I(<a>) <+ 1.0; // error: the flow into a port is the destination of a contribution
+   |         ^^^^^^ the flow into a port
+   |
+   = help: the flow into a port is read (I(<a>)); contribute to a branch of the port: I(a, b) or I(a)
+
+error: the flow into a port is the destination of a contribution
+   --> /port_flow_errors.va:19:9
+   |
+19 |         I(pa) <+ 1.0; // error: the flow into a port is the destination of a contribution
+   |         ^^^^^ the flow into a port
+   |
+   = help: the flow into a port is read (I(<a>)); contribute to a branch of the port: I(a, b) or I(a)
+
+error: the flow into a port is the destination of an indirect branch assignment
+   --> /port_flow_errors.va:20:9
+   |
+20 |         I(<a>) : V(a, b) == 0.0; // error: the flow into a port is the destination of an indirect branch assignment
+   |         ^^^^^^ the flow into a port
+   |
+   = help: the flow into a port is read (I(<a>)); contribute to a branch of the port: I(a, b) or I(a)
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /port_flow_errors.va:23:13
+   |
+23 |         x = I(<a>, b); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /port_flow_errors.va:24:13
+   |
+24 |         x = I(pa, b); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /port_flow_errors.va:25:13
+   |
+25 |         x = V(br, a); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^^ expected 1 arguments
+
+error: access of port-branch potential
+   --> /port_flow_errors.va:21:13
+   |
+21 |         x = V(<a>); // error: access of port-branch potential
+   |             ^^^^^^ invalid potential access
+   |
+   = help: only the flow of port branches like <foo> can be accessed
+
+error: access of port-branch potential
+   --> /port_flow_errors.va:22:13
+   |
+14 |     branch (<a>) pa;
+   |     ---------------- info: 'pa' was declared here
+   .
+22 |         x = V(pa); // error: access of port-branch potential
+   |             ^^^^^ invalid potential access
+   |
+   = help: only the flow of port branches like <foo> can be accessed
+
+error: expected a port reference but no direction was declared for net 'n'
+   --> /port_flow_errors.va:26:13
+   |
+13 |     electrical n;
+   |     ------------- info: 'n' was declared here
+   .
+26 |         x = I(<n>); // error: expected a port reference but no direction was declared for net 'n'
+   |             ^^^^^^ expected port
+   |
+   = help: prefix one of the declarations with inout, input or output
+

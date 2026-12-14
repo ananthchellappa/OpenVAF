@@ -19,6 +19,7 @@ use typed_index_collections::TiVec;
 use crate::context::Context;
 use crate::dae::{DaeSystem, MatrixEntry, Residual, ResidualNatureKind, SimUnknown};
 use crate::noise::NoiseSource;
+use crate::port_flow::PortFlows;
 use crate::topology::{BranchInfo, Contribution};
 use crate::util::{add, is_op_dependent, update_optbarrier};
 use crate::SimUnknownKind;
@@ -63,6 +64,9 @@ pub(super) struct Builder<'a> {
     pub(super) dom_tree: &'a mut DominatorTree,
     pub(super) op_dependent_insts: &'a BitSet<Inst>,
     pub(super) output_values: &'a mut BitSet<Value>,
+    /// The ports whose flow is read (`I(<a>)`), and the potentials of zero that stay
+    /// branches for them
+    port_flows: PortFlows,
 }
 
 impl<'a> Builder<'a> {
@@ -77,7 +81,17 @@ impl<'a> Builder<'a> {
             dom_tree: &mut ctx.dom_tree,
             op_dependent_insts: &ctx.op_dependent_insts,
             output_values: &mut ctx.output_values,
+            port_flows: PortFlows::default(),
         };
+        builder.port_flows = PortFlows::new(
+            builder.db,
+            ctx.module.module,
+            builder.intern.callbacks.iter(),
+            |port| {
+                let flow = ParamKind::Current(CurrentKind::Port(port));
+                builder.intern.is_param_live(&builder.cursor, &flow)
+            },
+        );
 
         // ensure ports are the first unknowns and always have an unknown
         for port in ctx.module.module.ports(builder.db) {
@@ -177,17 +191,11 @@ impl<'a> Builder<'a> {
                         self.system.model_inputs.push((ih, il));
                     }
                 }
+                // the flow of a branch, or the flow into a port
                 ParamKind::Current(cur_kind) => {
-                    match cur_kind {
-                        CurrentKind::Port(_) => {
-                            // TODO?
-                        }
-                        _ => {
-                            let u = SimUnknownKind::Current(cur_kind);
-                            if let Some(u) = self.system.unknowns.index(&u) {
-                                self.system.model_inputs.push((u32::from(u), std::u32::MAX));
-                            }
-                        }
+                    let u = SimUnknownKind::Current(cur_kind);
+                    if let Some(u) = self.system.unknowns.index(&u) {
+                        self.system.model_inputs.push((u32::from(u), std::u32::MAX));
                     }
                 }
                 ParamKind::ImplicitUnknown(ieq_kind) => {
@@ -402,10 +410,14 @@ impl<'a> Builder<'a> {
     }
 
     /// Whether a zero voltage contribution (`V(br) <+ 0` with a literal zero) to
-    /// `branch` emitted a collapse hint for its nodes
+    /// `branch` makes one node of its nets: it emitted a collapse hint for them, and it is
+    /// not one of the potentials of zero that stay branches for the flow into a port
     fn has_collapse_hint(&self, branch: BranchWrite) -> bool {
         let node = |node: Node| (!node.is_gnd(self.db)).then_some(node);
         let (hi, lo) = branch.nodes(self.db);
+        if self.port_flows.keeps_between(self.db, hi, lo) {
+            return false;
+        }
         let (hi, lo) = (node(hi), lo.and_then(node));
         self.intern.callbacks.iter().any(|kind| match *kind {
             CallBackKind::CollapseHint(hint_hi, hint_lo) => {
@@ -414,6 +426,43 @@ impl<'a> Builder<'a> {
             }
             _ => false,
         })
+    }
+
+    /// The equation of the flow into each port that is read (`I(<a>)`): the unknown less
+    /// the rows of the port and of the nets of the module that a potential of zero can
+    /// make one node with it, as those rows are now. All the branches are in the rows
+    /// when this is called.
+    ///
+    /// The rows are taken before they are multiplied with `$mfactor`: the flow into the
+    /// port is that of one of the devices in parallel, as the flow of a branch is. "The
+    /// value returned by any branch flow probe in the analog block, including those used
+    /// in indirect assignments, shall be divided by $mfactor" (Verilog-AMS 2023, 6.3.6)
+    pub(super) fn build_port_flows(&mut self) {
+        let groups = std::mem::take(&mut self.port_flows.groups);
+        for (port, group) in &groups {
+            let kind = CurrentKind::Port(*port);
+            let flow = self.intern.ensure_param(&mut self.cursor, ParamKind::Current(kind));
+            let mut equation = Residual::default();
+            for &node in group {
+                let Some(row) = self.system.unknowns.index(&SimUnknownKind::KirchoffLaw(node))
+                else {
+                    continue;
+                };
+                let row = self.system.residual[row];
+                let mut subtract = |dst: &mut Value, val: Value| {
+                    let val = strip_optbarrier(&self.cursor, val);
+                    add(&mut self.cursor, dst, val, true)
+                };
+                subtract(&mut equation.resist, row.resist);
+                subtract(&mut equation.react, row.react);
+                subtract(&mut equation.resist_small_signal, row.resist_small_signal);
+                subtract(&mut equation.react_small_signal, row.react_small_signal);
+            }
+            add(&mut self.cursor, &mut equation.resist, flow, false);
+            let unknown = self.ensure_unknown(SimUnknownKind::Current(kind));
+            self.system.residual[unknown] = equation;
+        }
+        self.port_flows.groups = groups;
     }
 
     pub(super) fn build_branch(&mut self, branch: BranchWrite, contributions: &BranchInfo) {

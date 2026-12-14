@@ -86,6 +86,7 @@ impl DaeSystem {
             }
             builder.build_implicit_equation(eq, contributions)
         }
+        builder.build_port_flows();
         builder.finish()
     }
 

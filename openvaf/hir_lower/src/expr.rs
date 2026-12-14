@@ -839,9 +839,16 @@ impl BodyLoweringCtx<'_, '_, '_> {
                             args,
                             |hi, lo| ParamKind::Current(CurrentKind::Unnamed{hi,lo})
                         ),
-                        NATURE_ACCESS_BRANCH => self.ctx.use_param(ParamKind::Current(
-                            CurrentKind::Branch(self.body.into_branch(args[0]))
-                        )),
+                        NATURE_ACCESS_BRANCH => {
+                            let branch = self.body.into_branch(args[0]);
+                            // a port branch that is declared (`branch (<a>) pa;`) has the
+                            // flow into its port, as `I(<a>)` has
+                            let kind = match branch.kind(self.ctx.db) {
+                                hir::BranchKind::PortFlow(port) => CurrentKind::Port(port),
+                                _ => CurrentKind::Branch(branch),
+                            };
+                            self.ctx.use_param(ParamKind::Current(kind))
+                        },
                         NATURE_ACCESS_PORT_FLOW => self.ctx.use_param(ParamKind::Current(
                             CurrentKind::Port(self.body.into_port_flow(args[0]))
                         ))

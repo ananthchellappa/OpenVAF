@@ -1,7 +1,7 @@
 use ahash::AHashSet;
 use bitset::HybridBitSet;
 use hir::{BranchWrite, Node};
-use hir_lower::{CallBackKind, ParamKind, PlaceKind};
+use hir_lower::{CallBackKind, CurrentKind, ParamKind, PlaceKind};
 use stdx::{impl_debug_display, impl_idx_from};
 use typed_index_collections::TiVec;
 use typed_indexmap::TiSet;
@@ -9,6 +9,7 @@ use typed_indexmap::TiSet;
 use crate::context::Context;
 use crate::dae::{DaeSystem, SimUnknown};
 use crate::init::Initialization;
+use crate::port_flow::PortFlows;
 use crate::SimUnknownKind;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Hash)]
@@ -23,6 +24,9 @@ pub struct NodeCollapse {
     /// The pairs that are collapsed in every instance: the node of a net that is declared
     /// ground or that nothing is connected to, with the reference node
     always: Vec<CollapsePair>,
+    /// The potentials of zero that have no pair: they stay branches, for the flow into a
+    /// port (`I(<a>)`)
+    kept: AHashSet<(SimUnknown, Option<SimUnknown>)>,
 }
 
 impl NodeCollapse {
@@ -38,14 +42,26 @@ impl NodeCollapse {
                 pairs.insert((eq, None));
             }
         }
+        // The potentials of zero that stay branches, for the flow into a port: those that
+        // the equations were built with. The flow into a port that is read is an unknown.
+        let port_flows =
+            PortFlows::new(ctx.db, ctx.module.module, ctx.intern.callbacks.iter(), |port| {
+                let flow = SimUnknownKind::Current(CurrentKind::Port(port));
+                dae_system.unknowns.contains(&flow)
+            });
+        let mut kept = AHashSet::new();
         // the nets that a potential of zero ties to another net (or to the reference node)
         let mut tied: AHashSet<SimUnknown> = AHashSet::new();
         let mut hints = Vec::new();
         for kind in init.intern.callbacks.iter() {
-            if let CallBackKind::CollapseHint(hi, lo) = *kind {
-                let hi = dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(hi));
-                let lo =
-                    lo.map(|lo| dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(lo)));
+            if let CallBackKind::CollapseHint(hi_net, lo_net) = *kind {
+                let hi = dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(hi_net));
+                let lo = lo_net
+                    .map(|lo| dae_system.unknowns.unwrap_index(&SimUnknownKind::KirchoffLaw(lo)));
+                if port_flows.keeps(hi_net, lo_net) {
+                    kept.insert((hi, lo));
+                    continue;
+                }
                 tied.insert(hi);
                 tied.extend(lo);
                 hints.push((hi, lo));
@@ -175,7 +191,7 @@ impl NodeCollapse {
                 }
             }
         }
-        NodeCollapse { pairs, extra_pairs, always }
+        NodeCollapse { pairs, extra_pairs, always, kept }
     }
 
     /// The pairs that are collapsed in every instance, whatever its parameters are: the
@@ -186,8 +202,12 @@ impl NodeCollapse {
     }
 
     /// indicates that a collapse hint was provided, `f` is called
-    /// for each pair of nodes that should be collapsed together
+    /// for each pair of nodes that should be collapsed together: for none, where the
+    /// potential of zero stays a branch
     pub fn hint(&self, hi: SimUnknown, lo: Option<SimUnknown>, mut f: impl FnMut(CollapsePair)) {
+        if self.kept.contains(&(hi, lo)) {
+            return;
+        }
         // two nets are one pair, in whichever order a statement has them
         let pair = self
             .pairs

@@ -7,6 +7,16 @@
 //! that makes two nets one. A branch is written with its nets, the other way round, or with a
 //! name, and a statement may stand under a parameter.
 //!
+//! With `ports`, flows depend on the flow into a terminal (`I(<a>)`), and the flow into a
+//! terminal is the value of a variable of the module. "The port access function accesses the
+//! flow into a port of a module." (Verilog-AMS 2023, 5.4.3) That flow is an unknown of the
+//! simulation, `flow(<a>)`, and its equation says that it is what leaves the node of the
+//! terminal through the statements of the module: through all of them where a potential of
+//! zero makes nets of the module one node with the terminal. The equation has the rows of
+//! those nets also where the potential of zero is switched off: such a net has nothing else
+//! connected to it, and its row is zero at the solution. Such a module is looked at twice,
+//! with the parameter of its statements on and off.
+//!
 //! What the module is, is worked out here from its statements: the nets that are one node,
 //! the unknowns, the matrix. The potentials of the nets and the flows of the sources of
 //! potential are the solution of the network with a at 1 V and b at 0.25 V; a network
@@ -70,6 +80,8 @@ enum Stmt {
     /// `I(to) <+ g * I(of);`: `of` is the branch of a source of potential, written as the
     /// source writes it or, with `reversed`, the other way round with `-g`
     FlowOfFlow { to: Pair, g: f64, of: Pair, reversed: bool },
+    /// `I(to) <+ g * I(<port>);`: the flow into the terminal `port` (0 is a, 1 is b)
+    FlowOfPort { to: Pair, g: f64, port: usize },
 }
 
 /// How a statement is written
@@ -89,6 +101,8 @@ enum Form {
 struct Network {
     nets: usize,
     stmts: Vec<(Stmt, Form, bool)>,
+    /// the terminals whose flow is the value of a variable (`ia = I(<a>);`)
+    observed: Vec<usize>,
 }
 
 pub(crate) fn net(index: usize) -> String {
@@ -115,8 +129,9 @@ fn first(group: &[usize], mut index: usize) -> usize {
 }
 
 impl Network {
-    /// With `probes`, flows that depend on the flow of a source of potential are added
-    fn new(rng: &mut Rng, probes: bool) -> Network {
+    /// With `probes`, flows that depend on the flow of a source of potential are added; with
+    /// `ports`, flows that depend on the flow into a terminal, and variables with that flow
+    fn new(rng: &mut Rng, probes: bool, ports: bool) -> Network {
         let inner = 1 + rng.below(4);
         let nets = 2 + inner;
         let mut stmts = Vec::new();
@@ -168,7 +183,9 @@ impl Network {
                 _ => (hi, lo),
             };
             taken.push((hi, lo));
-            stmts.push((Stmt::Potential { to, c }, Form::Plain, rng.chance(5)));
+            // a source that is switched off is not looked at: with `ports` it is always on
+            let guarded = rng.chance(5) && !ports;
+            stmts.push((Stmt::Potential { to, c }, Form::Plain, guarded));
         }
 
         // flows, on branches without a potential
@@ -242,11 +259,29 @@ impl Network {
                 stmts.push((Stmt::FlowOfFlow { to, g, of, reversed }, Form::Plain, rng.chance(6)));
             }
         }
+        // flows of the flow into a terminal, and that flow as the value of a variable
+        let mut observed = Vec::new();
+        if ports {
+            for _ in 0..rng.below(4) {
+                let to = pair(rng);
+                if !free(to, &taken) {
+                    continue;
+                }
+                let g = rng.pick(&coefficients) * if rng.chance(3) { -1.0 } else { 1.0 };
+                let port = rng.below(2);
+                stmts.push((Stmt::FlowOfPort { to, g, port }, Form::Plain, rng.chance(4)));
+            }
+            observed.extend((0..2).filter(|_| rng.chance(2)));
+            let read = stmts.iter().any(|(stmt, ..)| matches!(stmt, Stmt::FlowOfPort { .. }));
+            if !read && observed.is_empty() {
+                observed.push(rng.below(2));
+            }
+        }
         // in any order
         for last in (1..stmts.len()).rev() {
             stmts.swap(last, rng.below(last + 1));
         }
-        Network { nets, stmts }
+        Network { nets, stmts, observed }
     }
 
     fn source(&self, name: &str) -> String {
@@ -262,6 +297,9 @@ impl Network {
                         of => (of, g),
                     };
                     format!("I({}) <+ {g:?} * I({});", nets(to), nets(of))
+                }
+                Stmt::FlowOfPort { to, g, port } => {
+                    format!("I({}) <+ {g:?} * I(<{}>);", nets(to), net(port))
                 }
                 Stmt::Flow { to, g, of, charge } => {
                     let reversed = |(hi, lo): Pair| (lo.unwrap(), Some(hi));
@@ -294,6 +332,11 @@ impl Network {
             };
             writeln!(body, "        {guard}{line}").unwrap();
         }
+        for &port in &self.observed {
+            let port = net(port);
+            writeln!(decls, "    (* desc = \"the flow into {port}\" *) real i{port};").unwrap();
+            writeln!(body, "        i{port} = I(<{port}>);").unwrap();
+        }
         let own: Vec<String> = (2..self.nets).map(net).collect();
         format!(
             "module {name}(a, b);\n    inout a, b;\n    electrical a, b;\n    electrical {};\n{decls}    \
@@ -304,17 +347,21 @@ impl Network {
 
     /// The unknowns of the simulation by their names, the matrices of the flows and of the
     /// charges over them, the flows that depend on no unknown, and the values of the unknowns
-    /// at the solution; `None` for a network without one solution
-    fn solved(&self) -> Option<Solved> {
+    /// at the solution; `None` for a network without one solution. Without `on`, the
+    /// statements under the parameter are not there: the unknowns are those of the module all
+    /// the same, less the nets that a potential of zero no longer makes one node.
+    fn solved(&self, on: bool) -> Option<Solved> {
+        let is_on = |guarded: bool| on || !guarded;
         // the nets that are one node, and those that are the reference node
         let mut group: Vec<usize> = (0..self.nets).collect();
         let mut reference = vec![false; self.nets];
         let mut used = vec![false; self.nets];
-        for &(stmt, ..) in &self.stmts {
+        for &(stmt, _, guarded) in &self.stmts {
             let (to, of) = match stmt {
                 Stmt::Potential { to, .. } => (to, None),
                 Stmt::Flow { to, of, .. } => (to, of),
                 Stmt::FlowOfFlow { to, of, .. } => (to, Some(of)),
+                Stmt::FlowOfPort { to, .. } => (to, None),
             };
             for (hi, lo) in [Some(to), of].into_iter().flatten() {
                 used[hi] = true;
@@ -323,7 +370,7 @@ impl Network {
                 }
             }
             if let Stmt::Potential { to: (hi, lo), c } = stmt {
-                if c != 0.0 {
+                if c != 0.0 || !is_on(guarded) {
                     continue;
                 }
                 let first_hi = first(&group, hi);
@@ -370,6 +417,18 @@ impl Network {
                 }
             }
         }
+        // the unknown of the flow into each terminal that is read
+        let mut port_flow: Vec<(usize, usize)> = Vec::new();
+        for port in 0..2 {
+            let read = self.observed.contains(&port)
+                || self.stmts.iter().any(
+                    |(stmt, ..)| matches!(stmt, Stmt::FlowOfPort { port: of, .. } if *of == port),
+                );
+            if read {
+                names.push(format!("flow(<{}>)", net(port)));
+                port_flow.push((port, names.len() - 1));
+            }
+        }
 
         let size = names.len();
         let mut flows = vec![vec![0.0; size]; size];
@@ -377,7 +436,10 @@ impl Network {
         let mut constant = vec![0.0; size];
         let ends = |(hi, lo): Pair| [(unknown[hi], 1.0), (lo.and_then(|lo| unknown[lo]), -1.0)];
         let mut source = nodes;
-        for &(stmt, ..) in &self.stmts {
+        for &(stmt, _, guarded) in &self.stmts {
+            if !is_on(guarded) {
+                continue;
+            }
             match stmt {
                 Stmt::Flow { to, g, of, charge } => {
                     for (row, into) in ends(to) {
@@ -414,7 +476,51 @@ impl Network {
                         flows[row][col] += into * g;
                     }
                 }
+                // the flow into the terminal times g
+                Stmt::FlowOfPort { to, g, port } => {
+                    let col = port_flow.iter().find(|(of, _)| *of == port).unwrap().1;
+                    for (row, into) in ends(to) {
+                        let Some(row) = row else { continue };
+                        flows[row][col] += into * g;
+                    }
+                }
             }
+        }
+        // The flow into a terminal is what leaves its node through the statements: the
+        // equation of its unknown is the unknown less the row of that node, and less the
+        // rows of the nets of the module that a potential of zero can make one node with the
+        // terminal, whether that potential is switched on in this instance or not. A net
+        // that is a node of its own has nothing else connected to it: its row is zero at the
+        // solution.
+        for &(port, row) in &port_flow {
+            let mut nets_of_port = vec![port];
+            let mut next = 0;
+            while let Some(&net) = nets_of_port.get(next) {
+                next += 1;
+                for &(stmt, ..) in &self.stmts {
+                    let Stmt::Potential { to: (hi, Some(lo)), c } = stmt else { continue };
+                    let other = if hi == net {
+                        lo
+                    } else if lo == net {
+                        hi
+                    } else {
+                        continue;
+                    };
+                    if c == 0.0 && other >= 2 && !nets_of_port.contains(&other) {
+                        nets_of_port.push(other);
+                    }
+                }
+            }
+            let mut nodes: Vec<usize> =
+                nets_of_port.iter().filter_map(|&net| unknown[net]).collect();
+            nodes.sort_unstable();
+            nodes.dedup();
+            for col in 0..size {
+                flows[row][col] = -nodes.iter().map(|&node| flows[node][col]).sum::<f64>();
+                charges[row][col] = -nodes.iter().map(|&node| charges[node][col]).sum::<f64>();
+            }
+            flows[row][row] += 1.0;
+            constant[row] = -nodes.iter().map(|&node| constant[node]).sum::<f64>();
         }
 
         // a at 1 V, b at 0.25 V; the other unknowns from their equations
@@ -456,7 +562,7 @@ impl Network {
                 return None;
             }
         }
-        Some(Solved { names, flows, charges, constant, values })
+        Some(Solved { names, flows, charges, constant, values, port_flow })
     }
 }
 
@@ -466,20 +572,26 @@ struct Solved {
     charges: Vec<Vec<f64>>,
     constant: Vec<f64>,
     values: Vec<f64>,
+    /// the terminals whose flow is read, each with its unknown
+    port_flow: Vec<(usize, usize)>,
 }
 
 /// `count` networks with one solution each, from the seed `seed` on, in one file: what is
-/// wrong with the compiled modules, a line for each
-fn wrong(seed: u64, count: usize, compact: bool, probes: bool) -> Result<Vec<String>> {
+/// wrong with the compiled modules, a line for each. With `ports`, a network that has a
+/// statement under the parameter is looked at with the parameter off as well, where it has
+/// one solution then.
+fn wrong(seed: u64, count: usize, compact: bool, probes: bool, ports: bool) -> Result<Vec<String>> {
     let mut rng = Rng::new(seed);
     let mut networks = Vec::new();
     let mut text = "`include \"disciplines.vams\"\n".to_owned();
     while networks.len() < count {
-        let network = Network::new(&mut rng, probes);
-        if let Some(solved) = network.solved() {
+        let network = Network::new(&mut rng, probes, ports);
+        if let Some(solved) = network.solved(true) {
             let name = format!("net{}", networks.len());
             text.push_str(&network.source(&name));
-            networks.push((name, network, solved));
+            let guarded = network.stmts.iter().any(|&(.., guarded)| guarded);
+            let off = if ports && guarded { network.solved(false) } else { None };
+            networks.push((name, network, solved, off));
         }
     }
     let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
@@ -488,15 +600,25 @@ fn wrong(seed: u64, count: usize, compact: bool, probes: bool) -> Result<Vec<Str
     let libs = compile_and_load_modules(&root_file, compact);
 
     let mut wrong = Vec::new();
-    for (name, network, solved) in &networks {
+    let runs = networks.iter().flat_map(|(name, network, solved, off)| {
+        [(name, network, Some(solved), 1.0), (name, network, off.as_ref(), 0.0)]
+    });
+    for (name, network, solved, sw) in runs {
+        let Some(solved) = solved else { continue };
         let mut said = |what: String| {
-            wrong.push(format!("seed {seed}, compact={compact}, {what}\n{}", network.source(name)))
+            wrong.push(format!(
+                "seed {seed}, compact={compact}, sw={sw}, {what}\n{}",
+                network.source(name)
+            ))
         };
         let desc = libs
             .iter()
             .find(|desc| unsafe { osdi_str(desc.name) } == name)
             .unwrap_or_else(|| panic!("module {name} was compiled"));
         let model = desc.new_model();
+        if sw != 1.0 {
+            model.set_real_param(desc.param_id("sw"), sw);
+        }
         model.process_params()?;
         let mut instance = model.new_instance();
         // a set-up that stops is reported with its network
@@ -540,11 +662,22 @@ fn wrong(seed: u64, count: usize, compact: bool, probes: bool) -> Result<Vec<Str
         for ((unknown, sign), value) in unknowns.iter().zip(&solved.values) {
             sim.set_voltage(unknown, sign * value);
         }
-        instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC);
+        instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC | EvalFlags::CALC_OP);
         instance.load_dae(&model, &mut sim);
 
         let near =
             |found: f64, expected: f64| (found - expected).abs() <= 1e-9 * (1.0 + expected.abs());
+        // the variable that is the flow into a terminal
+        for &(port, row) in &solved.port_flow {
+            if !network.observed.contains(&port) {
+                continue;
+            }
+            let port = net(port);
+            let found = instance.real_opvar(&model, desc.opvar_id(&format!("i{port}")));
+            if !near(found, solved.values[row]) {
+                said(format!("I(<{port}>) is {found:e}, expected {:e}", solved.values[row]));
+            }
+        }
         let at = |matrix: &[Vec<f64>], row: usize| -> f64 {
             matrix[row].iter().zip(&solved.values).map(|(entry, value)| entry * value).sum()
         };
@@ -585,7 +718,7 @@ pub fn linear() -> Result<()> {
     let mut wrong_ones = Vec::new();
     for seed in 0..seeds {
         for compact in [true, false] {
-            wrong_ones.extend(wrong(seed, 40, compact, false)?);
+            wrong_ones.extend(wrong(seed, 40, compact, false, false)?);
         }
     }
     assert!(
@@ -608,7 +741,31 @@ pub fn flow_probes() -> Result<()> {
     let mut wrong_ones = Vec::new();
     for seed in 1000..1000 + seeds {
         for compact in [true, false] {
-            wrong_ones.extend(wrong(seed, 40, compact, true)?);
+            wrong_ones.extend(wrong(seed, 40, compact, true, false)?);
+        }
+    }
+    assert!(
+        wrong_ones.is_empty(),
+        "{} differences, the first of them:\n{}",
+        wrong_ones.len(),
+        wrong_ones[..wrong_ones.len().min(6)].join("\n")
+    );
+    Ok(())
+}
+
+/// 240 networks in which flows depend on the flow into a terminal (`I(<a>)`) and variables
+/// have that flow as their value, beside the flows of sources of potential; with `-s` and
+/// without, with the parameter of the statements on and off: six seeds of 40 networks each.
+/// `NETWORK_SEEDS=n` in the environment takes n seeds.
+pub fn port_flows() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let seeds = std::env::var("NETWORK_SEEDS").ok().and_then(|it| it.parse().ok()).unwrap_or(6);
+    let mut wrong_ones = Vec::new();
+    for seed in 2000..2000 + seeds {
+        for compact in [true, false] {
+            wrong_ones.extend(wrong(seed, 40, compact, true, true)?);
         }
     }
     assert!(

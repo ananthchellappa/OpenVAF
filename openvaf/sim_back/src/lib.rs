@@ -25,6 +25,7 @@ mod jacobian_const;
 mod module_info;
 pub mod node_collapse;
 mod noise;
+mod port_flow;
 mod topology;
 
 mod util;

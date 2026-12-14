@@ -766,7 +766,22 @@ impl Ctx<'_> {
                 let mut args = Vec::new();
                 self.body.exprs[expr].walk_child_exprs(|e| args.push(&self.result.expr_types[e]));
                 let kind = match *self.result.resolved_signatures.get(&expr)? {
-                    NATURE_ACCESS_BRANCH => BranchWrite::Named(args[0].unwrap_branch()),
+                    NATURE_ACCESS_BRANCH => {
+                        let branch = args[0].unwrap_branch();
+                        // a port branch that is declared (`branch (<a>) pa;`) is the flow
+                        // into a port as well
+                        let port_branch = self.db.branch_info(branch).map_or(false, |info| {
+                            matches!(info.kind, crate::lower::BranchKind::PortFlow(_))
+                        });
+                        if port_branch {
+                            self.result.diagnostics.push(InferenceDiagnostic::PortFlowDst {
+                                e: expr,
+                                assignment_kind,
+                            });
+                            return None;
+                        }
+                        BranchWrite::Named(branch)
+                    }
                     NATURE_ACCESS_NODES => BranchWrite::Unnamed {
                         hi: args[0].unwrap_node(),
                         lo: Some(args[1].unwrap_node()),
@@ -777,11 +792,9 @@ impl Ctx<'_> {
                     }
 
                     NATURE_ACCESS_PORT_FLOW => {
-                        self.result.diagnostics.push(InferenceDiagnostic::InvalidAssignDst {
-                            e: expr,
-                            maybe_different_operand: None,
-                            assignment_kind,
-                        });
+                        self.result
+                            .diagnostics
+                            .push(InferenceDiagnostic::PortFlowDst { e: expr, assignment_kind });
                         return None;
                     }
                     _ => unreachable!(),
@@ -1956,6 +1969,9 @@ impl Ctx<'_> {
         let mut candidates: Vec<_> = signatures.keys().collect();
         let mut new_candidates = Vec::new();
         let mut errors = Vec::new();
+        // the count of arguments of the signatures that the arguments in front fit, where
+        // all of them end before an argument that is there
+        let mut too_many = None;
         for (i, (arg, ty)) in zip(args, &arg_types).enumerate() {
             if let Some(ty) = ty {
                 new_candidates.clone_from(&candidates);
@@ -1970,7 +1986,14 @@ impl Ctx<'_> {
                         .iter()
                         .filter_map(|candidate| signatures[*candidate].args.get(i).cloned())
                         .collect();
-                    debug_assert_ne!(&candidate_types, &[]);
+                    // The arguments in front fit only signatures that end before this one:
+                    // `I(<a>, b)` (the flow into a port has the port alone) or
+                    // `V(br, a)` with a branch br. No type is expected here: there is an
+                    // argument too many.
+                    if candidate_types.is_empty() {
+                        too_many = candidates.iter().map(|sig| signatures[*sig].args.len()).max();
+                        break;
+                    }
                     errors.push(TypeMismatch {
                         expected: Cow::from(candidate_types),
                         found_ty: ty.clone(),
@@ -1982,6 +2005,16 @@ impl Ctx<'_> {
             } else {
                 valid_args = false;
             }
+        }
+
+        if let Some(expected) = too_many {
+            self.result.diagnostics.push(InferenceDiagnostic::ArgCntMismatch {
+                expected,
+                found: args.len(),
+                expr,
+                exact: true,
+            });
+            return (default_return_ty(&signatures.raw), false);
         }
 
         candidates.retain(|sig| signatures[*sig].args.len() == args.len());
@@ -2392,6 +2425,15 @@ pub enum InferenceDiagnostic {
 
     ExpectedProbe {
         e: ExprId,
+    },
+
+    /// The flow into a port (`I(<a>)`, or a port branch that is declared) as the
+    /// destination of a contribution or of an indirect branch assignment. "The port access
+    /// function shall not be used on the left side of a contribution operator <+."
+    /// (Verilog-AMS 2023, 5.4.3)
+    PortFlowDst {
+        e: ExprId,
+        assignment_kind: ast::AssignOp,
     },
 
     /// An event expression that is neither a global event, the call of an

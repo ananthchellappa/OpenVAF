@@ -2256,6 +2256,7 @@ impl ElabCtx<'_> {
         let target_ast = self.module_ast(target.ast_id);
         let parent = self.tree[parent_id].clone();
         self.check_transition_time(target_id, &target_ast);
+        self.check_port_flows_of_instance(&target, &target_ast, &parent, inst);
 
         let param_raw = self.resolve_param_bindings(&target, inst.param_overrides());
         let param_binding: HashMap<Name, String> =
@@ -2339,6 +2340,55 @@ impl ElabCtx<'_> {
     /// filter" (Verilog-AMS 2023, 10.3). The filters of an instantiated module become
     /// filters of the module that has the instance, which follows one directive: a module
     /// that follows another time is refused if it has a filter that can get that time.
+    /// "The port access function accesses the flow into a port of a module." (Verilog-AMS
+    /// 2023, 5.4.3) The flow into a port of an instance is what the branches of that
+    /// instance take from the net that the port is connected to. In the module that is
+    /// being flattened those branches are at that net beside its other branches, and the
+    /// flow into a port of that module is the flow of all of them: the flow into the port of
+    /// the instance is not told apart there. A module that reads the flow into one of its
+    /// ports (`I(<p>)`, or a port branch that is declared) is refused as the module of an
+    /// instance.
+    fn check_port_flows_of_instance(
+        &mut self,
+        target: &TreeModule,
+        target_ast: &ast::ModuleDecl,
+        parent: &TreeModule,
+        inst: &ast::Instantiation,
+    ) {
+        let Some(flow) = target_ast.syntax().descendants().find_map(ast::PortFlow::cast) else {
+            return;
+        };
+        let port = flow.port().map_or(String::new(), |port| port.syntax().text().to_string());
+        let error = format!(
+            "module '{}' has the flow into its port '{port}' (<{port}>), and module '{}' has \
+             an instance of it: the flow into a port of an instance is not supported",
+            target.name, parent.name,
+        );
+        if !self.errors.iter().any(|(_, said)| *said == error) {
+            self.errors.push((Some(inst.syntax().text_range()), error));
+        }
+    }
+
+    /// The flow into a port of an instance by a path (`I(<x1.p>)`). "For a port probe
+    /// function call, the nature attribute identifier must be the access function name for
+    /// the flow nature associated with the port, and the port reference many not use
+    /// hierarchical specifications, i.e., it must be a declared port of the module in which
+    /// the port access function is used." (Verilog-AMS 2023, 5.5.1)
+    fn check_port_flow_paths(&mut self, module_ast: &ast::ModuleDecl) {
+        for flow in module_ast.syntax().descendants().filter_map(ast::PortFlow::cast) {
+            let Some(port) = flow.port() else { continue };
+            if port.qualifier().is_none() {
+                continue;
+            }
+            let error = format!(
+                "the flow into the port of an instance ('{}'): a port access function has a \
+                 port of the module that it is in",
+                flow.syntax().text(),
+            );
+            self.errors.push((Some(flow.syntax().text_range()), error));
+        }
+    }
+
     fn check_transition_time(
         &mut self,
         target_id: ItemTreeId<TreeModule>,
@@ -2703,6 +2753,7 @@ impl ElabCtx<'_> {
         if !has_instantiation {
             return module_ast.syntax().text().to_string();
         }
+        self.check_port_flow_paths(module_ast);
 
         self.names.clear();
         self.path.clear();
@@ -4136,6 +4187,62 @@ endmodule
              /root.va:23:12\n   \
              |\n23 |         .p(a[0:2]));\n   |            ^^^^^^"
         );
+    }
+
+    // "The port access function accesses the flow into a port of a module." (Verilog-AMS
+    // 2023, 5.4.3) The flow into a port of an instance is not told apart from the other
+    // flows at the net that the port is connected to: a module that has the flow into one
+    // of its ports is refused as the module of an instance. The port of an instance in a
+    // port access function is refused by the standard: "the port reference many not use
+    // hierarchical specifications, i.e., it must be a declared port of the module in which
+    // the port access function is used" (5.5.1). On its own such a module is compiled.
+    #[test]
+    fn the_flow_into_a_port_of_an_instance_is_refused() {
+        let leaf = |stmts: &str, decls: &str| {
+            format!(
+                "`include \"disciplines.vams\"\nmodule leaf(p, q);\n    inout p, q;\n    \
+                 electrical p, q;\n    {decls}\n    real ip;\n    analog begin\n        \
+                 I(p, q) <+ V(p, q);\n        {stmts}\n    end\nendmodule\n"
+            )
+        };
+        let top = |stmts: &str| {
+            format!(
+                "module top(a, b);\n    inout a, b;\n    electrical a, b;\n    real x;\n    \
+                 leaf x1(a, b);\n    analog begin\n        I(a, b) <+ V(a, b);\n        \
+                 {stmts}\n    end\nendmodule\n"
+            )
+        };
+        let refused = |source: String| match CompilationDB::new_virtual(&source) {
+            Ok(_) => panic!("accepted {source}"),
+            Err(error) => error.to_string(),
+        };
+        // the module of the instance reads the flow into its port
+        assert_eq!(
+            refused(leaf("ip = I(<p>);", "") + &top("")),
+            "module 'leaf' has the flow into its port 'p' (<p>), and module 'top' has an \
+             instance of it: the flow into a port of an instance is not supported\n   --> \
+             /root.va:16:5\n   |\n16 |     leaf x1(a, b);\n   |     ^^^^^^^^^^^^^^"
+        );
+        // it declares a port branch
+        assert_eq!(
+            refused(leaf("ip = I(pq);", "branch (<q>) pq;") + &top("")),
+            "module 'leaf' has the flow into its port 'q' (<q>), and module 'top' has an \
+             instance of it: the flow into a port of an instance is not supported\n   --> \
+             /root.va:16:5\n   |\n16 |     leaf x1(a, b);\n   |     ^^^^^^^^^^^^^^"
+        );
+        // the module that has the instance names the port of the instance
+        assert_eq!(
+            refused(leaf("", "") + &top("x = I(<x1.p>);")),
+            "the flow into the port of an instance ('<x1.p>'): a port access function has a \
+             port of the module that it is in\n   --> /root.va:19:15\n   |\n19 |         x = \
+             I(<x1.p>);\n   |               ^^^^^^"
+        );
+        // the flow into a port of the module that has the instance is its own
+        let db = CompilationDB::new_virtual(&(leaf("", "") + &top("x = I(<a>);"))).unwrap();
+        assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
+        // and the module that reads the flow into its port is compiled on its own
+        let db = CompilationDB::new_virtual(&leaf("ip = I(<p>);", "")).unwrap();
+        assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
     }
 
     // Concatenations of 1 to 257 nets in pieces of every kind: the leftmost net is the

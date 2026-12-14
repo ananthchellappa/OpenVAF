@@ -1,0 +1,29 @@
+// The flow into a port (Verilog-AMS 2023, 5.4.3): "The port access function accesses the flow
+// into a port of a module. The name of the access function is derived from the flow nature of
+// the discipline of the port. However (<>) is used to delimit the port name, e.g., I(<a>)
+// accesses the current through module port a." "The expression V(<a>) is invalid for ports and
+// nets, where V is a potential access function. The port access function shall not be used on
+// the left side of a contribution operator <+." A port branch that is declared
+// (`branch (<a>) pa;`, 3.12.1) is that flow as well.
+`include "disciplines.vams"
+
+module dst(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical n;
+    branch (<a>) pa;
+    branch (a, b) br;
+    real x;
+    analog begin
+        I(<a>) <+ 1.0; // error: the flow into a port is the destination of a contribution
+        I(pa) <+ 1.0; // error: the flow into a port is the destination of a contribution
+        I(<a>) : V(a, b) == 0.0; // error: the flow into a port is the destination of an indirect branch assignment
+        x = V(<a>); // error: access of port-branch potential
+        x = V(pa); // error: access of port-branch potential
+        x = I(<a>, b); // error: invalid argument count: expected 1 arguments but found 2
+        x = I(pa, b); // error: invalid argument count: expected 1 arguments but found 2
+        x = V(br, a); // error: invalid argument count: expected 1 arguments but found 2
+        x = I(<n>); // error: expected a port reference but no direction was declared for net 'n'
+        I(a, b) <+ V(a, b) + x;
+    end
+endmodule

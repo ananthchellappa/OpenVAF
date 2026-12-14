@@ -45,6 +45,7 @@ mod noise;
 mod not_written;
 mod output_vars;
 mod param_dependence;
+mod port_flow;
 mod random;
 mod react_ref;
 mod repeat;
@@ -3067,6 +3068,8 @@ harness! {
         Test::new("small_signal_charge_at_a_node_at_zero", &small_signal::charge_at_a_node_at_zero),
         Test::new("networks_linear", &networks::linear),
         Test::new("networks_flow_probes", &networks::flow_probes),
+        Test::new("networks_port_flows", &networks::port_flows),
+        Test::new("port_flow_into_a_port", &port_flow::into_a_port),
         Test::new("noise_generated", &noise::generated),
         Test::new("noise_readers", &noise::readers_of_noise),
         Test::new("noise_readers_generated", &noise::readers_generated),

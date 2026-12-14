@@ -1,6 +1,6 @@
 use core::ptr::NonNull;
 
-use hir_lower::{CallBackKind, CurrentKind, HiddenStateKey, LimitState, ParamKind};
+use hir_lower::{CallBackKind, HiddenStateKey, LimitState, ParamKind};
 use llvm_sys::core::{
     LLVMAppendBasicBlockInContext, LLVMBuildAlloca, LLVMBuildAnd, LLVMBuildBr, LLVMBuildCall2,
     LLVMBuildCondBr, LLVMBuildFCmp, LLVMBuildICmp, LLVMBuildInBoundsGEP2, LLVMBuildIntCast2,
@@ -205,7 +205,6 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                                 hi
                             }
                         }
-                        ParamKind::Current(CurrentKind::Port(_)) => cx.const_real(0.0),
                         ParamKind::Abstime => {
                             let loc = MemLoc::struct_gep(
                                 sim_info,
