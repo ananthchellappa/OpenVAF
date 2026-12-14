@@ -326,6 +326,28 @@ pub enum PlaceKind {
     },
     CollapseImplicitEquation(ImplicitEquation),
     IsVoltageSrc(BranchWrite),
+    /// Whether a potential of zero was contributed to the branch (`V(a, b) <+ 0;`, the
+    /// statement of a collapse hint): whether the hint of the branch was reached. Neither a
+    /// flow nor another potential that is contributed to the branch behind it changes
+    /// this. An output where `IsVoltageSrcOrTie` is one.
+    IsTie(BranchWrite),
+    /// Whether the branch is a source of potential, or was made one node by a potential of
+    /// zero with a flow contributed to it behind that (`IsVoltageSrc` or `IsTie`).
+    ///
+    /// "contributing a flow to a branch which already has a value retained for the potential
+    /// results in the potential being discarded and the branch being converted to a flow
+    /// source" (Verilog-AMS 2023, 5.6.1.3), and `IsVoltageSrc` is that. A potential of zero
+    /// is a collapse hint as well: the simulator makes one node of the two nets, where a
+    /// flow between them is nothing, and models are written for that (the noise of a series
+    /// resistance behind `if (r > 0) I(a, b) <+ V(a, b) / r; else V(a, b) <+ 0;`). Where the
+    /// potential of zero stays a branch because the flow into a port is read (see
+    /// `sim_back::port_flow`), the branch is what the one node would be: a source of
+    /// potential wherever the hint is reached at the set-up of the instance (`IsTie` does
+    /// not depend on the solution), of 0 V where a flow was contributed last, which is
+    /// where the simulator has the one node (a branch that is a source of potential at the
+    /// end is that source, with or without the hint). A place of the modules that read the
+    /// flow into a port only, and of the branches where it is not `IsVoltageSrc`.
+    IsVoltageSrcOrTie(BranchWrite),
     /// A parameter during param initiliztion is mutable (write default in case its not given)
     Param(Parameter),
     ParamMin(Parameter),
@@ -407,6 +429,8 @@ impl PlaceKind {
                 param.ty(db)
             }
             PlaceKind::IsVoltageSrc(_)
+            | PlaceKind::IsTie(_)
+            | PlaceKind::IsVoltageSrcOrTie(_)
             | PlaceKind::CollapseImplicitEquation(_)
             | PlaceKind::EventReached { .. } => Type::Bool,
             PlaceKind::RandomOutput(_) | PlaceKind::RandomInit(_) => Type::Integer,
@@ -818,12 +842,52 @@ impl<'a> MirBuilder<'a> {
         for var in self.required_vars {
             ctx.dec_place(PlaceKind::Var(var));
         }
+        // `PlaceKind::IsVoltageSrcOrTie`, for a module that reads the flow into a port: a
+        // potential of zero can stay a branch there. No other module has an instruction
+        // or a value from this.
+        let reads_port_flow = ctx
+            .intern
+            .params
+            .raw
+            .keys()
+            .any(|kind| matches!(kind, ParamKind::Current(CurrentKind::Port(_))));
+        let mut with_tie: Vec<BranchWrite> = Vec::new();
+        if reads_port_flow {
+            let ties: Vec<BranchWrite> = ctx
+                .places
+                .iter()
+                .filter_map(|kind| match *kind {
+                    PlaceKind::IsTie(branch) => Some(branch),
+                    _ => None,
+                })
+                .collect();
+            for branch in ties {
+                let tie = ctx.use_place(PlaceKind::IsTie(branch));
+                let is_voltage_src = ctx.use_place(PlaceKind::IsVoltageSrc(branch));
+                let either =
+                    if tie == mir::FALSE || is_voltage_src == mir::TRUE || tie == is_voltage_src {
+                        continue;
+                    } else if is_voltage_src == mir::FALSE || tie == mir::TRUE {
+                        tie
+                    } else {
+                        let tie = ctx.func.ins().bicast(tie);
+                        let is_voltage_src = ctx.func.ins().bicast(is_voltage_src);
+                        let either = ctx.func.ins().ior(tie, is_voltage_src);
+                        ctx.func.ins().ibcast(either)
+                    };
+                ctx.def_place(PlaceKind::IsVoltageSrcOrTie(branch), either);
+                with_tie.push(branch);
+            }
+        }
         let is_output = self.is_output;
         // nothing reads `raised` of a named event that no statement waits for
         let events = ctx.intern.events.clone();
         let is_output = |kind: PlaceKind| match kind {
             PlaceKind::EventRaised(event) => {
                 events.iter().any(|site| site.kind == EventKind::Named(event)) && is_output(kind)
+            }
+            PlaceKind::IsTie(branch) => {
+                with_tie.contains(&branch) && is_output(PlaceKind::IsVoltageSrcOrTie(branch))
             }
             _ => is_output(kind),
         };

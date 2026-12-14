@@ -21,7 +21,7 @@ use std::hash::BuildHasherDefault;
 
 use ahash::AHashMap;
 use bitset::{BitSet, SparseBitMatrix};
-use hir_lower::{CallBackKind, HirInterner, ImplicitEquation, ParamKind, PlaceKind};
+use hir_lower::{CallBackKind, CurrentKind, HirInterner, ImplicitEquation, ParamKind, PlaceKind};
 use indexmap::IndexSet;
 use lasso::Spur;
 use mir::{strip_optbarrier, Function, Inst, Value, F_ZERO, TRUE};
@@ -34,6 +34,7 @@ use typed_indexmap::TiMap;
 
 use crate::context::Context;
 use crate::noise::NoiseSourceKind;
+use crate::port_flow::PortFlows;
 use crate::topology::builder::Builder;
 use crate::util::strip_optbarrier_if_const;
 use crate::BranchWrite;
@@ -52,6 +53,18 @@ impl_debug_display! {match BranchId{BranchId(id) => "branch{id}";}}
 #[derive(Debug)]
 pub(crate) struct BranchInfo {
     pub is_voltage_src: Value,
+    /// For a potential of zero that stays a branch (see `PortFlows`) and has a flow
+    /// contributed to the branch behind it: whether the potential of zero was the last
+    /// potential of the branch (`PlaceKind::IsTie`), and whether the branch is a source of
+    /// potential or that (`PlaceKind::IsVoltageSrcOrTie`).
+    ///
+    /// Where the simulator makes one node of the two nets of a potential of zero, a flow
+    /// between them is nothing, and models are written for that: the noise of a series
+    /// resistance without a condition, a capacitance beside it. A potential of zero that
+    /// stays a branch is the same wherever the simulator would have made the one node: a
+    /// source of 0 V wherever its statement is reached at the set-up. As `is_voltage_src`
+    /// has it, the branch is the flow alone there, and its two nets have no connection.
+    pub tie: Option<(Value, Value)>,
     pub voltage_src: Contribution,
     pub current_src: Contribution,
 }
@@ -206,6 +219,12 @@ impl Topology {
                 }
             })
             .collect();
+        // the potentials of zero that stay branches, as the equations are built with them
+        let port_flows =
+            PortFlows::new(ctx.db, ctx.module.module, ctx.intern.callbacks.iter(), |port| {
+                let flow = ParamKind::Current(CurrentKind::Port(port));
+                ctx.intern.is_param_live(&ctx.func, &flow)
+            });
         for (kind, val) in &ctx.intern.outputs {
             if let Some(mut val) = val.expand() {
                 val = strip_optbarrier_if_const(&ctx.func, val);
@@ -228,12 +247,26 @@ impl Topology {
                         let id: BranchId = branches.next_index();
                         let (hi, lo) = branch.nodes(ctx.db);
                         let is_voltage_src = val;
+                        // a potential of zero that stays a branch, with a flow contributed
+                        // to the branch behind it: see `BranchInfo::tie`
+                        let tie = if port_flows.keeps_between(ctx.db, hi, lo) {
+                            let output = |kind: PlaceKind| {
+                                let val = ctx.intern.outputs.get(&kind)?.expand()?;
+                                Some(strip_optbarrier_if_const(&ctx.func, val))
+                            };
+                            output(PlaceKind::IsTie(branch))
+                                .zip(output(PlaceKind::IsVoltageSrcOrTie(branch)))
+                        } else {
+                            None
+                        };
                         let has_voltage_probe =
                             ctx.intern.is_param_live(&ctx.func, &ParamKind::Voltage { hi, lo })
-                                || is_voltage_src != mir::FALSE;
+                                || is_voltage_src != mir::FALSE
+                                || tie.is_some();
                         let has_current_probe =
                             ctx.intern.is_param_live(&ctx.func, &ParamKind::Current(branch.into()))
-                                || is_voltage_src != mir::FALSE;
+                                || is_voltage_src != mir::FALSE
+                                || tie.is_some();
                         let voltage = has_voltage_probe.then(|| {
                             HirInterner::ensure_param_(
                                 &mut ctx.intern.params,
@@ -269,6 +302,7 @@ impl Topology {
                         };
                         let contrib = BranchInfo {
                             is_voltage_src,
+                            tie,
                             voltage_src: Contribution {
                                 unknown: voltage,
                                 resist: get_contrib(false, true),

@@ -6,6 +6,7 @@ Topology {
             ),
             BranchInfo {
                 is_voltage_src: v1,
+                tie: None,
                 voltage_src: Contribution {
                     unknown: Some(
                         v20,
@@ -42,6 +43,7 @@ Topology {
             ),
             BranchInfo {
                 is_voltage_src: v1,
+                tie: None,
                 voltage_src: Contribution {
                     unknown: Some(
                         v20,
@@ -68,6 +70,7 @@ Topology {
             ),
             BranchInfo {
                 is_voltage_src: v1,
+                tie: None,
                 voltage_src: Contribution {
                     unknown: Some(
                         v20,
@@ -97,6 +100,7 @@ Topology {
             },
             BranchInfo {
                 is_voltage_src: v1,
+                tie: None,
                 voltage_src: Contribution {
                     unknown: None,
                     resist: v3,
@@ -124,6 +128,7 @@ Topology {
             },
             BranchInfo {
                 is_voltage_src: v1,
+                tie: None,
                 voltage_src: Contribution {
                     unknown: None,
                     resist: v3,
@@ -151,6 +156,7 @@ Topology {
             },
             BranchInfo {
                 is_voltage_src: v1,
+                tie: None,
                 voltage_src: Contribution {
                     unknown: None,
                     resist: v3,

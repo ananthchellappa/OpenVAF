@@ -504,6 +504,11 @@ impl BodyLoweringCtx<'_, '_, '_> {
             self.lower_contribute_unnamed_branch(&mut negate, hi, lo, voltage_src)
         }
         self.ctx.def_place(PlaceKind::IsVoltageSrc(write), voltage_src.into());
+        if voltage_src && is_zero {
+            // Nothing that is contributed to the branch behind it changes this, as nothing
+            // takes the collapse hint back: see `PlaceKind::IsVoltageSrcOrTie`
+            self.ctx.def_place(PlaceKind::IsTie(write), TRUE);
+        }
 
         let (mut hi, mut lo) = write.nodes(self.ctx.db);
         if voltage_src && is_zero {

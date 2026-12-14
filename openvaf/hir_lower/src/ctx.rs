@@ -151,7 +151,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 | PlaceKind::Contribute { .. }
                 | PlaceKind::ReactRef(_) => F_ZERO,
                 PlaceKind::CollapseImplicitEquation(_) => TRUE,
-                PlaceKind::IsVoltageSrc(_) => FALSE,
+                PlaceKind::IsVoltageSrc(_)
+                | PlaceKind::IsTie(_)
+                | PlaceKind::IsVoltageSrcOrTie(_) => FALSE,
                 PlaceKind::BoundStep => INFINITY,
                 PlaceKind::AbsDelayTime(_) => F_ZERO,
                 PlaceKind::AbsDelayMax(_) => F_ZERO,

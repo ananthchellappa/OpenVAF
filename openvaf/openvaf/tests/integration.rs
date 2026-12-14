@@ -3072,6 +3072,8 @@ harness! {
         Test::new("port_flow_into_a_port", &port_flow::into_a_port),
         Test::new("port_flow_noise", &port_flow::noise),
         Test::new("port_flow_noise_generated", &port_flow::noise_generated),
+        Test::new("port_flow_ties", &port_flow::ties),
+        Test::new("port_flow_ties_generated", &port_flow::ties_generated),
         Test::new("noise_generated", &noise::generated),
         Test::new("noise_readers", &noise::readers_of_noise),
         Test::new("noise_readers_generated", &noise::readers_generated),

@@ -470,6 +470,31 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn build_branch(&mut self, branch: BranchWrite, contributions: &BranchInfo) {
+        // A potential of zero that stays a branch, with a flow contributed to the branch
+        // behind it (`BranchInfo::tie`): a source of 0 V where the potential of zero is
+        // reached, if that is known at the set-up, where the simulator would have made one
+        // node of the two nets. One that depends on the solution, or on hidden state, is
+        // what the standard has, here as everywhere: the flow discards the potential.
+        let with_tie;
+        let contributions = match contributions.tie {
+            Some((tie, is_voltage_src_or_tie))
+                if !is_op_dependent(
+                    &self.cursor,
+                    strip_optbarrier(&self.cursor, tie),
+                    self.op_dependent_insts,
+                    self.intern,
+                ) =>
+            {
+                with_tie = BranchInfo {
+                    is_voltage_src: is_voltage_src_or_tie,
+                    tie: None,
+                    voltage_src: contributions.voltage_src.clone(),
+                    current_src: contributions.current_src.clone(),
+                };
+                &with_tie
+            }
+            _ => contributions,
+        };
         let current = branch.into();
         // contributions.is_voltage_src is a Value that is used for choosing the branch type (voltage, current)
         match contributions.is_voltage_src {

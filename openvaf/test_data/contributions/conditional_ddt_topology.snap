@@ -9,6 +9,7 @@ Topology {
             },
             BranchInfo {
                 is_voltage_src: v1,
+                tie: None,
                 voltage_src: Contribution {
                     unknown: None,
                     resist: v3,

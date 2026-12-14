@@ -62,6 +62,7 @@ impl<'a> Context<'a> {
                 | PlaceKind::ImplicitResidual { .. }
                 | PlaceKind::CollapseImplicitEquation(_)
                 | PlaceKind::IsVoltageSrc(_)
+                | PlaceKind::IsVoltageSrcOrTie(_)
                 | PlaceKind::BoundStep
                 | PlaceKind::AbsDelayTime(_)
                 | PlaceKind::AbsDelayMax(_)
@@ -144,6 +145,7 @@ impl<'a> Context<'a> {
             | PlaceKind::ImplicitResidual { .. }
             | PlaceKind::CollapseImplicitEquation(_)
             | PlaceKind::IsVoltageSrc(_)
+            | PlaceKind::IsVoltageSrcOrTie(_)
             | PlaceKind::BoundStep
             | PlaceKind::AbsDelayTime(_)
             | PlaceKind::AbsDelayMax(_)

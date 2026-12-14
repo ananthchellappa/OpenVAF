@@ -7,6 +7,7 @@ Topology {
             },
             BranchInfo {
                 is_voltage_src: v1,
+                tie: None,
                 voltage_src: Contribution {
                     unknown: Some(
                         v16,
@@ -44,6 +45,7 @@ Topology {
             },
             BranchInfo {
                 is_voltage_src: v1,
+                tie: None,
                 voltage_src: Contribution {
                     unknown: Some(
                         v20,

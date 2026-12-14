@@ -26,6 +26,17 @@
 //! the port. The density of the noise at each terminal is the same in both, in all and for
 //! the sources of each name, and for each source of the module the flow into the port is
 //! what the conductance in front of the terminal delivers.
+//!
+//! A potential of zero and a flow on one branch ([`ties`]). "contributing a flow to a branch
+//! which already has a value retained for the potential results in the potential being
+//! discarded and the branch being converted to a flow source." (5.6.1.3) Where the potential
+//! of zero is known at set-up, the nets of the branch are one node and a flow that is
+//! contributed to the branch afterwards flows from that node to itself: the nets stay
+//! connected. A module that reads the flow into a port keeps such a branch as a branch
+//! where it is between a net of the port and another port or the reference node; the nets
+//! stay connected there in the same way. Each module is compared with its twin as for noise.
+//! A potential of zero under a condition that depends on the solution is not known at
+//! set-up: there the flow that follows it is all there is on the branch.
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -321,6 +332,22 @@ fn operating_point(
     r2: f64,
     mfactor: f64,
 ) -> Result<std::result::Result<Point, String>> {
+    operating_point_from(desc, r1, r2, mfactor, None)
+}
+
+/// The same from a point of the circuit with another module in it: each unknown starts at
+/// the unknown of that name there, a net `ax` of the twin at the port `a`, and what is in
+/// neither at zero. A circuit with a diode and a flow of thirty times the flow into a port
+/// has more than one operating point, and steps from zero that end at one of them with a
+/// module end at another, or at none, with its twin: the two have the same equations where
+/// the point of the one is a point of the other.
+fn operating_point_from(
+    desc: &'static OsdiDescriptor,
+    r1: f64,
+    r2: f64,
+    mfactor: f64,
+    start: Option<&Point>,
+) -> Result<std::result::Result<Point, String>> {
     let evaluate = |values: &[f64]| -> Result<_> {
         let model = desc.new_model();
         model.set_real_param(desc.param_id("r1"), r1);
@@ -342,8 +369,17 @@ fn operating_point(
     };
     let outside = |node: &str| TERMINALS.iter().find(|(name, ..)| *name == node);
 
-    let count = evaluate(&[])?.1.len();
-    let mut values = vec![0.0; count];
+    let mut values: Vec<f64> = evaluate(&[])?
+        .1
+        .iter()
+        .map(|node| {
+            let at = |name: &str| {
+                let start = start?;
+                start.nodes.iter().position(|it| *it == name).map(|it| start.values[it])
+            };
+            at(node).or_else(|| node.strip_suffix('x').and_then(at)).unwrap_or(0.0)
+        })
+        .collect();
     for _ in 0..60 {
         let (sim, nodes, variables) = evaluate(&values)?;
         // what leaves each node: through the module, and through the conductance in front
@@ -365,8 +401,18 @@ fn operating_point(
                     .collect()
             })
             .collect();
-        // what rounding leaves is in proportion to the count of devices in parallel
-        if leaves.iter().all(|it| it.abs() < 1e-13 * mfactor.max(1.0)) {
+        // What rounding leaves is in proportion to the count of devices in parallel, and to
+        // what the row is the sum of: with a flow of thirty times the flow into a port a
+        // terminal is at a thousand volts. (A matrix without an inverse that rounding has
+        // given one is solved by numbers of fifteen digits, which this does not take for a
+        // point of the circuit.)
+        let solved = leaves.iter().zip(&matrix).zip(&nodes).all(|((leaves, row), node)| {
+            let outside = outside(node).map_or(0.0, |&(_, source, g)| g * source.abs());
+            let size: f64 =
+                row.iter().zip(&values).map(|(entry, value)| (entry.0 * value).abs()).sum();
+            leaves.abs() < 1e-13 * (mfactor.max(1.0) + (size + outside).min(1e6))
+        });
+        if solved {
             return Ok(Ok(Point { nodes, values, matrix, variables }));
         }
         let with_outside: Vec<Vec<Cx>> = matrix
@@ -764,6 +810,202 @@ const NOISE_CASES: &[NoiseCase] = &[
 /// The statements with a net of its own (`ax`) in the place of each port whose flow is read,
 /// and with the flow of the source in front of it (`I(a, ax)`) in the place of the flow into
 /// the port
+/// A potential of zero that stays a branch (it would make a port whose flow is read, or a
+/// net that can be one node with it, one node with another port or with the reference
+/// node), with a flow contributed to the same branch. In the twin the potential of zero is
+/// between nets that the simulator makes one node, where a flow between them is nothing.
+const TIE_CASES: &[NoiseCase] = &[
+    NoiseCase {
+        what: "noise on the branch, behind the potential of zero",
+        decls: "",
+        stmts: "if (r1 > 0.0) I(a, b) <+ V(a, b) / r1; else V(a, b) <+ 0.0; \
+                I(a, b) <+ white_noise(1e-18, \"rs\"); \
+                I(b, c) <+ V(b, c) / 2.0; I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[
+            (0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+            (2.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+        ],
+    },
+    NoiseCase {
+        what: "noise in the other direction, in front of the potential of zero and behind it",
+        decls: "",
+        stmts: "I(b, a) <+ white_noise(1e-18, \"w\"); \
+                if (r1 > 0.0) I(a, b) <+ V(a, b) / r1; else V(a, b) <+ 0.0; \
+                I(b, a) <+ flicker_noise(1e-17, 1.0, \"f\"); \
+                I(b, c) <+ V(b, c) / 2.0; I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[
+            (0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(b,a)"]),
+            (2.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(b,a)"]),
+        ],
+    },
+    NoiseCase {
+        what: "a capacitance on the branch",
+        decls: "",
+        stmts: "if (r1 > 0.0) I(a, b) <+ V(a, b) / r1; else V(a, b) <+ 0.0; \
+                I(a, b) <+ ddt(0.5 * V(a, b)); \
+                I(b, c) <+ V(b, c) / 2.0 + white_noise(1e-18, \"w\"); \
+                I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[
+            (0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+            (2.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+        ],
+    },
+    NoiseCase {
+        what: "a conductance behind a potential of zero that has no condition",
+        decls: "",
+        stmts: "V(a, b) <+ 0.0; I(a, b) <+ V(a, b) / 2.0; \
+                I(b, c) <+ V(b, c) / 2.0 + white_noise(1e-18, \"w\"); \
+                I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[(0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"])],
+    },
+    NoiseCase {
+        what: "a port at the reference node, with noise behind the potential of zero",
+        decls: "",
+        stmts: "if (r1 > 0.0) I(a) <+ V(a) / r1; else V(a) <+ 0.0; \
+                I(a) <+ white_noise(1e-18, \"rs\"); \
+                I(b, c) <+ V(b, c) / 2.0 + 0.5 * I(<a>);",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[
+            (0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a)"]),
+            (2.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a)"]),
+        ],
+    },
+    NoiseCase {
+        what: "a named branch",
+        decls: "branch (a, b) br;",
+        stmts: "if (r1 > 0.0) I(br) <+ V(br) / r1; else V(br) <+ 0.0; \
+                I(br) <+ white_noise(1e-18, \"rs\") + ddt(0.25 * V(br)); \
+                I(b, c) <+ V(b, c) / 2.0; I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[
+            (0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(br)"]),
+            (2.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(br)"]),
+        ],
+    },
+    NoiseCase {
+        what: "a net that can be one node with the port, at another port",
+        decls: "",
+        stmts: "if (r1 > 0.0) I(a, n1) <+ V(a, n1) / r1; else V(a, n1) <+ 0.0; \
+                if (r2 > 0.0) I(n1, b) <+ V(n1, b) / r2; else V(n1, b) <+ 0.0; \
+                I(n1, b) <+ white_noise(1e-18, \"rs2\"); \
+                I(a, n1) <+ white_noise(2e-18, \"rs1\"); \
+                I(b, c) <+ V(b, c) / 2.0; I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[
+            (0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(n1,b)"]),
+            (2.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(n1,b)", "n1"]),
+            (0.0, 3.0, &["a", "b", "c", "flow(<a>)", "flow(n1,b)"]),
+            (2.0, 3.0, &["a", "b", "c", "flow(<a>)", "flow(n1,b)", "n1"]),
+        ],
+    },
+    // The branch is a potential in one arm, and the flow has a condition of its own: with
+    // r1 at zero the nets are one node, with r2 above zero or not; with r1 above zero the
+    // branch is the potential, or the flow that discards it.
+    NoiseCase {
+        what: "a potential in one arm, a potential of zero in the other, and a flow under \
+               another condition behind them",
+        decls: "",
+        stmts: "if (r1 > 0.0) V(a, b) <+ 0.0625 * r1; else V(a, b) <+ 0.0; \
+                if (r2 > 0.0) I(a, b) <+ V(a, b) / r2 + white_noise(1e-18, \"w\"); \
+                I(b, c) <+ V(b, c) / 2.0 + white_noise(2e-18, \"g\"); \
+                I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[
+            (0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+            (0.0, 3.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+            (2.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+            (2.0, 3.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+        ],
+    },
+    // A potential that is not zero between the potential of zero and the flow: the flow
+    // discards it, and the hint of the potential of zero was reached. The nets are one
+    // node in the twin, and in the module that keeps the branch.
+    NoiseCase {
+        what: "a potential that is not zero between the potential of zero and a flow",
+        decls: "",
+        stmts: "if (r1 > 0.0) I(a, b) <+ V(a, b) / r1; else V(a, b) <+ 0.0; \
+                if (r1 <= 0.0) V(a, b) <+ 0.125; \
+                I(a, b) <+ V(a, b) / 8.0 + white_noise(1e-18, \"w\"); \
+                I(b, c) <+ V(b, c) / 2.0 + white_noise(2e-18, \"w2\"); \
+                I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[
+            (0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+            (2.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+        ],
+    },
+    // A potential of zero under a condition that depends on the solution is no node that
+    // the simulator makes: the flow behind it discards it, as the standard has it, in the
+    // module and in the twin.
+    NoiseCase {
+        what: "a potential of zero under a condition that depends on the solution, with a \
+               flow behind it",
+        decls: "",
+        stmts: "if (V(a, c) > 0.0) V(a, b) <+ 0.0; else I(a, b) <+ V(a, b) / 2.0; \
+                I(a, b) <+ V(a, b) / 8.0 + white_noise(1e-18, \"w\"); \
+                I(b, c) <+ V(b, c) / 2.0; I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[(0.0, 0.0, &["a", "b", "c", "flow(<a>)", "implicit_equation_0"])],
+    },
+    // The flow in front of the potential of zero alone: it is discarded there by the
+    // standard as well.
+    NoiseCase {
+        what: "a conductance and noise in front of the potential of zero",
+        decls: "",
+        stmts: "I(a, b) <+ V(a, b) / 4.0 + white_noise(1e-18, \"w\"); \
+                if (r1 > 0.0) I(a, b) <+ V(a, b) / r1; else V(a, b) <+ 0.0; \
+                I(b, c) <+ V(b, c) / 2.0; I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        reads: &["a"],
+        exact: &["a"],
+        settings: &[
+            (0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+            (2.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"]),
+        ],
+    },
+];
+
+/// A module with a potential that is not zero behind its potential of zero, and the module
+/// without the statement that changes nothing. With a flow behind both, the flow discards
+/// the potential that is not zero, and the nets are one node as without it: the hint of
+/// the potential of zero was reached, and that is where the simulator has the one node.
+/// Without a flow the branch is a source of the potential that is not zero.
+const TIE_PAIRS: &[(&str, &str, &str)] = &[
+    (
+        "a potential that is not zero behind the potential of zero, and a flow behind both",
+        "V(a, b) <+ 0.0; V(a, b) <+ 0.125; \
+         I(a, b) <+ V(a, b) / 2.0 + white_noise(1e-18, \"w\"); \
+         I(b, c) <+ V(b, c) / 2.0 + white_noise(2e-18, \"w2\"); \
+         I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        "V(a, b) <+ 0.0; \
+         I(a, b) <+ V(a, b) / 2.0 + white_noise(1e-18, \"w\"); \
+         I(b, c) <+ V(b, c) / 2.0 + white_noise(2e-18, \"w2\"); \
+         I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+    ),
+    (
+        "a potential that is not zero behind the potential of zero",
+        "V(a, b) <+ 0.0; V(a, b) <+ 0.125; \
+         I(b, c) <+ V(b, c) / 2.0 + white_noise(1e-18, \"w\"); \
+         I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+        "V(a, b) <+ 0.125; \
+         I(b, c) <+ V(b, c) / 2.0 + white_noise(1e-18, \"w\"); \
+         I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
+    ),
+];
+
 fn behind_sources(stmts: &str, reads: &[&str]) -> String {
     let mut out = String::new();
     let mut rest = stmts;
@@ -803,7 +1045,12 @@ fn twin(case: &NoiseCase) -> String {
 /// The declarations and the statements of the twin
 fn twin_of(decls: &str, stmts: &str, reads: &[&str]) -> (String, String) {
     let nets: Vec<String> = reads.iter().map(|port| format!("{port}x")).collect();
-    let decls = format!("electrical {}; parameter real zero = 0.0; {decls}", nets.join(", "));
+    // a branch that is declared at such a port is one behind the source
+    let decls = format!(
+        "electrical {}; parameter real zero = 0.0; {}",
+        nets.join(", "),
+        behind_sources(decls, reads)
+    );
     let sources: Vec<String> =
         reads.iter().map(|port| format!("V({port}, {port}x) <+ zero;")).collect();
     (decls, format!("{} {}", sources.join(" "), behind_sources(stmts, reads)))
@@ -947,17 +1194,29 @@ pub(crate) fn against_twin(
     let close = |found: f64, expected: f64, largest_source: f64| {
         (found - expected).abs() <= 1e-7 * found.abs().max(expected.abs()) + 1e-18 * largest_source
     };
-    let points =
-        (operating_point(module, r1, r2, mfactor)?, operating_point(reference, r1, r2, mfactor)?);
+    // The operating point of the twin, and the module from there; where the steps from
+    // zero end nowhere with the twin, the module from zero, and the twin from there (see
+    // `operating_point_from`).
+    let points = match operating_point(reference, r1, r2, mfactor)? {
+        Ok(twin_point) => {
+            (operating_point_from(module, r1, r2, mfactor, Some(&twin_point))?, Ok(twin_point))
+        }
+        Err(_) => match operating_point(module, r1, r2, mfactor)? {
+            Ok(point) => {
+                let twin_point = operating_point_from(reference, r1, r2, mfactor, Some(&point))?;
+                (Ok(point), twin_point)
+            }
+            Err(_) => return Ok(Compared::NoOperatingPoint),
+        },
+    };
     let (point, twin_point) = match points {
         (Ok(point), Ok(twin_point)) => (point, twin_point),
-        (Err(_), Err(_)) => return Ok(Compared::NoOperatingPoint),
-        (Err(wrong), Ok(_)) => {
-            let wrong = format!("{at}: {wrong}, and the twin has an operating point");
+        (Err(wrong), _) => {
+            let wrong = format!("{at}: from the operating point of the twin: {wrong}");
             return Ok(Compared::Done { unknowns: Vec::new(), differences: vec![wrong] });
         }
         (Ok(point), Err(wrong)) => {
-            let wrong = format!("{at}: the twin: {wrong}, and the module has an operating point");
+            let wrong = format!("{at}: the twin, from the operating point of the module: {wrong}");
             return Ok(Compared::Done { unknowns: point.nodes, differences: vec![wrong] });
         }
     };
@@ -1046,17 +1305,63 @@ pub(crate) fn against_twin(
 /// The noise in the flow into a port, and the noise of a module that has the flow into a
 /// port in an equation: see the top of this file.
 pub fn noise() -> Result<()> {
+    against_twins(NOISE_CASES, "noise")
+}
+
+/// A potential of zero that stays a branch, and a flow that is contributed to that branch
+/// as well: see the top of this file.
+pub fn ties() -> Result<()> {
+    against_twins(TIE_CASES, "ties")?;
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
     }
 
     let mut differences: Vec<String> = Vec::new();
     for compact in [true, false] {
-        for (k, case) in NOISE_CASES.iter().enumerate() {
+        for (k, &(what, stmts, plain)) in TIE_PAIRS.iter().enumerate() {
+            let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+            let descriptor = |kind: &str, stmts: &str| -> Result<&'static OsdiDescriptor> {
+                let root_file =
+                    tmp_dir.join(format!("openvaf_port_flow_tie_pair_{kind}_{compact}_{k}.va"));
+                std::fs::write(&root_file, text("", stmts))?;
+                let libs = compile_and_load_modules(&root_file, compact);
+                Ok(libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == "pf").unwrap())
+            };
+            let (module, reference) = (descriptor("module", stmts)?, descriptor("plain", plain)?);
+            for mfactor in [1.0, 3.0] {
+                let at = format!("compact={compact} $mfactor={mfactor} {what}: {stmts}");
+                match against_twin(module, reference, (0.0, 0.0, mfactor), &["a"], &at)? {
+                    Compared::Done { differences: wrong, .. } => differences.extend(wrong),
+                    Compared::NoOperatingPoint => {
+                        differences.push(format!("{at}: the circuit has no operating point"))
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "{} differences, the first of them:\n{}",
+        differences.len(),
+        differences[..differences.len().min(12)].join("\n")
+    );
+    Ok(())
+}
+
+/// Each module of `cases` against its twin, with `-s` and without, for each of its settings,
+/// with one device and with three in parallel
+fn against_twins(cases: &[NoiseCase], tag: &str) -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let mut differences: Vec<String> = Vec::new();
+    for compact in [true, false] {
+        for (k, case) in cases.iter().enumerate() {
             let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
             let descriptor = |kind: &str, text: String| -> Result<&'static OsdiDescriptor> {
                 let root_file =
-                    tmp_dir.join(format!("openvaf_port_flow_noise_{kind}_{compact}_{k}.va"));
+                    tmp_dir.join(format!("openvaf_port_flow_{tag}_{kind}_{compact}_{k}.va"));
                 std::fs::write(&root_file, text)?;
                 let libs = compile_and_load_modules(&root_file, compact);
                 Ok(libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == "pf").unwrap())
@@ -1089,7 +1394,7 @@ pub fn noise() -> Result<()> {
             }
         }
     }
-    let by_case: Vec<String> = NOISE_CASES
+    let by_case: Vec<String> = cases
         .iter()
         .filter_map(|case| {
             let count = differences.iter().filter(|it| it.contains(case.stmts)).count();
@@ -1128,7 +1433,13 @@ struct Generated {
 /// flow into a port. A branch has no noise, white noise or flicker noise. No branch is
 /// between the two nets of a series resistance: with that resistance at zero it would be a
 /// flow and a potential of one branch.
-fn generated(rng: &mut Rng) -> Generated {
+///
+/// With `on_ties` it has such flows, by chance in front of the statement of a series
+/// resistance and behind it: noise alone (in either direction), a capacitance, a
+/// conductance, and by chance a potential that is not zero in front of those behind it.
+/// With the resistance at zero the two nets are one node and the flow between them is
+/// nothing, also where the potential of zero stays a branch.
+fn generated(rng: &mut Rng, on_ties: bool) -> Generated {
     const PORTS: [&str; 3] = ["a", "b", "c"];
     const NETS: [&str; 5] = ["a", "b", "c", "n1", "n2"];
     let mut stmts: Vec<String> = Vec::new();
@@ -1153,15 +1464,55 @@ fn generated(rng: &mut Rng) -> Generated {
     // the reference node is the empty name
     let nets = |x: &str, y: &str| if y.is_empty() { x.to_owned() } else { format!("{x}, {y}") };
 
+    // a flow on the branch of a series resistance between x and y
+    let mut on_tie = 0;
+    let mut flow_on_tie = |rng: &mut Rng, x: &str, y: &str| -> String {
+        on_tie += 1;
+        let pair = nets(x, y);
+        match rng.below(4) {
+            0 => format!(
+                "I({pair}) <+ white_noise({:e}, \"t{on_tie}\");",
+                rng.pick(&[1e-22, 1e-18, 5e-18, 1e-14])
+            ),
+            1 if !y.is_empty() => format!(
+                "I({y}, {x}) <+ flicker_noise({:e}, 1.0, \"t{on_tie}\");",
+                rng.pick(&[1e-17, 3e-17])
+            ),
+            1 | 2 => format!("I({pair}) <+ ddt({:?} * V({pair}));", rng.pick(&[0.5, 2.0])),
+            _ => format!("I({pair}) <+ V({pair}) / {:?};", rng.pick(&[0.5, 4.0, 200.0])),
+        }
+    };
+    // the statement of a series resistance, with the flows on its branch around it
+    let mut series = |rng: &mut Rng, stmts: &mut Vec<String>, x: &str, y: &str, stmt: String| {
+        if !on_ties {
+            stmts.push(stmt);
+            return;
+        }
+        if rng.chance(3) {
+            stmts.push(flow_on_tie(rng, x, y));
+        }
+        stmts.push(stmt);
+        let behind = rng.below(3);
+        // a potential that is not zero in front of the flows behind the statement: the
+        // first of them discards it
+        if behind > 0 && rng.chance(4) {
+            stmts.push(format!("V({}) <+ {:?};", nets(x, y), rng.pick(&[0.125, -0.5])));
+        }
+        for _ in 0..behind {
+            stmts.push(flow_on_tie(rng, x, y));
+        }
+    };
+
     let mut ties: Vec<(String, String)> = Vec::new();
     let first = rng.below(3) != 0;
     let first_port = PORTS[rng.below(3)];
     if first {
         let noise = noise(rng);
-        stmts.push(format!(
+        let stmt = format!(
             "if (r1 > 0.0) I({first_port}, n1) <+ V({first_port}, n1) / r1{noise}; \
              else V({first_port}, n1) <+ 0.0;"
-        ));
+        );
+        series(rng, &mut stmts, first_port, "n1", stmt);
         ties.push((first_port.to_owned(), "n1".to_owned()));
     }
     let second = rng.below(2) == 0;
@@ -1179,9 +1530,9 @@ fn generated(rng: &mut Rng) -> Generated {
             _ => (PORTS[rng.below(3)], "n2"),
         };
         let pair = nets(x, y);
-        stmts.push(format!(
-            "if (r2 > 0.0) I({pair}) <+ V({pair}) / r2{noise}; else V({pair}) <+ 0.0;"
-        ));
+        let stmt =
+            format!("if (r2 > 0.0) I({pair}) <+ V({pair}) / r2{noise}; else V({pair}) <+ 0.0;");
+        series(rng, &mut stmts, x, y, stmt);
         ties.push((x.to_owned(), y.to_owned()));
     }
     let tied =
@@ -1226,6 +1577,10 @@ fn generated(rng: &mut Rng) -> Generated {
         ));
         reads.push(port);
     }
+    // Two such flows are not between the same two nets: there they can be the same value
+    // in opposite directions (`I(c, n1) <+ -0.5 * I(<b>); I(n1, c) <+ -0.5 * I(<b>);`),
+    // which is nothing, and the flow into the port is in no equation then.
+    let mut dependent: Vec<(&str, &str)> = Vec::new();
     for _ in 0..1 + rng.below(2) {
         let port = PORTS[rng.below(3)];
         exact.push(port);
@@ -1239,7 +1594,13 @@ fn generated(rng: &mut Rng) -> Generated {
             }
             _ => format!("{factor:?} * I(<{port}>)"),
         };
-        let (x, y) = pair(rng);
+        let (x, y) = loop {
+            let (x, y) = pair(rng);
+            if !dependent.contains(&(x, y)) && !dependent.contains(&(y, x)) {
+                break (x, y);
+            }
+        };
+        dependent.push((x, y));
         stmts.push(format!("I({}) <+ {value};", nets(x, y)));
     }
     if rng.chance(2) {
@@ -1248,6 +1609,10 @@ fn generated(rng: &mut Rng) -> Generated {
         reads.push(port);
     }
     reads.extend(&exact);
+    // the comparison is one of noise
+    if on_ties && !stmts.iter().any(|stmt| stmt.contains("_noise(")) {
+        stmts.push("I(g1) <+ white_noise(1e-18, \"w0\");".to_owned());
+    }
     let in_order = |ports: &[&'static str]| -> Vec<&'static str> {
         PORTS.iter().copied().filter(|port| ports.contains(port)).collect()
     };
@@ -1270,9 +1635,9 @@ struct Outcome {
     no_operating_point: usize,
 }
 
-fn generated_outcome(seed: u64, count: usize, compact: bool) -> Result<Outcome> {
+fn generated_outcome(seed: u64, count: usize, compact: bool, on_ties: bool) -> Result<Outcome> {
     let mut rng = Rng::new(seed);
-    let modules: Vec<Generated> = (0..count).map(|_| generated(&mut rng)).collect();
+    let modules: Vec<Generated> = (0..count).map(|_| generated(&mut rng, on_ties)).collect();
     let mut file = "`include \"disciplines.vams\"\n".to_owned();
     for (k, generated) in modules.iter().enumerate() {
         file.push_str(&module(&format!("pf{k}"), &generated.decls, &generated.stmts));
@@ -1328,15 +1693,25 @@ fn generated_outcome(seed: u64, count: usize, compact: bool) -> Result<Outcome> 
 /// at zero and above, for one device and for three in parallel: six seeds of 40 modules
 /// each. `NETWORK_SEEDS=n` in the environment takes n seeds.
 pub fn noise_generated() -> Result<()> {
+    generated_against_twins(3000, false)
+}
+
+/// The same with flows on the branches of the series resistances (see [`generated`]): 240
+/// other modules, from other seeds.
+pub fn ties_generated() -> Result<()> {
+    generated_against_twins(5000, true)
+}
+
+fn generated_against_twins(first_seed: u64, on_ties: bool) -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
     }
     let seeds = std::env::var("NETWORK_SEEDS").ok().and_then(|it| it.parse().ok()).unwrap_or(6);
     let mut differences = Vec::new();
     let (mut compared, mut with_noise_unknown, mut no_operating_point) = (0, 0, 0);
-    for seed in 3000..3000 + seeds {
+    for seed in first_seed..first_seed + seeds {
         for compact in [true, false] {
-            let outcome = generated_outcome(seed, 40, compact)?;
+            let outcome = generated_outcome(seed, 40, compact, on_ties)?;
             differences.extend(outcome.differences);
             compared += outcome.compared;
             with_noise_unknown += outcome.with_noise_unknown;
