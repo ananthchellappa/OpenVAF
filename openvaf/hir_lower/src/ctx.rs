@@ -42,8 +42,20 @@ pub struct LoweringCtx<'a, 'c> {
     /// The collapse hints that were lowered: the branch, the nodes of the hint, and the
     /// call
     pub hints: Vec<(BranchWrite, Node, Option<Node>, Inst)>,
-    /// The branches that a flow of zero was contributed to (`I(a, b) <+ 0;`), see
-    /// `HirInterner::openable`
+    /// The branches that a flow of zero was contributed to (`I(a, b) <+ 0;`).
+    ///
+    /// "contributing a flow to a branch which already has a value retained for the potential
+    /// results in the potential being discarded and the branch being converted to a flow
+    /// source" (Verilog-AMS 2023, 5.6.1.3), and a flow of zero is the standard's statement
+    /// of an open switch (`if (closed) V(p,n) <+ 0; else I(p,n) <+ 0;`, same section). The
+    /// collapse hint of a branch with a potential of zero and a flow of zero
+    /// (`V(a, b) <+ 0; if (open) I(a, b) <+ 0;`) is not where its potential of zero is but
+    /// at the end of the analog block, under `PlaceKind::IsTie`: the simulator makes one
+    /// node of the two nets where the branch is closed at the set-up of the instance, and
+    /// none where that depends on the solution (the hint is no part of the set-up then).
+    ///
+    /// Any other flow behind a potential of zero leaves the hint as it is: the nets are one
+    /// node, the flow is nothing, and models are written for that.
     pub opened: Vec<BranchWrite>,
     /// Number of random number generators with hidden state (site ids) so far
     pub num_randoms: u32,

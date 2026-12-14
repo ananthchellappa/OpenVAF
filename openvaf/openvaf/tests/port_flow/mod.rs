@@ -36,7 +36,9 @@
 //! where it is between a net of the port and another port or the reference node; the nets
 //! stay connected there in the same way. Each module is compared with its twin as for noise.
 //! A potential of zero under a condition that depends on the solution is not known at
-//! set-up: there the flow that follows it is all there is on the branch.
+//! set-up: no simulator makes one node of its nets, and the branch is a source of 0 V while
+//! the potential of zero holds, with the flow that follows it nothing there as well (see
+//! `switch`).
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
@@ -361,7 +363,11 @@ fn operating_point_from(
         for (node, value) in nodes.iter().zip(values) {
             sim.set_voltage(node, *value);
         }
-        instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_DC | EvalFlags::CALC_OP);
+        // each evaluation is the first of an instance: the statements of `@(initial_step)`
+        // run in it, as in the first iteration of an analysis (with `-s`; without it they
+        // run in every evaluation)
+        let flags = EvalFlags::ANALYSIS_DC | EvalFlags::CALC_OP | EvalFlags::INITIAL_STEP;
+        instance.eval(&model, &mut sim, flags);
         instance.load_dae(&model, &mut sim);
         let variables =
             ["ia", "ib", "ic"].map(|name| instance.real_opvar(&model, desc.opvar_id(name)));
@@ -954,8 +960,10 @@ const TIE_CASES: &[NoiseCase] = &[
         ],
     },
     // A potential of zero under a condition that depends on the solution is no node that
-    // the simulator makes: the flow behind it discards it, as the standard has it, in the
-    // module and in the twin.
+    // the simulator makes: the branch is a source of 0 V while it holds, and the flow behind
+    // it is nothing there, in the module and in the twin (against the module with `if` and
+    // `else`: `switch`, "flows behind a potential of zero under a condition that depends on
+    // the solution").
     NoiseCase {
         what: "a potential of zero under a condition that depends on the solution, with a \
                flow behind it",
@@ -965,7 +973,7 @@ const TIE_CASES: &[NoiseCase] = &[
                 I(b, c) <+ V(b, c) / 2.0; I(a, c) <+ 0.5 * I(<a>) + V(a, c) / 4.0;",
         reads: &["a"],
         exact: &["a"],
-        settings: &[(0.0, 0.0, &["a", "b", "c", "flow(<a>)", "implicit_equation_0"])],
+        settings: &[(0.0, 0.0, &["a", "b", "c", "flow(<a>)", "flow(a,b)"])],
     },
     // The flow in front of the potential of zero alone: it is discarded there by the
     // standard as well.
@@ -1093,7 +1101,9 @@ fn noise_at(
     for (node, value) in point.nodes.iter().zip(&point.values) {
         sim.set_voltage(node, *value);
     }
-    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_NOISE);
+    // the first evaluation of this instance too: what `@(initial_step)` assigned is not
+    // kept from the instance of the operating point
+    instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_NOISE | EvalFlags::INITIAL_STEP);
     instance.load_dae(&model, &mut sim);
     let matrix = |sim: &crate::mock_sim::MockSimulation| -> Vec<Vec<Cx>> {
         point
@@ -1421,6 +1431,9 @@ fn against_twins(cases: &[NoiseCase], tag: &str) -> Result<()> {
 struct Generated {
     decls: String,
     stmts: String,
+    /// the statements of the twin, in front of its sources: those of the module, with the
+    /// parameter where the module has a variable of `@(initial_step)`
+    twin_stmts: String,
     /// the ports whose flow is read
     reads: Vec<&'static str>,
     /// the ports whose flow is in an equation
@@ -1447,7 +1460,17 @@ struct Generated {
 /// nothing, also where the potential of zero stays a branch. By chance a flow of zero
 /// under the parameter of the other resistance is behind them, and flows behind that: it
 /// opens the branch (see `switch`).
-fn generated(rng: &mut Rng, on_ties: bool) -> Generated {
+///
+/// By chance (`kept` decides, so that the modules of a seed are what they were without
+/// this) the condition of a series resistance is a variable that `@(initial_step)` assigns:
+/// what the parameter gives without `-s`, and with `-s` a variable that is kept from one
+/// evaluation to the next, so that the potential of zero is not known at the set-up. The
+/// twin has the parameter. Not where the two series resistances are a chain from a port
+/// over n1 to another port or to the reference node: with both at zero the simulator of
+/// the tests makes no node of that (two terminals, or a terminal and the reference node,
+/// are no pair for it) and leaves the port without the connection, in the module and in
+/// the twin alike; a source of 0 V of the module in the chain is the connection.
+fn generated(rng: &mut Rng, kept: &mut Rng, on_ties: bool) -> Generated {
     const PORTS: [&str; 3] = ["a", "b", "c"];
     const NETS: [&str; 5] = ["a", "b", "c", "n1", "n2"];
     let mut stmts: Vec<String> = Vec::new();
@@ -1522,6 +1545,8 @@ fn generated(rng: &mut Rng, on_ties: bool) -> Generated {
     };
 
     let mut ties: Vec<(String, String)> = Vec::new();
+    // the statements of the series resistances, as they are in `stmts`
+    let mut conditions: Vec<(&str, String)> = Vec::new();
     let first = rng.below(3) != 0;
     let first_port = PORTS[rng.below(3)];
     if first {
@@ -1530,10 +1555,12 @@ fn generated(rng: &mut Rng, on_ties: bool) -> Generated {
             "if (r1 > 0.0) I({first_port}, n1) <+ V({first_port}, n1) / r1{noise}; \
              else V({first_port}, n1) <+ 0.0;"
         );
+        conditions.push(("1", stmt.clone()));
         series(rng, &mut stmts, first_port, "n1", stmt);
         ties.push((first_port.to_owned(), "n1".to_owned()));
     }
     let second = rng.below(2) == 0;
+    let mut chain = false;
     if second {
         let noise = noise(rng);
         let (x, y) = match rng.below(4) {
@@ -1550,6 +1577,8 @@ fn generated(rng: &mut Rng, on_ties: bool) -> Generated {
         let pair = nets(x, y);
         let stmt =
             format!("if (r2 > 0.0) I({pair}) <+ V({pair}) / r2{noise}; else V({pair}) <+ 0.0;");
+        conditions.push(("2", stmt.clone()));
+        chain = first && x == "n1" && y != "n2";
         series(rng, &mut stmts, x, y, stmt);
         ties.push((x.to_owned(), y.to_owned()));
     }
@@ -1634,9 +1663,29 @@ fn generated(rng: &mut Rng, on_ties: bool) -> Generated {
     let in_order = |ports: &[&'static str]| -> Vec<&'static str> {
         PORTS.iter().copied().filter(|port| ports.contains(port)).collect()
     };
+    let twin_stmts = stmts.join(" ");
+    let mut stmts = twin_stmts.clone();
+    let mut decls = "branch (n1) g1; branch (n2) g2;".to_owned();
+    if on_ties {
+        let mut assigns = String::new();
+        for (k, stmt) in &conditions {
+            if kept.chance(3) && !chain {
+                let with_variable =
+                    stmt.replacen(&format!("if (r{k} > 0.0)"), &format!("if (s{k})"), 1);
+                assert!(stmts.contains(stmt.as_str()) && with_variable != *stmt);
+                stmts = stmts.replacen(stmt.as_str(), &with_variable, 1);
+                assigns.push_str(&format!(" s{k} = r{k} > 0.0;"));
+            }
+        }
+        if !assigns.is_empty() {
+            stmts = format!("@(initial_step) begin{assigns} end {stmts}");
+            decls.push_str(" integer s1, s2;");
+        }
+    }
     Generated {
-        decls: "branch (n1) g1; branch (n2) g2;".to_owned(),
-        stmts: stmts.join(" "),
+        decls,
+        stmts,
+        twin_stmts,
         reads: in_order(&reads),
         exact: in_order(&exact),
         resistances: (first, second),
@@ -1655,11 +1704,13 @@ struct Outcome {
 
 fn generated_outcome(seed: u64, count: usize, compact: bool, on_ties: bool) -> Result<Outcome> {
     let mut rng = Rng::new(seed);
-    let modules: Vec<Generated> = (0..count).map(|_| generated(&mut rng, on_ties)).collect();
+    let mut kept = Rng::new(seed ^ 0x6b65_7074);
+    let modules: Vec<Generated> =
+        (0..count).map(|_| generated(&mut rng, &mut kept, on_ties)).collect();
     let mut file = "`include \"disciplines.vams\"\n".to_owned();
     for (k, generated) in modules.iter().enumerate() {
         file.push_str(&module(&format!("pf{k}"), &generated.decls, &generated.stmts));
-        let (decls, stmts) = twin_of(&generated.decls, &generated.stmts, &generated.reads);
+        let (decls, stmts) = twin_of(&generated.decls, &generated.twin_stmts, &generated.reads);
         file.push_str(&module(&format!("tw{k}"), &decls, &stmts));
     }
     let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?

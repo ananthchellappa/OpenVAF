@@ -11,6 +11,14 @@
 //! instance is nothing, as before: the two nets are one node there, and models are written
 //! for that (see `port_flow`, "A potential of zero and a flow on one branch").
 //!
+//! A potential of zero whose statement is not known to be reached at the set-up (it is under
+//! a condition that depends on the solution, or on a variable that is kept from one
+//! evaluation to the next, as every variable that an event statement assigns is with `-s`)
+//! is the same: no simulator makes one node of the two nets, the branch is a source of 0 V
+//! where the statement is reached, and a flow behind it is nothing but a flow of zero. The
+//! BSIM4 of `integration_tests` has its choices from `@(initial_step)`, and the noise of its
+//! series resistances behind `V(d, di) <+ 0.0;`.
+//!
 //! Each module is compared with the module that says the same with `if` and `else`, in the
 //! circuit of `port_flow`: the potentials of the terminals at the operating point and the
 //! density of the noise at each terminal, with r1 at zero and above, with one device and
@@ -155,25 +163,146 @@ const PAIRS_READ: &[Pair] = &[
     },
 ];
 
+/// A potential of zero that is not known at the set-up, and flows behind it. `s` is a
+/// variable of `@(initial_step)`: what a parameter gives without `-s`, and a variable that
+/// is kept with `-s`.
+const LATER: &[Pair] = &[
+    Pair {
+        what: "noise behind a potential of zero under a variable that is kept",
+        stmts: "@(initial_step) s = r1 > 0.0; \
+                if (s) I(a, n1) <+ V(a, n1) / r1; else V(a, n1) <+ 0.0; \
+                I(a, n1) <+ white_noise(1e-18, \"rs\");",
+        plain: "if (r1 > 0.0) I(a, n1) <+ V(a, n1) / r1 + white_noise(1e-18, \"rs\"); \
+                else V(a, n1) <+ 0.0;",
+        exact: &[],
+    },
+    // as the BSIM4 has it
+    Pair {
+        what: "noise in the other direction behind a potential of zero under a variable that \
+               is kept",
+        stmts: "@(initial_step) s = r1 > 0.0; \
+                if (s) I(a, n1) <+ V(a, n1) / r1; else V(a, n1) <+ 0.0; \
+                I(n1, a) <+ white_noise(1e-18, \"rs\");",
+        plain: "if (r1 > 0.0) I(a, n1) <+ V(a, n1) / r1 + white_noise(1e-18, \"rs\"); \
+                else V(a, n1) <+ 0.0;",
+        exact: &[],
+    },
+    Pair {
+        what: "a conductance and a capacitance behind a potential of zero under a variable \
+               that is kept",
+        stmts: "@(initial_step) s = r1 > 0.0; \
+                if (s) I(a, n1) <+ V(a, n1) / r1; else V(a, n1) <+ 0.0; \
+                I(a, n1) <+ V(a, n1) / 8.0 + ddt(2.0 * V(a, n1));",
+        plain: "if (r1 > 0.0) I(a, n1) <+ V(a, n1) / r1 + V(a, n1) / 8.0 + ddt(2.0 * V(a, n1)); \
+                else V(a, n1) <+ 0.0;",
+        exact: &[],
+    },
+    Pair {
+        what: "a potential of zero without `else` under a variable that is kept",
+        stmts: "@(initial_step) s = r1 > 0.0; if (!s) V(a, n1) <+ 0.0; \
+                I(a, n1) <+ V(a, n1) / 8.0 + white_noise(1e-18, \"rs\");",
+        plain: "if (r1 > 0.0) I(a, n1) <+ V(a, n1) / 8.0 + white_noise(1e-18, \"rs\"); \
+                else V(a, n1) <+ 0.0;",
+        exact: &[],
+    },
+    // V(a, c) is between 0 and 2 in this circuit: closed with r1 at 0
+    Pair {
+        what: "flows behind a potential of zero under a condition that depends on the solution",
+        stmts: "if (V(a, c) > r1) V(a, n1) <+ 0.0; else I(a, n1) <+ V(a, n1) / 2.0; \
+                I(a, n1) <+ V(a, n1) / 8.0 + white_noise(1e-18, \"rs\");",
+        plain: "if (V(a, c) > r1) V(a, n1) <+ 0.0; \
+                else I(a, n1) <+ V(a, n1) / 2.0 + V(a, n1) / 8.0 + white_noise(1e-18, \"rs\");",
+        exact: &[],
+    },
+    Pair {
+        what: "between two nets of the module, under a variable that is kept",
+        stmts: "@(initial_step) s = r1 > 0.0; \
+                if (s) I(n1, n2) <+ V(n1, n2) / r1; else V(n1, n2) <+ 0.0; \
+                I(n2, n1) <+ white_noise(1e-18, \"rs\"); \
+                I(a, n2) <+ V(a, n2) / 2.0; I(n2) <+ V(n2) / 8.0;",
+        plain: "if (r1 > 0.0) I(n1, n2) <+ V(n1, n2) / r1 + white_noise(1e-18, \"rs\"); \
+                else V(n1, n2) <+ 0.0; \
+                I(a, n2) <+ V(a, n2) / 2.0; I(n2) <+ V(n2) / 8.0;",
+        exact: &[],
+    },
+    Pair {
+        what: "from a net of the module to the reference node, under a variable that is kept",
+        stmts: "@(initial_step) s = r1 > 0.0; if (s) I(n2) <+ V(n2) / r1; else V(n2) <+ 0.0; \
+                I(n2) <+ white_noise(1e-18, \"rs\"); I(a, n2) <+ V(a, n2) / 2.0;",
+        plain: "if (r1 > 0.0) I(n2) <+ V(n2) / r1 + white_noise(1e-18, \"rs\"); \
+                else V(n2) <+ 0.0; I(a, n2) <+ V(a, n2) / 2.0;",
+        exact: &[],
+    },
+    Pair {
+        what: "a branch that is declared, under a variable that is kept",
+        stmts: "@(initial_step) s = r1 > 0.0; if (s) I(br) <+ V(br) / r1; else V(br) <+ 0.0; \
+                I(br) <+ white_noise(1e-18, \"rs\");",
+        plain: "if (r1 > 0.0) I(br) <+ V(br) / r1 + white_noise(1e-18, \"rs\"); \
+                else V(br) <+ 0.0;",
+        exact: &[],
+    },
+    // a flow of zero opens it, as everywhere
+    Pair {
+        what: "a flow of zero and noise behind a potential of zero, each under a variable that \
+               is kept",
+        stmts: "@(initial_step) begin s = r1 > 0.0; t = r1 > 1.0; end \
+                if (!s) V(a, n1) <+ 0.0; if (t) I(a, n1) <+ 0.0; \
+                I(a, n1) <+ white_noise(1e-18, \"rs\");",
+        plain: "if (r1 > 0.0) I(a, n1) <+ white_noise(1e-18, \"rs\"); else V(a, n1) <+ 0.0;",
+        exact: &[],
+    },
+];
+
+/// The same where the flow into a port is read
+const LATER_READ: &[Pair] = &[
+    Pair {
+        what: "noise behind a potential of zero under a variable that is kept, with the flow \
+               into the port read",
+        stmts: "@(initial_step) s = r1 > 0.0; \
+                if (s) I(a, b) <+ V(a, b) / r1; else V(a, b) <+ 0.0; \
+                I(b, a) <+ white_noise(1e-18, \"rs\");",
+        plain: "if (r1 > 0.0) I(a, b) <+ V(a, b) / r1 + white_noise(1e-18, \"rs\"); \
+                else V(a, b) <+ 0.0;",
+        exact: &["a"],
+    },
+    Pair {
+        what: "flows behind a potential of zero under a condition that depends on the \
+               solution, with the flow into the port read",
+        stmts: "if (V(a, c) > r1) V(a, b) <+ 0.0; else I(a, b) <+ V(a, b) / 2.0; \
+                I(a, b) <+ V(a, b) / 8.0 + white_noise(1e-18, \"rs\");",
+        plain: "if (V(a, c) > r1) V(a, b) <+ 0.0; \
+                else I(a, b) <+ V(a, b) / 2.0 + V(a, b) / 8.0 + white_noise(1e-18, \"rs\");",
+        exact: &["a"],
+    },
+];
+
 pub fn opens() -> Result<()> {
+    against_plain("opens", &[(false, PAIRS), (true, PAIRS_READ)])
+}
+
+pub fn later() -> Result<()> {
+    against_plain("later", &[(false, LATER), (true, LATER_READ)])
+}
+
+fn against_plain(tag: &str, sets: &[(bool, &[Pair])]) -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
     }
 
     let mut differences: Vec<String> = Vec::new();
     let mut by_pair: Vec<(&str, usize)> = Vec::new();
-    for (read, pairs) in [(false, PAIRS), (true, PAIRS_READ)] {
+    for &(read, pairs) in sets {
         let rest = if read { REST_READ } else { REST };
         for (k, pair) in pairs.iter().enumerate() {
             let before = differences.len();
             for compact in [true, false] {
                 let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
                 let descriptor = |kind: &str, stmts: &str| -> Result<&'static OsdiDescriptor> {
-                    let root_file =
-                        tmp_dir.join(format!("openvaf_switch_{kind}_{read}_{compact}_{k}.va"));
+                    let root_file = tmp_dir
+                        .join(format!("openvaf_switch_{tag}_{kind}_{read}_{compact}_{k}.va"));
                     std::fs::write(
                         &root_file,
-                        text("branch (a, n1) br;", &format!("{stmts} {rest}")),
+                        text("branch (a, n1) br; integer s, t;", &format!("{stmts} {rest}")),
                     )?;
                     let libs = compile_and_load_modules(&root_file, compact);
                     Ok(libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == "pf").unwrap())

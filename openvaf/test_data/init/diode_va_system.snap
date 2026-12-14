@@ -1,7 +1,7 @@
 {
-    v58: cslot0,
-    v59: cslot1,
-    v60: cslot2,
+    v68: cslot0,
+    v69: cslot1,
+    v70: cslot2,
 }
 {
     cslot0: (
@@ -13,14 +13,14 @@
     ),
     cslot1: (
         (
-            Some(ClassId(193)),
+            Some(ClassId(199)),
             0,
         ),
         Real,
     ),
     cslot2: (
         (
-            Some(ClassId(202)),
+            Some(ClassId(208)),
             0,
         ),
         Real,

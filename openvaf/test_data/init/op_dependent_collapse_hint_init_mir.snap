@@ -1,4 +1,4 @@
-function %_init(v17, v19) {
+function %_init(v17, v20) {
     inst0 = fn %collapse_node2_None(0) -> 0
     v3 = fconst 0.0
     v7 = fconst -0x1.0000000000000p0
@@ -12,6 +12,6 @@ function %_init(v17, v19) {
                                     jmp block4
 
                                 block4:
-                                    v18 = fmul v19, v7
-                                    v22 = optbarrier v18
+                                    v19 = fmul v20, v7
+                                    v23 = optbarrier v19
 }

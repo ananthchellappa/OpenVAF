@@ -59,28 +59,29 @@ pub(crate) struct Tie {
     pub is_voltage_src_or_tie: Value,
     /// the potential of zero stays a branch, for the flow into a port
     pub stays: bool,
-    /// a flow of zero opens the branch
-    pub openable: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct BranchInfo {
     pub is_voltage_src: Value,
-    /// For a potential of zero that stays a branch (see `PortFlows`) and has a flow
-    /// contributed to the branch behind it: whether the potential of zero was the last
-    /// potential of the branch (`PlaceKind::IsTie`), and whether the branch is a source of
-    /// potential or that (`PlaceKind::IsVoltageSrcOrTie`).
+    /// For a potential of zero that the simulator makes no node of, with a flow
+    /// contributed to the branch behind it: whether the potential of zero holds
+    /// (`PlaceKind::IsTie`), and whether the branch is a source of potential or that
+    /// (`PlaceKind::IsVoltageSrcOrTie`).
     ///
     /// Where the simulator makes one node of the two nets of a potential of zero, a flow
     /// between them is nothing, and models are written for that: the noise of a series
     /// resistance without a condition, a capacitance beside it. A potential of zero that
-    /// stays a branch is the same wherever the simulator would have made the one node: a
-    /// source of 0 V wherever its statement is reached at the set-up. As `is_voltage_src`
-    /// has it, the branch is the flow alone there, and its two nets have no connection.
+    /// the simulator makes no node of is the same: a source of 0 V wherever its statement
+    /// is reached. As `is_voltage_src` has it, the branch is the flow alone there, and its
+    /// two nets have no connection.
     ///
-    /// The same for a branch that a flow of zero opens (`HirInterner::openable`) where
-    /// that depends on the solution: its nets are no node that a simulator makes, and
-    /// the branch is a source of 0 V while it is closed.
+    /// There are two such potentials of zero. One that stays a branch for the flow into a
+    /// port (see `PortFlows`). And one that is not known at the set-up: its statement is
+    /// under a condition that depends on the solution, or on a variable that is kept from
+    /// one evaluation to the next (with `-s` every variable that `@(initial_step)` assigns
+    /// is one: the BSIM4 has its choices from there). Its collapse hint is no part of the
+    /// set-up, so no simulator makes one node of its nets.
     pub tie: Option<Tie>,
     pub voltage_src: Contribution,
     pub current_src: Contribution,
@@ -242,6 +243,29 @@ impl Topology {
                 let flow = ParamKind::Current(CurrentKind::Port(port));
                 ctx.intern.is_param_live(&ctx.func, &flow)
             });
+        // the potentials of zero that are not known at the set-up
+        let later: Vec<BranchWrite> = {
+            let ties: Vec<(BranchWrite, Value)> = ctx
+                .intern
+                .outputs
+                .iter()
+                .filter_map(|(kind, val)| match *kind {
+                    PlaceKind::IsTie(branch) => Some((branch, val.expand()?)),
+                    _ => None,
+                })
+                .collect();
+            if ties.is_empty() {
+                Vec::new()
+            } else {
+                let vals: Vec<Value> = ties.iter().map(|tie| tie.1).collect();
+                let depends = ctx.op_dependent_before_topology(&vals);
+                ties.iter()
+                    .zip(depends)
+                    .filter(|(_, depends)| *depends)
+                    .map(|(tie, _)| tie.0)
+                    .collect()
+            }
+        };
         for (kind, val) in &ctx.intern.outputs {
             if let Some(mut val) = val.expand() {
                 val = strip_optbarrier_if_const(&ctx.func, val);
@@ -264,11 +288,10 @@ impl Topology {
                         let id: BranchId = branches.next_index();
                         let (hi, lo) = branch.nodes(ctx.db);
                         let is_voltage_src = val;
-                        // a potential of zero that stays a branch, with a flow contributed
-                        // to the branch behind it: see `BranchInfo::tie`
+                        // a potential of zero that the simulator makes no node of, with a
+                        // flow contributed to the branch behind it: see `BranchInfo::tie`
                         let stays = port_flows.keeps_between(ctx.db, hi, lo);
-                        let openable = ctx.intern.openable.contains(&branch);
-                        let tie = if stays || openable {
+                        let tie = if stays || later.contains(&branch) {
                             let output = |kind: PlaceKind| {
                                 let val = ctx.intern.outputs.get(&kind)?.expand()?;
                                 Some(strip_optbarrier_if_const(&ctx.func, val))
@@ -279,7 +302,6 @@ impl Topology {
                                     is_tie,
                                     is_voltage_src_or_tie,
                                     stays,
-                                    openable,
                                 })
                         } else {
                             None

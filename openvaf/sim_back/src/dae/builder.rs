@@ -470,28 +470,23 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn build_branch(&mut self, branch: BranchWrite, contributions: &BranchInfo) {
-        // A potential of zero that stays a branch, with a flow contributed to the branch
-        // behind it (`BranchInfo::tie`): a source of 0 V where the potential of zero is
-        // reached, if that is known at the set-up, where the simulator would have made one
-        // node of the two nets. One that depends on the solution, or on hidden state, is
-        // what the standard has, here as everywhere: the flow discards the potential.
-        //
-        // A branch that a flow of zero opens: where that depends on the solution no
-        // simulator makes one node of its nets (the hint is no part of the set-up), and
-        // the branch is a source of 0 V while it is closed, whatever other flow is
-        // contributed to it. Where it is known at the set-up the hint does it.
+        // A potential of zero that the simulator makes no node of, with a flow contributed
+        // to the branch behind it (`BranchInfo::tie`): a source of 0 V where the potential
+        // of zero is reached, whatever other flow is contributed to the branch, as on the
+        // one node that the simulator makes of such nets elsewhere. That is one that stays
+        // a branch for the flow into a port, and one that is not known at the set-up (it
+        // depends on the solution, or on a variable that is kept): its hint is no part of
+        // the set-up. Where it is known at the set-up and does not stay, the hint does it.
         let with_tie;
         let contributions = match contributions.tie {
-            Some(Tie { is_tie, is_voltage_src_or_tie, stays, openable })
-                if {
-                    let op_dependent = is_op_dependent(
+            Some(Tie { is_tie, is_voltage_src_or_tie, stays })
+                if stays
+                    || is_op_dependent(
                         &self.cursor,
                         strip_optbarrier(&self.cursor, is_tie),
                         self.op_dependent_insts,
                         self.intern,
-                    );
-                    (stays && !op_dependent) || (openable && op_dependent)
-                } =>
+                    ) =>
             {
                 with_tie = BranchInfo {
                     is_voltage_src: is_voltage_src_or_tie,

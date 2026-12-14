@@ -511,7 +511,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
         } else if !voltage_src && is_zero {
             // "if (closed) V(p,n) <+ 0; else I(p,n) <+ 0;" (Verilog-AMS 2023, 5.6.1.3): a
             // flow of zero is the statement of an open switch, and behind a potential of
-            // zero it takes the hint back (`HirInterner::openable`)
+            // zero it takes the hint back (`LoweringCtx::opened`)
             self.ctx.def_place(PlaceKind::IsTie(write), FALSE);
             if !self.ctx.opened.contains(&write) {
                 self.ctx.opened.push(write);

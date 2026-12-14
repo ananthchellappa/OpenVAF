@@ -446,6 +446,40 @@ impl<'a> Context<'a> {
         }
     }
 
+    /// Whether each of these values depends on the operating point, as
+    /// `init_op_dependent_insts` finds it. For the topology, which asks it of the potentials
+    /// of zero (`PlaceKind::IsTie`) before it makes the unknowns of the branches; nothing of
+    /// the context changes.
+    pub fn op_dependent_before_topology(&self, vals: &[Value]) -> Vec<bool> {
+        let mut dom_frontiers = SparseBitMatrix::new_square(self.func.layout.num_blocks());
+        self.dom_tree.compute_dom_frontiers(&self.cfg, &mut dom_frontiers);
+        let dfg = &self.func.dfg;
+        let mut insts: BitSet<Inst> = BitSet::new_empty(dfg.num_insts());
+        let mut tainted: Vec<Value> = Vec::new();
+        for (cb, uses) in self.intern.callback_uses.iter_enumerated() {
+            if self.intern.callbacks[cb].is_noise() {
+                for &inst in uses {
+                    if self.func.layout.inst_block(inst).is_some() {
+                        insts.insert(inst);
+                        tainted.extend(dfg.inst_results(inst));
+                    }
+                }
+            }
+        }
+        for (param, &val) in self.intern.params.iter() {
+            if !dfg.value_dead(val) && param.op_dependent() {
+                tainted.push(val)
+            }
+        }
+        propagate_direct_taint(&self.func, &dom_frontiers, tainted.iter().copied(), &mut insts);
+        vals.iter()
+            .map(|&val| {
+                let val = strip_optbarrier(&self.func, val);
+                crate::util::is_op_dependent(&self.func, val, &insts, &self.intern)
+            })
+            .collect()
+    }
+
     pub fn init_op_dependent_insts(&mut self, dom_frontiers: &mut SparseBitMatrix<Block, Block>) {
         self.dom_tree.compute_dom_frontiers(&self.cfg, dom_frontiers);
         let dfg = &mut self.func.dfg;
