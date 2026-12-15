@@ -3202,6 +3202,7 @@ harness! {
         Test::new("table_model_one_instance", &table_model::one_instance),
         Test::new("table_model_third_derivative", &table_model::third_derivative),
         Test::new("table_model_no_numbers", &table_model::inputs_that_are_no_numbers),
-        Test::new("table_model_sizes", &table_model::sizes)
+        Test::new("table_model_sizes", &table_model::sizes),
+        Test::new("table_model_message", &table_model::the_call_in_a_message)
     ]
 }

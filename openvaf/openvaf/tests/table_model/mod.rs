@@ -1812,3 +1812,47 @@ pub fn sizes() -> Result<()> {
     }
     Ok(())
 }
+
+/// A message of the module names the call: the module, the file and the line. The file is
+/// named without its directory, so a library is the same wherever its source is compiled,
+/// and has nothing of the directories of whoever compiled it.
+pub fn the_call_in_a_message() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let stmts = "y = $table_model(V(a), '{0.0, 1.0}, '{1.0, 2.0}, \"1E\");";
+    for compact in [true, false] {
+        let desc = compile("message", 0, compact, &src("", stmts)).expect("compiles");
+        // an input beyond an end with E; the call is in the tenth line of what `src` writes
+        let at = evaluate(desc, [2.0, 0.0, 0.0])?;
+        let call =
+            format!("$table_model, module 'tm', openvaf_table_model_message_{compact}_0.va:10: ");
+        assert!(
+            at.fatal && at.said.len() == 1 && at.said[0].starts_with(&call),
+            "compact={compact}: said {:?}, expected {call:?} first",
+            at.said
+        );
+
+        // the same source in two directories
+        let libs: Vec<Vec<u8>> = ["here", "elsewhere"]
+            .into_iter()
+            .map(|dir| {
+                let dir = Utf8PathBuf::try_from(std::env::temp_dir())
+                    .unwrap()
+                    .join(format!("openvaf_table_model_message_{dir}_{compact}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                let root_file = dir.join("tm.va");
+                std::fs::write(&root_file, src("", stmts)).unwrap();
+                assert!(crate::compiles(&root_file, compact), "compact={compact}");
+                let lib = std::fs::read(root_file.with_extension("osdi")).unwrap();
+                std::fs::remove_dir_all(&dir).unwrap();
+                lib
+            })
+            .collect();
+        assert!(
+            libs[0] == libs[1],
+            "compact={compact}: the library depends on the directory of its source"
+        );
+    }
+    Ok(())
+}

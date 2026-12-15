@@ -662,7 +662,7 @@ When the samples are read. "The state of the data source is captured on the firs
 
 The errors that are known when the module is compiled (all of them in `test_data/ui/table_model_errors.va`): no input, no data source, a single array, arrays of different lengths, too few samples, an array of strings, an array with two ranges, a control string that is no literal or has a wrong character, more sub-strings than arrays, a number of arrays that does not fit the inputs, a dependent variable other than 1, and a call in a constant expression (`'$table_model' is not allowed in constants`).
 
-The errors that are known when the module runs are fatal errors of the evaluation, with the module, the file and the line of the call:
+The errors that are known when the module runs are fatal errors of the evaluation, with the module, the file and the line of the call. The file is named without its directory, so the library is the same wherever its source is compiled and has nothing of the directories of whoever compiled it:
 ```
 $table_model, module 'tm', tm.va:10: there are less than two samples along an input
 $table_model, module 'tm', tm.va:10: two samples have the same inputs and different values

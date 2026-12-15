@@ -103,14 +103,19 @@ impl<'a> BodyRef<'a> {
         Body { id: self.id, body: self.body.clone(), infere: self.infere.clone() }
     }
 
-    /// Where the expression `expr` is written: the path of its file and its line, counted
+    /// Where the expression `expr` is written: the name of its file and its line, counted
     /// from 1. For a message that the module gives when it runs.
+    ///
+    /// The file is named without its directory: what the library has of it is then the
+    /// same wherever the source is compiled, and the library carries nothing of the
+    /// directories of whoever compiled it.
     pub fn expr_location(&self, db: &CompilationDB, expr: ExprId) -> Option<(String, u32)> {
         let root_file = db.compilation_unit().root_file();
         let src = db.body_source_map(self.id).expr_map_back[expr].as_ref()?.range();
         let span = db.parse(root_file).to_file_span(src, &db.sourcemap(root_file));
         let line = db.line_index(span.file).line_col(span.range.start()).line;
-        Some((db.file_path(span.file).to_string(), line + 1))
+        let path = db.file_path(span.file);
+        Some((path.name().unwrap_or_else(|| path.to_string()), line + 1))
     }
 
     pub fn entry(&self) -> &'a [StmtId] {
