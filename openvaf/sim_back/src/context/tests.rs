@@ -456,3 +456,82 @@ endmodule
     assert!(phis >= 3, "{phis} phis");
     assert_eq!(exps, 1);
 }
+
+/// The numbers of values, instructions and blocks of the unoptimized MIR of a module with
+/// `vars` variables that are assigned once and read at the end, and `ifs` conditional
+/// statements between that assign none of them.
+fn conditions_mir_size(vars: usize, ifs: usize) -> [usize; 3] {
+    use std::fmt::Write;
+    let mut decls = String::new();
+    let mut assigns = String::new();
+    let mut sum = String::from("0.0");
+    for k in 0..vars {
+        write!(decls, "    real x{k};\n").unwrap();
+        write!(assigns, "        x{k} = {k} * p;\n").unwrap();
+        write!(sum, " + x{k}").unwrap();
+    }
+    let mut conditions = String::new();
+    for k in 0..ifs {
+        // one with both branches, one with one, and one in another
+        write!(
+            conditions,
+            "        if (p > {k}) t = t + 1.0; else t = t - 1.0;\n        if (p > {k}.5) begin \
+             if (q > {k}) t = 2.0 * t; end\n"
+        )
+        .unwrap();
+    }
+    let src = format!(
+        r#"`include "disciplines.vams"
+module conditions(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real p = 1.0;
+    parameter real q = 1.0;
+    real t;
+{decls}
+    analog begin
+        t = 0.0;
+{assigns}
+{conditions}
+        I(a, b) <+ 1u * (t + {sum}) * V(a, b);
+    end
+endmodule
+"#
+    );
+    let db = CompilationDB::new_virtual(&src).unwrap();
+    let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+    let mut literals = Rodeo::new();
+    let context = Context::new(&db, &mut literals, &modules[0], &[], true);
+    let func = &context.func;
+    [func.dfg.num_values(), func.dfg.num_insts(), func.layout.num_blocks()]
+}
+
+/// The MIR of a module grows with the number of its variables and with the number of its
+/// conditional statements, not with the product of the two.
+///
+/// It was the product. To find the value of a variable behind a conditional statement, the
+/// SSA construction made a value where the two branches meet and looked the variable up in
+/// both, also for a variable that neither branch assigns: one value for each variable
+/// that is read behind each conditional statement that stands between its assignment and
+/// the place where it is read. The analog block of BSIM4 has several thousand conditional
+/// statements and more than two thousand variables: 10 million values for 27 thousand
+/// instructions without `-s`, and 19 million where the hidden state is found.
+///
+/// A variable that no branch assigns is looked up in front of the conditional statement
+/// (`FunctionBuilder::declare_bypass_except`).
+#[test]
+fn conditions_are_linear() {
+    let small = conditions_mir_size(50, 50);
+    let more_vars = conditions_mir_size(200, 50);
+    let more_ifs = conditions_mir_size(50, 200);
+    let both = conditions_mir_size(200, 200);
+    eprintln!("values, instructions, blocks: {small:?} {more_vars:?} {more_ifs:?} {both:?}");
+    for (what, k) in [("values", 0), ("instructions", 1), ("blocks", 2)] {
+        let (small, more_vars, more_ifs, both) = (small[k], more_vars[k], more_ifs[k], both[k]);
+        assert!(
+            both <= more_vars + more_ifs,
+            "{what}: {small} with 50 variables and 50 conditions, {more_vars} with 200 \
+             variables, {more_ifs} with 200 conditions, {both} with both"
+        );
+    }
+}

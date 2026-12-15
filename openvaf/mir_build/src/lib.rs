@@ -15,7 +15,7 @@ mod ssa;
 mod tests;
 
 /// An opaque reference to a variable.
-#[derive(Copy, Clone, PartialEq, Eq)]
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Place(u32);
 
 impl_idx_from!(Place(u32));
@@ -48,8 +48,8 @@ pub struct FunctionBuilder<'a> {
     func_ctx: &'a mut FunctionBuilderContext,
     position: Block,
     end: Block,
-    /// The number of calls of `def_var` and `def_var_at` so far.
-    num_defs: usize,
+    /// The variable of each call of `def_var` and `def_var_at` so far.
+    defs: Vec<Place>,
 }
 
 #[derive(Clone, Default)]
@@ -221,7 +221,7 @@ impl<'a> FunctionBuilder<'a> {
             position: entry,
             end: exit,
             tag_writes,
-            num_defs: 0,
+            defs: Vec::new(),
         };
         res.seal_block(entry);
         res
@@ -276,7 +276,7 @@ impl<'a> FunctionBuilder<'a> {
             position: entry,
             end: exit,
             tag_writes,
-            num_defs: 0,
+            defs: Vec::new(),
         };
         res.seal_block(entry);
         (res, term)
@@ -339,6 +339,9 @@ impl<'a> FunctionBuilder<'a> {
         // self.insert_block_after(else_dst, then_dst);
         // self.insert_block_after(next_bb, else_dst);
 
+        self.ensure_inserted_block();
+        let entry = self.position;
+        let defs = self.num_defs();
         self.ins().br(cond, then_dst, else_dst);
         self.seal_block(then_dst);
         self.seal_block(else_dst);
@@ -358,6 +361,8 @@ impl<'a> FunctionBuilder<'a> {
         self.switch_to_block(next_bb);
         self.ensure_inserted_block();
         self.seal_block(next_bb);
+        // every way to it leads through the condition
+        self.declare_bypass_except(entry, defs);
 
         ((then_tail, then_val), (else_tail, else_val))
     }
@@ -439,7 +444,7 @@ impl<'a> FunctionBuilder<'a> {
         if self.tag_writes {
             self.func.dfg.set_tag(val, Some(u32::from(var).into()));
         }
-        self.num_defs += 1;
+        self.defs.push(var);
         self.func_ctx.ssa.def_var(var, val, self.position);
     }
 
@@ -449,13 +454,13 @@ impl<'a> FunctionBuilder<'a> {
         if self.tag_writes {
             self.func.dfg.set_tag(val, Some(u32::from(var).into()));
         }
-        self.num_defs += 1;
+        self.defs.push(var);
         self.func_ctx.ssa.def_var(var, val, bb);
     }
 
     /// The number of definitions of user variables so far (`def_var`, `def_var_at`).
     pub fn num_defs(&self) -> usize {
-        self.num_defs
+        self.defs.len()
     }
 
     /// Declares that every way to the current block leads through the end of `entry`, and
@@ -469,6 +474,21 @@ impl<'a> FunctionBuilder<'a> {
     pub fn declare_bypass(&mut self, entry: Block) {
         self.ensure_inserted_block();
         self.func_ctx.ssa.declare_bypass(self.position, entry);
+    }
+
+    /// Declares that every way to the current block leads through the end of `entry`,
+    /// where `num_defs` was `since`: a user variable that was not defined after that is
+    /// looked up in `entry`, and the blocks between the two are not visited for it. One
+    /// that was defined after that, wherever, is looked up as without this.
+    ///
+    /// For the block in which the branches of a conditional statement meet
+    /// ([`make_cond`](Self::make_cond)), see `SSABuilder::declare_bypass_except`.
+    pub fn declare_bypass_except(&mut self, entry: Block, since: usize) {
+        self.ensure_inserted_block();
+        let mut defined = self.defs[since..].to_vec();
+        defined.sort_unstable();
+        defined.dedup();
+        self.func_ctx.ssa.declare_bypass_except(self.position, entry, defined.into_boxed_slice());
     }
 
     /// Declare an external function import.

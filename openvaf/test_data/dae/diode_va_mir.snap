@@ -1,4 +1,4 @@
-function %(v16, v17, v19, v20, v22, v28, v29, v30, v33, v35, v40, v47, v48, v50, v53, v55, v58, v59, v60, v61, v62, v76, v77, v81, v86, v95, v100, v107, v108, v122, v201, v274, v276, v283, v401, v402, v443) {
+function %(v16, v17, v19, v20, v22, v28, v29, v30, v33, v35, v40, v47, v48, v50, v53, v55, v58, v59, v60, v61, v62, v76, v77, v81, v86, v89, v94, v101, v102, v116, v147, v165, v167, v169, v203, v204, v245) {
     inst0 = const fn %ddt(1) -> 1
     inst1 = const fn %simparam_opt(2) -> 1
     inst2 = const fn %flickr_noise(Spur(2))(2) -> 1
@@ -15,10 +15,10 @@ function %(v16, v17, v19, v20, v22, v28, v29, v30, v33, v35, v40, v47, v48, v50,
     v26 = fconst 0x1.7a4d9fe764ac4p-63
     v65 = fconst 0x1.144f69ff9ffc4p6
     v66 = fconst 0x1.93e5939a08ceap99
-    v97 = fconst 0x1.eb851eb851eb8p0
-    v125 = sconst "<DUMMY>"
-    v126 = fconst 0x1.19799812dea11p-40
-    v400 = fconst 0x1.0b0e7dd0a406ep-74
+    v91 = fconst 0x1.eb851eb851eb8p0
+    v119 = sconst "<DUMMY>"
+    v120 = fconst 0x1.19799812dea11p-40
+    v202 = fconst 0x1.0b0e7dd0a406ep-74
 
                                 block20:
 @0003                               v18 = fgt v16, v17
@@ -30,188 +30,188 @@ function %(v16, v17, v19, v20, v22, v28, v29, v30, v33, v35, v40, v47, v48, v50,
 
                                 block4:
                                     v24 = phi [v21, block2], [v19, block20]
-                                    v455 = phi [v6, block2], [v3, block20]
+                                    v257 = phi [v6, block2], [v3, block20]
 @000e                               v25 = fmul v23, v24
-@fffffff2                           v456 = fmul v455, v23
+@fffffff2                           v258 = fmul v257, v23
 @0010                               v27 = fdiv v25, v26
-@fffffff0                           v458 = fdiv v456, v26
+@fffffff0                           v260 = fdiv v258, v26
 @0015                               v31 = fdiv v24, v30
-@ffffffeb                           v460 = fdiv v455, v30
+@ffffffeb                           v262 = fdiv v257, v30
 @0016                               v32 = ln v31
-@ffffffea                           v461 = fdiv v460, v31
+@ffffffea                           v263 = fdiv v262, v31
 @0018                               v34 = fmul v32, v33
-@ffffffe8                           v462 = fmul v461, v33
+@ffffffe8                           v264 = fmul v263, v33
 @001a                               v36 = fdiv v34, v35
-@ffffffe6                           v464 = fdiv v462, v35
+@ffffffe6                           v266 = fdiv v264, v35
 @001f                               v39 = fsub v31, v6
 @0021                               v41 = fmul v39, v40
-@ffffffdf                           v466 = fmul v460, v40
+@ffffffdf                           v268 = fmul v262, v40
 @0024                               v42 = fmul v27, v35
-@ffffffdc                           v467 = fmul v458, v35
+@ffffffdc                           v269 = fmul v260, v35
 @0025                               v43 = fdiv v41, v42
-@ffffffdb                           v468 = fmul v42, v42
-@ffffffdb                           v469 = fdiv v466, v42
-@ffffffdb                           v470 = fmul v467, v41
-@ffffffdb                           v471 = fdiv v470, v468
-@ffffffdb                           v472 = fsub v469, v471
+@ffffffdb                           v270 = fmul v42, v42
+@ffffffdb                           v271 = fdiv v268, v42
+@ffffffdb                           v272 = fmul v269, v41
+@ffffffdb                           v273 = fdiv v272, v270
+@ffffffdb                           v274 = fsub v271, v273
 @0026                               v44 = fadd v36, v43
-@ffffffda                           v473 = fadd v464, v472
+@ffffffda                           v275 = fadd v266, v274
 @0027                               v45 = exp v44
-@ffffffd9                           v475 = fmul v473, v45
+@ffffffd9                           v277 = fmul v275, v45
 @0028                               v46 = fmul v29, v45
-@ffffffd8                           v476 = fmul v475, v29
+@ffffffd8                           v278 = fmul v277, v29
 @002f                               v51 = pow v31, v50
-@ffffffd1                           v477 = feq v31, v3
-@ffffffd1                           br v477, block21, block22
+@ffffffd1                           v279 = feq v31, v3
+@ffffffd1                           br v279, block21, block22
 
                                 block22:
-@ffffffd1                           v478 = fdiv v50, v31
-@ffffffd1                           v480 = fmul v460, v478
-@ffffffd1                           v481 = fmul v480, v51
+@ffffffd1                           v280 = fdiv v50, v31
+@ffffffd1                           v282 = fmul v262, v280
+@ffffffd1                           v283 = fmul v282, v51
 @ffffffd1                           jmp block21
 
                                 block21:
-@ffffffd1                           v482 = phi [v3, block4], [v481, block22]
+@ffffffd1                           v284 = phi [v3, block4], [v283, block22]
 @0030                               v52 = fmul v48, v51
-@ffffffd0                           v483 = fmul v482, v48
+@ffffffd0                           v285 = fmul v284, v48
 @0037                               v56 = pow v31, v55
-@ffffffc9                           br v477, block23, block24
+@ffffffc9                           br v279, block23, block24
 
                                 block24:
-@ffffffc9                           v485 = fdiv v55, v31
-@ffffffc9                           v487 = fmul v460, v485
-@ffffffc9                           v488 = fmul v487, v56
+@ffffffc9                           v287 = fdiv v55, v31
+@ffffffc9                           v289 = fmul v262, v287
+@ffffffc9                           v290 = fmul v289, v56
 @ffffffc9                           jmp block23
 
                                 block23:
-@ffffffc9                           v489 = phi [v3, block21], [v488, block24]
+@ffffffc9                           v291 = phi [v3, block21], [v290, block24]
 @0038                               v57 = fmul v16, v56
-@ffffffc8                           v490 = fmul v489, v16
+@ffffffc8                           v292 = fmul v291, v16
 @0045                               v64 = fdiv v59, v42
-@ffffffbb                           v492 = fmul v467, v59
-@ffffffbb                           v493 = fdiv v492, v468
-@ffffffbb                           v494 = fsub v3, v493
-@ffffffbb                           v495 = fdiv v6, v42
+@ffffffbb                           v294 = fmul v269, v59
+@ffffffbb                           v295 = fdiv v294, v270
+@ffffffbb                           v296 = fsub v3, v295
+@ffffffbb                           v297 = fdiv v6, v42
 @0046                               v67 = fgt v64, v65
 @0046                               br v67, block5, block6
 
                                 block5:
 @0046                               v68 = fsub v64, v65
 @0046                               v69 = fmul v66, v68
-@ffffffba                           v501 = fmul v494, v66
-@ffffffba                           v502 = fmul v495, v66
+@ffffffba                           v303 = fmul v296, v66
+@ffffffba                           v304 = fmul v297, v66
 @0046                               v70 = fadd v66, v69
 @0046                               jmp block7
 
                                 block6:
 @0046                               v71 = exp v64
-@ffffffba                           v497 = fmul v494, v71
-@ffffffba                           v498 = fmul v495, v71
+@ffffffba                           v299 = fmul v296, v71
+@ffffffba                           v300 = fmul v297, v71
 @0046                               jmp block7
 
                                 block7:
 @0046                               v72 = phi [v70, block5], [v71, block6]
-@ffffffba                           v505 = phi [v501, block5], [v497, block6]
-@ffffffba                           v506 = phi [v502, block5], [v498, block6]
+@ffffffba                           v307 = phi [v303, block5], [v299, block6]
+@ffffffba                           v308 = phi [v304, block5], [v300, block6]
 @0048                               v74 = fsub v72, v6
 @0049                               v75 = fmul v46, v74
-@ffffffb7                           v509 = fmul v476, v74
-@ffffffb7                           v510 = fmul v505, v46
-@ffffffb7                           v511 = fadd v509, v510
-@ffffffb7                           v512 = fmul v506, v46
+@ffffffb7                           v311 = fmul v278, v74
+@ffffffb7                           v312 = fmul v307, v46
+@ffffffb7                           v313 = fadd v311, v312
+@ffffffb7                           v314 = fmul v308, v46
 @0051                               v82 = fdiv v7, v81
 @0052                               v83 = pow v14, v82
 @0053                               v84 = fsub v6, v83
 @0054                               v85 = fmul v77, v84
-@0058                               v90 = fsub v85, v59
-@005a                               v94 = fdiv v90, v27
-@ffffffa6                           v514 = fmul v27, v27
-@ffffffa6                           v515 = fmul v458, v90
-@ffffffa6                           v516 = fdiv v515, v514
-@ffffffa6                           v517 = fsub v3, v516
-@ffffffa6                           v518 = fdiv v7, v27
-@005e                               v96 = fmul v94, v94
-@ffffffa2                           v519 = fmul v517, v94
-@ffffffa2                           v521 = fadd v519, v519
-@ffffffa2                           v522 = fmul v518, v94
-@ffffffa2                           v524 = fadd v522, v522
-@0060                               v98 = fadd v96, v97
-@0061                               v99 = sqrt v98
-@ffffff9f                           v527 = fmul v11, v99
-@ffffff9f                           v528 = fdiv v521, v527
-@ffffff9f                           v529 = fdiv v524, v527
-@0067                               v101 = fadd v94, v99
-@ffffff99                           v530 = fadd v517, v528
-@ffffff99                           v531 = fadd v518, v529
-@0068                               v102 = fmul v27, v101
-@ffffff98                           v532 = fmul v458, v101
-@ffffff98                           v533 = fmul v530, v27
-@ffffff98                           v534 = fadd v532, v533
-@ffffff98                           v535 = fmul v531, v27
-@006a                               v105 = fdiv v102, v11
-@ffffff96                           v537 = fdiv v534, v11
-@ffffff96                           v538 = fdiv v535, v11
-@006b                               v106 = fsub v85, v105
-@ffffff95                           v539 = fsub v3, v537
-@ffffff95                           v540 = fsub v3, v538
-@006f                               v109 = fmul v108, v77
-@0074                               v112 = fdiv v106, v77
-@ffffff8c                           v542 = fdiv v539, v77
-@ffffff8c                           v543 = fdiv v540, v77
-@0075                               v113 = fsub v6, v112
-@ffffff8b                           v544 = fsub v3, v542
-@ffffff8b                           v545 = fsub v3, v543
-@0078                               v115 = fsub v6, v81
-@0079                               v116 = pow v113, v115
-@ffffff87                           v546 = feq v113, v3
-@ffffff87                           br v546, block25, block26
+@0058                               v87 = fsub v85, v59
+@005a                               v88 = fdiv v87, v27
+@ffffffa6                           v316 = fmul v27, v27
+@ffffffa6                           v317 = fmul v260, v87
+@ffffffa6                           v318 = fdiv v317, v316
+@ffffffa6                           v319 = fsub v3, v318
+@ffffffa6                           v320 = fdiv v7, v27
+@005e                               v90 = fmul v88, v88
+@ffffffa2                           v321 = fmul v319, v88
+@ffffffa2                           v323 = fadd v321, v321
+@ffffffa2                           v324 = fmul v320, v88
+@ffffffa2                           v326 = fadd v324, v324
+@0060                               v92 = fadd v90, v91
+@0061                               v93 = sqrt v92
+@ffffff9f                           v329 = fmul v11, v93
+@ffffff9f                           v330 = fdiv v323, v329
+@ffffff9f                           v331 = fdiv v326, v329
+@0067                               v95 = fadd v88, v93
+@ffffff99                           v332 = fadd v319, v330
+@ffffff99                           v333 = fadd v320, v331
+@0068                               v96 = fmul v27, v95
+@ffffff98                           v334 = fmul v260, v95
+@ffffff98                           v335 = fmul v332, v27
+@ffffff98                           v336 = fadd v334, v335
+@ffffff98                           v337 = fmul v333, v27
+@006a                               v99 = fdiv v96, v11
+@ffffff96                           v339 = fdiv v336, v11
+@ffffff96                           v340 = fdiv v337, v11
+@006b                               v100 = fsub v85, v99
+@ffffff95                           v341 = fsub v3, v339
+@ffffff95                           v342 = fsub v3, v340
+@006f                               v103 = fmul v102, v77
+@0074                               v106 = fdiv v100, v77
+@ffffff8c                           v344 = fdiv v341, v77
+@ffffff8c                           v345 = fdiv v342, v77
+@0075                               v107 = fsub v6, v106
+@ffffff8b                           v346 = fsub v3, v344
+@ffffff8b                           v347 = fsub v3, v345
+@0078                               v109 = fsub v6, v81
+@0079                               v110 = pow v107, v109
+@ffffff87                           v348 = feq v107, v3
+@ffffff87                           br v348, block25, block26
 
                                 block26:
-@ffffff87                           v547 = fdiv v115, v113
-@ffffff87                           v549 = fmul v544, v547
-@ffffff87                           v550 = fmul v549, v116
-@ffffff87                           v551 = fmul v545, v547
-@ffffff87                           v552 = fmul v551, v116
+@ffffff87                           v349 = fdiv v109, v107
+@ffffff87                           v351 = fmul v346, v349
+@ffffff87                           v352 = fmul v351, v110
+@ffffff87                           v353 = fmul v347, v349
+@ffffff87                           v354 = fmul v353, v110
 @ffffff87                           jmp block25
 
                                 block25:
-@ffffff87                           v553 = phi [v3, block7], [v550, block26]
-@ffffff87                           v554 = phi [v3, block7], [v552, block26]
-@007a                               v117 = fsub v6, v116
-@ffffff86                           v555 = fsub v3, v553
-@ffffff86                           v556 = fsub v3, v554
-@007b                               v118 = fmul v109, v117
-@ffffff85                           v557 = fmul v555, v109
-@ffffff85                           v558 = fmul v556, v109
-@007f                               v121 = fdiv v118, v115
-@ffffff81                           v560 = fdiv v557, v115
-@ffffff81                           v561 = fdiv v558, v115
-@0088                               v127 = call inst1(v125, v126)
-@008a                               v128 = fmul v127, v59
-@008b                               v129 = fadd v75, v128
-@ffffff75                           v565 = fadd v512, v127
-@008d                               v130 = flt v75, v3
-@008d                               br v130, block8, block10
+@ffffff87                           v355 = phi [v3, block7], [v352, block26]
+@ffffff87                           v356 = phi [v3, block7], [v354, block26]
+@007a                               v111 = fsub v6, v110
+@ffffff86                           v357 = fsub v3, v355
+@ffffff86                           v358 = fsub v3, v356
+@007b                               v112 = fmul v103, v111
+@ffffff85                           v359 = fmul v357, v103
+@ffffff85                           v360 = fmul v358, v103
+@007f                               v115 = fdiv v112, v109
+@ffffff81                           v362 = fdiv v359, v109
+@ffffff81                           v363 = fdiv v360, v109
+@0088                               v121 = call inst1(v119, v120)
+@008a                               v122 = fmul v121, v59
+@008b                               v123 = fadd v75, v122
+@ffffff75                           v367 = fadd v314, v121
+@008d                               v124 = flt v75, v3
+@008d                               br v124, block8, block10
 
                                 block8:
-@008d                               v131 = fneg v75
+@008d                               v125 = fneg v75
 @008d                               jmp block10
 
                                 block10:
-@008d                               v132 = phi [v131, block8], [v75, block25]
-@0093                               v144 = fgt v48, v17
-                                    br v144, block11, block12
+@008d                               v126 = phi [v125, block8], [v75, block25]
+@0093                               v129 = fgt v48, v17
+                                    br v129, block11, block12
 
                                 block11:
-@0098                               v159 = fdiv v61, v52
-@ffffff68                           v568 = fmul v52, v52
-@ffffff68                           v569 = fmul v483, v61
-@ffffff68                           v570 = fdiv v569, v568
-@ffffff68                           v571 = fsub v3, v570
-@ffffff68                           v572 = fdiv v6, v52
-@009d                               v170 = fmul v400, v24
-@009f                               v171 = fdiv v170, v52
-@00a0                               v172 = sqrt v171
+@0098                               v132 = fdiv v61, v52
+@ffffff68                           v370 = fmul v52, v52
+@ffffff68                           v371 = fmul v285, v61
+@ffffff68                           v372 = fdiv v371, v370
+@ffffff68                           v373 = fsub v3, v372
+@ffffff68                           v374 = fdiv v6, v52
+@009d                               v137 = fmul v202, v24
+@009f                               v138 = fdiv v137, v52
+@00a0                               v139 = sqrt v138
                                     jmp block13
 
                                 block12:
@@ -219,54 +219,54 @@ function %(v16, v17, v19, v20, v22, v28, v29, v30, v33, v35, v40, v47, v48, v50,
                                     jmp block13
 
                                 block13:
-                                    v427 = phi [v172, block11], [v3, block12]
-                                    v382 = phi [v159, block11], [v3, block12]
-                                    v575 = phi [v571, block11], [v3, block12]
-                                    v576 = phi [v572, block11], [v3, block12]
-                                    v403 = phi [v6, block11], [v3, block12]
+                                    v229 = phi [v139, block11], [v3, block12]
+                                    v188 = phi [v132, block11], [v3, block12]
+                                    v377 = phi [v373, block11], [v3, block12]
+                                    v378 = phi [v374, block11], [v3, block12]
+                                    v205 = phi [v6, block11], [v3, block12]
                                     br v18, block14, block15
 
                                 block14:
-@00ac                               v200 = fmul v75, v59
-@ffffff54                           v577 = fmul v511, v59
-@ffffff54                           v578 = fmul v512, v59
-@ffffff54                           v579 = fadd v578, v75
-                                    br v144, block17, block19
+@00ac                               v146 = fmul v75, v59
+@ffffff54                           v379 = fmul v313, v59
+@ffffff54                           v380 = fmul v314, v59
+@ffffff54                           v381 = fadd v380, v75
+                                    br v129, block17, block19
 
                                 block17:
-@00b4                               v208 = pow v61, v11
-@ffffff4c                           v580 = feq v61, v3
-@ffffff4c                           br v580, block27, block28
+@00b4                               v152 = pow v61, v11
+@ffffff4c                           v382 = feq v61, v3
+@ffffff4c                           br v382, block27, block28
 
                                 block28:
-@ffffff4c                           v581 = fdiv v11, v61
-@ffffff4c                           v583 = fmul v581, v208
+@ffffff4c                           v383 = fdiv v11, v61
+@ffffff4c                           v385 = fmul v383, v152
 @ffffff4c                           jmp block27
 
                                 block27:
-@ffffff4c                           v584 = phi [v3, block17], [v583, block28]
-@00b6                               v213 = fdiv v208, v52
-@ffffff4a                           v585 = fmul v52, v52
-@ffffff4a                           v586 = fmul v483, v208
-@ffffff4a                           v587 = fdiv v586, v585
-@ffffff4a                           v588 = fsub v3, v587
-@ffffff4a                           v589 = fdiv v584, v52
-@00b7                               v214 = fadd v200, v213
-@ffffff49                           v590 = fadd v577, v588
+@ffffff4c                           v386 = phi [v3, block17], [v385, block28]
+@00b6                               v155 = fdiv v152, v52
+@ffffff4a                           v387 = fmul v52, v52
+@ffffff4a                           v388 = fmul v285, v152
+@ffffff4a                           v389 = fdiv v388, v387
+@ffffff4a                           v390 = fsub v3, v389
+@ffffff4a                           v391 = fdiv v386, v52
+@00b7                               v156 = fadd v146, v155
+@ffffff49                           v392 = fadd v379, v390
                                     jmp block19
 
                                 block19:
-                                    v215 = phi [v200, block14], [v214, block27]
-                                    v593 = phi [v577, block14], [v590, block27]
-                                    v595 = phi [v3, block14], [v589, block27]
-@00be                               v230 = fdiv v20, v57
-@ffffff42                           v596 = fmul v57, v57
-@ffffff42                           v597 = fdiv v6, v57
-@ffffff42                           v598 = fmul v490, v20
-@ffffff42                           v599 = fdiv v598, v596
-@ffffff42                           v600 = fsub v597, v599
-@00bf                               v231 = fsub v215, v230
-@ffffff41                           v601 = fsub v593, v600
+                                    v157 = phi [v146, block14], [v156, block27]
+                                    v395 = phi [v379, block14], [v392, block27]
+                                    v397 = phi [v3, block14], [v391, block27]
+@00be                               v160 = fdiv v20, v57
+@ffffff42                           v398 = fmul v57, v57
+@ffffff42                           v399 = fdiv v6, v57
+@ffffff42                           v400 = fmul v292, v20
+@ffffff42                           v401 = fdiv v400, v398
+@ffffff42                           v402 = fsub v399, v401
+@00bf                               v161 = fsub v157, v160
+@ffffff41                           v403 = fsub v395, v402
                                     jmp block16
 
                                 block15:
@@ -274,81 +274,81 @@ function %(v16, v17, v19, v20, v22, v28, v29, v30, v33, v35, v40, v47, v48, v50,
                                     jmp block16
 
                                 block16:
-                                    v392 = phi [v3, block15], [v231, block19]
-                                    v604 = phi [v3, block15], [v601, block19]
-                                    v605 = phi [v3, block15], [v579, block19]
-                                    v606 = phi [v3, block15], [v595, block19]
-                                    v424 = optbarrier v403
-                                    v395 = optbarrier v561
-                                    v396 = optbarrier v512
-                                    v414 = optbarrier v132
-                                    v442 = optbarrier v427
-                                    v444 = sqrt v443
-                                    v638 = fmul v443, v129
-                                    v445 = optbarrier v638
-                                    v639 = fmul v443, v121
-                                    v446 = optbarrier v639
-                                    v447 = fneg v129
-                                    v607 = fneg v511
-                                    v608 = fneg v565
-                                    v448 = fneg v121
-                                    v609 = fneg v560
-                                    v610 = fneg v561
-                                    v450 = fmul v424, v444
-                                    v451 = fadd v447, v382
-                                    v611 = fadd v607, v575
-                                    v452 = fneg v382
-                                    v614 = fneg v575
-                                    v615 = fneg v576
-                                    v642 = fmul v443, v392
-                                    v453 = optbarrier v642
-                                    v652 = fmul v443, v511
-                                    v616 = optbarrier v652
-                                    v653 = fmul v443, v560
-                                    v617 = optbarrier v653
-                                    v650 = fmul v443, v565
-                                    v620 = optbarrier v650
-                                    v651 = fmul v443, v561
-                                    v621 = optbarrier v651
-                                    v660 = fmul v443, v614
-                                    v622 = optbarrier v660
-                                    v661 = fmul v443, v615
-                                    v624 = optbarrier v661
-                                    v665 = fmul v443, v604
-                                    v625 = optbarrier v665
-                                    v626 = fneg v605
-                                    v662 = fmul v443, v605
-                                    v627 = optbarrier v662
-                                    v628 = fneg v606
-                                    v629 = fadd v626, v606
-                                    v672 = fmul v443, v611
-                                    v630 = optbarrier v672
-                                    v673 = fmul v443, v609
-                                    v631 = optbarrier v673
-                                    v668 = fmul v443, v608
-                                    v634 = optbarrier v668
-                                    v669 = fmul v443, v610
-                                    v635 = optbarrier v669
-                                    v637 = fadd v565, v576
-                                    v641 = fmul v443, v452
-                                    v640 = optbarrier v641
-                                    v644 = fmul v443, v451
-                                    v643 = optbarrier v644
-                                    v646 = fmul v443, v448
-                                    v645 = optbarrier v646
-                                    v647 = optbarrier v443
-                                    v648 = optbarrier v444
-                                    v649 = optbarrier v450
-                                    v654 = optbarrier v668
-                                    v656 = optbarrier v669
-                                    v659 = fmul v443, v576
-                                    v658 = optbarrier v659
-                                    v664 = fmul v443, v628
-                                    v663 = optbarrier v664
-                                    v667 = fmul v443, v629
-                                    v666 = optbarrier v667
-                                    v670 = optbarrier v661
-                                    v675 = fmul v443, v637
-                                    v674 = optbarrier v675
-                                    v676 = optbarrier v651
+                                    v194 = phi [v3, block15], [v161, block19]
+                                    v406 = phi [v3, block15], [v403, block19]
+                                    v407 = phi [v3, block15], [v381, block19]
+                                    v408 = phi [v3, block15], [v397, block19]
+                                    v226 = optbarrier v205
+                                    v197 = optbarrier v363
+                                    v198 = optbarrier v314
+                                    v216 = optbarrier v126
+                                    v244 = optbarrier v229
+                                    v246 = sqrt v245
+                                    v440 = fmul v245, v123
+                                    v247 = optbarrier v440
+                                    v441 = fmul v245, v115
+                                    v248 = optbarrier v441
+                                    v249 = fneg v123
+                                    v409 = fneg v313
+                                    v410 = fneg v367
+                                    v250 = fneg v115
+                                    v411 = fneg v362
+                                    v412 = fneg v363
+                                    v252 = fmul v226, v246
+                                    v253 = fadd v249, v188
+                                    v413 = fadd v409, v377
+                                    v254 = fneg v188
+                                    v416 = fneg v377
+                                    v417 = fneg v378
+                                    v444 = fmul v245, v194
+                                    v255 = optbarrier v444
+                                    v454 = fmul v245, v313
+                                    v418 = optbarrier v454
+                                    v455 = fmul v245, v362
+                                    v419 = optbarrier v455
+                                    v452 = fmul v245, v367
+                                    v422 = optbarrier v452
+                                    v453 = fmul v245, v363
+                                    v423 = optbarrier v453
+                                    v462 = fmul v245, v416
+                                    v424 = optbarrier v462
+                                    v463 = fmul v245, v417
+                                    v426 = optbarrier v463
+                                    v467 = fmul v245, v406
+                                    v427 = optbarrier v467
+                                    v428 = fneg v407
+                                    v464 = fmul v245, v407
+                                    v429 = optbarrier v464
+                                    v430 = fneg v408
+                                    v431 = fadd v428, v408
+                                    v474 = fmul v245, v413
+                                    v432 = optbarrier v474
+                                    v475 = fmul v245, v411
+                                    v433 = optbarrier v475
+                                    v470 = fmul v245, v410
+                                    v436 = optbarrier v470
+                                    v471 = fmul v245, v412
+                                    v437 = optbarrier v471
+                                    v439 = fadd v367, v378
+                                    v443 = fmul v245, v254
+                                    v442 = optbarrier v443
+                                    v446 = fmul v245, v253
+                                    v445 = optbarrier v446
+                                    v448 = fmul v245, v250
+                                    v447 = optbarrier v448
+                                    v449 = optbarrier v245
+                                    v450 = optbarrier v246
+                                    v451 = optbarrier v252
+                                    v456 = optbarrier v470
+                                    v458 = optbarrier v471
+                                    v461 = fmul v245, v378
+                                    v460 = optbarrier v461
+                                    v466 = fmul v245, v430
+                                    v465 = optbarrier v466
+                                    v469 = fmul v245, v431
+                                    v468 = optbarrier v469
+                                    v472 = optbarrier v463
+                                    v477 = fmul v245, v439
+                                    v476 = optbarrier v477
+                                    v478 = optbarrier v453
 }

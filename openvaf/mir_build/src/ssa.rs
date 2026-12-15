@@ -41,9 +41,10 @@ pub(crate) trait ControlFlowGraph {
     fn predecessors_rev(&self, bb: Block) -> Self::PredecessorsRev<'_>;
     fn sealed(&self, bb: Block) -> bool;
     fn push_undef_phis(&mut self, bb: Block, var: Place, val: Value);
-    /// The block in which a variable that is not defined in `bb` has the value that it
-    /// has in `bb` (see `SSABuilder::declare_bypass`), if one was declared.
-    fn bypass(&self, _bb: Block) -> Option<Block> {
+    /// The block in which the variable `var`, which is not defined in `bb`, has the value
+    /// that it has in `bb` (see `SSABuilder::declare_bypass` and
+    /// `SSABuilder::declare_bypass_except`), if one was declared for it.
+    fn bypass(&self, _bb: Block, _var: Place) -> Option<Block> {
         None
     }
 }
@@ -163,6 +164,7 @@ impl SSABuilder<IncompleteCfg> {
             sealed: false,
             undef_phis: Vec::new(),
             bypass: None.into(),
+            bypass_except: Box::default(),
         })
     }
 
@@ -179,6 +181,28 @@ impl SSABuilder<IncompleteCfg> {
     pub fn declare_bypass(&mut self, block: Block, entry: Block) {
         debug_assert_ne!(block, entry);
         self.cfg.blocks[block].bypass = entry.into();
+    }
+
+    /// Declares that every way to `block` leads through the end of `entry`, and that no
+    /// variable but those of `defined` (in ascending order) is defined on any of them
+    /// after `entry` and before `block`.
+    ///
+    /// As [`declare_bypass`](Self::declare_bypass), for every variable that is not one of
+    /// `defined`: one of those is looked up through the predecessors of `block` as it is
+    /// without this. That is a conditional statement: `entry` ends with its condition,
+    /// `block` is where its branches meet, and `defined` is what the branches assign. A
+    /// variable that neither branch assigns has behind the statement the value that it
+    /// has in front of it. Without this the lookup makes a value in `block` for it, looks
+    /// it up through both branches, finds the same value twice and drops the one it made:
+    /// one value for every variable that is read behind every conditional statement
+    /// between its assignment and the place where it is read. A module with many
+    /// variables and many conditional statements had a thousand times more values than
+    /// instructions.
+    pub fn declare_bypass_except(&mut self, block: Block, entry: Block, defined: Box<[Place]>) {
+        debug_assert_ne!(block, entry);
+        debug_assert!(defined.windows(2).all(|pair| pair[0] < pair[1]));
+        self.cfg.blocks[block].bypass = entry.into();
+        self.cfg.blocks[block].bypass_except = defined;
     }
 
     /// Declares a new predecessor for a `Block`
@@ -379,9 +403,9 @@ impl<C: ControlFlowGraph> SSABuilder<C> {
     ///
     /// This function sets up state for `run_state_machine()` but does not execute it.
     fn use_var_nonlocal(&mut self, func: &mut Function, var: Place, block: Block) {
-        if let Some(entry) = self.cfg.bypass(block) {
-            // Nothing is defined between the end of `entry` and `block`: as with one
-            // predecessor, no param is needed.
+        if let Some(entry) = self.cfg.bypass(block, var) {
+            // The variable is not defined between the end of `entry` and `block`: as with
+            // one predecessor, no param is needed.
             self.calls.push(Call::FinishSealedOnePredecessor(block));
             self.calls.push(Call::UseVar(entry));
             return;
@@ -623,8 +647,13 @@ impl ControlFlowGraph for IncompleteCfg {
         self.blocks[bb].undef_phis.push((var, val));
     }
 
-    fn bypass(&self, bb: Block) -> Option<Block> {
-        self.blocks[bb].bypass.expand()
+    fn bypass(&self, bb: Block, var: Place) -> Option<Block> {
+        let entry = self.blocks[bb].bypass.expand()?;
+        if self.blocks[bb].bypass_except.binary_search(&var).is_ok() {
+            None
+        } else {
+            Some(entry)
+        }
     }
 }
 
@@ -641,6 +670,9 @@ struct SSABlockData {
     // The block in which the variables that are not defined in this block are looked
     // up (`SSABuilder::declare_bypass`).
     bypass: PackedOption<Block>,
+    // The variables that are looked up through the predecessors all the same, in
+    // ascending order (`SSABuilder::declare_bypass_except`).
+    bypass_except: Box<[Place]>,
 }
 
 impl SSABlockData {

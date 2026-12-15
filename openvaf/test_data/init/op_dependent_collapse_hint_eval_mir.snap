@@ -1,4 +1,4 @@
-function %(v16, v19, v26, v27, v45, v46, v65) {
+function %(v16, v19, v23, v24, v36, v37, v56) {
     inst0 = fn %collapse_node2_None(0) -> 0
     v3 = fconst 0.0
 
@@ -10,17 +10,17 @@ function %(v16, v19, v26, v27, v45, v46, v65) {
                                     jmp block7
 
                                 block7:
-                                    v41 = phi [v16, block6], [v3, block8]
-                                    v47 = optbarrier v41
-                                    v48 = fsub v47, v26
-                                    v61 = fmul v46, v45
-                                    v49 = optbarrier v61
-                                    v58 = fmul v46, v26
-                                    v50 = optbarrier v58
-                                    v51 = fneg v26
-                                    v55 = optbarrier v65
-                                    v60 = fmul v46, v51
-                                    v59 = optbarrier v60
-                                    v62 = optbarrier v48
-                                    v63 = optbarrier v46
+                                    v32 = phi [v16, block6], [v3, block8]
+                                    v38 = optbarrier v32
+                                    v39 = fsub v38, v23
+                                    v52 = fmul v37, v36
+                                    v40 = optbarrier v52
+                                    v49 = fmul v37, v23
+                                    v41 = optbarrier v49
+                                    v42 = fneg v23
+                                    v46 = optbarrier v56
+                                    v51 = fmul v37, v42
+                                    v50 = optbarrier v51
+                                    v53 = optbarrier v39
+                                    v54 = optbarrier v37
 }

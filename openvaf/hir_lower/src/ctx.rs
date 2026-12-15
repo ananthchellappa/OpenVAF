@@ -585,6 +585,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         let else_dst = self.func.create_block();
         let next_bb = self.func.create_block();
 
+        self.func.ensure_inserted_block();
+        let entry = self.func.current_block();
+        let defs = self.func.num_defs();
         self.func.ins().br(cond, then_dst, else_dst);
         self.func.seal_block(then_dst);
         self.func.seal_block(else_dst);
@@ -604,6 +607,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         self.func.switch_to_block(next_bb);
         self.func.ensure_inserted_block();
         self.func.seal_block(next_bb);
+        // every way to it leads through the condition: a variable that neither branch
+        // assigned is looked up there
+        self.func.declare_bypass_except(entry, defs);
 
         ((then_tail, then_val), (else_tail, else_val))
     }

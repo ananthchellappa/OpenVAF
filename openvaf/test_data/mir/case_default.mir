@@ -57,11 +57,11 @@ function %(v16, v17, v19, v24, v45) {
                                     jmp block2
 
                                 block2:
-                                    v59 = phi [v24, block3], [v25, block13]
+                                    v56 = phi [v24, block3], [v25, block13]
                                     v43 = phi [v11, block3], [v39, block13]
-                                    v58 = optbarrier v43
-                                    v65 = optbarrier v59
-                                    v66 = optbarrier v43
+                                    v55 = optbarrier v43
+                                    v62 = optbarrier v56
+                                    v63 = optbarrier v43
                                     jmp block1
 
                                 block1:
