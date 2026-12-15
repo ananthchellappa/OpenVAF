@@ -1815,6 +1815,50 @@ pub fn sizes() -> Result<()> {
     Ok(())
 }
 
+/// The message of an end with E shows the input and the ends with the digits that tell
+/// them apart: an input that is a little beyond an end is not shown as the end itself (a
+/// simulator that steps a source up to its value comes to such an input).
+pub fn the_numbers_in_a_message() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let ends = "y = $table_model(V(a), '{-2.0, 0.1, 4.0}, '{1.0, 2.0, 3.0}, \"1E\");";
+    // 0.1 + 0.2 as the lower end
+    let sum = "y = $table_model(V(a), '{0.1 + 0.2, 1.0}, '{1.0, 2.0}, \"1E\");";
+    let cases: [(&str, f64, &str); 8] = [
+        (ends, 4.5, "input 1 is 4.5, beyond the samples -2 to 4 at"),
+        (ends, 4.00001, "input 1 is 4.00001, beyond the samples -2 to 4 at"),
+        (ends, 4.000000001, "input 1 is 4.000000001, beyond the samples -2 to 4 at"),
+        // the numbers next to the ends
+        (ends, 4.000000000000001, "input 1 is 4.000000000000001, beyond the samples -2 to 4 at"),
+        (
+            ends,
+            -2.0000000000000004,
+            "input 1 is -2.0000000000000004, beyond the samples -2 to 4 at",
+        ),
+        (ends, -1e30, "input 1 is -1e+30, beyond the samples -2 to 4 at"),
+        (ends, f64::INFINITY, "input 1 is inf, beyond the samples -2 to 4 at"),
+        (sum, 0.3, "input 1 is 0.3, beyond the samples 0.30000000000000004 to 1 at"),
+    ];
+    for compact in [true, false] {
+        for (k, stmts) in [ends, sum].into_iter().enumerate() {
+            let desc = compile("numbers", k, compact, &src("", stmts)).expect("compiles");
+            for &(of, input, shown) in &cases {
+                if of != stmts {
+                    continue;
+                }
+                let at = evaluate(desc, [input, 0.0, 0.0])?;
+                assert!(
+                    at.fatal && at.said.len() == 1 && at.said[0].contains(shown),
+                    "compact={compact}, input {input:e}: said {:?}, expected {shown:?} in it",
+                    at.said
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A message of the module names the call: the module, the file and the line. The file is
 /// named without its directory, so a library is the same wherever its source is compiled,
 /// and has nothing of the directories of whoever compiled it.

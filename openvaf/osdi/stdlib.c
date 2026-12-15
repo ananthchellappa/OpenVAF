@@ -1539,6 +1539,20 @@ static void tm_no_value(const TmTable *t, double *out, void *handle,
   tm_fatal(handle, flags, msg);
 }
 
+#define TM_SHOW_LEN 40
+
+// The number x for a message, with the fewest digits that are x again when
+// they are read, and six if that is enough: an input that is a little beyond
+// an end is not shown as the end
+static void tm_show(char *buf, double x) {
+  for (int digits = 6; digits <= 17; digits++) {
+    snprintf(buf, TM_SHOW_LEN, "%.*g", digits, x);
+    if (strtod(buf, NULL) == x) {
+      break;
+    }
+  }
+}
+
 // The look-up in the `count` samples of the table for the inputs x: leaves the
 // coefficients in `out`. ws is what the look-up needs besides.
 static void tm_look_up(TmTable *t, uint32_t count, const double *x, double *out,
@@ -1560,10 +1574,14 @@ static void tm_look_up(TmTable *t, uint32_t count, const double *x, double *out,
     size_t len = strlen(where) + TM_MSG_LEN;
     char *msg = malloc(len);
     if (msg != NULL) {
+      char at[TM_SHOW_LEN], lo[TM_SHOW_LEN], hi[TM_SHOW_LEN];
+      tm_show(at, t->err_x);
+      tm_show(lo, t->err_lo);
+      tm_show(hi, t->err_hi);
       snprintf(msg, len,
-               "$table_model, %s: input %u is %g, beyond the samples %g to %g "
+               "$table_model, %s: input %u is %s, beyond the samples %s to %s "
                "at an end that has E in the control string\n",
-               where, t->err_dim + 1, t->err_x, t->err_lo, t->err_hi);
+               where, t->err_dim + 1, at, lo, hi);
     }
     tm_fatal(handle, flags, msg);
   }

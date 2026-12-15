@@ -3204,6 +3204,7 @@ harness! {
         Test::new("table_model_no_numbers", &table_model::inputs_that_are_no_numbers),
         Test::new("table_model_sizes", &table_model::sizes),
         Test::new("table_model_message", &table_model::the_call_in_a_message),
+        Test::new("table_model_message_numbers", &table_model::the_numbers_in_a_message),
         Test::new("table_file_one_input", &table_model::files::one_input),
         Test::new("table_file_text", &table_model::files::text_of_a_file),
         Test::new("table_file_standard", &table_model::files::the_example_of_the_standard),
