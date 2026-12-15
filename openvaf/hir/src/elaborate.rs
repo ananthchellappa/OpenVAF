@@ -528,6 +528,17 @@ struct Scope {
     /// The names among `instances` and `module` that a named block in a block of the
     /// module has as well (see [`ElabCtx::path_names`])
     ambiguous: HashSet<String>,
+    /// The ports of the module whose flow it reads (`I(<p>)`, `branch (<p>) pb;`), where
+    /// its items are written as those of an instance: each with the branch whose flow is
+    /// the flow into the port, or `None` for a port that is left open, where no flow
+    /// enters. See [`find_port_flow_holes`].
+    port_flows: HashMap<String, Option<String>>,
+    /// The branches that the module declares for such a port (`branch (<p>) pb;`), each
+    /// with its port and with the access function of the flow of that port
+    port_branches: HashMap<String, (String, Option<String>)>,
+    /// The net that such a port is connected to: what a path to the port is, which is
+    /// written outside of the instance (see [`ElabCtx::flat_path`])
+    port_outside: HashMap<String, String>,
 }
 
 /// A path into an instance in the text that [`render_with_holes`] writes: this character,
@@ -856,6 +867,76 @@ fn find_detection_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
     holes
 }
 
+/// The flow into a port of an instance, in the text of the module of that instance.
+///
+/// "The port access function accesses the flow into a port of a module." (Verilog-AMS 2023,
+/// 5.4.3) The port of an instance whose flow the module reads is a net of the instance,
+/// and a branch with a potential of zero leads to it from the net that the port is
+/// connected to (see [`ElabCtx::render_instance_content`]): what enters the instance at
+/// the port flows through that branch, and through nothing else. So `I(<p>)` is the flow
+/// of that branch, `I(tie)`, and so is the flow of a branch that the module declares for
+/// the port (`branch (<p>) pb;`, whose name is written as the name of that branch). No
+/// flow enters at a port that is left open: `I(<q>)` and `I(qb)` are `(0.0)` there. The
+/// name of such a branch can be that of a variable of a named block as well, so only the
+/// access function of the flow of the port makes `qb` that branch here.
+fn find_port_flow_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)> {
+    if scope.port_flows.is_empty() {
+        return Vec::new();
+    }
+    let spans = token_spans(text);
+    let next_token = |mut i: usize| {
+        while i < spans.len() && is_trivia(spans[i].2) {
+            i += 1;
+        }
+        i
+    };
+    let kind = |i: usize| spans.get(i).map(|span| span.2);
+    // the name of an identifier, without the backslash of an escaped one
+    let name = |i: usize| match spans.get(i) {
+        Some(&(start, end, TokenKind::SimpleIdent)) => Some(&text[start..end]),
+        Some(&(start, end, TokenKind::EscapedIdent)) => Some(&text[start + 1..end]),
+        _ => None,
+    };
+
+    let mut holes = Vec::new();
+    for (i, &(start, _, _)) in spans.iter().enumerate() {
+        // the access function and its parenthesis
+        if name(i).is_none() {
+            continue;
+        }
+        let open = next_token(i + 1);
+        if kind(open) != Some(TokenKind::OpenParen) {
+            continue;
+        }
+        let first = next_token(open + 1);
+        // `access ( < port > )`, or `access ( branch )` with a branch of a port
+        let (port, inner, close) = if kind(first) == Some(TokenKind::Lt) {
+            let port = next_token(first + 1);
+            let gt = next_token(port + 1);
+            let (Some(port_name), Some(TokenKind::Gt)) = (name(port), kind(gt)) else {
+                continue;
+            };
+            (port_name, spans[first].0..spans[gt].1, next_token(gt + 1))
+        } else {
+            let branch = name(first).and_then(|branch| scope.port_branches.get(branch));
+            let Some((port, access)) = branch else { continue };
+            if access.as_deref() != name(i) {
+                continue;
+            }
+            (port.as_str(), spans[first].0..spans[first].1, next_token(first + 1))
+        };
+        if kind(close) != Some(TokenKind::CloseParen) {
+            continue;
+        }
+        match scope.port_flows.get(port) {
+            Some(Some(tie)) => holes.push((inner, tie.clone())),
+            Some(None) => holes.push((start..spans[close].1, "(0.0)".to_owned())),
+            None => (),
+        }
+    }
+    holes
+}
+
 /// Rewrites `text`'s `SimpleIdent` tokens using `scope.subst` (exact
 /// whole-token match only), while replacing each byte range in `holes`
 /// (given relative to the start of `text`; combined with `scope`'s own
@@ -868,6 +949,7 @@ fn find_detection_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
 fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope) -> String {
     let mut all_holes = find_bus_port_holes(text, scope);
     all_holes.extend(find_detection_holes(text, scope));
+    all_holes.extend(find_port_flow_holes(text, scope));
     all_holes.extend(holes.iter().cloned());
     all_holes.sort_by_key(|(r, _)| r.start);
     // A hole inside of another one is a part of what that one replaces: the bit of a bus
@@ -1119,6 +1201,14 @@ impl AttributeName {
 
 fn apply_rename(text: &str, scope: &Scope) -> String {
     render_with_holes(text, &[], scope)
+}
+
+/// The name of the port of `<port>`, as the item tree has it: without the backslash of an
+/// escaped identifier
+fn port_of_flow(flow: &ast::PortFlow) -> Option<String> {
+    let port = flow.port()?.syntax().text().to_string();
+    let port = port.trim();
+    Some(port.strip_prefix('\\').unwrap_or(port).to_owned())
 }
 
 fn rel_range(base: TextSize, range: TextRange) -> Range<usize> {
@@ -1479,6 +1569,8 @@ struct Natures {
     potential: Option<(Name, NatureId)>,
     /// The discipline has a flow nature
     flow: bool,
+    /// The access function of the flow nature
+    flow_access: Option<Name>,
 }
 
 /// The natures of the disciplines of the file
@@ -1499,7 +1591,10 @@ fn discipline_natures(
                 let nature = db.nature_info(NatureKey::Decl(nature));
                 Some((nature.access.clone()?, nature.base_nature?))
             });
-            Some((discipline.name.clone(), Natures { potential, flow: info.flow.is_some() }))
+            let flow_access =
+                info.flow.and_then(|nature| db.nature_info(NatureKey::Decl(nature)).access.clone());
+            let natures = Natures { potential, flow: info.flow.is_some(), flow_access };
+            Some((discipline.name.clone(), natures))
         })
         .collect()
 }
@@ -2045,6 +2140,11 @@ impl ElabCtx<'_> {
         if !own_nets.contains(port) {
             return None;
         }
+        self.potential_of(node)
+    }
+
+    /// The discipline of a net, and the access function of its potential
+    fn potential_of(&self, node: &Node) -> Option<[String; 2]> {
         let discipline = node.discipline(self.tree)?;
         let (access, _) = self.natures.get(&discipline)?.potential.as_ref()?;
         Some([ident(&discipline), ident(access)])
@@ -2228,6 +2328,13 @@ impl ElabCtx<'_> {
                         out.push_str(&format!("{discipline}{net_type}{width}{};", kept.join(", ")));
                     }
                 }
+                // A branch that is declared for a port whose flow is read is the branch
+                // that ties the net of the port to what it is connected to: its names are
+                // written as the name of that one (see `find_port_flow_holes`).
+                ast::ModuleItem::BranchDecl(decl)
+                    if decl.names().any(|name| {
+                        scope.port_branches.contains_key(&name.as_name().to_string())
+                    }) => {}
                 other => out.push_str(&apply_rename(&other.syntax().text().to_string(), scope)),
             }
             out.push('\n');
@@ -2343,11 +2450,12 @@ impl ElabCtx<'_> {
     /// "The port access function accesses the flow into a port of a module." (Verilog-AMS
     /// 2023, 5.4.3) The flow into a port of an instance is what the branches of that
     /// instance take from the net that the port is connected to. In the module that is
-    /// being flattened those branches are at that net beside its other branches, and the
-    /// flow into a port of that module is the flow of all of them: the flow into the port of
-    /// the instance is not told apart there. A module that reads the flow into one of its
-    /// ports (`I(<p>)`, or a port branch that is declared) is refused as the module of an
-    /// instance.
+    /// being flattened those branches are at that net beside its other branches, so such
+    /// a port is a net of the instance behind a branch of its own, whose flow is the flow
+    /// into the port (see [`find_port_flow_holes`]). That is done for a port that is one
+    /// net whose discipline has a potential, and that the module does not declare ground.
+    /// A module that reads the flow of anything else between `<` and `>` is refused as the
+    /// module of an instance.
     fn check_port_flows_of_instance(
         &mut self,
         target: &TreeModule,
@@ -2355,17 +2463,27 @@ impl ElabCtx<'_> {
         parent: &TreeModule,
         inst: &ast::Instantiation,
     ) {
-        let Some(flow) = target_ast.syntax().descendants().find_map(ast::PortFlow::cast) else {
-            return;
-        };
-        let port = flow.port().map_or(String::new(), |port| port.syntax().text().to_string());
-        let error = format!(
-            "module '{}' has the flow into its port '{port}' (<{port}>), and module '{}' has \
-             an instance of it: the flow into a port of an instance is not supported",
-            target.name, parent.name,
-        );
-        if !self.errors.iter().any(|(_, said)| *said == error) {
-            self.errors.push((Some(inst.syntax().text_range()), error));
+        for flow in target_ast.syntax().descendants().filter_map(ast::PortFlow::cast) {
+            let port = port_of_flow(&flow).unwrap_or_default();
+            // the branch into the port has a potential of zero, which is written with the
+            // access function of the potential of the port
+            let net = target.nodes.iter().find(|node| node.is_port && *node.name == *port);
+            let what = match net {
+                // The reference node keeps no balance of what flows into it: the flow of
+                // the branch into such a port is all that the net which it is connected
+                // to carries to the reference node, and not what the instance takes.
+                Some(node) if node.is_gnd(self.tree) => "which that module declares ground",
+                Some(node) if self.potential_of(node).is_some() => continue,
+                _ => "which is no port of it that is one net with a potential",
+            };
+            let error = format!(
+                "module '{}' has the flow into '{port}' (<{port}>), {what}, and module '{}' \
+                 has an instance of it: such a flow is not supported in an instance",
+                target.name, parent.name,
+            );
+            if !self.errors.iter().any(|(_, said)| *said == error) {
+                self.errors.push((Some(inst.syntax().text_range()), error));
+            }
         }
     }
 
@@ -2482,7 +2600,21 @@ impl ElabCtx<'_> {
         prefix: &str,
         port: &str,
     ) -> String {
-        let mut own = format!("open__{}", port.replace(['[', ']'], "_"));
+        let own = format!("open__{}", port.replace(['[', ']'], "_"));
+        self.made_name(target_id, target, prefix, own, format!("net of the open port '{port}'"))
+    }
+
+    /// A name that is made for `item` of an instance: `own` behind the names of the
+    /// instances, with underscores at its end until neither the module of the instance has
+    /// an item of that name nor the module that is being flattened
+    fn made_name(
+        &mut self,
+        target_id: ItemTreeId<TreeModule>,
+        target: &TreeModule,
+        prefix: &str,
+        mut own: String,
+        item: String,
+    ) -> String {
         loop {
             let in_module = declared(self.tree, target, &Name::resolve(&own)).is_some()
                 || self.implicit.get(&target_id).is_some_and(|nets| nets.contains_key(&own));
@@ -2491,13 +2623,24 @@ impl ElabCtx<'_> {
             }
             own.push('_');
         }
-        let origin = Origin {
-            item: format!("net of the open port '{port}'"),
-            path: self.path.clone(),
-            module: target.name.to_string(),
-        };
+        let origin = Origin { item, path: self.path.clone(), module: target.name.to_string() };
         self.names.insert(format!("{prefix}{own}"), origin);
         ident(&format!("{prefix}{own}"))
+    }
+
+    /// The name of the branch that leads into a port of an instance whose flow the module
+    /// of the instance reads (see [`find_port_flow_holes`]): `flow__` and the name of the
+    /// port behind the names of the instances, as [`open_net`](Self::open_net) names the
+    /// net of a port that is left open.
+    fn flow_branch(
+        &mut self,
+        target_id: ItemTreeId<TreeModule>,
+        target: &TreeModule,
+        prefix: &str,
+        port: &str,
+    ) -> String {
+        let item = format!("branch of the flow into the port '{port}'");
+        self.made_name(target_id, target, prefix, format!("flow__{port}"), item)
     }
 
     fn render_instance_content(
@@ -2512,6 +2655,30 @@ impl ElabCtx<'_> {
         let mut scope = Scope::default();
         scope.given = param_binding.keys().map(|param| param.to_string()).collect();
         let mut extra_decls = Vec::new();
+        // the ports whose flow the module reads, and the branches that it declares for
+        // them: see `find_port_flow_holes`
+        let target_ast = self.module_ast(target.ast_id);
+        let flow_ports: HashSet<String> = target_ast
+            .syntax()
+            .descendants()
+            .filter_map(ast::PortFlow::cast)
+            .filter_map(|flow| port_of_flow(&flow))
+            .collect();
+        for item in target_ast.module_items() {
+            let ast::ModuleItem::BranchDecl(decl) = item else { continue };
+            let flow = decl.syntax().descendants().find_map(ast::PortFlow::cast);
+            let Some(port) = flow.and_then(|flow| port_of_flow(&flow)) else { continue };
+            let node = target.nodes.iter().find(|node| node.is_port && *node.name == *port);
+            let access = node
+                .and_then(|node| node.discipline(self.tree))
+                .and_then(|discipline| self.natures.get(&discipline)?.flow_access.clone())
+                .map(|access| access.to_string());
+            for name in decl.names() {
+                scope
+                    .port_branches
+                    .insert(name.as_name().to_string(), (port.clone(), access.clone()));
+            }
+        }
         // NOTE: a vectored port's bits beyond the first are appended to
         // `nodes` wherever their `[msb:lsb]` clause is declared in the
         // module body (see `ast::ModuleDecl::header_port_names`), so `nodes`
@@ -2563,9 +2730,17 @@ impl ElabCtx<'_> {
                 continue;
             }
             let ground = self.ground_port(node);
+            // A port whose flow the module reads is a net of the instance too. The branch
+            // that ties it to what it is connected to leads into the instance and has a
+            // name: its flow is the flow into the port.
+            let read = flow_ports.contains(&*node.name);
             let bound = match port_binding.get(&node.name) {
                 Some(PortBinding::Scalar(text)) => {
-                    match ground.clone().or_else(|| self.port_net(own_nets, &node.name, node)) {
+                    let own = ground
+                        .clone()
+                        .or_else(|| self.port_net(own_nets, &node.name, node))
+                        .or_else(|| self.potential_of(node).filter(|_| read));
+                    match own {
                         Some([discipline, access]) => {
                             let net = ident(&format!("{prefix}{}", node.name));
                             self.claim(&target, prefix, &node.name, "net");
@@ -2573,7 +2748,16 @@ impl ElabCtx<'_> {
                             if ground.is_some() {
                                 self.port_nets.push(format!("ground {net};"));
                             }
-                            self.port_nets.push(format!("analog {access}({net}, {text}) <+ 0;"));
+                            if read {
+                                let tie = self.flow_branch(target_id, &target, prefix, &node.name);
+                                self.port_nets.push(format!("branch ({text}, {net}) {tie};"));
+                                self.port_nets.push(format!("analog {access}({tie}) <+ 0;"));
+                                scope.port_flows.insert(node.name.to_string(), Some(tie));
+                                scope.port_outside.insert(node.name.to_string(), text.clone());
+                            } else {
+                                self.port_nets
+                                    .push(format!("analog {access}({net}, {text}) <+ 0;"));
+                            }
                             net
                         }
                         None => text.clone(),
@@ -2589,6 +2773,10 @@ impl ElabCtx<'_> {
                     net
                 }
                 _ => {
+                    // left open: no flow enters at the port
+                    if read {
+                        scope.port_flows.insert(node.name.to_string(), None);
+                    }
                     let fresh = self.open_net(target_id, &target, prefix, &node.name);
                     let discipline = node
                         .discipline(self.tree)
@@ -2693,6 +2881,14 @@ impl ElabCtx<'_> {
             }
         }
 
+        // A branch that the module declares for a port whose flow is read is the branch
+        // into that port, also for a path into the instance (`x1.pb`)
+        for (branch, (port, _)) in &scope.port_branches {
+            if let Some(Some(tie)) = scope.port_flows.get(port) {
+                scope.subst.insert(branch.clone(), tie.clone());
+            }
+        }
+
         // Bus *ports* are entirely handled above (per-bit) -- the bare
         // base name of a bus port never legally appears standalone in
         // Verilog-A (every use requires a bit-select), so it must not get
@@ -2704,6 +2900,10 @@ impl ElabCtx<'_> {
             let is_net = matches!(kind, "net" | "bus");
             let is_port = port_names.iter().any(|port| **port == *name);
             if is_port || (is_net && scope.subst.contains_key(&name)) {
+                continue;
+            }
+            // no item of its own: see above
+            if scope.port_branches.contains_key(&name) {
                 continue;
             }
             scope.subst.entry(name.clone()).or_insert_with(|| ident(&format!("{prefix}{name}")));
@@ -2962,6 +3162,18 @@ impl ElabCtx<'_> {
         let rest = found.map_or(names, |(_, rest)| rest);
         let scope = found.map(|(scope, _)| scope);
         let text = scope.and_then(|scope| {
+            // The port of an instance whose flow the module of the instance reads: the net
+            // that it is connected to, and not the net of the instance behind the branch
+            // whose flow is the flow into the port. "An access function in a module can
+            // have one or more hierarchical net references to nets in other module
+            // instances. In these cases, a new unnamed branch is created in the module
+            // containing the access function call." (Verilog-AMS 2023, 5.5.4) What such a
+            // branch carries does not enter the instance at its port.
+            if let [port] = *rest {
+                if let Some(net) = scope.port_outside.get(port) {
+                    return Some(net.clone());
+                }
+            }
             // a name of the module of the instance is that item of the instance, and a
             // name behind it is one of a named block: as in the text of the instance
             let first = scope.subst.get(rest[0])?;
@@ -2976,10 +3188,19 @@ impl ElabCtx<'_> {
             None => {
                 let is_bus_port = scope
                     .map_or(false, |scope| scope.bus_ports.contains_key(&Name::resolve(rest[0])));
+                let open_port = scope.and_then(|scope| scope.port_branches.get(rest[0]));
                 let message = if is_bus_port {
                     format!(
                         "path '{written}': '{}' is a bus port of an instance, and a path leads \
                          to one bit of it that an integer selects ('{written}[0]')",
+                        rest[0],
+                    )
+                } else if let Some((port, _)) = open_port {
+                    // such a branch of a port that is connected is in `subst`
+                    format!(
+                        "path '{written}': '{}' is a branch of the port '{port}' of an \
+                         instance, and that port is left open: no flow enters there, and a \
+                         path to such a branch is not supported",
                         rest[0],
                     )
                 } else {
@@ -4190,14 +4411,17 @@ endmodule
     }
 
     // "The port access function accesses the flow into a port of a module." (Verilog-AMS
-    // 2023, 5.4.3) The flow into a port of an instance is not told apart from the other
-    // flows at the net that the port is connected to: a module that has the flow into one
-    // of its ports is refused as the module of an instance. The port of an instance in a
-    // port access function is refused by the standard: "the port reference many not use
-    // hierarchical specifications, i.e., it must be a declared port of the module in which
-    // the port access function is used" (5.5.1). On its own such a module is compiled.
+    // 2023, 5.4.3) In the module that is flattened the branches of an instance are at the
+    // net that its port is connected to, beside the other branches there. So a port of an
+    // instance whose flow the module of the instance reads is a net of the instance, a
+    // branch with a potential of zero leads to it from the net that the port is connected
+    // to, and the flow into the port is the flow of that branch: in `I(<p>)` and in a
+    // branch that is declared for the port. No flow enters at a port that is left open.
+    // The port of an instance in a port access function is refused by the standard: "the
+    // port reference many not use hierarchical specifications, i.e., it must be a declared
+    // port of the module in which the port access function is used" (5.5.1).
     #[test]
-    fn the_flow_into_a_port_of_an_instance_is_refused() {
+    fn the_flow_into_a_port_of_an_instance() {
         let leaf = |stmts: &str, decls: &str| {
             format!(
                 "`include \"disciplines.vams\"\nmodule leaf(p, q);\n    inout p, q;\n    \
@@ -4205,10 +4429,10 @@ endmodule
                  I(p, q) <+ V(p, q);\n        {stmts}\n    end\nendmodule\n"
             )
         };
-        let top = |stmts: &str| {
+        let top = |insts: &str, stmts: &str| {
             format!(
                 "module top(a, b);\n    inout a, b;\n    electrical a, b;\n    real x;\n    \
-                 leaf x1(a, b);\n    analog begin\n        I(a, b) <+ V(a, b);\n        \
+                 {insts}\n    analog begin\n        I(a, b) <+ V(a, b);\n        \
                  {stmts}\n    end\nendmodule\n"
             )
         };
@@ -4216,29 +4440,182 @@ endmodule
             Ok(_) => panic!("accepted {source}"),
             Err(error) => error.to_string(),
         };
+        let tail = |out: &str, lines: usize| {
+            let top = module_of(out, "top");
+            let all: Vec<&str> = top.lines().filter(|line| !line.trim().is_empty()).collect();
+            all[all.len() - lines..].join("\n")
+        };
+
         // the module of the instance reads the flow into its port
+        let out = flattened(&(leaf("ip = I(<p>);", "") + &top("leaf x1(a, b);", "")));
+        assert!(module_of(&out, "top").contains("x1__ip = I(x1__flow__p);"), "{out}");
         assert_eq!(
-            refused(leaf("ip = I(<p>);", "") + &top("")),
-            "module 'leaf' has the flow into its port 'p' (<p>), and module 'top' has an \
-             instance of it: the flow into a port of an instance is not supported\n   --> \
-             /root.va:16:5\n   |\n16 |     leaf x1(a, b);\n   |     ^^^^^^^^^^^^^^"
+            tail(&out, 3),
+            "electrical x1__p;\nbranch (a, x1__p) x1__flow__p;\nanalog V(x1__flow__p) <+ 0;"
         );
-        // it declares a port branch
+        // the other port is the net that it is connected to, as before
+        assert!(module_of(&out, "top").contains("I(x1__p, b) <+ V(x1__p, b);"), "{out}");
+        // on its own the module is what it was
+        assert!(module_of(&out, "leaf").contains("ip = I(<p>);"), "{out}");
+
+        // with white space and a comment in it, and twice
+        let reads = "ip = I ( < p /* the port */ > ) + I(<p>);";
+        let out = flattened(&(leaf(reads, "") + &top("leaf x1(a, b);", "")));
+        let twice = "x1__ip = I ( x1__flow__p ) + I(x1__flow__p);";
+        assert!(module_of(&out, "top").contains(twice), "{out}");
+        assert_eq!(out.matches("branch (a, x1__p) x1__flow__p;").count(), 1, "{out}");
+
+        // branches that the module declares for the port are that branch
+        let decls = "branch (<q>) pq, pr;";
+        let out = flattened(&(leaf("ip = I(pq) - I(pr);", decls) + &top("leaf x1(a, b);", "")));
+        assert!(module_of(&out, "top").contains("x1__ip = I(x1__flow__q) - I(x1__flow__q);"));
+        assert!(!module_of(&out, "top").contains("pq"), "{out}");
         assert_eq!(
-            refused(leaf("ip = I(pq);", "branch (<q>) pq;") + &top("")),
-            "module 'leaf' has the flow into its port 'q' (<q>), and module 'top' has an \
-             instance of it: the flow into a port of an instance is not supported\n   --> \
-             /root.va:16:5\n   |\n16 |     leaf x1(a, b);\n   |     ^^^^^^^^^^^^^^"
+            tail(&out, 3),
+            "electrical x1__q;\nbranch (b, x1__q) x1__flow__q;\nanalog V(x1__flow__q) <+ 0;"
         );
+
+        // two instances, and an instance of an array: each has its own
+        let out =
+            flattened(&(leaf("ip = I(<p>);", "") + &top("leaf x1(a, b); leaf y[0:1](b, a);", "")));
+        for branch in [
+            "branch (a, x1__p) x1__flow__p;",
+            "branch (b, y_0__p) y_0__flow__p;",
+            "branch (b, y_1__p) y_1__flow__p;",
+        ] {
+            assert_eq!(out.matches(branch).count(), 1, "{branch}: {out}");
+        }
+
+        // a port that is left open: no flow enters there
+        let out = flattened(
+            &(leaf("ip = I(<q>) + I(pq);", "branch (<q>) pq;") + &top("leaf x1(a);", "")),
+        );
+        assert!(module_of(&out, "top").contains("x1__ip = (0.0) + (0.0);"), "{out}");
+        assert!(!module_of(&out, "top").contains("flow__"), "{out}");
+
+        // the name of such a branch is that of a variable of a named block as well
+        let stmts = "begin : blk real pq; pq = 2.0; ip = abs(pq); end ip = ip + I(pq);";
+        let out = flattened(&(leaf(stmts, "branch (<q>) pq;") + &top("leaf x1(a);", "")));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("x1__ip = abs(pq); end x1__ip = x1__ip + (0.0);"), "{out}");
+        // a path to such a branch
+        let source = leaf("", "branch (<q>) pq;") + &top("leaf x1(a);", "x = I(x1.pq);");
+        assert_eq!(
+            refused(source),
+            "path 'x1.pq': 'pq' is a branch of the port 'q' of an instance, and that port is \
+             left open: no flow enters there, and a path to such a branch is not supported"
+        );
+
+        // a name of the module that the branch would have
+        let decls = "real flow__p;";
+        let out = flattened(&(leaf("ip = I(<p>);", decls) + &top("leaf x1(a, b);", "")));
+        assert!(module_of(&out, "top").contains("x1__ip = I(x1__flow__p_);"), "{out}");
+
+        // connections by name, a net that is declared ground, and both ports at one net
+        let out = flattened(&(leaf("ip = I(<p>);", "") + &top("leaf x1(.q(b), .p(a));", "")));
+        assert!(out.contains("branch (a, x1__p) x1__flow__p;"), "{out}");
+        let insts = "electrical gnd; ground gnd; leaf x1(gnd, b);";
+        let out = flattened(&(leaf("ip = I(<p>);", "") + &top(insts, "")));
+        assert_eq!(
+            tail(&out, 3),
+            "electrical x1__p;\nbranch (gnd, x1__p) x1__flow__p;\nanalog V(x1__flow__p) <+ 0;"
+        );
+        let out = flattened(&(leaf("ip = I(<p>) + I(<q>);", "") + &top("leaf x1(a, a);", "")));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("I(x1__p, x1__q) <+ V(x1__p, x1__q);"), "{out}");
+        assert!(top_text.contains("x1__ip = I(x1__flow__p) + I(x1__flow__q);"), "{out}");
+        assert_eq!(
+            tail(&out, 6),
+            "electrical x1__p;\nbranch (a, x1__p) x1__flow__p;\nanalog V(x1__flow__p) <+ 0;\n\
+             electrical x1__q;\nbranch (a, x1__q) x1__flow__q;\nanalog V(x1__flow__q) <+ 0;"
+        );
+
+        // an escaped name
+        let escaped = leaf("ip = I(<p>);", "")
+            .replace("I(<p>)", "I(<\\p+ >)")
+            .replace("I(p, q) <+ V(p, q)", "I(\\p+ , q) <+ V(\\p+ , q)")
+            .replace("p, q", "\\p+ , q");
+        let out = flattened(&(escaped + &top("leaf x1(a, b);", "")));
+        assert!(module_of(&out, "top").contains("x1__ip = I(\\x1__flow__p+ );"), "{out}");
+        assert_eq!(
+            tail(&out, 3),
+            "electrical \\x1__p+ ;\nbranch (a, \\x1__p+ ) \\x1__flow__p+ ;\n\
+             analog V(\\x1__flow__p+ ) <+ 0;"
+        );
+
+        // another discipline: the access functions are those of the port
+        let thermal = leaf("ip = Pwr(<p>);", "")
+            .replace("electrical p, q;", "electrical q; thermal p;")
+            .replace("I(p, q) <+ V(p, q);", "Pwr(p) <+ Temp(p); I(q) <+ V(q);");
+        let out = flattened(&(thermal + &top("thermal t; leaf x1(t, b);", "Pwr(t) <+ Temp(t);")));
+        assert!(module_of(&out, "top").contains("x1__ip = Pwr(x1__flow__p);"), "{out}");
+        assert_eq!(
+            tail(&out, 3),
+            "thermal x1__p;\nbranch (t, x1__p) x1__flow__p;\nanalog Temp(x1__flow__p) <+ 0;"
+        );
+
+        // a port of the module that has the instance, left open there, at such a port
+        let mid = "module mid(p, q, r);\n    inout p, q, r;\n    electrical p, q, r;\n    \
+                   leaf x(r, q);\n    analog I(p, q) <+ V(p, q);\nendmodule\n";
+        let out = flattened(&(leaf("ip = I(<p>);", "") + mid + &top("mid y1(a, b);", "")));
+        assert!(module_of(&out, "top").contains("y1__x__ip = I(y1__x__flow__p);"), "{out}");
+        assert_eq!(
+            tail(&out, 3),
+            "electrical y1__x__p;\nbranch (y1__open__r, y1__x__p) y1__x__flow__p;\n\
+             analog V(y1__x__flow__p) <+ 0;"
+        );
+
+        // "Potential and flow access for named and unnamed branches (including port
+        // branches) can be done hierarchically." (6.7.1)
+        let stmts = "x = I(x1.pq);";
+        let out =
+            flattened(&(leaf("ip = I(pq);", "branch (<q>) pq;") + &top("leaf x1(a, b);", stmts)));
+        assert!(module_of(&out, "top").contains("x = I(x1__flow__q);"), "{out}");
+
+        // A path to the port, in the module that has the instance: "a new unnamed branch
+        // is created in the module containing the access function call" (5.5.4). It is at
+        // the net that the port is connected to, and its flow does not enter the instance.
+        let stmts = "I(x1.p, b) <+ V(a, b); x = V(x1.p) + I(x1.p, x1.q);";
+        let out = flattened(&(leaf("ip = I(<p>);", "") + &top("leaf x1(a, b);", stmts)));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("I(a, b) <+ V(a, b); x = V(a) + I(a, b);"), "{out}");
+        assert!(top_text.contains("I(x1__p, b) <+ V(x1__p, b);"), "{out}");
+
+        // a port that the module of the instance declares ground: the flow of a branch
+        // into the reference node is not what the instance takes there
+        assert_eq!(
+            refused(leaf("ip = I(<p>);", "ground p;") + &top("leaf x1(a, b);", "")),
+            "module 'leaf' has the flow into 'p' (<p>), which that module declares ground, \
+             and module 'top' has an instance of it: such a flow is not supported in an \
+             instance\n   --> /root.va:16:5\n   |\n16 |     leaf x1(a, b);\n   |     \
+             ^^^^^^^^^^^^^^"
+        );
+        // a port whose discipline has no potential: the branch into it cannot be written
+        let flow_only = leaf("ip = I(<p>);", "")
+            .replace(
+                "module leaf",
+                "discipline flow_only\n    flow Current;\nenddiscipline\nmodule leaf",
+            )
+            .replace("electrical p, q;", "electrical q; flow_only p;")
+            .replace("I(p, q) <+ V(p, q);", "I(q) <+ V(q);");
+        assert_eq!(
+            refused(flow_only + &top("leaf x1(a, b);", "")),
+            "module 'leaf' has the flow into 'p' (<p>), which is no port of it that is one \
+             net with a potential, and module 'top' has an instance of it: such a flow is not \
+             supported in an instance\n   --> /root.va:19:5\n   |\n19 |     leaf x1(a, b);\n   \
+             |     ^^^^^^^^^^^^^^"
+        );
+
         // the module that has the instance names the port of the instance
         assert_eq!(
-            refused(leaf("", "") + &top("x = I(<x1.p>);")),
+            refused(leaf("", "") + &top("leaf x1(a, b);", "x = I(<x1.p>);")),
             "the flow into the port of an instance ('<x1.p>'): a port access function has a \
              port of the module that it is in\n   --> /root.va:19:15\n   |\n19 |         x = \
              I(<x1.p>);\n   |               ^^^^^^"
         );
         // the flow into a port of the module that has the instance is its own
-        let db = CompilationDB::new_virtual(&(leaf("", "") + &top("x = I(<a>);"))).unwrap();
+        let source = leaf("", "") + &top("leaf x1(a, b);", "x = I(<a>);");
+        let db = CompilationDB::new_virtual(&source).unwrap();
         assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
         // and the module that reads the flow into its port is compiled on its own
         let db = CompilationDB::new_virtual(&leaf("ip = I(<p>);", "")).unwrap();

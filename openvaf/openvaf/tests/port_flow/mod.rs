@@ -43,6 +43,9 @@
 use camino::Utf8PathBuf;
 use mini_harness::Result;
 
+mod of_instances;
+pub use of_instances::instances;
+
 use crate::compile_and_load_modules;
 use crate::ddt::{solve, Cx};
 use crate::load::{osdi_str, EvalFlags, OsdiDescriptor};
