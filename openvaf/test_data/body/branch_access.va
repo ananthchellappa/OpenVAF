@@ -4,5 +4,7 @@ module test;
         y = V(x);
         z = I(<x>);
         z = I(br_ab);
+        z = I(<t[1]>);
+        z = I(< t [ 2 - 1 ] >) + V(t[1]);
     end
 endmodule

@@ -1,0 +1,16 @@
+error: bus bit-select index out of range
+   --> /port_flow_bus_instance_errors.va:17:35
+   |
+17 |             I(o) <+ (2.0 + i) * I(<d[i + 1]>); // error: bus bit-select index out of range
+   |                                   ^^^^^^^^^^ index 2 out of range
+   |
+   = help: this bus was declared with width [0:1]
+
+error: bus bit-select index out of range
+   --> /port_flow_bus_instance_errors.va:18:19
+   |
+18 |         I(o) <+ I(<d[5]>); // error: bus bit-select index out of range
+   |                   ^^^^^^ index 5 out of range
+   |
+   = help: this bus was declared with width [0:1]
+

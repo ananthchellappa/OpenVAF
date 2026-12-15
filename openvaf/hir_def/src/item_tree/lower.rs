@@ -611,7 +611,22 @@ impl Ctx {
             .and_then(|kind| {
                 let res = match kind {
                     ast::BranchKind::PortFlow(flow) => {
-                        BranchKind::PortFlow(Path::resolve(flow.port()?)?)
+                        let port = flow.port()?;
+                        if flow.indices().next().is_some() {
+                            // `branch (<a[1]>) pa;`: what stands between `<` and `>`
+                            let text = flow.syntax().text().to_string();
+                            let bit: String = text
+                                .trim_start_matches('<')
+                                .trim_end_matches('>')
+                                .split_whitespace()
+                                .collect();
+                            self.tree.diagnostics.push(ItemTreeDiagnostic::PortBranchOfBit {
+                                ast_id: ast_id.into(),
+                                bit,
+                            });
+                            return None;
+                        }
+                        BranchKind::PortFlow(Path::resolve(port)?)
                     }
                     ast::BranchKind::NodeGnd(node) => {
                         BranchKind::NodeGnd(self.resolve_branch_endpoint(node, ast_id.into())?)
@@ -640,10 +655,22 @@ impl Ctx {
         if buses.is_empty() {
             return;
         }
+        // the branches that are declared for a bus port: reported here, and without a
+        // port for what follows
+        let mut of_bus_port = Vec::new();
         for item in dst {
             if let ModuleItem::Branch(id) = item {
                 let branch = &self.tree.data.branches[*id];
                 let ast_id = branch.ast_id.into();
+                if let BranchKind::PortFlow(port) = &branch.kind {
+                    let bus = port
+                        .as_ident()
+                        .and_then(|ident| buses.iter().find(|bus| bus.base_name == ident));
+                    if let Some(bus) = bus {
+                        of_bus_port.push((*id, bus.base_name.clone()));
+                        continue;
+                    }
+                }
                 let endpoints: Vec<&Path> = match &branch.kind {
                     BranchKind::PortFlow(p) | BranchKind::NodeGnd(p) => vec![p],
                     BranchKind::Nodes(p1, p2) => vec![p1, p2],
@@ -678,6 +705,15 @@ impl Ctx {
                     }
                 }
             }
+        }
+        for (id, bus_name) in of_bus_port {
+            let ast_id = self.tree.data.branches[id].ast_id.into();
+            // once for a declaration with more than one name (`branch (<t>) p1, p2;`)
+            let reported = ItemTreeDiagnostic::PortBranchOfBus { ast_id, bus_name };
+            if !self.tree.diagnostics.contains(&reported) {
+                self.tree.diagnostics.push(reported);
+            }
+            self.tree.data.branches[id].kind = BranchKind::Missing;
         }
     }
 

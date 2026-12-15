@@ -1,0 +1,32 @@
+// The flow into a bit of a bus port, in a module that another module has an instance of. An
+// index that is no integer literal (a genvar of a loop) has its value where the body is
+// lowered: the text that is made of the instance has the flow of every bit of the bus for
+// it. An index that selects no bit is an error of the module on its own, at its place in
+// the source, and the module with the instance adds none.
+`include "disciplines.vams"
+
+module leaf(d, o);
+    inout [0:1] d;
+    inout o;
+    electrical [0:1] d;
+    electrical o;
+    genvar i;
+    analog begin
+        I(d[0], d[1]) <+ V(d[0], d[1]) / 2.0;
+        for (i = 0; i < 2; i = i + 1)
+            I(o) <+ (2.0 + i) * I(<d[i + 1]>); // error: bus bit-select index out of range
+        I(o) <+ I(<d[5]>); // error: bus bit-select index out of range
+    end
+endmodule
+
+module top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    electrical [0:1] w;
+    leaf x1(w, c);
+    leaf x2({a, b}, c);
+    analog begin
+        I(a, w[0]) <+ V(a, w[0]) / 2.0;
+        I(b, w[1]) <+ V(b, w[1]) / 2.0;
+    end
+endmodule

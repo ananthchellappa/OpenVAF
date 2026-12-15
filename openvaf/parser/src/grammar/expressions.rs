@@ -162,6 +162,14 @@ fn port_flow(p: &mut Parser) -> CompletedMarker {
     let m = p.start();
     p.bump(T![<]);
     path(p);
+    // a bit of a bus port: `<a[1]>` ("port_identifier [ constant_expression ]", Verilog-AMS
+    // 2023, Syntax 5-3). A second index is parsed as that of a bit-select is, and reported
+    // as that one is.
+    while p.at(T!['[']) {
+        p.bump(T!['[']);
+        expr(p);
+        p.expect(T![']']);
+    }
     p.expect(T![>]);
     m.complete(p, PORT_FLOW)
 }

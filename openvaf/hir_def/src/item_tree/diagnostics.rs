@@ -79,6 +79,45 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         "help: use '{bus_name}[i]' to select a single bit of the bus"
                     )])
             }
+            ItemTreeDiagnostic::PortBranchOfBus { ast_id, bus_name } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "a branch of the bus port '{bus_name}' is a vector branch, which is not \
+                         supported"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!(
+                            "'{bus_name}' is a bus: the branch has one flow for each bit"
+                        ),
+                    }])
+                    .with_notes(vec![format!(
+                        "help: the flow into a bit of the port is read without a branch: \
+                         I(<{bus_name}[i]>), with the access function of the flow of its discipline"
+                    )])
+            }
+            ItemTreeDiagnostic::PortBranchOfBit { ast_id, bit } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(format!(
+                        "a port branch is declared for a port, and '{bit}' is a bit of one"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "a branch of a bit of a port".to_owned(),
+                    }])
+                    .with_notes(vec![format!(
+                        "help: the flow into the bit is read without a branch: I(<{bit}>), with \
+                         the access function of the flow of its discipline"
+                    )])
+            }
             ItemTreeDiagnostic::NonConstantBranchBitSelect { ast_id } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);

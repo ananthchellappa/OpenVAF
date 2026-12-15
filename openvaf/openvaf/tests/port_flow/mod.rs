@@ -43,7 +43,9 @@
 use camino::Utf8PathBuf;
 use mini_harness::Result;
 
+mod of_bus_ports;
 mod of_instances;
+pub use of_bus_ports::bus_ports;
 pub use of_instances::instances;
 
 use crate::compile_and_load_modules;
@@ -288,6 +290,23 @@ const CASES: &[Case] = &[
     },
 ];
 
+/// The name of an unknown in the circuit. A module of [`of_bus_ports`] has one bus port in
+/// the place of the terminals a, b and c: a bit of it is the terminal at its place (`t[0]`,
+/// `u[0]` and `v[-1]` are `a`), in the name of a flow as well (`flow(<t[1]>)`,
+/// `flow(n1,t[1])`).
+fn in_circuit(node: &'static str) -> &'static str {
+    if !node.contains('[') {
+        return node;
+    }
+    let mut name = node.to_owned();
+    for (bus, lowest) in [("t", 0), ("u", 0), ("v", -1)] {
+        for (place, (terminal, ..)) in TERMINALS.iter().enumerate() {
+            name = name.replace(&format!("{bus}[{}]", lowest + place as i32), terminal);
+        }
+    }
+    Box::leak(name.into_boxed_str())
+}
+
 /// `pf(a, b, c)` with the declarations and the statements of the case
 fn src(case: &Case) -> String {
     text(case.decls, case.stmts)
@@ -376,12 +395,14 @@ fn operating_point_from(
             ["ia", "ib", "ic"].map(|name| instance.real_opvar(&model, desc.opvar_id(name)));
         Ok((sim, nodes, variables))
     };
-    let outside = |node: &str| TERMINALS.iter().find(|(name, ..)| *name == node);
+    let outside =
+        |node: &'static str| TERMINALS.iter().find(|(name, ..)| *name == in_circuit(node));
 
     let mut values: Vec<f64> = evaluate(&[])?
         .1
         .iter()
         .map(|node| {
+            let node = in_circuit(node);
             let at = |name: &str| {
                 let start = start?;
                 start.nodes.iter().position(|it| *it == name).map(|it| start.values[it])
@@ -428,6 +449,7 @@ fn operating_point_from(
             return Ok(Err(format!("the matrix of {nodes:?} has no inverse but for rounding")));
         }
         if solved {
+            let nodes = nodes.into_iter().map(in_circuit).collect();
             return Ok(Ok(Point { nodes, values, matrix, variables }));
         }
         let with_outside: Vec<Vec<Cx>> = matrix
@@ -459,14 +481,58 @@ pub fn into_a_port() -> Result<()> {
         return Ok(());
     }
 
+    let modules: Vec<InCircuit> = CASES
+        .iter()
+        .map(|case| InCircuit {
+            what: case.what,
+            text: src(case),
+            stmts: case.stmts,
+            reads: case.reads,
+            settings: case.settings,
+        })
+        .collect();
+    let (differences, _) = flows_in_the_circuit(&modules, "")?;
+    assert!(
+        differences.is_empty(),
+        "{} differences, the first of them:\n{}",
+        differences.len(),
+        differences[..differences.len().min(12)].join("\n")
+    );
+    Ok(())
+}
+
+/// A module `pf` for the circuit
+struct InCircuit {
+    what: &'static str,
+    text: String,
+    /// its statements as the case has them, with the terminals a, b and c: for the message,
+    /// and for which of ia, ib and ic the module assigns
+    stmts: &'static str,
+    /// the terminals whose flow is read
+    reads: &'static [&'static str],
+    /// values of r1 and r2, each with the unknowns of that instance in the order of their
+    /// names
+    settings: &'static [(f64, f64, &'static [&'static str])],
+}
+
+/// Each module in the circuit, with `-s` and without, for each of its settings, with one
+/// device and with three in parallel: what differs from the flow through the conductance
+/// in front of each terminal whose flow is read (see the head of this file), and the
+/// operating point of each (`None` where the circuit was not solved), in that order.
+/// `tag` tells the files of one test from those of another.
+fn flows_in_the_circuit(
+    modules: &[InCircuit],
+    tag: &str,
+) -> Result<(Vec<String>, Vec<Option<Point>>)> {
     let mut differences: Vec<String> = Vec::new();
+    let mut points = Vec::new();
     let near =
         |found: f64, expected: f64| (found - expected).abs() <= 1e-9 * (1.0 + expected.abs());
     for compact in [true, false] {
-        for (k, case) in CASES.iter().enumerate() {
+        for (k, case) in modules.iter().enumerate() {
             let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
-                .join(format!("openvaf_port_flow_{compact}_{k}.va"));
-            std::fs::write(&root_file, src(case))?;
+                .join(format!("openvaf_port_flow_{tag}{compact}_{k}.va"));
+            std::fs::write(&root_file, &case.text)?;
             let libs = compile_and_load_modules(&root_file, compact);
             let desc: &OsdiDescriptor =
                 libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == "pf").unwrap();
@@ -480,6 +546,7 @@ pub fn into_a_port() -> Result<()> {
                         Ok(point) => point,
                         Err(wrong) => {
                             differences.push(format!("{at}: {wrong}"));
+                            points.push(None);
                             continue;
                         }
                     };
@@ -584,17 +651,12 @@ pub fn into_a_port() -> Result<()> {
                             }
                         }
                     }
+                    points.push(Some(point));
                 }
             }
         }
     }
-    assert!(
-        differences.is_empty(),
-        "{} differences, the first of them:\n{}",
-        differences.len(),
-        differences[..differences.len().min(12)].join("\n")
-    );
-    Ok(())
+    Ok((differences, points))
 }
 
 struct NoiseCase {

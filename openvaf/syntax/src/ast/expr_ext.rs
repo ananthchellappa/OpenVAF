@@ -498,6 +498,14 @@ impl ast::BitSelectExpr {
     }
 }
 
+impl ast::PortFlow {
+    /// The indices of `<a[1]>`, the flow into a bit of a bus port: none for the flow into a
+    /// port (`<a>`), one for a bit, and what else is written (`<a[1][0]>`).
+    pub fn indices(&self) -> ast::AstChildren<ast::Expr> {
+        support::children(self.syntax())
+    }
+}
+
 impl ast::SelectExpr {
     pub fn then_val(&self) -> Option<ast::Expr> {
         support::children(self.syntax()).nth(1)

@@ -66,10 +66,13 @@ pub enum Expr {
     },
     /// A vectored-net bit-select, e.g. `bus[2]`, or an element of an array, `x[i]`. An
     /// array with more than one range has an index for each of them: `x[i][j]`. There is
-    /// at least one index.
+    /// at least one index. With `port` it is the flow into a bit of a bus port, `<bus[2]>`
+    /// ("port_identifier [ constant_expression ]", Verilog-AMS 2023, Syntax 5-3), as
+    /// `Path` with `port` is the flow into a port.
     BitSelect {
         base: Path,
         indices: Vec<ExprId>,
+        port: bool,
     },
     BinaryOp {
         lhs: ExprId,

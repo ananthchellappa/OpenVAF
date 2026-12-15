@@ -3084,6 +3084,7 @@ harness! {
         Test::new("port_flow_ties", &port_flow::ties),
         Test::new("port_flow_ties_generated", &port_flow::ties_generated),
         Test::new("port_flow_instances", &port_flow::instances),
+        Test::new("port_flow_bus_ports", &port_flow::bus_ports),
         Test::new("switch_opens", &switch::opens),
         Test::new("switch_later", &switch::later),
         Test::new("tie_flow_read", &tie_flow::read),

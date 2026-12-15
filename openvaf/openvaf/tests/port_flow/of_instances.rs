@@ -121,6 +121,71 @@ module heat(t, o);
         I(o) <+ 0.25 * Pwr(<t>);
     end
 endmodule
+
+// a bus port: a conductance, a capacitance and noise between its bits, a conductance at
+// the bit 1; into o a part of the flow into each bit
+module sense_bus(d, o);
+    inout [0:1] d;
+    inout o;
+    electrical [0:1] d;
+    electrical o;
+    analog begin
+        I(d[0], d[1]) <+ 0.5 * V(d[0], d[1]) + white_noise(1e-18, "rs") + ddt(1e-3 * V(d[0], d[1]));
+        I(d[1]) <+ 0.25 * V(d[1]);
+        I(o) <+ 0.5 * I(<d[0]>) + 0.125 * I(<d[1]>);
+    end
+endmodule
+
+// the same with the bit that a genvar selects
+module sense_loop(d, o);
+    inout [0:1] d;
+    inout o;
+    electrical [0:1] d;
+    electrical o;
+    genvar i;
+    analog begin
+        I(d[0], d[1]) <+ 0.5 * V(d[0], d[1]) + white_noise(1e-18, "rs") + ddt(1e-3 * V(d[0], d[1]));
+        I(d[1]) <+ 0.25 * V(d[1]);
+        for (i = 0; i < 2; i = i + 1)
+            I(o) <+ (0.5 - 0.375 * i) * I(<d[i]>);
+    end
+endmodule
+
+// one bit of three is read, of a range that falls
+module sense_bit(d, o);
+    inout [2:0] d;
+    inout o;
+    electrical [2:0] d;
+    electrical o;
+    analog begin
+        I(d[2], d[0]) <+ 0.5 * V(d[2], d[0]) + white_noise(1e-18, "rs");
+        I(d[1]) <+ 0.25 * V(d[1]);
+        I(o) <+ 0.5 * I(<d[2]>);
+    end
+endmodule
+
+// the same with an index that is a constant expression
+module sense_expr(d, o);
+    inout [2:0] d;
+    inout o;
+    electrical [2:0] d;
+    electrical o;
+    analog begin
+        I(d[2], d[0]) <+ 0.5 * V(d[2], d[0]) + white_noise(1e-18, "rs");
+        I(d[1]) <+ 0.25 * V(d[1]);
+        I(o) <+ 0.5 * I(<d[3 - 1]>);
+    end
+endmodule
+
+// its bus port is the bus port of an instance of sense_bus
+module mid_bus(e, o);
+    inout [0:1] e;
+    inout o;
+    electrical [0:1] e;
+    electrical o;
+    sense_bus x(e, o);
+    analog I(e[0], e[1]) <+ V(e[0], e[1]) / 8.0;
+endmodule
 "#;
 
 struct Case {
@@ -135,6 +200,22 @@ struct Case {
     reads: &'static [&'static str],
     /// the unknowns of an instance of `pf`, in the order of their names
     unknowns: &'static [&'static str],
+}
+
+/// One instance of `sense_bus` or `sense_loop` with the bits of its bus port at `d0` and
+/// `d1` and its output at `o`, in a twin: `x` and `y` are the nets behind the sources of 0 V
+/// in front of the two bits
+#[rustfmt::skip]
+macro_rules! sense_bus_twin {
+    ($d0:literal, $d1:literal, $o:literal, $x:literal, $y:literal) => {
+        concat!(
+            "V(", $d0, ", ", $x, ") <+ zero; V(", $d1, ", ", $y, ") <+ zero; ",
+            "I(", $x, ", ", $y, ") <+ 0.5 * V(", $x, ", ", $y, ") + white_noise(1e-18, \"rs\") \
+             + ddt(1e-3 * V(", $x, ", ", $y, ")); ",
+            "I(", $y, ") <+ 0.25 * V(", $y, "); ",
+            "I(", $o, ") <+ 0.5 * I(", $d0, ", ", $x, ") + 0.125 * I(", $d1, ", ", $y, "); "
+        )
+    };
 }
 
 /// One instance of `sense` between `p` and `n` with its output at `o`, in a twin: `x` is
@@ -353,7 +434,197 @@ const CASES: &[Case] = &[
         reads: &[],
         unknowns: &["a", "b", "c", "flow(x1__flow__p)", "n1", "x1__p"],
     },
+    // The flow into a bit of a bus port: "analog_port_reference ::= port_identifier |
+    // port_identifier [ constant_expression ] | ..." (Syntax 5-3)
+    Case {
+        what: "the bits of a bus port at two ports",
+        decls: "sense_bus x1({a, b}, c);",
+        stmts: "",
+        twin_decls: "electrical x, y;",
+        twin_stmts: sense_bus_twin!("a", "b", "c", "x", "y"),
+        reads: &[],
+        unknowns: BUS_UNKNOWNS,
+    },
+    Case {
+        what: "the bit that a genvar selects",
+        decls: "sense_loop x1({a, b}, c);",
+        stmts: "",
+        twin_decls: "electrical x, y;",
+        twin_stmts: sense_bus_twin!("a", "b", "c", "x", "y"),
+        reads: &[],
+        unknowns: BUS_UNKNOWNS,
+    },
+    Case {
+        what: "a bus port at a bus of the module, against its order, with a genvar",
+        decls: "electrical [1:0] w; sense_loop x1(w, c);",
+        stmts: "I(a, w[1]) <+ V(a, w[1]) / 2.0; I(b, w[0]) <+ V(b, w[0]) / 4.0;",
+        twin_decls: "electrical w1, w0, x, y;",
+        twin_stmts: concat!(
+            "I(a, w1) <+ V(a, w1) / 2.0; I(b, w0) <+ V(b, w0) / 4.0; ",
+            sense_bus_twin!("w1", "w0", "c", "x", "y")
+        ),
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(x1__flow__d__0)",
+            "flow(x1__flow__d__1)",
+            "w[0]",
+            "w[1]",
+            "x1__d[0]",
+            "x1__d[1]",
+        ],
+    },
+    Case {
+        what: "one bit of three is read",
+        decls: "sense_bit x1({a, n1, b}, c);",
+        stmts: "",
+        twin_decls: "electrical x;",
+        twin_stmts: "V(a, x) <+ zero; I(x, b) <+ 0.5 * V(x, b) + white_noise(1e-18, \"rs\"); \
+                     I(n1) <+ 0.25 * V(n1); I(c) <+ 0.5 * I(a, x);",
+        reads: &[],
+        unknowns: &["a", "b", "c", "flow(x1__flow__d__2)", "n1", "x1__d[2]"],
+    },
+    // An index that is no integer literal has its value where the body is lowered: every
+    // bit of the port is behind a branch then
+    Case {
+        what: "one bit of three is read, by a constant expression",
+        decls: "sense_expr x1({a, n1, b}, c);",
+        stmts: "",
+        twin_decls: "electrical x;",
+        twin_stmts: "V(a, x) <+ zero; I(x, b) <+ 0.5 * V(x, b) + white_noise(1e-18, \"rs\"); \
+                     I(n1) <+ 0.25 * V(n1); I(c) <+ 0.5 * I(a, x);",
+        reads: &[],
+        unknowns: &["a", "b", "c", "flow(x1__flow__d__2)", "n1", "x1__d[2]"],
+    },
+    Case {
+        what: "two instances with a bus port, and an array of them",
+        decls: "sense_bus x1({a, n1}, c); sense_loop x2({n1, b}, c); sense_bus y[0:1]({a, b}, c);",
+        stmts: "",
+        twin_decls: "electrical x, y, x2, y2, x3, y3, x4, y4;",
+        twin_stmts: concat!(
+            sense_bus_twin!("a", "n1", "c", "x", "y"),
+            sense_bus_twin!("n1", "b", "c", "x2", "y2"),
+            sense_bus_twin!("a", "b", "c", "x3", "y3"),
+            sense_bus_twin!("a", "b", "c", "x4", "y4")
+        ),
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(x1__flow__d__0)",
+            "flow(x1__flow__d__1)",
+            "flow(x2__flow__d__0)",
+            "flow(x2__flow__d__1)",
+            "flow(y_0__flow__d__0)",
+            "flow(y_0__flow__d__1)",
+            "flow(y_1__flow__d__0)",
+            "flow(y_1__flow__d__1)",
+            "n1",
+            "x1__d[0]",
+            "x1__d[1]",
+            "x2__d[0]",
+            "x2__d[1]",
+            "y_0__d[0]",
+            "y_0__d[1]",
+            "y_1__d[0]",
+            "y_1__d[1]",
+        ],
+    },
+    Case {
+        what: "a bus port that nothing is connected to",
+        decls: "sense_loop x1(.o(c));",
+        stmts: "I(a, b) <+ V(a, b) / 2.0;",
+        twin_decls: "electrical x, y;",
+        twin_stmts: "I(a, b) <+ V(a, b) / 2.0; \
+                     I(x, y) <+ 0.5 * V(x, y) + white_noise(1e-18, \"rs\") + ddt(1e-3 * V(x, y)); \
+                     I(y) <+ 0.25 * V(y);",
+        reads: &[],
+        unknowns: &["a", "b", "c", "x1__d[0]", "x1__d[1]"],
+    },
+    Case {
+        what: "both bits at one net",
+        decls: "sense_bus x1({a, a}, c);",
+        stmts: "I(a, b) <+ V(a, b) / 2.0;",
+        twin_decls: "electrical x, y;",
+        twin_stmts: concat!("I(a, b) <+ V(a, b) / 2.0; ", sense_bus_twin!("a", "a", "c", "x", "y")),
+        reads: &[],
+        unknowns: BUS_UNKNOWNS,
+    },
+    Case {
+        what: "the bus port of an instance in an instance",
+        decls: "mid_bus y1({a, b}, c);",
+        stmts: "",
+        twin_decls: "electrical x, y;",
+        twin_stmts: concat!(
+            "I(a, b) <+ V(a, b) / 8.0; ",
+            sense_bus_twin!("a", "b", "c", "x", "y")
+        ),
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(y1__x__flow__d__0)",
+            "flow(y1__x__flow__d__1)",
+            "y1__x__d[0]",
+            "y1__x__d[1]",
+        ],
+    },
+    // "In these cases, a new unnamed branch is created in the module containing the access
+    // function call." (5.5.4): what the module contributes at the bit of an instance by a
+    // path is no flow into that instance
+    Case {
+        what: "a flow that the module contributes at a bit of an instance, by a path",
+        decls: "sense_bus x1({a, b}, n1);",
+        stmts: "I(n1, c) <+ V(n1, c); I(x1.d[0], c) <+ V(x1.d[0], x1.d[1]) / 4.0;",
+        twin_decls: "electrical x, y;",
+        twin_stmts: concat!(
+            "I(n1, c) <+ V(n1, c); I(a, c) <+ V(a, b) / 4.0; ",
+            sense_bus_twin!("a", "b", "n1", "x", "y")
+        ),
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(x1__flow__d__0)",
+            "flow(x1__flow__d__1)",
+            "n1",
+            "x1__d[0]",
+            "x1__d[1]",
+        ],
+    },
+    Case {
+        what: "the flow into a port of the module and into the bit of an instance at it",
+        decls: "sense_bus x1({a, b}, c);",
+        stmts: "I(a, b) <+ V(a, b) / 4.0; I(c) <+ 0.125 * I(<a>);",
+        twin_decls: "electrical x, y;",
+        twin_stmts: concat!(
+            "I(a, b) <+ V(a, b) / 4.0; I(c) <+ 0.125 * I(<a>); ",
+            sense_bus_twin!("a", "b", "c", "x", "y")
+        ),
+        reads: &["a"],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(<a>)",
+            "flow(x1__flow__d__0)",
+            "flow(x1__flow__d__1)",
+            // the noise of the instance is in the flow into a, which is in an equation
+            "implicit_equation_0",
+            "x1__d[0]",
+            "x1__d[1]",
+        ],
+    },
 ];
+
+/// The unknowns of `pf` with one instance `x1` of `sense_bus` or `sense_loop`
+const BUS_UNKNOWNS: &[&str] =
+    &["a", "b", "c", "flow(x1__flow__d__0)", "flow(x1__flow__d__1)", "x1__d[0]", "x1__d[1]"];
 
 fn text(case: &Case) -> String {
     format!(

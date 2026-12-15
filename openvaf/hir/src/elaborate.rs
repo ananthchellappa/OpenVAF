@@ -379,6 +379,14 @@ struct BusPort {
     by_index: Option<ByIndex>,
     /// A bit has a net that was made for a port that is left open, here or further up
     open: bool,
+    /// The bits whose flow the module of the instance reads (`I(<d[1]>)`), where its
+    /// items are written as those of an instance: each with the branch whose flow is the
+    /// flow into the bit, or `None` for a bit that nothing is connected to, where no flow
+    /// enters. See [`find_port_flow_holes`].
+    flows: BTreeMap<i32, Option<String>>,
+    /// The net that such a bit is connected to: what a path to the bit is, which is
+    /// written outside of the instance (see [`ElabCtx::flat_bus_port_bit`])
+    outside: BTreeMap<i32, String>,
 }
 
 /// A bit of a bus port whose index is no integer literal (`p[i+1]` with a genvar,
@@ -879,8 +887,16 @@ fn find_detection_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
 /// flow enters at a port that is left open: `I(<q>)` and `I(qb)` are `(0.0)` there. The
 /// name of such a branch can be that of a variable of a named block as well, so only the
 /// access function of the flow of the port makes `qb` that branch here.
+///
+/// The flow into a bit of a bus port (`I(<d[1]>)`) is the flow of the branch into that
+/// bit. An index that is no integer literal (a genvar of a loop, a constant expression)
+/// has its value where the body is lowered, so the flow is written for every value that
+/// selects a bit: `((i) == 0 ? I(tie0) : ((i) == 1 ? I(tie1) : 0.0))`. An index that
+/// selects no bit of the bus is an error of the module on its own, with its place in the
+/// source.
 fn find_port_flow_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)> {
-    if scope.port_flows.is_empty() {
+    let bus_flows = scope.bus_ports.values().any(|port| !port.flows.is_empty());
+    if scope.port_flows.is_empty() && !bus_flows {
         return Vec::new();
     }
     let spans = token_spans(text);
@@ -909,6 +925,81 @@ fn find_port_flow_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
             continue;
         }
         let first = next_token(open + 1);
+        // `access ( < port [ index ] > )`, with a bit of a bus port
+        if kind(first) == Some(TokenKind::Lt) {
+            let port = next_token(first + 1);
+            let bracket = next_token(port + 1);
+            let flows = name(port)
+                .filter(|_| kind(bracket) == Some(TokenKind::OpenBracket))
+                .and_then(|port| scope.bus_ports.get(&Name::resolve(port)))
+                .map(|port| &port.flows);
+            if let Some(flows) = flows {
+                // the bracket that closes the index, and the tokens of the index
+                let mut depth = 1;
+                let mut index: Vec<usize> = Vec::new();
+                let mut closing = bracket + 1;
+                while let Some(kind) = kind(closing) {
+                    match kind {
+                        TokenKind::OpenBracket => depth += 1,
+                        TokenKind::CloseBracket => depth -= 1,
+                        _ => (),
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                    if !is_trivia(kind) {
+                        index.push(closing);
+                    }
+                    closing += 1;
+                }
+                let gt = next_token(closing + 1);
+                let close = next_token(gt + 1);
+                let (Some(&first_of_index), Some(&last_of_index)) = (index.first(), index.last())
+                else {
+                    continue;
+                };
+                if depth != 0
+                    || kind(gt) != Some(TokenKind::Gt)
+                    || kind(close) != Some(TokenKind::CloseParen)
+                {
+                    continue;
+                }
+                let token = |i: usize| &text[spans[i].0..spans[i].1];
+                let literal: Option<i32> = match index[..] {
+                    [literal] => token(literal).parse().ok(),
+                    [minus, literal] if kind(minus) == Some(TokenKind::Minus) => {
+                        token(literal).parse::<i32>().ok().map(|bit| -bit)
+                    }
+                    _ => None,
+                };
+                let call = start..spans[close].1;
+                match literal {
+                    Some(bit) => match flows.get(&bit) {
+                        Some(Some(tie)) => holes.push((spans[first].0..spans[gt].1, tie.clone())),
+                        Some(None) => holes.push((call, "(0.0)".to_owned())),
+                        // no bit of the bus: reported for the module on its own
+                        None => (),
+                    },
+                    None => {
+                        // the names in the index are those of the instance (its genvars)
+                        let index = &text[spans[first_of_index].0..spans[last_of_index].1];
+                        let index = apply_rename(index, scope);
+                        let access = apply_rename(&text[start..spans[i].1], scope);
+                        let mut flow = "0.0".to_owned();
+                        for (bit, tie) in flows.iter().rev() {
+                            let of_bit = match tie {
+                                Some(tie) => format!("{access}({tie})"),
+                                None => "0.0".to_owned(),
+                            };
+                            let bit = if *bit < 0 { format!("({bit})") } else { bit.to_string() };
+                            flow = format!("(({index}) == {bit} ? {of_bit} : {flow})");
+                        }
+                        holes.push((call, flow));
+                    }
+                }
+                continue;
+            }
+        }
         // `access ( < port > )`, or `access ( branch )` with a branch of a port
         let (port, inner, close) = if kind(first) == Some(TokenKind::Lt) {
             let port = next_token(first + 1);
@@ -2465,9 +2556,14 @@ impl ElabCtx<'_> {
     ) {
         for flow in target_ast.syntax().descendants().filter_map(ast::PortFlow::cast) {
             let port = port_of_flow(&flow).unwrap_or_default();
-            // the branch into the port has a potential of zero, which is written with the
-            // access function of the potential of the port
-            let net = target.nodes.iter().find(|node| node.is_port && *node.name == *port);
+            // The branch into the port has a potential of zero, which is written with the
+            // access function of the potential of the port; for a bit of a bus port
+            // (`<d[1]>`) it is the same for every bit. (A file with an error is not
+            // flattened: a bus port without an index and a port with one that is no bus
+            // do not come here.)
+            let bus = target.buses.iter().find(|bus| *bus.base_name == *port);
+            let name = bus.map_or(Name::resolve(&port), |bus| bus.bit_name(bus.msb));
+            let net = target.nodes.iter().find(|node| node.is_port && node.name == name);
             let what = match net {
                 // The reference node keeps no balance of what flows into it: the flow of
                 // the branch into such a port is all that the net which it is connected
@@ -2632,15 +2728,26 @@ impl ElabCtx<'_> {
     /// of the instance reads (see [`find_port_flow_holes`]): `flow__` and the name of the
     /// port behind the names of the instances, as [`open_net`](Self::open_net) names the
     /// net of a port that is left open.
+    ///
+    /// For a bit of a bus port the index follows, behind `__`: `flow__d__1`, and
+    /// `flow__d__m1` for the bit -1, since a minus is no part of a name.
     fn flow_branch(
         &mut self,
         target_id: ItemTreeId<TreeModule>,
         target: &TreeModule,
         prefix: &str,
         port: &str,
+        bit: Option<i32>,
     ) -> String {
-        let item = format!("branch of the flow into the port '{port}'");
-        self.made_name(target_id, target, prefix, format!("flow__{port}"), item)
+        let (own, item) = match bit {
+            None => (format!("flow__{port}"), format!("the port '{port}'")),
+            Some(bit) => {
+                let sign = if bit < 0 { "m" } else { "" };
+                let own = format!("flow__{port}__{sign}{}", bit.unsigned_abs());
+                (own, format!("the bit '{port}[{bit}]'"))
+            }
+        };
+        self.made_name(target_id, target, prefix, own, format!("branch of the flow into {item}"))
     }
 
     fn render_instance_content(
@@ -2664,6 +2771,35 @@ impl ElabCtx<'_> {
             .filter_map(ast::PortFlow::cast)
             .filter_map(|flow| port_of_flow(&flow))
             .collect();
+        // The bits of a bus port whose flow it reads (`I(<d[1]>)`), by the name of the
+        // bus: `None` for all of them, where an index is no integer literal and has its
+        // value where the body is lowered
+        let mut flow_bits: HashMap<String, Option<BTreeSet<i32>>> = HashMap::new();
+        for flow in target_ast.syntax().descendants().filter_map(ast::PortFlow::cast) {
+            let Some(port) = port_of_flow(&flow) else { continue };
+            let mut indices = flow.indices();
+            let Some(index) = indices.next() else { continue };
+            let index = index.syntax().text().to_string();
+            let tokens: Vec<&str> = token_spans(&index)
+                .into_iter()
+                .filter(|span| !is_trivia(span.2))
+                .map(|(start, end, _)| &index[start..end])
+                .collect();
+            let bit: Option<i32> = match tokens[..] {
+                [literal] => literal.parse().ok(),
+                ["-", literal] => literal.parse::<i32>().ok().map(|bit| -bit),
+                _ => None,
+            };
+            let bits = flow_bits.entry(port).or_insert_with(|| Some(BTreeSet::new()));
+            match (bit, indices.next()) {
+                (Some(bit), None) => {
+                    if let Some(bits) = bits {
+                        bits.insert(bit);
+                    }
+                }
+                _ => *bits = None,
+            }
+        }
         for item in target_ast.module_items() {
             let ast::ModuleItem::BranchDecl(decl) = item else { continue };
             let flow = decl.syntax().descendants().find_map(ast::PortFlow::cast);
@@ -2749,7 +2885,8 @@ impl ElabCtx<'_> {
                                 self.port_nets.push(format!("ground {net};"));
                             }
                             if read {
-                                let tie = self.flow_branch(target_id, &target, prefix, &node.name);
+                                let tie =
+                                    self.flow_branch(target_id, &target, prefix, &node.name, None);
                                 self.port_nets.push(format!("branch ({text}, {net}) {tie};"));
                                 self.port_nets.push(format!("analog {access}({tie}) <+ 0;"));
                                 scope.port_flows.insert(node.name.to_string(), Some(tie));
@@ -2809,9 +2946,24 @@ impl ElabCtx<'_> {
             let first = target.nodes.iter().find(|node| node.name == bus.bit_name(bus.msb));
             // a bus port that is declared ground: every bit of it is the reference node
             let ground = first.and_then(|node| self.ground_port(node));
+            // A bus port with a bit whose flow the module reads is a bus of the instance
+            // too. The branch that ties such a bit to what it is connected to leads into
+            // the instance and has a name: its flow is the flow into the bit.
+            let read = flow_bits.get(&*bus.base_name);
+            let is_read = |bit: i32| {
+                read.map_or(false, |bits| match bits {
+                    Some(bits) => bits.contains(&bit),
+                    None => true,
+                })
+            };
             let own = ground
                 .clone()
-                .or_else(|| first.and_then(|node| self.port_net(own_nets, &bus.base_name, node)));
+                .or_else(|| first.and_then(|node| self.port_net(own_nets, &bus.base_name, node)))
+                .or_else(|| {
+                    first.and_then(|node| self.potential_of(node)).filter(|_| read.is_some())
+                });
+            let mut flows = BTreeMap::new();
+            let mut outside = BTreeMap::new();
             if let Some([discipline, access]) = &own {
                 let net = ident(&format!("{prefix}{}", bus.base_name));
                 self.claim(&target, prefix, &bus.base_name, "bus");
@@ -2820,9 +2972,24 @@ impl ElabCtx<'_> {
                     self.port_nets.push(format!("ground [{}:{}] {net};", bus.msb, bus.lsb));
                 }
                 for bit in lo..=hi {
-                    if let Some(bound) = bound_bits.get(&bit) {
-                        self.port_nets
-                            .push(format!("analog {access}({net}[{bit}], {bound}) <+ 0;"));
+                    let read = is_read(bit);
+                    match bound_bits.get(&bit) {
+                        Some(bound) if read => {
+                            let port = &bus.base_name;
+                            let tie = self.flow_branch(target_id, &target, prefix, port, Some(bit));
+                            self.port_nets.push(format!("branch ({bound}, {net}[{bit}]) {tie};"));
+                            self.port_nets.push(format!("analog {access}({tie}) <+ 0;"));
+                            flows.insert(bit, Some(tie));
+                            outside.insert(bit, bound.clone());
+                        }
+                        Some(bound) => self
+                            .port_nets
+                            .push(format!("analog {access}({net}[{bit}], {bound}) <+ 0;")),
+                        // left open: no flow enters at the bit
+                        None if read => {
+                            flows.insert(bit, None);
+                        }
+                        None => (),
                     }
                     bits.insert(bit, format!("{net}[{bit}]"));
                 }
@@ -2846,7 +3013,8 @@ impl ElabCtx<'_> {
             }
             let by_index = ByIndex::new(&bits);
             let open = bits.values().any(|net| self.open_nets.contains(net));
-            scope.bus_ports.insert(bus.base_name.clone(), BusPort { bits, by_index, open });
+            let port = BusPort { bits, by_index, open, flows, outside };
+            scope.bus_ports.insert(bus.base_name.clone(), port);
         }
 
         // A bit of a bus port that an index selects which is no integer literal is a
@@ -3134,7 +3302,10 @@ impl ElabCtx<'_> {
         }
         let close = tokens.next().filter(|span| span.2 == TokenKind::CloseBracket)?;
         let bit: i32 = behind[literal.0..literal.1].parse().ok()?;
-        let net = port.bits.get(&if negative { -bit } else { bit })?;
+        let bit = if negative { -bit } else { bit };
+        // a bit whose flow the module of the instance reads: the net that it is connected
+        // to, as for a port whose flow is read (see `flat_path`)
+        let net = port.outside.get(&bit).or_else(|| port.bits.get(&bit))?;
         Some((net.clone(), close.1))
     }
 
@@ -4620,6 +4791,216 @@ endmodule
         // and the module that reads the flow into its port is compiled on its own
         let db = CompilationDB::new_virtual(&leaf("ip = I(<p>);", "")).unwrap();
         assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
+    }
+
+    // The flow into a bit of a bus port of an instance: `I(<d[1]>)` in a module that
+    // another module has an instance of ("analog_port_reference ::= port_identifier |
+    // port_identifier [ constant_expression ] | ...", Verilog-AMS 2023, Syntax 5-3). The bus
+    // port is a bus of the instance, and each bit whose flow is read is behind a branch
+    // with a potential of zero, as a port whose flow is read is. An index that is no
+    // integer literal has its value where the body is lowered: every bit is behind such a
+    // branch then, and the flow is that of the branch whose bit the index is.
+    #[test]
+    fn the_flow_into_a_bit_of_a_bus_port_of_an_instance() {
+        let leaf = |range: &str, stmts: &str| {
+            format!(
+                "`include \"disciplines.vams\"\nmodule leaf(d, o);\n    inout {range} d;\n    \
+                 inout o;\n    electrical {range} d;\n    electrical o;\n    genvar i;\n    \
+                 real ip;\n    analog begin\n        {stmts}\n    end\nendmodule\n"
+            )
+        };
+        let top = |insts: &str, stmts: &str| {
+            format!(
+                "module top(a, b, c);\n    inout a, b, c;\n    electrical a, b, c;\n    \
+                 electrical [0:1] w;\n    real x;\n    {insts}\n    analog begin\n        \
+                 I(a, b) <+ V(a, b);\n        {stmts}\n    end\nendmodule\n"
+            )
+        };
+        let refused = |source: String| match CompilationDB::new_virtual(&source) {
+            Ok(_) => panic!("accepted {source}"),
+            Err(error) => error.to_string(),
+        };
+        let tail = |out: &str, lines: usize| {
+            let top = module_of(out, "top");
+            let all: Vec<&str> = top.lines().filter(|line| !line.trim().is_empty()).collect();
+            all[all.len() - lines..].join("\n")
+        };
+
+        // one bit is read: that bit is behind a branch, the other is tied as before
+        let stmts = "I(d[0], d[1]) <+ V(d[0], d[1]); ip = I(<d[0]>);";
+        let out = flattened(&(leaf("[0:1]", stmts) + &top("leaf x1({a, b}, c);", "")));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("x1__ip = I(x1__flow__d__0);"), "{out}");
+        assert!(top_text.contains("I(x1__d[0], x1__d[1]) <+ V(x1__d[0], x1__d[1]);"), "{out}");
+        assert_eq!(
+            tail(&out, 4),
+            "electrical [0:1] x1__d;\nbranch (a, x1__d[0]) x1__flow__d__0;\n\
+             analog V(x1__flow__d__0) <+ 0;\nanalog V(x1__d[1], b) <+ 0;"
+        );
+        // on its own the module is what it was
+        assert!(module_of(&out, "leaf").contains("ip = I(<d[0]>);"), "{out}");
+
+        // with white space and a comment in it, twice, and both bits
+        let stmts = "ip = I ( < d /* the bus */ [ 1 ] > ) + I(<d[1]>) - I(<d[0]>);";
+        let out = flattened(&(leaf("[0:1]", stmts) + &top("leaf x1(w, c);", "")));
+        let reads = "x1__ip = I ( x1__flow__d__1 ) + I(x1__flow__d__1) - I(x1__flow__d__0);";
+        assert!(module_of(&out, "top").contains(reads), "{out}");
+        assert_eq!(
+            tail(&out, 5),
+            "electrical [0:1] x1__d;\nbranch (w[0], x1__d[0]) x1__flow__d__0;\n\
+             analog V(x1__flow__d__0) <+ 0;\nbranch (w[1], x1__d[1]) x1__flow__d__1;\n\
+             analog V(x1__flow__d__1) <+ 0;"
+        );
+
+        // an index that is no integer literal: a genvar of a loop, a constant expression
+        let stmts = "for (i = 0; i < 2; i = i + 1) ip = ip + I(<d[i]>); ip = ip + I(<d[2 - 1]>);";
+        let out = flattened(&(leaf("[0:1]", stmts) + &top("leaf x1({b, a}, c);", "")));
+        let top_text = module_of(&out, "top");
+        let by_genvar = "x1__ip = x1__ip + ((x1__i) == 0 ? I(x1__flow__d__0) : ((x1__i) == 1 ? \
+                         I(x1__flow__d__1) : 0.0));";
+        assert!(top_text.contains(by_genvar), "{out}");
+        let by_expression = "x1__ip = x1__ip + ((2 - 1) == 0 ? I(x1__flow__d__0) : ((2 - 1) == 1 \
+                             ? I(x1__flow__d__1) : 0.0));";
+        assert!(top_text.contains(by_expression), "{out}");
+        assert_eq!(
+            tail(&out, 5),
+            "electrical [0:1] x1__d;\nbranch (b, x1__d[0]) x1__flow__d__0;\n\
+             analog V(x1__flow__d__0) <+ 0;\nbranch (a, x1__d[1]) x1__flow__d__1;\n\
+             analog V(x1__flow__d__1) <+ 0;"
+        );
+
+        // a range that falls and starts below zero: the name of a branch has no minus
+        let stmts = "ip = I(<d[-1]>); for (i = -1; i < 1; i = i + 1) ip = ip + I(<d[i]>);";
+        let out = flattened(&(leaf("[0:-1]", stmts) + &top("leaf x1({a, b}, c);", "")));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("x1__ip = I(x1__flow__d__m1);"), "{out}");
+        let reads = "x1__ip = x1__ip + ((x1__i) == (-1) ? I(x1__flow__d__m1) : ((x1__i) == 0 ? \
+                     I(x1__flow__d__0) : 0.0));";
+        assert!(top_text.contains(reads), "{out}");
+        assert_eq!(
+            tail(&out, 5),
+            "electrical [0:-1] x1__d;\nbranch (b, x1__d[-1]) x1__flow__d__m1;\n\
+             analog V(x1__flow__d__m1) <+ 0;\nbranch (a, x1__d[0]) x1__flow__d__0;\n\
+             analog V(x1__flow__d__0) <+ 0;"
+        );
+
+        // the bit below zero alone: the other one is tied as before
+        let out = flattened(&(leaf("[0:-1]", "ip = I(<d[-1]>);") + &top("leaf x1(w, c);", "")));
+        assert_eq!(
+            tail(&out, 4),
+            "electrical [0:-1] x1__d;\nbranch (w[1], x1__d[-1]) x1__flow__d__m1;\n\
+             analog V(x1__flow__d__m1) <+ 0;\nanalog V(x1__d[0], w[0]) <+ 0;"
+        );
+
+        // a port that is left open: no flow enters at its bits
+        let stmts = "ip = I(<d[1]>); for (i = 0; i < 2; i = i + 1) ip = ip + I(<d[i]>);";
+        let out = flattened(&(leaf("[0:1]", stmts) + &top("leaf x1(.o(c));", "")));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("x1__ip = (0.0);"), "{out}");
+        let reads = "x1__ip = x1__ip + ((x1__i) == 0 ? 0.0 : ((x1__i) == 1 ? 0.0 : 0.0));";
+        assert!(top_text.contains(reads), "{out}");
+        assert!(!top_text.contains("flow__"), "{out}");
+        assert_eq!(tail(&out, 1), "electrical [0:1] x1__d;");
+
+        // two instances and an array of instances: each has its own
+        let stmts = "ip = I(<d[1]>);";
+        let insts = "leaf x1(w, c); leaf y[0:1]({a, b}, c);";
+        let out = flattened(&(leaf("[0:1]", stmts) + &top(insts, "")));
+        for branch in [
+            "branch (w[1], x1__d[1]) x1__flow__d__1;",
+            "branch (b, y_0__d[1]) y_0__flow__d__1;",
+            "branch (b, y_1__d[1]) y_1__flow__d__1;",
+        ] {
+            assert_eq!(out.matches(branch).count(), 1, "{branch}: {out}");
+        }
+
+        // the name of the branch avoids a name of the module
+        let stmts = "begin : flow__d__1 real k; k = 1.0; end ip = I(<d[1]>);";
+        let out = flattened(&(leaf("[0:1]", stmts) + &top("leaf x1(w, c);", "")));
+        assert!(module_of(&out, "top").contains("x1__ip = I(x1__flow__d__1_);"), "{out}");
+        assert!(out.contains("branch (w[1], x1__d[1]) x1__flow__d__1_;"), "{out}");
+
+        // a path into the instance to a bit that is read is the net outside of it, as for
+        // a port (5.5.4); to a bit that is not read it is what it was
+        let stmts = "ip = I(<d[1]>);";
+        let paths = "I(x1.d[1], c) <+ V(x1.d[1], c); x = V(x1.d[0]);";
+        let out = flattened(&(leaf("[0:1]", stmts) + &top("leaf x1({a, b}, c);", paths)));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("I(b, c) <+ V(b, c); x = V(x1__d[0]);"), "{out}");
+
+        // an instance in an instance: the bit of the inner one is behind its branch, at
+        // the bus of the outer one
+        let mid =
+            "module mid(e, o);\n    inout [0:1] e;\n    inout o;\n    electrical [0:1] e;\n    \
+                   electrical o;\n    leaf x(e, o);\nendmodule\n";
+        let out = flattened(&(leaf("[0:1]", stmts) + mid + &top("mid y1({a, b}, c);", "")));
+        assert!(module_of(&out, "top").contains("y1__x__ip = I(y1__x__flow__d__1);"), "{out}");
+        assert_eq!(out.matches("branch (b, y1__x__d[1]) y1__x__flow__d__1;").count(), 1, "{out}");
+
+        // a thermal bus port: the access functions of its discipline
+        let heat = "`include \"disciplines.vams\"\nmodule heat(t, o);\n    inout [0:1] t;\n    \
+                    inout o;\n    thermal [0:1] t;\n    electrical o;\n    analog begin\n        \
+                    Pwr(t[0], t[1]) <+ Temp(t[0], t[1]);\n        I(o) <+ Pwr(<t[1]>);\n    \
+                    end\nendmodule\n";
+        let top_heat =
+            "module top(c);\n    inout c;\n    electrical c;\n    thermal [0:1] th;\n    \
+                        heat x1(th, c);\nendmodule\n";
+        let out = flattened(&(heat.to_owned() + top_heat));
+        assert!(module_of(&out, "top").contains("I(c) <+ Pwr(x1__flow__t__1);"), "{out}");
+        assert_eq!(
+            tail(&out, 4),
+            "thermal [0:1] x1__t;\nanalog Temp(x1__t[0], th[0]) <+ 0;\n\
+             branch (th[1], x1__t[1]) x1__flow__t__1;\nanalog Temp(x1__flow__t__1) <+ 0;"
+        );
+
+        // a bus port that the module declares ground, and one without a potential
+        let grounded = "`include \"disciplines.vams\"\nmodule leaf(d, o);\n    inout [0:1] d;\n    \
+                        inout o;\n    electrical [0:1] d;\n    electrical o;\n    ground [0:1] d;\n    \
+                        analog I(o) <+ I(<d[1]>);\nendmodule\n";
+        let error = refused(grounded.to_owned() + &top("leaf x1(w, c);", ""));
+        let said = "module 'leaf' has the flow into 'd' (<d>), which that module declares \
+                    ground, and module 'top' has an instance of it: such a flow is not supported \
+                    in an instance";
+        assert!(error.contains(said), "{error}");
+        let no_potential = "`include \"disciplines.vams\"\nmodule leaf(d, o);\n    \
+                            inout [0:1] d;\n    inout o;\n    current [0:1] d;\n    electrical o;\n    \
+                            analog I(o) <+ I(<d[1]>);\nendmodule\n";
+        let top_current =
+            "module top(c);\n    inout c;\n    electrical c;\n    current [0:1] w;\n    \
+                           leaf x1(w, c);\nendmodule\n";
+        let error = refused(no_potential.to_owned() + top_current);
+        let said = "module 'leaf' has the flow into 'd' (<d>), which is no port of it that is \
+                    one net with a potential, and module 'top' has an instance of it: such a flow \
+                    is not supported in an instance";
+        assert!(error.contains(said), "{error}");
+
+        // the module that is flattened reads the flow into a bit of its own bus port: as
+        // it is written
+        let own = "module top(t, c);\n    inout [0:1] t;\n    inout c;\n    electrical [0:1] t;\n    \
+                   electrical c;\n    genvar k;\n    leaf x1(t, c);\n    analog begin\n        \
+                   I(c) <+ I(<t[1]>);\n        for (k = 0; k < 2; k = k + 1) I(c) <+ I(<t[k]>);\n    \
+                   end\nendmodule\n";
+        let out = flattened(&(leaf("[0:1]", "ip = I(<d[1]>);") + own));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("I(c) <+ I(<t[1]>);"), "{out}");
+        assert!(top_text.contains("I(c) <+ I(<t[k]>);"), "{out}");
+        assert!(top_text.contains("branch (t[1], x1__d[1]) x1__flow__d__1;"), "{out}");
+
+        // a bus port with an escaped name
+        let escaped = "`include \"disciplines.vams\"\nmodule leaf(\\d+ , o);\n    \
+                       inout [0:1] \\d+ ;\n    inout o;\n    electrical [0:1] \\d+ ;\n    \
+                       electrical o;\n    analog begin\n        \
+                       I(\\d+ [0], \\d+ [1]) <+ V(\\d+ [0], \\d+ [1]);\n        \
+                       I(o) <+ I(<\\d+ [1]>);\n    end\nendmodule\n";
+        let out = flattened(&(escaped.to_owned() + &top("leaf x1({a, b}, c);", "")));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("I(c) <+ I(\\x1__flow__d+__1 );"), "{out}");
+        assert!(out.contains("branch (b, \\x1__d+ [1]) \\x1__flow__d+__1 ;"), "{out}");
+
+        // the bit of a bus port of an instance by a path stays refused (5.5.1)
+        let error =
+            refused(leaf("[0:1]", "ip = 0.0;") + &top("leaf x1(w, c);", "x = I(<x1.d[1]>);"));
+        assert!(error.contains("x1.d"), "{error}");
     }
 
     // Concatenations of 1 to 257 nets in pieces of every kind: the leftmost net is the

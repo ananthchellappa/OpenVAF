@@ -58,6 +58,16 @@ pub enum ItemTreeDiagnostic {
     /// A `branch` declaration referenced a bus by its bare base name with no
     /// bit-select (e.g. `branch (bus, gnd) br;`).
     BareBusReferenceInBranch { ast_id: ErasedAstId, bus_name: Name },
+    /// A branch that is declared for a bus port (`branch (<bus>) pb;`). "A port branch is
+    /// a vector branch if the port identifier is a vector port." (Verilog-AMS 2023,
+    /// 3.12.1) Vector branches are not supported; the flow into a bit of the port is
+    /// `I(<bus[1]>)`.
+    PortBranchOfBus { ast_id: ErasedAstId, bus_name: Name },
+    /// A branch that is declared for a bit of a bus port (`branch (<bus[1]>) pb;`). A
+    /// port branch is declared for a port: "port_branch_declaration ::= branch ( <
+    /// port_identifier > ) list_of_branch_identifiers ;" (Syntax 3-9). `bit` is what
+    /// stands between the angle brackets.
+    PortBranchOfBit { ast_id: ErasedAstId, bit: String },
     /// A `branch` declaration used a bit-select index that did not
     /// constant-fold to an integer literal.
     NonConstantBranchBitSelect { ast_id: ErasedAstId },

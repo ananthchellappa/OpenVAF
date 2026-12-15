@@ -1,0 +1,141 @@
+error: a port branch is declared for a port, and 't[1]' is a bit of one
+   --> /port_flow_bus_errors.va:18:5
+   |
+18 |     branch (<t[1]>) pt1; // error: a port branch is declared for a port, and 't[1]' is a bit of one
+   |     ^^^^^^^^^^^^^^^^^^^^ a branch of a bit of a port
+   |
+   = help: the flow into the bit is read without a branch: I(<t[1]>), with the access function of the flow of its discipline
+
+error: a branch of the bus port 't' is a vector branch, which is not supported
+   --> /port_flow_bus_errors.va:17:5
+   |
+17 |     branch (<t>) pt, pu; // error: a branch of the bus port 't' is a vector branch, which is not supported
+   |     ^^^^^^^^^^^^^^^^^^^^ 't' is a bus: the branch has one flow for each bit
+   |
+   = help: the flow into a bit of the port is read without a branch: I(<t[i]>), with the access function of the flow of its discipline
+
+error: genvar 'i' is read outside a loop on it
+   --> /port_flow_bus_errors.va:33:18
+   |
+33 |         x = I(<t[i]>); // error: genvar 'i' is read outside a loop on it
+   |                  ^ 'i' has no value here
+   |
+   = help: a genvar has a value in the statement and in the head of a loop on it: for (i = ...; ...; i = ...)
+
+error: 't' requires a bit-select [i]
+   --> /port_flow_bus_errors.va:26:15
+   |
+26 |         x = I(<t>); // error: 't' requires a bit-select [i]
+   |               ^^^ bus/array referenced without a bit-select
+   |
+   = help: use `t[i]` to select a single element
+
+error: 'w' requires a bit-select [i]
+   --> /port_flow_bus_errors.va:27:15
+   |
+27 |         x = I(<w>); // error: 'w' requires a bit-select [i]
+   |               ^^^ bus/array referenced without a bit-select
+   |
+   = help: use `w[i]` to select a single element
+
+error: bus bit-select index out of range
+   --> /port_flow_bus_errors.va:28:15
+   |
+28 |         x = I(<t[3]>); // error: bus bit-select index out of range
+   |               ^^^^^^ index 3 out of range
+   |
+   = help: this bus was declared with width [0:2]
+
+error: bus bit-select index must be a constant
+   --> /port_flow_bus_errors.va:29:15
+   |
+29 |         x = I(<t[k]>); // error: bus bit-select index must be a constant
+   |               ^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: bus bit-select index must be a constant
+   --> /port_flow_bus_errors.va:30:15
+   |
+30 |         x = I(<t[p]>); // error: bus bit-select index must be a constant
+   |               ^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: bus bit-select index must be a constant
+   --> /port_flow_bus_errors.va:31:15
+   |
+31 |         x = I(<t[1.5]>); // error: bus bit-select index must be a constant
+   |               ^^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: invalid bus bit-select
+   --> /port_flow_bus_errors.va:32:15
+   |
+32 |         x = I(<b[0]>); // error: invalid bus bit-select
+   |               ^^^^^^ invalid bus reference
+   |
+   = help: a bit-select base must be a simple bus name, e.g. `bus[2]`
+
+error: 't' has 1 range and is used with 2 indices
+   --> /port_flow_bus_errors.va:34:15
+   |
+34 |         x = I(<t[1][0]>); // error: 't' has 1 range and is used with 2 indices
+   |               ^^^^^^^^^ expected 1 index
+   |
+   = help: use `t[i]` to select a single element
+
+error: expected node but found variable 'z'
+   --> /port_flow_bus_errors.va:36:15
+   |
+36 |         x = I(<z[1]>); // error: expected node but found variable 'z'
+   |               ^^^^^^ expected node
+
+error: expected node but found variable 'z'
+   --> /port_flow_bus_errors.va:37:15
+   |
+37 |         x = I(<z[k]>); // error: expected node but found variable 'z'
+   |               ^^^^^^ expected node
+
+error: the flow into a port is the destination of a contribution
+   --> /port_flow_bus_errors.va:38:9
+   |
+38 |         I(<t[1]>) <+ 1.0; // error: the flow into a port is the destination of a contribution
+   |         ^^^^^^^^^ the flow into a port
+   |
+   = help: the flow into a port is read (I(<a>)); contribute to a branch of the port: I(a, b) or I(a)
+
+error: the flow into a port is the destination of an indirect branch assignment
+   --> /port_flow_bus_errors.va:39:9
+   |
+39 |         I(<t[1]>) : V(t[0], b) == 0.0; // error: the flow into a port is the destination of an indirect branch assignment
+   |         ^^^^^^^^^ the flow into a port
+   |
+   = help: the flow into a port is read (I(<a>)); contribute to a branch of the port: I(a, b) or I(a)
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /port_flow_bus_errors.va:41:13
+   |
+41 |         x = I(<t[1]>, b); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^^^^^^ expected 1 arguments
+
+error: expected a port reference but no direction was declared for net 'w[1]'
+   --> /port_flow_bus_errors.va:35:13
+   |
+16 |     electrical [0:1] w;
+   |     ------------------- info: 'w[1]' was declared here
+   .
+35 |         x = I(<w[1]>); // error: expected a port reference but no direction was declared for net 'w[1]'
+   |             ^^^^^^^^^ expected port
+   |
+   = help: prefix one of the declarations with inout, input or output
+
+error: access of port-branch potential
+   --> /port_flow_bus_errors.va:40:13
+   |
+40 |         x = V(<t[1]>); // error: access of port-branch potential
+   |             ^^^^^^^^^ invalid potential access
+   |
+   = help: only the flow of port branches like <foo> can be accessed
+

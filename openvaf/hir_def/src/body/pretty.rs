@@ -182,12 +182,18 @@ impl Printer<'_> {
             Expr::Missing => w!(self, "<missing>"),
             Expr::Path { ref path, port: false } => w!(self, "{:?}", path),
             Expr::Path { ref path, port: true } => w!(self, "<{:?}>", path),
-            Expr::BitSelect { ref base, ref indices } => {
+            Expr::BitSelect { ref base, ref indices, port } => {
+                if port {
+                    w!(self, "<");
+                }
                 w!(self, "{:?}", base);
                 for &index in indices {
                     w!(self, "[");
                     self.pretty_print_expr(index);
                     w!(self, "]");
+                }
+                if port {
+                    w!(self, ">");
                 }
             }
             Expr::BinaryOp { lhs, rhs, op } => {

@@ -151,7 +151,11 @@ PathExpr = Path // Required to allow
 // `ast::BitSelectExpr::indices` (expr_ext.rs) has all of them.
 BitSelectExpr = base: Path '[' index: Expr ']'
 PartSelectExpr = base: Path range: Range
-PortFlow = '<' port: Path '>'
+// `<a>`, the flow into the port `a`, and `<a[1]>`, the flow into a bit of a bus port
+// ("port_identifier [ constant_expression ]", Verilog-AMS 2023, Syntax 5-3). `index` is the
+// first index that is written; `ast::PortFlow::indices` (expr_ext.rs) has all of them, as
+// for a bit-select.
+PortFlow = '<' port: Path ('[' index: Expr ']')? '>'
 
 SelectExpr =
   condition: Expr '?' then_val: Expr ':' else_val: Expr

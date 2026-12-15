@@ -179,10 +179,22 @@ impl LowerCtx<'_> {
             }
 
             ast::Expr::PortFlow(port_flow) => {
-                if let Some(path) = port_flow.port().and_then(Path::resolve) {
+                let Some(path) = port_flow.port().and_then(Path::resolve) else {
+                    return self.missing_expr();
+                };
+                // `<a[1]>`, the flow into a bit of a bus port: the index is that of a bit
+                let mut indices = Vec::new();
+                for index in port_flow.indices() {
+                    match self.collect_bus_index(index) {
+                        Some(index) => indices.push(index),
+                        // the index has no value: that was reported
+                        None => return self.missing_expr(),
+                    }
+                }
+                if indices.is_empty() {
                     Expr::Path { path, port: true }
                 } else {
-                    return self.missing_expr();
+                    Expr::BitSelect { base: path, indices, port: true }
                 }
             }
 
@@ -199,7 +211,7 @@ impl LowerCtx<'_> {
                     if indices.is_empty() {
                         indices.push(self.missing_expr());
                     }
-                    Expr::BitSelect { base, indices }
+                    Expr::BitSelect { base, indices, port: false }
                 } else {
                     return self.missing_expr();
                 }

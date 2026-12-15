@@ -853,6 +853,15 @@ impl Ctx<'_> {
         let ty = match self.body.exprs[expr] {
             Expr::Missing => return None,
             Expr::Path { ref path, port: true } => {
+                // a bus port has the flow into each of its bits: `<a[1]>`
+                if let Some(name) = path.as_ident().filter(|name| self.find_bus(name).is_some()) {
+                    self.result.diagnostics.push(InferenceDiagnostic::BareBusReference {
+                        expr,
+                        name,
+                        ranges: 1,
+                    });
+                    return None;
+                }
                 let port = self.resolve_item_path(stmt, expr, path)?;
                 Ty::PortFlow(port)
             }
@@ -934,8 +943,44 @@ impl Ctx<'_> {
                 }
             }
 
-            Expr::BitSelect { ref base, ref indices } => {
+            Expr::BitSelect { ref base, ref indices, port: false } => {
                 self.infere_bit_select(stmt, expr, base, indices)?
+            }
+
+            // The flow into a bit of a bus port, `<a[1]>` ("port_identifier [
+            // constant_expression ]", Verilog-AMS 2023, Syntax 5-3). The bit is found as any
+            // bit of a bus is, and whether it is a port is checked as for the flow into a
+            // port. An element of an array is no net.
+            Expr::BitSelect { ref base, ref indices, port: true } => {
+                let array = match base.as_ident() {
+                    Some(name) if self.find_bus(&name).is_none() => {
+                        self.find_array(stmt, &name).map(|array| (name, array))
+                    }
+                    _ => None,
+                };
+                if let Some((name, array)) = array {
+                    for &index in indices {
+                        self.infere_expr(stmt, index);
+                    }
+                    let err = PathResolveError::ExpectedItemKind {
+                        name,
+                        expected: <NodeId as ScopeDefItemKind>::NAME,
+                        found: ResolvedPath::ScopeDefItem(array.first.into()),
+                    };
+                    self.result
+                        .diagnostics
+                        .push(InferenceDiagnostic::PathResolveError { err, expr });
+                    return None;
+                }
+                match self.infere_bit_select(stmt, expr, base, indices)? {
+                    Ty::Node(node) => Ty::PortFlow(node),
+                    _ => {
+                        self.result
+                            .diagnostics
+                            .push(InferenceDiagnostic::InvalidBusReference { expr });
+                        return None;
+                    }
+                }
             }
 
             Expr::BinaryOp { op: None, lhs, rhs } => {
