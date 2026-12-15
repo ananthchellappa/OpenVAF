@@ -1,0 +1,272 @@
+error: $table_model has no input
+   --> /table_model_errors.va:23:26
+   |
+23 |         x = $table_model(xs, fs); // error: $table_model has no input
+   |                          ^^ this is the data source
+   |
+   = help: the call is $table_model(inputs, arrays, control string): an array for each input, from the outermost one, and one for the values
+
+error: invalid argument count: expected at least 2 arguments but found 1
+   --> /table_model_errors.va:24:13
+   |
+24 |         x = $table_model(V(a)); // error: invalid argument count: expected at least 2 arguments but found 1
+   |             ^^^^^^^^^^^^^^^^^^ expected at least 2 arguments
+
+error: $table_model has no data source
+   --> /table_model_errors.va:25:13
+   |
+25 |         x = $table_model(V(a), V(b)); // error: $table_model has no data source
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ the arrays of the samples are missing
+   |
+   = help: the call is $table_model(inputs, arrays, control string): an array for each input, from the outermost one, and one for the values
+
+error: the samples of $table_model in a file are not supported
+   --> /table_model_errors.va:26:32
+   |
+26 |         x = $table_model(V(a), "samples.tbl"); // error: the samples of $table_model in a file are not supported
+   |                                ^^^^^^^^^^^^^ the name of a file
+   |
+   = help: give the samples as arrays
+
+error: the samples of $table_model in a file are not supported
+   --> /table_model_errors.va:27:32
+   |
+27 |         x = $table_model(V(a), ctrl, "1L"); // error: the samples of $table_model in a file are not supported
+   |                                ^^^^ the name of a file
+   |
+   = help: give the samples as arrays
+
+error: $table_model has no input
+   --> /table_model_errors.va:28:26
+   |
+28 |         x = $table_model("samples.tbl", "1L"); // error: $table_model has no input
+   |                          ^^^^^^^^^^^^^ this is the data source
+   |
+   = help: the call is $table_model(inputs, arrays, control string): an array for each input, from the outermost one, and one for the values
+
+error: the control string of $table_model is no string literal
+   --> /table_model_errors.va:29:40
+   |
+29 |         x = $table_model(V(a), xs, fs, ctrl); // error: the control string of $table_model is no string literal
+   |                                        ^^^^ expected a string literal
+   |
+   = help: how each input is looked up is fixed when the module is compiled
+
+error: invalid control string of $table_model: '4' in the sub-string 1
+   --> /table_model_errors.va:30:40
+   |
+30 |         x = $table_model(V(a), xs, fs, "4"); // error: invalid control string of $table_model: '4' in the sub-string 1
+   |                                        ^^^ invalid control string
+   |
+   = help: a sub-string is one of I, D, 1, 2 and 3 or none of them, and then up to two of C, L and E
+
+error: invalid control string of $table_model: 'X' in the sub-string 1
+   --> /table_model_errors.va:31:40
+   |
+31 |         x = $table_model(V(a), xs, fs, "1LX"); // error: invalid control string of $table_model: 'X' in the sub-string 1
+   |                                        ^^^^^ invalid control string
+   |
+   = help: a sub-string is one of I, D, 1, 2 and 3 or none of them, and then up to two of C, L and E
+
+error: invalid control string of $table_model: 'l' in the sub-string 1
+   --> /table_model_errors.va:32:40
+   |
+32 |         x = $table_model(V(a), xs, fs, "1l"); // error: invalid control string of $table_model: 'l' in the sub-string 1
+   |                                        ^^^^ invalid control string
+   |
+   = help: a sub-string is one of I, D, 1, 2 and 3 or none of them, and then up to two of C, L and E
+
+error: invalid control string of $table_model: the sub-string 1 has more than two characters for the ends
+   --> /table_model_errors.va:33:40
+   |
+33 |         x = $table_model(V(a), xs, fs, "1CLE"); // error: invalid control string of $table_model: the sub-string 1 has more than two characters for the ends
+   |                                        ^^^^^^ invalid control string
+   |
+   = help: a sub-string is one of I, D, 1, 2 and 3 or none of them, and then up to two of C, L and E
+
+error: invalid control string of $table_model: 'C' in the sub-string 1
+   --> /table_model_errors.va:34:40
+   |
+34 |         x = $table_model(V(a), xs, fs, "IC"); // error: invalid control string of $table_model: 'C' in the sub-string 1
+   |                                        ^^^^ invalid control string
+   |
+   = help: a sub-string is one of I, D, 1, 2 and 3 or none of them, and then up to two of C, L and E
+
+error: invalid control string of $table_model: the number of the dependent variable is expected after ';'
+   --> /table_model_errors.va:35:40
+   |
+35 |         x = $table_model(V(a), xs, fs, "1;0"); // error: invalid control string of $table_model: the number of the dependent variable is expected after ';'
+   |                                        ^^^^^ invalid control string
+   |
+   = help: the dependent variables are numbered from 1
+
+error: invalid control string of $table_model: the number of the dependent variable is expected after ';'
+   --> /table_model_errors.va:36:40
+   |
+36 |         x = $table_model(V(a), xs, fs, "1;"); // error: invalid control string of $table_model: the number of the dependent variable is expected after ';'
+   |                                        ^^^^ invalid control string
+   |
+   = help: the dependent variables are numbered from 1
+
+error: the control string of $table_model selects the dependent variable 2, and arrays have one
+   --> /table_model_errors.va:37:40
+   |
+37 |         x = $table_model(V(a), xs, fs, "1;2"); // error: the control string of $table_model selects the dependent variable 2, and arrays have one
+   |                                        ^^^^^ invalid selector
+   |
+   = help: the last array has the values
+
+error: the control string of $table_model has 2 sub-strings for 1 array of inputs
+   --> /table_model_errors.va:38:40
+   |
+38 |         x = $table_model(V(a), xs, fs, "1,1"); // error: the control string of $table_model has 2 sub-strings for 1 array of inputs
+   |                                        ^^^^^ too many sub-strings
+   |
+   = help: the last array has the values and no sub-string
+
+error: $table_model has 1 input and 0 arrays of inputs
+   --> /table_model_errors.va:39:13
+   |
+39 |         x = $table_model(V(a), xs, fs, "I"); // error: $table_model has 1 input and 0 arrays of inputs
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the inputs and the arrays do not match
+   |
+   = help: the call is $table_model(inputs, arrays, control string): an array for each input, from the outermost one, and one for the values; an array with the sub-string I in the control string is left out
+
+error: $table_model has 2 inputs and 1 array of inputs
+   --> /table_model_errors.va:40:13
+   |
+40 |         x = $table_model(V(a), V(b), xs, fs); // error: $table_model has 2 inputs and 1 array of inputs
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the inputs and the arrays do not match
+   |
+   = help: the call is $table_model(inputs, arrays, control string): an array for each input, from the outermost one, and one for the values; an array with the sub-string I in the control string is left out
+
+error: $table_model has 1 input and 2 arrays of inputs
+   --> /table_model_errors.va:41:13
+   |
+41 |         x = $table_model(V(a), ys, xy, fy); // error: $table_model has 1 input and 2 arrays of inputs
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the inputs and the arrays do not match
+   |
+   = help: the call is $table_model(inputs, arrays, control string): an array for each input, from the outermost one, and one for the values; an array with the sub-string I in the control string is left out
+
+error: $table_model has 1 input and 0 arrays of inputs
+   --> /table_model_errors.va:42:13
+   |
+42 |         x = $table_model(V(a), ys, xy, fy, "I,I"); // error: $table_model has 1 input and 0 arrays of inputs
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the inputs and the arrays do not match
+   |
+   = help: the call is $table_model(inputs, arrays, control string): an array for each input, from the outermost one, and one for the values; an array with the sub-string I in the control string is left out
+
+error: $table_model has a single array
+   --> /table_model_errors.va:43:32
+   |
+43 |         x = $table_model(V(a), xs); // error: $table_model has a single array
+   |                                ^^ an array of the samples of an input, or of the values
+   |
+   = help: the call is $table_model(inputs, arrays, control string): an array for each input, from the outermost one, and one for the values
+
+error: an array of $table_model has 4 elements and the first one has 3
+   --> /table_model_errors.va:44:36
+   |
+44 |         x = $table_model(V(a), xs, ys); // error: an array of $table_model has 4 elements and the first one has 3
+   |                                    ^^ expected 3 elements
+   |
+   = help: each sample has a value of every array
+
+error: an array of $table_model has 3 elements and the first one has 4
+   --> /table_model_errors.va:45:36
+   |
+45 |         x = $table_model(V(a), ys, xs, fy, "I"); // error: an array of $table_model has 3 elements and the first one has 4
+   |                                    ^^ expected 4 elements
+   |
+   = help: each sample has a value of every array
+
+error: $table_model has 3 samples for 2 inputs
+   --> /table_model_errors.va:46:13
+   |
+46 |         x = $table_model(V(a), V(b), xs, xs, fs); // error: $table_model has 3 samples for 2 inputs
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ too few samples
+   |
+   = help: two samples along each input are the least: 4 for 2 inputs
+
+error: $table_model has 1 sample for 1 input
+   --> /table_model_errors.va:47:13
+   |
+47 |         x = $table_model(V(a), '{0.0}, '{1.0}); // error: $table_model has 1 sample for 1 input
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ too few samples
+   |
+   = help: two samples along each input are the least: 2 for 1 input
+
+error: quadratic spline interpolation ('2') of $table_model is not supported
+   --> /table_model_errors.va:48:40
+   |
+48 |         x = $table_model(V(a), xs, fs, "2"); // error: quadratic spline interpolation ('2') of $table_model is not supported
+   |                                        ^^^ '2' in the control string
+   |
+   = help: '3' is the cubic spline and '1' linear interpolation
+
+error: type mismatch: expected array (real) but found real literal
+   --> /table_model_errors.va:49:36
+   |
+49 |         x = $table_model(V(a), xs, 1.0); // error: type mismatch: expected array (real) but found real literal
+   |                                    ^^^ expected array (real)
+
+error: type mismatch: expected array (real) but found integer literal
+   --> /table_model_errors.va:50:40
+   |
+50 |         x = $table_model(V(a), xs, fs, 3); // error: type mismatch: expected array (real) but found integer literal
+   |                                        ^ expected array (real)
+
+error: type mismatch: expected array (real) but found string literal
+   --> /table_model_errors.va:51:36
+   |
+51 |         x = $table_model(V(a), xs, "1", fs); // error: type mismatch: expected array (real) but found string literal
+   |                                    ^^^ expected array (real)
+
+error: the array 'grid' has 2 ranges where an array with 1 range is expected
+   --> /table_model_errors.va:52:32
+   |
+52 |         x = $table_model(V(a), grid, fs); // error: the array 'grid' has 2 ranges where an array with 1 range is expected
+   |                                ^^^^ an array with 2 ranges
+   |
+   = help: the coefficients of a filter are a list of values: an array with one range or an assignment pattern '{...}
+
+error: an array of $table_model has elements of the type string
+   --> /table_model_errors.va:53:32
+   |
+53 |         x = $table_model(V(a), names, fs); // error: an array of $table_model has elements of the type string
+   |                                ^^^^^ expected an array of numbers
+   |
+   = help: the samples are real or integer numbers
+
+error: type mismatch: expected real but found string
+   --> /table_model_errors.va:54:39
+   |
+54 |         x = $table_model(V(a), '{0.0, "b"}, '{1.0, 2.0}); // error: type mismatch: expected real but found string
+   |                                  ---  ^^^ expected real
+   |                                  |     
+   |                                  expected because this is real
+   |
+   = help: all array elements must have the same type
+
+error: $table_model is beyond the limits of the compiler
+   --> /table_model_errors.va:55:13
+   |
+55 |         x = $table_model(V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, fs); // error: $table_model is beyond the limits of the compiler
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ too large
+   |
+   = help: the limits are 16 inputs, 4096 coefficients of a look-up (the product of 1 for D, 2 for 1 and 4 for 3 over the inputs), and 2^27 numbers that an instance keeps for the call
+
+error: $table_model has no input
+   --> /table_model_errors.va:56:26
+   |
+56 |         x = $table_model(names, xs, fs); // error: $table_model has no input
+   |                          ^^^^^ this is the data source
+   |
+   = help: the call is $table_model(inputs, arrays, control string): an array for each input, from the outermost one, and one for the values
+
+error: '$table_model' is not allowed in constants
+   --> /table_model_errors.va:19:24
+   |
+19 |     parameter real p = $table_model(1.0, xs, fs); // error: '$table_model' is not allowed in constants
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+

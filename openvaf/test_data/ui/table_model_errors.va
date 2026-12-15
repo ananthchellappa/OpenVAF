@@ -1,0 +1,59 @@
+// $table_model with the samples in arrays (Verilog-AMS 2023, 9.21): "table_model_function ::=
+// $table_model ( table_inputs , table_data_source [, table_control_string] )",
+// "table_model_array ::= 1st_dim_array_identifier [, 2nd_dim_array_identifier [,
+// nth_dim_array_identifier]], output_array_identifier", "table_control_string::=
+// "[interp_control[;dependent_selector]]"" (Syntax 9-16). What a call must have is known when
+// the module is compiled, but for the values of the samples.
+`include "disciplines.vams"
+
+module tm_errors(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real xs[0:2] = '{0.0, 1.0, 2.0};
+    parameter real fs[0:2] = '{1.0, 2.0, 4.0};
+    parameter real ys[0:3] = '{0.0, 0.0, 1.0, 1.0};
+    parameter real xy[0:3] = '{0.0, 1.0, 0.0, 1.0};
+    parameter real fy[0:3] = '{0.0, 1.0, 2.0, 3.0};
+    parameter real grid[0:1][0:1] = '{'{0.0, 1.0}, '{2.0, 3.0}};
+    parameter string ctrl = "1L";
+    parameter real p = $table_model(1.0, xs, fs); // error: '$table_model' is not allowed in constants
+    real x;
+    string names[0:2];
+    analog begin
+        x = $table_model(xs, fs); // error: $table_model has no input
+        x = $table_model(V(a)); // error: invalid argument count: expected at least 2 arguments but found 1
+        x = $table_model(V(a), V(b)); // error: $table_model has no data source
+        x = $table_model(V(a), "samples.tbl"); // error: the samples of $table_model in a file are not supported
+        x = $table_model(V(a), ctrl, "1L"); // error: the samples of $table_model in a file are not supported
+        x = $table_model("samples.tbl", "1L"); // error: $table_model has no input
+        x = $table_model(V(a), xs, fs, ctrl); // error: the control string of $table_model is no string literal
+        x = $table_model(V(a), xs, fs, "4"); // error: invalid control string of $table_model: '4' in the sub-string 1
+        x = $table_model(V(a), xs, fs, "1LX"); // error: invalid control string of $table_model: 'X' in the sub-string 1
+        x = $table_model(V(a), xs, fs, "1l"); // error: invalid control string of $table_model: 'l' in the sub-string 1
+        x = $table_model(V(a), xs, fs, "1CLE"); // error: invalid control string of $table_model: the sub-string 1 has more than two characters for the ends
+        x = $table_model(V(a), xs, fs, "IC"); // error: invalid control string of $table_model: 'C' in the sub-string 1
+        x = $table_model(V(a), xs, fs, "1;0"); // error: invalid control string of $table_model: the number of the dependent variable is expected after ';'
+        x = $table_model(V(a), xs, fs, "1;"); // error: invalid control string of $table_model: the number of the dependent variable is expected after ';'
+        x = $table_model(V(a), xs, fs, "1;2"); // error: the control string of $table_model selects the dependent variable 2, and arrays have one
+        x = $table_model(V(a), xs, fs, "1,1"); // error: the control string of $table_model has 2 sub-strings for 1 array of inputs
+        x = $table_model(V(a), xs, fs, "I"); // error: $table_model has 1 input and 0 arrays of inputs
+        x = $table_model(V(a), V(b), xs, fs); // error: $table_model has 2 inputs and 1 array of inputs
+        x = $table_model(V(a), ys, xy, fy); // error: $table_model has 1 input and 2 arrays of inputs
+        x = $table_model(V(a), ys, xy, fy, "I,I"); // error: $table_model has 1 input and 0 arrays of inputs
+        x = $table_model(V(a), xs); // error: $table_model has a single array
+        x = $table_model(V(a), xs, ys); // error: an array of $table_model has 4 elements and the first one has 3
+        x = $table_model(V(a), ys, xs, fy, "I"); // error: an array of $table_model has 3 elements and the first one has 4
+        x = $table_model(V(a), V(b), xs, xs, fs); // error: $table_model has 3 samples for 2 inputs
+        x = $table_model(V(a), '{0.0}, '{1.0}); // error: $table_model has 1 sample for 1 input
+        x = $table_model(V(a), xs, fs, "2"); // error: quadratic spline interpolation ('2') of $table_model is not supported
+        x = $table_model(V(a), xs, 1.0); // error: type mismatch: expected array (real) but found real literal
+        x = $table_model(V(a), xs, fs, 3); // error: type mismatch: expected array (real) but found integer literal
+        x = $table_model(V(a), xs, "1", fs); // error: type mismatch: expected array (real) but found string literal
+        x = $table_model(V(a), grid, fs); // error: the array 'grid' has 2 ranges where an array with 1 range is expected
+        x = $table_model(V(a), names, fs); // error: an array of $table_model has elements of the type string
+        x = $table_model(V(a), '{0.0, "b"}, '{1.0, 2.0}); // error: type mismatch: expected real but found string
+        x = $table_model(V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, xs, fs); // error: $table_model is beyond the limits of the compiler
+        x = $table_model(names, xs, fs); // error: $table_model has no input
+        I(a, b) <+ x + p;
+    end
+endmodule

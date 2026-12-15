@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use basedb::BaseDB;
 use hir_def::db::HirDefDB;
 pub use hir_def::expr::{Event, GlobalEvent, MonitoredEvent};
 use hir_def::nameres::ArrayElems;
@@ -17,16 +18,17 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub struct Body {
+    id: DefWithBodyId,
     body: Arc<hir_def::body::Body>,
     infere: Arc<inference::InferenceResult>,
 }
 impl Body {
     pub(crate) fn new(id: DefWithBodyId, db: &CompilationDB) -> Body {
-        Body { body: db.body(id), infere: db.inference_result(id) }
+        Body { id, body: db.body(id), infere: db.inference_result(id) }
     }
 
     pub fn borrow(&self) -> BodyRef<'_> {
-        BodyRef { body: &self.body, infere: &self.infere }
+        BodyRef { id: self.id, body: &self.body, infere: &self.infere }
     }
 
     /// Kinds of all global events (`@(initial_step)`, `@(final_step)`) in this body
@@ -90,6 +92,7 @@ impl Body {
 
 #[derive(Debug, Clone, Copy)]
 pub struct BodyRef<'a> {
+    id: DefWithBodyId,
     body: &'a Arc<hir_def::body::Body>,
     infere: &'a Arc<inference::InferenceResult>,
 }
@@ -97,7 +100,17 @@ pub struct BodyRef<'a> {
 impl<'a> BodyRef<'a> {
     /// The body this reference points to
     pub fn to_body(&self) -> Body {
-        Body { body: self.body.clone(), infere: self.infere.clone() }
+        Body { id: self.id, body: self.body.clone(), infere: self.infere.clone() }
+    }
+
+    /// Where the expression `expr` is written: the path of its file and its line, counted
+    /// from 1. For a message that the module gives when it runs.
+    pub fn expr_location(&self, db: &CompilationDB, expr: ExprId) -> Option<(String, u32)> {
+        let root_file = db.compilation_unit().root_file();
+        let src = db.body_source_map(self.id).expr_map_back[expr].as_ref()?.range();
+        let span = db.parse(root_file).to_file_span(src, &db.sourcemap(root_file));
+        let line = db.line_index(span.file).line_col(span.range.start()).line;
+        Some((db.file_path(span.file).to_string(), line + 1))
     }
 
     pub fn entry(&self) -> &'a [StmtId] {
@@ -131,6 +144,12 @@ impl<'a> BodyRef<'a> {
                 ArrayElements::Params(ids.iter().map(|&id| Parameter { id }).collect())
             }
         })
+    }
+
+    /// The call `expr` of `$table_model` (Verilog-AMS 2023, 9.21): its inputs, the arrays
+    /// of its samples and how each input is looked up. See `hir_ty::table_model`.
+    pub fn table_model(&self, expr: ExprId) -> Option<&'a hir_ty::table_model::TableModel> {
+        self.infere.table_models.get(&expr)
     }
 
     /// `array[index]` with an index that is not constant (Verilog-AMS 2023, Syntax 5-7), as

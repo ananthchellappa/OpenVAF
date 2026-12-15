@@ -19,7 +19,7 @@ use sim_back::SimUnknownKind;
 use typed_index_collections::TiVec;
 
 use crate::bitfield::{is_flag_set, is_flag_set_mem, is_flag_unset};
-use crate::compilation_unit::{general_callbacks, OsdiCompilationUnit};
+use crate::compilation_unit::{general_callbacks, table_callbacks, OsdiCompilationUnit};
 use crate::inst_data::OsdiInstanceParam;
 use crate::metadata::osdi_0_5::{
     ANALYSIS_IC, CALC_NOISE, CALC_OP, CALC_REACT_JACOBIAN, CALC_REACT_LIM_RHS, CALC_REACT_RESIDUAL,
@@ -345,6 +345,16 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         builder.params = params;
 
         builder.callbacks = general_callbacks(intern, &mut builder, ret_flags, handle, simparam);
+        table_callbacks(
+            module,
+            self.db,
+            intern,
+            &mut builder,
+            inst_data,
+            instance,
+            ret_flags,
+            handle,
+        );
 
         for (func, kind) in intern.callbacks.iter_enumerated() {
             let cb = match *kind {

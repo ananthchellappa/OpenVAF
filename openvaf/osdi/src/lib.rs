@@ -537,6 +537,11 @@ impl OsdiModule<'_> {
         if self.has_idt_offset() {
             literals.get_or_intern(self.accept_not_called_msg(db));
         }
+        for kind in &self.intern.callbacks.raw {
+            if let CallBackKind::TableLocate { written, .. } = kind {
+                literals.get_or_intern(self.table_model_call(db, written));
+            }
+        }
         self.intern_node_strs(literals, db);
         literals.get_or_intern_static("Multiplier (Verilog-A $mfactor)");
         literals.get_or_intern_static("deg");

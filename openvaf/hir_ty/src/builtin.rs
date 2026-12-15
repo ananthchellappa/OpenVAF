@@ -398,7 +398,10 @@ bultins! {
     fn BOUND_STEP(Val(Real)) -> Void;
 }
 
-// TODO TABLE_MODEL
+// "$table_model ( table_inputs , table_data_source [, table_control_string] )" (Verilog-AMS
+// 2023, Syntax 9-16): one input and two arrays at least. The arguments are sorted out in
+// `infere_table_model`.
+const TABLE_MODEL: BuiltinInfo = BuiltinInfo::special_cased_pure(2, None);
 
 const DDX: BuiltinInfo = BuiltinInfo::special_cased_pure(2, Some(2));
 pub const DDX_TEMP: Signature = Signature(0);

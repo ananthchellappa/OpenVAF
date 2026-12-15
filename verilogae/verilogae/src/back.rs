@@ -74,7 +74,12 @@ pub fn stub_callbacks<'ll>(
                 | CallBackKind::StoreLimit(_)
                 | CallBackKind::Discontinuity { .. }
                 | CallBackKind::CollapseHint(_, _)
-                | CallBackKind::SetRetFlag { .. } => return None,
+                | CallBackKind::SetRetFlag { .. }
+                // an instance keeps the samples of $table_model: there is none here
+                | CallBackKind::TableStore { .. }
+                | CallBackKind::TableInput { .. }
+                | CallBackKind::TableLocate { .. }
+                | CallBackKind::TableCoeff { .. } => return None,
                 CallBackKind::Analysis => {
                     CallbackFun::Prebuilt(cx.const_callback(&[cx.ty_ptr()], cx.const_int(1)))
                 }

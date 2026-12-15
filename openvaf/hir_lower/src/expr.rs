@@ -11,7 +11,7 @@ use hir::signatures::{
 };
 use hir::{
     ArrayElements, ArraySelectBy, ArraySelectElements, Body, BuiltIn, Expr, ExprId, Literal,
-    /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, Type,
+    /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, TableDim, TableLayout, Type,
 };
 use mir::builder::InstBuilder;
 use mir::{
@@ -22,6 +22,7 @@ use stdx::iter::zip;
 use syntax::ast::{BinaryOp, UnaryOp};
 
 use crate::body::BodyLoweringCtx;
+use crate::callbacks::TABLE_STORE_VALS;
 use crate::ctx::LoweringCtx;
 use crate::fmt::DisplayKind;
 use crate::{
@@ -889,6 +890,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 self.ctx.ins().fmul(fac, temp)
             }
 
+            BuiltIn::table_model => self.lower_table_model(expr),
+
             BuiltIn::ddx => {
                 let val = self.lower_expr(args[0]);
                 let unknown = self.lower_expr(args[1]);
@@ -1385,6 +1388,117 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let den = if den_is_roots { self.laplace_roots_to_poly(&den) } else { den };
 
         self.laplace_state_space(input, &num, &den)
+    }
+
+    /// `$table_model` with the samples in arrays (Verilog-AMS 2023, 9.21).
+    ///
+    /// The look-up is done by the module itself (`table_locate` in stdlib.c), with what
+    /// the instance keeps for the call ([`TableLayout`]): the samples, "The state of the
+    /// data source is captured on the first call to the table model function. Any change
+    /// after this point is ignored.", and what the last look-up has. The values of the
+    /// arrays and the inputs go there first; a token leads from each call to the next
+    /// one, so that they stay in that order.
+    ///
+    /// Around its inputs the interpolant is a polynomial of each of them: of the degree
+    /// 0 for the closest point, 1 for linear interpolation, 3 for a cubic spline. What
+    /// the look-up has are its Taylor coefficients at the inputs. Here that polynomial
+    /// is evaluated at the inputs: the differences to the inputs that the look-up kept
+    /// are zero, so the value is the first coefficient, and the derivatives by the
+    /// unknowns, of every order, are those of the polynomial. The result of a callback
+    /// has none.
+    fn lower_table_model(&mut self, expr: ExprId) -> Value {
+        let table = self.body.table_model(expr).expect("a $table_model call is inferred");
+        let layout = TableLayout::new(&table.dims, table.points).expect("the limits are checked");
+        let site = self.ctx.new_table_site();
+        let inputs: Vec<Value> = table.inputs.iter().map(|&input| self.lower_expr(input)).collect();
+        let columns: Vec<Vec<Value>> =
+            table.columns.iter().map(|&array| self.lower_laplace_array_arg(array)).collect();
+
+        // the samples: for each one its inputs from the outermost one, and its value
+        let mut tok = F_ZERO;
+        let mut at = layout.rows_at;
+        let vals: Vec<Value> = (0..table.points as usize)
+            .flat_map(|row| columns.iter().map(move |column| column[row]))
+            .collect();
+        for vals in vals.chunks(TABLE_STORE_VALS) {
+            let count = vals.len() as u32;
+            let mut args = vec![tok];
+            args.extend_from_slice(vals);
+            args.resize(1 + TABLE_STORE_VALS, F_ZERO);
+            tok = self.ctx.call1(CallBackKind::TableStore { site, at, count }, &args);
+            at += count;
+        }
+        for (i, &input) in inputs.iter().enumerate() {
+            let at = layout.inputs_at + i as u32;
+            tok = self.ctx.call1(CallBackKind::TableInput { site, at }, &[tok, input]);
+        }
+        let dims: Box<[TableDim]> = table.dims.clone().into_boxed_slice();
+        let written = match self.body.expr_location(self.ctx.db, expr) {
+            Some((file, line)) => format!("{file}:{line}").into_boxed_str(),
+            None => Box::default(),
+        };
+        let locate = CallBackKind::TableLocate { site, dims, points: table.points, written };
+        tok = self.ctx.call1(locate, &[tok]);
+
+        // the difference of each input to what the look-up kept of it
+        let diffs: Vec<Option<Value>> = zip(&inputs, &table.dims)
+            .enumerate()
+            .map(|(i, (&input, dim))| {
+                (dim.interp.degree() > 0).then(|| {
+                    let at = layout.inputs_at + i as u32;
+                    let kept = self.ctx.call1(CallBackKind::TableCoeff { site, at }, &[tok]);
+                    self.ctx.ins().fsub(input, kept)
+                })
+            })
+            .collect();
+        // strides[k]: the number of coefficients of the inputs from k on
+        let mut strides = vec![1u32; table.dims.len() + 1];
+        for k in (0..table.dims.len()).rev() {
+            strides[k] = strides[k + 1] * (table.dims[k].interp.degree() + 1);
+        }
+        let first = layout.coeffs_at;
+        let val = self.table_polynomial(site, tok, &table.dims, &diffs, &strides, 0, first);
+        if diffs.iter().all(Option::is_none) {
+            return val;
+        }
+        // An infinite input has no difference to what the look-up kept of it, so the
+        // polynomial is no number there. The value is then the first coefficient: what
+        // the look-up has beyond that end of the samples, without a derivative. For an
+        // input that is no number the first coefficient is none either.
+        let beyond = self.ctx.call1(CallBackKind::TableCoeff { site, at: first }, &[tok]);
+        let is_number = self.ctx.ins().feq(val, val);
+        self.ctx.make_select(is_number, |_, is_number| if is_number { val } else { beyond })
+    }
+
+    /// The polynomial of the inputs from `k` on whose coefficients the look-up has from
+    /// the place `at` on: the coefficient of the power `a` of the input `k` is a
+    /// polynomial of the inputs after it, at `at + a * strides[k + 1]`.
+    #[allow(clippy::too_many_arguments)]
+    fn table_polynomial(
+        &mut self,
+        site: u32,
+        tok: Value,
+        dims: &[TableDim],
+        diffs: &[Option<Value>],
+        strides: &[u32],
+        k: usize,
+        at: u32,
+    ) -> Value {
+        if k == dims.len() {
+            return self.ctx.call1(CallBackKind::TableCoeff { site, at }, &[tok]);
+        }
+        let degree = dims[k].interp.degree();
+        let inner = |sel: &mut Self, a: u32| {
+            sel.table_polynomial(site, tok, dims, diffs, strides, k + 1, at + a * strides[k + 1])
+        };
+        let mut val = inner(self, degree);
+        for a in (0..degree).rev() {
+            let diff = diffs[k].expect("an input of a degree above zero has a difference");
+            let rest = self.ctx.ins().fmul(val, diff);
+            let coeff = inner(self, a);
+            val = self.ctx.ins().fadd(coeff, rest);
+        }
+        val
     }
 
     /// Lowers a `num`/`den` (or `zero`/`pole`) argument of a `laplace_*` call to its element

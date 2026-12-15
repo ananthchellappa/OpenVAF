@@ -22,6 +22,7 @@ use crate::db::HirTyDB;
 use crate::inference::{
     ArrayArgError, ArrayAssignError, InferenceDiagnostic, PatternShapeError, MAX_FMT_FIELD,
 };
+use crate::table_model::{TableControlError, TableModelError};
 use crate::types::{Signature, SignatureData, Ty, TyRequirement};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -766,6 +767,148 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         file_id: src.file,
                         range: src.range.into(),
                         message: found,
+                    }])
+                    .with_message(message)
+                    .with_notes(vec![note])
+            }
+            InferenceDiagnostic::TableModel { expr, arg, ref err } => {
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[arg.unwrap_or(expr)].as_ref().unwrap().range(),
+                    self.sm,
+                );
+                let call = "help: the call is $table_model(inputs, arrays, control string): an \
+                            array for each input, from the outermost one, and one for the values";
+                let subs = "help: a sub-string is one of I, D, 1, 2 and 3 or none of them, and \
+                            then up to two of C, L and E";
+                let s = |n: usize| if n == 1 { "" } else { "s" };
+                let (message, label, note) = match *err {
+                    TableModelError::NoInput => (
+                        "$table_model has no input".to_owned(),
+                        "this is the data source".to_owned(),
+                        call.to_owned(),
+                    ),
+                    TableModelError::NoSource => (
+                        "$table_model has no data source".to_owned(),
+                        "the arrays of the samples are missing".to_owned(),
+                        call.to_owned(),
+                    ),
+                    TableModelError::File => (
+                        "the samples of $table_model in a file are not supported".to_owned(),
+                        "the name of a file".to_owned(),
+                        "help: give the samples as arrays".to_owned(),
+                    ),
+                    TableModelError::ControlNotLiteral => (
+                        "the control string of $table_model is no string literal".to_owned(),
+                        "expected a string literal".to_owned(),
+                        "help: how each input is looked up is fixed when the module is compiled"
+                            .to_owned(),
+                    ),
+                    TableModelError::Control(TableControlError::Char { sub, ch }) => (
+                        format!(
+                            "invalid control string of $table_model: '{ch}' in the sub-string \
+                             {sub}"
+                        ),
+                        "invalid control string".to_owned(),
+                        subs.to_owned(),
+                    ),
+                    TableModelError::Control(TableControlError::Ends { sub }) => (
+                        format!(
+                            "invalid control string of $table_model: the sub-string {sub} has \
+                             more than two characters for the ends"
+                        ),
+                        "invalid control string".to_owned(),
+                        subs.to_owned(),
+                    ),
+                    TableModelError::Control(TableControlError::Selector) => (
+                        "invalid control string of $table_model: the number of the dependent \
+                         variable is expected after ';'"
+                            .to_owned(),
+                        "invalid control string".to_owned(),
+                        "help: the dependent variables are numbered from 1".to_owned(),
+                    ),
+                    TableModelError::ElemTy { ref found } => (
+                        format!("an array of $table_model has elements of the type {found}"),
+                        "expected an array of numbers".to_owned(),
+                        "help: the samples are real or integer numbers".to_owned(),
+                    ),
+                    TableModelError::Arrays => (
+                        "$table_model has a single array".to_owned(),
+                        "an array of the samples of an input, or of the values".to_owned(),
+                        call.to_owned(),
+                    ),
+                    TableModelError::Columns { subs: found, arrays } => (
+                        format!(
+                            "the control string of $table_model has {found} sub-strings for \
+                             {arrays} array{} of inputs",
+                            s(arrays)
+                        ),
+                        "too many sub-strings".to_owned(),
+                        "help: the last array has the values and no sub-string".to_owned(),
+                    ),
+                    TableModelError::Inputs { inputs, arrays } => (
+                        format!(
+                            "$table_model has {inputs} input{} and {arrays} array{} of inputs",
+                            s(inputs),
+                            s(arrays)
+                        ),
+                        "the inputs and the arrays do not match".to_owned(),
+                        format!(
+                            "{call}; an array with the sub-string I in the control string is \
+                             left out"
+                        ),
+                    ),
+                    TableModelError::Dependent { selector } => (
+                        format!(
+                            "the control string of $table_model selects the dependent variable \
+                             {selector}, and arrays have one"
+                        ),
+                        "invalid selector".to_owned(),
+                        "help: the last array has the values".to_owned(),
+                    ),
+                    TableModelError::Len { expected, found } => (
+                        format!(
+                            "an array of $table_model has {found} element{} and the first one \
+                             has {expected}",
+                            s(found as usize)
+                        ),
+                        format!("expected {expected} elements"),
+                        "help: each sample has a value of every array".to_owned(),
+                    ),
+                    TableModelError::Points { points, inputs } => (
+                        format!(
+                            "$table_model has {points} sample{} for {inputs} input{}",
+                            s(points as usize),
+                            s(inputs)
+                        ),
+                        "too few samples".to_owned(),
+                        format!(
+                            "help: two samples along each input are the least: {} for {inputs} \
+                             input{}",
+                            1u64 << inputs,
+                            s(inputs)
+                        ),
+                    ),
+                    TableModelError::Quadratic => (
+                        "quadratic spline interpolation ('2') of $table_model is not supported"
+                            .to_owned(),
+                        "'2' in the control string".to_owned(),
+                        "help: '3' is the cubic spline and '1' linear interpolation".to_owned(),
+                    ),
+                    TableModelError::TooLarge => (
+                        "$table_model is beyond the limits of the compiler".to_owned(),
+                        "too large".to_owned(),
+                        "help: the limits are 16 inputs, 4096 coefficients of a look-up (the \
+                         product of 1 for D, 2 for 1 and 4 for 3 over the inputs), and 2^27 \
+                         numbers that an instance keeps for the call"
+                            .to_owned(),
+                    ),
+                };
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: label,
                     }])
                     .with_message(message)
                     .with_notes(vec![note])

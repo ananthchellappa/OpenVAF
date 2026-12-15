@@ -2,7 +2,7 @@ use core::ffi::c_uint;
 use core::ptr::NonNull;
 use std::hash::BuildHasherDefault;
 
-use hir::{CompilationDB, ParamSysFun, Parameter, Variable};
+use hir::{CompilationDB, ParamSysFun, Parameter, TableLayout, Variable};
 use hir_lower::{
     CallBackKind, EventKind, EventSite, HiddenStateKey, HirInterner, ImplicitEquation, LimitState,
     ParamKind, PlaceKind, TransitionSlot,
@@ -264,6 +264,15 @@ pub struct OsdiInstanceData<'ll> {
     /// time of an evaluation (real) and the number of new times since the last
     /// `accept()` (integer).
     pub accept_watch: bool,
+    /// What the instance keeps for each call of `$table_model` (Verilog-AMS 2023, 9.21),
+    /// by the number of the call ([`CallBackKind::TableLocate`]): its size in doubles
+    /// ([`TableLayout`]). An array of that size for each call follows every other field;
+    /// `table_locate` in stdlib.c says what is in it.
+    pub tables: Vec<u32>,
+    /// For each call of `$table_model`, whether its samples are those of the set-up
+    /// ([`tables_of_the_setup`]): then every set-up of the instance has them captured
+    /// anew.
+    pub tables_of_the_setup: Vec<bool>,
     /// The references of the stored quantities (`react_ref_off` of the descriptor,
     /// `MODULEFLAG_REACT_REF`): the node of an implicit equation whose reactive
     /// residual is its unknown itself, and the eval-output slot of its reference r
@@ -316,6 +325,58 @@ fn stores_its_unknown(module: &OsdiModule<'_>, eq: ImplicitEquation, unknown: Si
         }
     }
     found
+}
+
+/// For each of the `sites` calls of `$table_model`, whether its samples are those of the
+/// set-up of the instance: a parameter does not change while a simulation runs, "The state
+/// of the data source is captured on the first call to the table model function", and a
+/// simulator that changes a parameter or the temperature sets the instance up again.
+///
+/// What the set-up function writes of the samples is of the set-up. What the evaluation
+/// function writes is so if every value is a constant, a parameter, the temperature or a
+/// value that the set-up computed, or is computed from such values: then the call only
+/// stands where a potential decides whether it is reached (`if (V(d, s) > 0) i =
+/// $table_model(...)`). A value that is chosen among several (a phi) or that a function
+/// returns counts as one of the evaluation, and so does a chain of more than 64
+/// operations.
+fn tables_of_the_setup(module: &OsdiModule<'_>, sites: usize) -> Vec<bool> {
+    fn of_the_setup(module: &OsdiModule<'_>, val: mir::Value, depth: u32) -> bool {
+        let func = module.eval;
+        match func.dfg.value_def(val) {
+            ValueDef::Const(_) => true,
+            // a parameter that is not one of the function is a value of the set-up
+            ValueDef::Param(param) => {
+                module.intern.params.get_index(param).map_or(true, |(kind, _)| !kind.op_dependent())
+            }
+            ValueDef::Result(inst, _) if depth < 64 => match func.dfg.insts[inst] {
+                InstructionData::Unary { .. } | InstructionData::Binary { .. } => func
+                    .dfg
+                    .instr_args(inst)
+                    .iter()
+                    .all(|&arg| of_the_setup(module, arg, depth + 1)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    let func = module.eval;
+    let mut tables = vec![true; sites];
+    for bb in func.layout.blocks() {
+        for inst in func.layout.block_insts(bb) {
+            let InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] else { continue };
+            let CallBackKind::TableStore { site, count, .. } = module.intern.callbacks[func_ref]
+            else {
+                continue;
+            };
+            // the token of the call before, then the values
+            let vals = &func.dfg.instr_args(inst)[1..=count as usize];
+            if !vals.iter().all(|&val| of_the_setup(module, val, 0)) {
+                tables[site as usize] = false;
+            }
+        }
+    }
+    tables
 }
 
 /// The discontinuity slot is needed if, after optimization, eval still calls
@@ -478,6 +539,24 @@ impl<'ll> OsdiInstanceData<'ll> {
         let accept_watch =
             hidden_state.keys().any(|key| matches!(key, HiddenStateKey::IdtOffset(_)));
 
+        let mut tables: Vec<(u32, u32)> = module
+            .intern
+            .callbacks
+            .raw
+            .iter()
+            .filter_map(|kind| match kind {
+                CallBackKind::TableLocate { site, dims, points, .. } => {
+                    let layout = TableLayout::new(dims, *points);
+                    Some((*site, layout.expect("the limits of a table are checked").size))
+                }
+                _ => None,
+            })
+            .collect();
+        tables.sort_unstable();
+        debug_assert!(tables.iter().enumerate().all(|(i, &(site, _))| i as u32 == site));
+        let tables: Vec<u32> = tables.into_iter().map(|(_, size)| size).collect();
+        let tables_of_the_setup = tables_of_the_setup(module, tables.len());
+
         let state_idx = cx.ty_array(cx.ty_int(), module.intern.lim_state.len() as u32);
         let static_fields: [_; NUM_CONST_FIELDS as usize] = [
             param_given,
@@ -504,6 +583,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             .chain(events.iter().map(|_| cx.ty_int()))
             .chain(accept_watch.then_some(ty_f64))
             .chain(accept_watch.then_some(cx.ty_int()))
+            .chain(tables.iter().map(|&size| cx.ty_array(ty_f64, size)))
             .collect();
 
         let name = &module.sym;
@@ -534,6 +614,8 @@ impl<'ll> OsdiInstanceData<'ll> {
             discontinuity,
             events,
             accept_watch,
+            tables,
+            tables_of_the_setup,
             react_refs,
         }
     }
@@ -1517,6 +1599,27 @@ impl<'ll> OsdiInstanceData<'ll> {
                 )
             })
         })
+    }
+
+    /// Pointer to what the instance keeps for the call `site` of `$table_model`: the
+    /// first of its doubles, which is zero while the samples are not captured
+    pub fn table_ptr(
+        &self,
+        llbuilder: &llvm_sys::LLVMBuilder,
+        ptr: &'ll llvm_sys::LLVMValue,
+        site: u32,
+    ) -> &'ll llvm_sys::LLVMValue {
+        let first =
+            self.event_trigger_elem(self.events.len() as u32) + 2 * u32::from(self.accept_watch);
+        unsafe {
+            &*LLVMBuildStructGEP2(
+                NonNull::from(llbuilder).as_ptr(),
+                NonNull::from(self.ty).as_ptr(),
+                NonNull::from(ptr).as_ptr(),
+                first + site,
+                UNNAMED,
+            )
+        }
     }
 
     /// Stores the arguments of every event for the simulator: those of the event

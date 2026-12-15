@@ -32,6 +32,9 @@ use crate::db::{Alias, HirTyDB};
 use crate::diagnostics::{ArrayTypeMismatch, SignatureMismatch, TypeMismatch};
 use crate::inference::fmt_parser::parse_fmt_spec;
 use crate::lower::{nets_access, BranchTy, DisciplineAccess};
+use crate::table_model::{
+    TableColumn, TableControl, TableDim, TableInterp, TableLayout, TableModel, TableModelError,
+};
 use crate::types::{default_return_ty, BuiltinInfo, Signature, SignatureData, Ty, TyRequirement};
 
 mod fmt_parser;
@@ -104,6 +107,9 @@ pub struct InferenceResult {
     /// an array (`f('{a, b})`, `f('{'{a, b}, '{c, d}})`): their values in the order of the
     /// elements.
     pub array_patterns: AHashMap<ExprId, PatternValues>,
+    /// The calls of `$table_model` (Verilog-AMS 2023, 9.21): their inputs, the arrays of
+    /// the samples and how each input is looked up.
+    pub table_models: AHashMap<ExprId, TableModel>,
     pub diagnostics: Vec<InferenceDiagnostic>,
 }
 
@@ -1376,6 +1382,8 @@ impl Ctx<'_> {
                 return self.infere_laplace(stmt, expr, args);
             }
 
+            BuiltIn::table_model => return self.infere_table_model(stmt, expr, args),
+
             BuiltIn::limit => {
                 if args.len() >= 2 {
                     infere_args = &args[0..2];
@@ -1892,6 +1900,196 @@ impl Ctx<'_> {
             return None;
         }
         Some(ty)
+    }
+
+    /// The arguments of `$table_model` (Verilog-AMS 2023, Syntax 9-16):
+    ///
+    /// "table_model_function ::= $table_model ( table_inputs , table_data_source [,
+    /// table_control_string] )", "table_data_source ::= file_name | table_model_array",
+    /// "table_model_array ::= 1st_dim_array_identifier [, 2nd_dim_array_identifier [,
+    /// nth_dim_array_identifier]], output_array_identifier".
+    ///
+    /// The inputs end where the data source begins: at the first argument that is an array
+    /// ("Arrays may be specified directly via the concatenation operator or via array
+    /// variable names.") or a string, the name of a file. The call with its arrays is
+    /// recorded in `InferenceResult::table_models`.
+    fn infere_table_model(
+        &mut self,
+        stmt: StmtId,
+        expr: ExprId,
+        args: &[ExprId],
+    ) -> (Option<Ty>, bool) {
+        let ty = Some(Ty::Val(Type::Real));
+        let err = |sel: &mut Self, arg: Option<ExprId>, err: TableModelError| {
+            sel.result.diagnostics.push(InferenceDiagnostic::TableModel { expr, arg, err });
+            (Some(Ty::Val(Type::Real)), false)
+        };
+        let array_of = |sel: &Self, arg: ExprId| match sel.body.exprs[arg] {
+            Expr::Path { ref path, port: false } => {
+                path.as_ident().and_then(|name| sel.find_array(stmt, &name))
+            }
+            _ => None,
+        };
+        let is_array = |sel: &Self, arg: ExprId| {
+            matches!(sel.body.exprs[arg], Expr::Array { .. }) || array_of(sel, arg).is_some()
+        };
+
+        let mut valid = true;
+        let mut inputs = Vec::new();
+        let mut file = None;
+        let mut rest: &[ExprId] = &[];
+        for (i, &arg) in args.iter().enumerate() {
+            if is_array(self, arg) {
+                rest = &args[i..];
+                break;
+            }
+            let Some(arg_ty) = self.infere_expr(stmt, arg) else {
+                valid = false;
+                inputs.push(arg);
+                continue;
+            };
+            if matches!(arg_ty.to_value(), Some(Type::String)) {
+                file = Some(arg);
+                rest = &args[i + 1..];
+                break;
+            }
+            // "The lookup variables ... may be any legal expression that can be assigned
+            // to an analog signal."
+            let req = Cow::Borrowed(&[TyRequirement::Val(Type::Real)][..]);
+            valid &= self.expect::<false>(arg, None, arg_ty, req).is_some();
+            inputs.push(arg);
+        }
+        if let Some(file) = file {
+            for &arg in rest {
+                self.infere_expr(stmt, arg);
+            }
+            let what =
+                if inputs.is_empty() { TableModelError::NoInput } else { TableModelError::File };
+            return err(self, Some(file), what);
+        }
+        let Some((&last, before)) = rest.split_last() else {
+            return err(self, None, TableModelError::NoSource);
+        };
+        if inputs.is_empty() {
+            return err(self, Some(rest[0]), TableModelError::NoInput);
+        }
+
+        // the control string: a string that is the last argument
+        let mut last_ty = None;
+        let (arrays, ctrl) = if is_array(self, last) {
+            (rest, None)
+        } else {
+            last_ty = self.infere_expr(stmt, last);
+            let is_string = matches!(last_ty.as_ref().and_then(Ty::to_value), Some(Type::String));
+            match self.body.exprs[last] {
+                Expr::Literal(Literal::String(_)) => (before, Some(last)),
+                _ if is_string => return err(self, Some(last), TableModelError::ControlNotLiteral),
+                // no array either: it is held against one below
+                _ => (rest, None),
+            }
+        };
+
+        // (array, number of elements)
+        let mut lens = Vec::new();
+        for &arg in arrays {
+            if !is_array(self, arg) {
+                let found = if arg == last { last_ty.take() } else { self.infere_expr(stmt, arg) };
+                if let Some(found_ty) = found {
+                    let expected =
+                        Cow::Borrowed(&[TyRequirement::ArrayAnyLength { ty: Type::Real }][..]);
+                    self.result
+                        .diagnostics
+                        .push(TypeMismatch { expected, found_ty, expr: arg }.into());
+                }
+                valid = false;
+                continue;
+            }
+            // "The numbers shall be real or integer."
+            let elem_ty = array_of(self, arg).map(|array| match array.first {
+                ArrayElemId::Var(first) => self.db.var_data(first).ty.clone(),
+                ArrayElemId::Param(first) => self.db.param_ty(first),
+            });
+            if let Some(found) = elem_ty.filter(|ty| !ty.is_convertible_to(&Type::Real)) {
+                err(self, Some(arg), TableModelError::ElemTy { found });
+                valid = false;
+                continue;
+            }
+            match self.infere_laplace_array_arg(stmt, arg) {
+                Some(Ty::Val(Type::Array { len, .. })) => lens.push((arg, len)),
+                Some(Ty::Val(Type::EmptyArray)) => lens.push((arg, 0)),
+                _ => valid = false,
+            }
+        }
+        if !valid {
+            return (ty, false);
+        }
+
+        let control = match ctrl {
+            Some(ctrl) => {
+                let parsed = match self.body.exprs[ctrl] {
+                    Expr::Literal(Literal::String(ref lit)) => TableControl::parse(lit),
+                    _ => unreachable!("the control string is a literal"),
+                };
+                match parsed {
+                    Ok(control) => control,
+                    Err(what) => return err(self, Some(ctrl), TableModelError::Control(what)),
+                }
+            }
+            None => TableControl { columns: Vec::new(), dependent: None },
+        };
+        // the last array has the values, each one before it is a column of the samples
+        let Some((&values, of_inputs)) = arrays.split_last().filter(|(_, rest)| !rest.is_empty())
+        else {
+            return err(self, Some(arrays[0]), TableModelError::Arrays);
+        };
+        let mut columns = control.columns;
+        if columns.len() > of_inputs.len() {
+            let what = TableModelError::Columns { subs: columns.len(), arrays: of_inputs.len() };
+            return err(self, ctrl, what);
+        }
+        // a sub-string that is not there is the default one
+        columns.resize(of_inputs.len(), TableColumn::Input(TableDim::default()));
+        let mut dims = Vec::new();
+        let mut kept = Vec::new();
+        for (&array, column) in zip(of_inputs, &columns) {
+            if let TableColumn::Input(dim) = *column {
+                dims.push(dim);
+                kept.push(array);
+            }
+        }
+        kept.push(values);
+        if dims.len() != inputs.len() {
+            let what = TableModelError::Inputs { inputs: inputs.len(), arrays: dims.len() };
+            return err(self, None, what);
+        }
+        // the arrays have one dependent variable: "This is the default behavior when there
+        // are multiple dependent variables in the file and there is no dependent variable
+        // selector specified in the control string"
+        if let Some(selector) = control.dependent.filter(|&selector| selector != 1) {
+            return err(self, ctrl, TableModelError::Dependent { selector });
+        }
+        if dims.iter().any(|dim| dim.interp == TableInterp::Quadratic) {
+            return err(self, ctrl, TableModelError::Quadratic);
+        }
+        // "thus keeping the input data as a set of data rows all with the same number of
+        // points"
+        let points = lens[0].1;
+        if let Some(&(arg, found)) = lens.iter().find(|(_, len)| *len != points) {
+            return err(self, Some(arg), TableModelError::Len { expected: points, found });
+        }
+        if dims.len() > crate::table_model::TABLE_MAX_INPUTS {
+            return err(self, None, TableModelError::TooLarge);
+        }
+        // two samples along each input at least
+        if (points as u64) < 1 << dims.len() {
+            let what = TableModelError::Points { points, inputs: dims.len() };
+            return err(self, None, what);
+        }
+        if TableLayout::new(&dims, points).is_none() {
+            return err(self, None, TableModelError::TooLarge);
+        }
+        self.result.table_models.insert(expr, TableModel { inputs, columns: kept, dims, points });
+        (ty, true)
     }
 
     /// The type of the assignment pattern with the list `args`, which stands `repeat`
@@ -2553,6 +2751,12 @@ pub enum InferenceDiagnostic {
         func: FunctionId,
         arg: LocalFunctionArgId,
         err: ArrayArgError,
+    },
+    /// The call `expr` of `$table_model` is none: `arg` is the argument that shows it.
+    TableModel {
+        expr: ExprId,
+        arg: Option<ExprId>,
+        err: TableModelError,
     },
     /// The function `func` that `$limit` calls at `expr` has an argument that is an array.
     LimitFunctionArrayArg {

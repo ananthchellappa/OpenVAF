@@ -1,9 +1,9 @@
 use std::iter;
 use std::ptr::NonNull;
 
-use hir::CompilationDB;
+use hir::{CompilationDB, TableLayout};
 use hir_lower::fmt::{DisplayKind, FmtArg, FmtArgKind};
-use hir_lower::{CallBackKind, HiddenStateKey, HirInterner, RetFlag};
+use hir_lower::{CallBackKind, HiddenStateKey, HirInterner, RetFlag, TABLE_STORE_VALS};
 use lasso::Rodeo;
 use llvm_sys::core::{
     LLVMAddIncoming, LLVMAppendBasicBlockInContext, LLVMBuildAdd, LLVMBuildArrayMalloc,
@@ -210,6 +210,12 @@ impl<'a> OsdiModule<'a> {
         )
     }
 
+    /// How a message of the module names the call of `$table_model` that is written at
+    /// `written`, `file:line` (see `table_locate` in stdlib.c)
+    pub fn table_model_call(&self, db: &CompilationDB, written: &str) -> String {
+        format!("module '{}', {written}", self.info.module.name(db))
+    }
+
     /// What a module reports if the local parameter `param` (`ParamInfo::is_local`) has a
     /// value outside of its range of values (see `local_param_out_of_bounds` in stdlib.c):
     /// with its name, that of the array for an element of one
@@ -239,6 +245,86 @@ impl<'a> OsdiModule<'a> {
              from the value it had before the reset when a reset ends\n",
             self.info.module.name(db)
         )
+    }
+}
+
+/// The callbacks of `$table_model` (Verilog-AMS 2023, 9.21) for a function that has the
+/// instance: stdlib functions with what the instance keeps for the call as their first
+/// argument.
+///
+/// The values of the arrays are written while the samples are not captured
+/// (`table_store`), in the set-up of an instance and in an evaluation alike. The set-up
+/// says when they are not ([`OsdiInstanceData::tables_of_the_setup`]).
+#[allow(clippy::too_many_arguments)]
+pub fn table_callbacks<'ll>(
+    module: &OsdiModule<'_>,
+    db: &CompilationDB,
+    intern: &HirInterner,
+    builder: &mut mir_llvm::Builder<'_, '_, 'll>,
+    inst_data: &OsdiInstanceData<'ll>,
+    instance: &'ll llvm_sys::LLVMValue,
+    ret_flags: &'ll llvm_sys::LLVMValue,
+    handle: &'ll llvm_sys::LLVMValue,
+) {
+    let cx = builder.cx;
+    let (ptr, int, real) = (cx.ty_ptr(), cx.ty_int(), cx.ty_double());
+    let mut tables: std::collections::HashMap<u32, &'ll llvm_sys::LLVMValue> =
+        std::collections::HashMap::new();
+    for (func, kind) in intern.callbacks.iter_enumerated() {
+        let site = match *kind {
+            CallBackKind::TableStore { site, .. }
+            | CallBackKind::TableInput { site, .. }
+            | CallBackKind::TableLocate { site, .. }
+            | CallBackKind::TableCoeff { site, .. } => site,
+            _ => continue,
+        };
+        let table = *tables
+            .entry(site)
+            .or_insert_with(|| inst_data.table_ptr(builder.llbuilder, instance, site));
+        let uint = |val: u32| cx.const_unsigned_int(val);
+        let (name, params, state) = match kind {
+            CallBackKind::TableStore { at, count, .. } => {
+                let name = "table_store";
+                let mut params = vec![ptr, int, int, real];
+                params.resize(4 + TABLE_STORE_VALS, real);
+                (name, params, vec![table, uint(*at), uint(*count)])
+            }
+            CallBackKind::TableInput { at, .. } => {
+                ("table_input", vec![ptr, int, real, real], vec![table, uint(*at)])
+            }
+            CallBackKind::TableLocate { dims, points, written, .. } => {
+                let layout =
+                    TableLayout::new(dims, *points).expect("the limits of a table are checked");
+                let ctrl: Vec<_> = dims.iter().map(|dim| uint(dim.encode())).collect();
+                let ctrl = cx.const_arr_ptr(int, &ctrl);
+                let call = module.table_model_call(db, written);
+                let state = vec![
+                    table,
+                    uint(layout.size),
+                    uint(*points),
+                    uint(dims.len() as u32),
+                    ctrl,
+                    handle,
+                    ret_flags,
+                    cx.const_str_uninterned(&call),
+                ];
+                ("table_locate", vec![ptr, int, int, int, ptr, ptr, ptr, ptr, real], state)
+            }
+            CallBackKind::TableCoeff { at, .. } => {
+                ("table_coeff", vec![ptr, int, real], vec![table, uint(*at)])
+            }
+            _ => unreachable!("a callback of $table_model"),
+        };
+        let fun = cx
+            .get_func_by_name(name)
+            .unwrap_or_else(|| panic!("stdlib function {name} is missing"));
+        let fun_ty = cx.ty_func(&params, real);
+        builder.callbacks[func] = Some(CallbackFun::Prebuilt(BuiltCallbackFun {
+            fun_ty,
+            fun,
+            state: state.into_boxed_slice(),
+            num_state: 0,
+        }));
     }
 }
 
@@ -320,7 +406,12 @@ pub fn general_callbacks<'ll>(
                 | CallBackKind::NoiseTable(_)
                 | CallBackKind::WhiteNoise { .. }
                 | CallBackKind::FlickerNoise { .. }
-                | CallBackKind::TimeDerivative => return None,
+                | CallBackKind::TimeDerivative
+                // see `table_callbacks`
+                | CallBackKind::TableStore { .. }
+                | CallBackKind::TableInput { .. }
+                | CallBackKind::TableLocate { .. }
+                | CallBackKind::TableCoeff { .. } => return None,
 
                 CallBackKind::RandomNext { gen, .. } | CallBackKind::RandomValue { gen, .. } => {
                     // the state is an integer, the arguments and the value are real or

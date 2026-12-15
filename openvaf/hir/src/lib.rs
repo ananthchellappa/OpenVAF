@@ -29,6 +29,7 @@ pub use hir_def::{BuiltIn, Case, Literal, ParamSysFun, Path, Type};
 pub use hir_ty::builtin;
 use hir_ty::db::HirTyDB as HirDatabase;
 use hir_ty::inference;
+pub use hir_ty::table_model::{TableDim, TableLayout, TableModel};
 pub use hir_ty::validation::RandomForm;
 pub use rec_declarations::RecDeclarations;
 use salsa::InternKey;

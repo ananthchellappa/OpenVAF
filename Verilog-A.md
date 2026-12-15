@@ -78,6 +78,7 @@ Hidden state is persistent for all NR iterations of the same timepoint.
 - `transition()`, and `` `default_transition 1n `` for the rise and fall time of the calls that have none (see [The default transition time](#the-default-transition-time))
 - `$random` and `$arandom` (`type` argument for `$arandom` not supported yet)
 - `$dist_*` and `$rdist_*` family (`type` argument not supported yet)
+- `$table_model()` with the samples in arrays: `I(d, s) <+ $table_model(V(g, s), V(d, s), vgs, vds, ids, "1L,3LC");`. An instance keeps the samples of each call, without `-s` as well, and the module does the look-up itself: it needs nothing of the simulator (see [The table model](#the-table-model))
 - `idt(expr, ic, assert)`, the time integral with a reset. Its hidden state is kept without `-s` as well (see [Time integral with a reset](#time-integral-with-a-reset))
 
 OSDI API features
@@ -610,6 +611,83 @@ In the simulators:
 - VACASK (0.3.4) loads a module with array parameters and uses their default values. It does not set one: `OSDI parameter id=2 has unsupported type (real vector).`
 
 Tests: `arrays_parameters` (the descriptor, the values that the model holds, the given flags, every index from below the range to above it, the range of values for every element) and `arrays_parameter_scopes` (an analog function, a named block, an alias), `laplace_nd_array_params` and `laplace_zp_array_params`, each with `-s` and without; the errors in `test_data/ui/array_param_errors.va` and `test_data/ui/array_limit_errors.va`. Checked in ngspice with four models and their twins with single parameters (a polynomial conductance, a second-order filter, a sampled FIR filter with its weights in an array parameter, a selection among strings), with `-s` and without: the same numbers as the twin and the values of the definition, for the default values and for values set on the model card and on the instance, for real values given to an integer array, and for the values read back.
+
+The table model
+===============
+"Verilog-AMS HDL provides a multidimensional interpolation and lookup function called $table_model." (Verilog-AMS 2023, 9.21) "The data may be stored in a file or as a sequence of one-dimension arrays or a single two-dimensional array." Supported is the sequence of arrays; a file is the next step and is refused for now (`the samples of $table_model in a file are not supported`).
+```verilog
+`include "disciplines.vams"
+module tabmos(g, d, s);
+    inout g, d, s;
+    electrical g, d, s;
+    // three isolines of the potential at the gate; the second one has one more sample of the one at the drain
+    parameter real vgs[0:15] = '{1.0, 1.0, 1.0, 1.0, 1.0,  2.0, 2.0, 2.0, 2.0, 2.0, 2.0,  3.0, 3.0, 3.0, 3.0, 3.0};
+    parameter real vds[0:15] = '{0.0, 0.5, 1.0, 2.0, 5.0,  0.0, 0.25, 0.5, 1.0, 2.0, 5.0,  0.0, 0.5, 1.0, 2.0, 5.0};
+    parameter real ids[0:15] = '{0.0, 0.318m, 0.453m, 0.498m, 0.5m,  0.0, 0.538m, 0.953m, 1.358m, 1.493m, 1.5m,
+                                 0.0, 1.588m, 2.263m, 2.488m, 2.5m};
+    analog
+        I(d, s) <+ $table_model(V(g, s), V(d, s), vgs, vds, ids, "1L,3LC");
+endmodule
+```
+The call has the inputs first, "ordered from the outermost (slowest changing) variable to the innermost (fastest changing) variable", then an array for each of them and the array of the values, then the control string, which may be left out. "When the data source is a sequence of 1-D arrays the isolines are laid out in conceptually the same way with each array being just as a column in the file format described above. Arrays may be specified directly via the concatenation operator or via array variable names." The samples with one value of the outer input are an isoline; isolines need not have the same samples of the inner input, nor the same number of them.
+
+The module does the look-up itself: the samples are a part of the instance, and the compiled module has the code that sorts them, checks them and interpolates. A simulator needs nothing for it: the descriptor of the module has nothing new, and the instance is larger by the samples.
+
+The data source:
+- An array is the name of an array variable or of an array parameter, an assignment pattern (`'{0.0, 1.0, 2.0}`, `'{3{0.0}}`) or a concatenation (`{0.0, 1.0, 2.0}`), of reals or of integers, with one range. All arrays of a call have the same number of elements (`an array of $table_model has 4 elements and the first one has 3`).
+- N inputs need N arrays and the array of the values. A sub-string `I` of the control string takes an array out ("Ignore this input column"): `$table_model(V(a), ys, xs, fs, "I,1")` looks up `V(a)` in `xs`. An array that is ignored is still checked.
+- "if the user provides the data in random order the system will sort the data into isolines in each dimension": the samples can stand in any order. "If there are two or more data points with the same independent and dependent values, then the duplicates shall be ignored and the tool may generate a warning.": they are dropped, without a warning.
+- There are at least two samples for one input, four for two, eight for three (`$table_model has 3 samples for 2 inputs`, when the module is compiled). Whether every isoline has two samples is known when the samples are (see the errors below).
+
+The control string is a string literal: a sub-string for each array of inputs, separated by commas, and after a semicolon the number of the dependent variable, which can only be 1 with arrays.
+- The first character of a sub-string: `1` linear interpolation (the default), `3` cubic spline, `D` the closest sample, `I` ignore the array. `2`, the quadratic spline, is not supported yet (`quadratic spline interpolation ('2') of $table_model is not supported`).
+- Then one character for both ends or two for the low end and the high end: `L` linear extrapolation (the default), `C` constant, `E` error. A sub-string that is empty or missing is `1LL`: "“C,,3” Data is 3D, equivalent to “1CC, 1LL, 3LL”."
+- The characters are capitals. Blanks around a sub-string are allowed, as in that example of the standard; a blank inside one is an error (`invalid control string of $table_model: ' ' in the sub-string 1`).
+
+The value:
+- Linear interpolation between the two samples around the input; beyond the ends with `L` the straight line of the two samples at that end goes on.
+- A cubic spline: "If the user selects linear extrapolation this leads to a natural spline. If constant extrapolation is specified the end point derivative is set to zero thus avoiding a discontinuity in the first order derivative at that end point." An end with `E` is a natural one as well. Beyond an end with `L` the spline goes on as a straight line with the slope it has at the end: "Linear extrapolation extends linearly to the requested point from the endpoint using a slope consistent with the selected interpolation method."
+- The closest sample: "When the lookup ordinate is equidistant from two bracketing samples the function snaps away from zero." Half way between -1 and 1 neither is farther from zero, and it is the upper one. Beyond an end it is the sample at that end, with `L` as with `C`.
+- With several inputs the look-up goes isoline by isoline, as 9.21 describes it: the inner inputs are looked up on the isolines, and the outer input among what the isolines gave. Linear interpolation and the closest sample ask the two isolines around the input, a spline asks every isoline.
+- An input that is no number (NaN) gives no number and is no error. An infinite input is beyond the samples: with `C` the value at that end, with `E` the error, with `L` what the straight line has there (an infinite value if it has a slope), and for the closest sample the one at that end. The value then has no derivatives.
+
+The derivatives: the value has the derivatives of the interpolant by the inputs, of every order, exactly: in the Jacobian, under `ddt()` (the capacitance of a charge that comes from a table is the slope of the table) and for `ddx()`. A straight line has its slope, a spline its first, second and third derivative, the closest sample none. Where two pieces meet (on a sample of a linear table) the slope is that of the piece above, at the last sample that of the piece below.
+
+When the samples are read. "The state of the data source is captured on the first call to the table model function. Any change after this point is ignored." What the first call is depends on where the values of the arrays come from:
+- Samples of the set-up: every value of the arrays is a constant, a parameter, the temperature, or computed from those. They are captured anew after every set-up of the instance: a parameter does not change while a simulation runs, and a simulator that changes a parameter or the temperature sets the instance up again, so the table follows. Where the call stands does not matter: `if (V(d, s) >= 0) i = $table_model(V(d, s), vds, ids);` has samples of the set-up.
+- Samples of the evaluation: a value comes from a potential, a flow or the time, or from a variable that is assigned under a condition of the evaluation, as under `@(initial_step)` in the example of 9.21.5. They are captured by the first evaluation of an instance, and nothing that the arrays hold later changes the table, also not a set-up that keeps what the instance keeps between two evaluations (one for another temperature in the middle of a sweep, where no initial step follows). A set-up that starts the instance afresh makes the next evaluation a first one.
+- The compiler decides this for each call from where the values come from. A value that is computed under a condition on a potential from parameters only (`if (V(c) > 0) begin if (p > 1) k = 2.0; else k = 3.0; fs[1] = k; ... end`: a value that is chosen there) counts as one of the evaluation.
+- For samples of the evaluation the module takes an instance whose memory is zero for one that has no samples yet, as ngspice and VACASK hand it out; samples of the set-up do not rely on that.
+- Each call has its own samples, and so has each instance. A call in an analog function has them once for each call of the function, a call in a loop once.
+
+The errors that are known when the module is compiled (all of them in `test_data/ui/table_model_errors.va`): no input, no data source, a single array, arrays of different lengths, too few samples, an array of strings, an array with two ranges, a control string that is no literal or has a wrong character, more sub-strings than arrays, a number of arrays that does not fit the inputs, a dependent variable other than 1, and a call in a constant expression (`'$table_model' is not allowed in constants`).
+
+The errors that are known when the module runs are fatal errors of the evaluation, with the module, the file and the line of the call:
+```
+$table_model, module 'tm', tm.va:10: there are less than two samples along an input
+$table_model, module 'tm', tm.va:10: two samples have the same inputs and different values
+$table_model, module 'tm', tm.va:10: a sample is not a finite number
+$table_model, module 'tm', tm.va:10: input 1 is 4.5, beyond the samples -2 to 4 at an end that has E in the control string
+```
+"The minimum data requirement is to have the product of at least two points per dimension", "If there are two or more data points with the same independent values but different dependent values then an error is generated.", "Error extrapolation results in a fatal error being raised." Samples that are no table at the first call stay none: the first three errors come again at every call, until the samples are captured anew (after the next set-up for samples of the set-up, after a set-up that starts the instance afresh for the others).
+
+The limits: 16 inputs; 4096 coefficients for a look-up (the product over the inputs of 1 for `D`, 2 for `1` and 4 for `3`: six inputs with `3`); 2^27 numbers (1 GiB) that an instance keeps for a call. Beyond them: `$table_model is beyond the limits of the compiler`. An instance keeps for a call the samples (N + 1 numbers each) and what a look-up needs: for a spline over an outer input that is a number for each isoline and coefficient.
+
+Not supported yet: the samples in a file, the quadratic spline, a single array with two ranges as the data source, a control string that is a parameter. The Python package (`verilogae`) has no instance to keep the samples in and no code for the look-up; a module with `$table_model` was not tried there.
+
+In the simulators (`local-probes/ngspice-ver_55/table-model`, 3378 checks; the ngspice fork at its commits `3582c79a4` and `846e4bd6a` with KLU and with Sparse, and VACASK; with `-s` and without). What a simulator has is held against a third look-up, written in Python with the spline from the full system of its equations:
+- the current of a table with one input for 11 control strings at 17 potentials, and of one with two inputs for 8 control strings at 30 points;
+- an operating point that the simulator has to find: a table of two inputs as a transistor behind 1 kOhm, where the current that the simulator has is the one of the table at the potential that it has;
+- the conductance at an operating point (the slope of the table) and, for a charge that comes from a table under `ddt()`, the capacitance; under a ramp, the charge that flows in a span of time is the difference of the table between its ends;
+- the example of 9.21.5 at operating points, in time, and under a sweep of the temperature (the samples of the initial step stay); samples that are made of the temperature, also in a call under a condition on a potential, at three temperatures in one run and in a sweep (the table follows);
+- 400 instances whose samples an instance parameter scales, in ngspice with one thread and with four;
+- an end with `E`: no operating point, and the message of the module (`OSDI(fatal) n1: $table_model, module 'tmerr', tm.va:226: input 1 is 4.5, beyond the samples -2 to 4 at an end that has E in the control string`).
+
+In the ngspice fork the samples can stand on the card of the model when the arrays are parameters, `.model m1 tm fs=[3 -1 0.5 2 1 6]` (see [Arrays of parameters](#arrays-of-parameters)); VACASK does not set an array parameter and uses the default values.
+
+What a look-up costs (ngspice, one device, a DC sweep of 200001 points on one thread, which takes 0.70 s without a table): with a table of 50 by 50 samples, linear interpolation, the closest sample and a spline over the inner input add 0.3 us or less for each point of the sweep (a binary search; the spline of each isoline is computed once, when the samples are captured), and a spline over the outer input adds 5 to 6 us (it is built anew through all 50 isolines at every evaluation). A table of 2000 samples of one input adds nothing that the measurement shows. The file with these seven modules, five of 2500 samples and two of 2000 as assignment patterns, compiles in 1.9 s.
+
+Tests: `table_model_one_input`, `table_model_two_inputs`, `table_model_three_inputs` (every way to interpolate with every way to go on beyond the ends, mixed over the inputs; the example of 9.21.1 is given back exactly), `table_model_error_ends`, `table_model_data_sources` (variables, parameters, patterns, integers, random order, duplicates, an ignored array, a call in an analog function and in a loop, the example of 9.21.5), `table_model_captured_once` and `table_model_samples_of_the_setup` (what a set-up changes and what it keeps, for calls under a condition too), `table_model_inputs_of_the_setup`, `table_model_derivatives` (`ddx()` and the derivative of a derivative), `table_model_third_derivative` (the second and third derivative of a spline, on samples too), `table_model_one_instance` (85 look-ups of one instance, one after the other, of the function and of its derivative), `table_model_no_numbers` (NaN and infinite inputs), `table_model_bad_samples`, `table_model_bad_samples_stay` and `table_model_sizes` (samples of 1e-9 and 1e9, samples 1e-9 apart, 2000 samples). Each holds the value, the flow and the entries of the Jacobian, with `-s` and without, against a second look-up that is written in the test in another way (a tree of isolines, the full system of the spline, numbers that carry their derivatives). The errors: `test_data/ui/table_model_errors.va`.
 
 Instantiations: port connections, and the messages of a file that has one
 =========================================================================

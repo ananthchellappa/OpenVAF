@@ -56,6 +56,7 @@ mod simparam;
 mod small_signal;
 mod strings;
 mod switch;
+mod table_model;
 mod tie_flow;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
@@ -3186,6 +3187,21 @@ harness! {
         Test::new("laplace_nd_more_zeros_2", &laplace::nd_more_zeros_2),
         Test::new("laplace_zd_no_poles", &laplace::zd_no_poles),
         Test::new("laplace_zp_null_zeros", &laplace::zp_null_zeros),
-        Test::new("laplace_zd_null_zeros", &laplace::zd_null_zeros)
+        Test::new("laplace_zd_null_zeros", &laplace::zd_null_zeros),
+        Test::new("table_model_one_input", &table_model::one_input),
+        Test::new("table_model_error_ends", &table_model::error_ends),
+        Test::new("table_model_two_inputs", &table_model::two_inputs),
+        Test::new("table_model_three_inputs", &table_model::three_inputs),
+        Test::new("table_model_data_sources", &table_model::data_sources),
+        Test::new("table_model_captured_once", &table_model::captured_once),
+        Test::new("table_model_samples_of_the_setup", &table_model::samples_of_the_setup),
+        Test::new("table_model_derivatives", &table_model::derivatives_of_derivatives),
+        Test::new("table_model_inputs_of_the_setup", &table_model::inputs_of_the_setup),
+        Test::new("table_model_bad_samples", &table_model::bad_samples),
+        Test::new("table_model_bad_samples_stay", &table_model::bad_samples_stay),
+        Test::new("table_model_one_instance", &table_model::one_instance),
+        Test::new("table_model_third_derivative", &table_model::third_derivative),
+        Test::new("table_model_no_numbers", &table_model::inputs_that_are_no_numbers),
+        Test::new("table_model_sizes", &table_model::sizes)
     ]
 }

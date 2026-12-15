@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use hir::{Node, Parameter};
+use hir::{Node, Parameter, TableDim};
 use lasso::Spur;
 use mir::{FunctionSignature, Param};
 use stdx::Ieee64;
@@ -85,7 +85,43 @@ pub enum CallBackKind {
         gen: RandomGen,
         ieee1364: bool,
     },
+    /// Values of the arrays of the call `site` of `$table_model` (Verilog-AMS 2023, 9.21)
+    /// for what the instance keeps of the call ([`hir::TableLayout`]): `count` values,
+    /// [`TABLE_STORE_VALS`] at most, from the place `at` on. Takes a token and
+    /// [`TABLE_STORE_VALS`] values and returns the token: what the token is taken from
+    /// comes first. The values are kept as long as the samples are not captured, see
+    /// `table_store` in stdlib.c.
+    TableStore {
+        site: u32,
+        at: u32,
+        count: u32,
+    },
+    /// An input of the look-up, kept at the place `at`: takes a token and the input,
+    /// returns the token
+    TableInput {
+        site: u32,
+        at: u32,
+    },
+    /// The look-up of the call `site` with the inputs and the samples that are kept:
+    /// takes a token and returns it (`table_locate` in stdlib.c)
+    TableLocate {
+        site: u32,
+        dims: Box<[TableDim]>,
+        /// The number of samples of the arrays
+        points: u32,
+        /// Where the call is written, `file:line`, for a message of the module
+        written: Box<str>,
+    },
+    /// What the last look-up of the call `site` has at the place `at`: a coefficient, or
+    /// an input. Takes the token of the look-up.
+    TableCoeff {
+        site: u32,
+        at: u32,
+    },
 }
+
+/// The number of values that a [`CallBackKind::TableStore`] takes
+pub const TABLE_STORE_VALS: usize = 8;
 
 /// Random number generator of a `RandomNext`/`RandomValue` callback
 #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq)]
@@ -315,6 +351,30 @@ impl CallBackKind {
             CallBackKind::RandomValue { gen, ieee1364 } => FunctionSignature {
                 name: format!("{}_value", gen.prefix(*ieee1364)),
                 params: 1 + gen.num_args(),
+                returns: 1,
+                has_sideeffects: false,
+            },
+            CallBackKind::TableStore { site, at, count } => FunctionSignature {
+                name: format!("table_store[{site}, {at}, {count}]"),
+                params: 1 + TABLE_STORE_VALS as u16,
+                returns: 1,
+                has_sideeffects: true,
+            },
+            CallBackKind::TableInput { site, at } => FunctionSignature {
+                name: format!("table_input[{site}, {at}]"),
+                params: 2,
+                returns: 1,
+                has_sideeffects: true,
+            },
+            CallBackKind::TableLocate { site, dims, points, .. } => FunctionSignature {
+                name: format!("table_locate[{site}, {dims:?}, {points}]"),
+                params: 1,
+                returns: 1,
+                has_sideeffects: true,
+            },
+            CallBackKind::TableCoeff { site, at } => FunctionSignature {
+                name: format!("table_coeff[{site}, {at}]"),
+                params: 1,
                 returns: 1,
                 has_sideeffects: false,
             },

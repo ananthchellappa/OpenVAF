@@ -18,7 +18,7 @@ use mir_llvm::{
 use sim_back::SimUnknownKind;
 
 use crate::bitfield::is_flag_set;
-use crate::compilation_unit::{general_callbacks, OsdiCompilationUnit};
+use crate::compilation_unit::{general_callbacks, table_callbacks, OsdiCompilationUnit};
 use crate::inst_data::{OsdiInstanceParam, TRANSITION_SLOTS};
 use crate::metadata::osdi_0_5::INIT_HIDDEN_STATE;
 
@@ -436,6 +436,22 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             }
         }
 
+        // The samples of a $table_model call are not captured where the instance starts
+        // afresh. Samples that are made of parameters and the temperature are those of
+        // this set-up: they are captured anew after each one.
+        for (site, &of_the_setup) in inst_data.tables_of_the_setup.iter().enumerate() {
+            let state = inst_data.table_ptr(builder.llbuilder, instance, site as u32);
+            unsafe {
+                let val = if of_the_setup {
+                    cx.const_real(0.0)
+                } else {
+                    let old = builder.load(cx.ty_double(), state);
+                    builder.select(init_hidden, cx.const_real(0.0), old)
+                };
+                builder.store(state, val)
+            };
+        }
+
         // the slots that tell whether the simulator calls accept(): no time seen yet
         if let Some([latest, steps]) = inst_data.accept_watch_ptrs(builder.llbuilder, instance) {
             for (ptr, ty, init) in [
@@ -574,6 +590,16 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             general_callbacks(intern, &mut builder, ret_flags, unsafe { &*handle }, unsafe {
                 &*simparam
             });
+        table_callbacks(
+            module,
+            self.db,
+            intern,
+            &mut builder,
+            inst_data,
+            instance,
+            ret_flags,
+            unsafe { &*handle },
+        );
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             let cb = match call {
                 CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) => {

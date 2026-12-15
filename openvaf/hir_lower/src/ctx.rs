@@ -332,6 +332,18 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         }
     }
 
+    /// The number of a new call of `$table_model`: an instance keeps the samples of each
+    /// call on their own (see [`CallBackKind::TableLocate`])
+    pub fn new_table_site(&mut self) -> u32 {
+        let sites = self
+            .intern
+            .callbacks
+            .raw
+            .iter()
+            .filter(|kind| matches!(kind, CallBackKind::TableLocate { .. }));
+        sites.count() as u32
+    }
+
     pub fn dec_callback(&mut self, kind: CallBackKind) -> FuncRef {
         let data = kind.signature();
         let (func_ref, changed) = self.intern.callbacks.ensure(kind);

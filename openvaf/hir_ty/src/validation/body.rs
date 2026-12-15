@@ -1216,6 +1216,17 @@ impl ExprValidator<'_, '_> {
                     expr,
                 )
             }
+            // the samples are captured by an instance: no constant has them
+            BuiltIn::table_model
+                if matches!(self.parent.ctx, BodyCtx::Const | BodyCtx::ConstOrAnalysis) =>
+            {
+                self.report_illegal_access(
+                    IllegalCtxAccessKind::Builtin {
+                        name: name.as_ref().and_then(|p| p.as_ident()).unwrap(),
+                    },
+                    expr,
+                )
+            }
             _ => (),
         }
 

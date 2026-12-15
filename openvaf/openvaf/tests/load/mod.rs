@@ -436,6 +436,41 @@ impl OsdiInstance {
         Ok(internal_nodes)
     }
 
+    /// Sets the instance up once more, as a simulator does before a new analysis
+    /// (`init_hidden_state`: the hidden state starts afresh, `INIT_HIDDEN_STATE`) or for
+    /// another temperature (the hidden state is kept). The nodes of the instance stay
+    /// those of its first set-up.
+    pub fn setup_again(
+        &self,
+        model: &OsdiModel,
+        connected_terminals: u32,
+        temp: f64,
+        init_hidden_state: bool,
+    ) -> Result<()> {
+        let mut sim_params = OsdiSimParas {
+            names: &mut ptr::null_mut(),
+            vals: ptr::null_mut(),
+            names_str: &mut ptr::null_mut(),
+            vals_str: ptr::null_mut(),
+        };
+        let mut res = OsdiInitInfo {
+            flags: if init_hidden_state { INIT_HIDDEN_STATE } else { 0 },
+            num_errors: 0,
+            errors: ptr::null_mut(),
+            entity_seed: self.entity_seed,
+        };
+        self.descriptor.setup_instance(
+            b"foo\0".as_ptr() as *mut c_void,
+            self.data,
+            model.data,
+            temp,
+            connected_terminals,
+            &mut sim_params,
+            &mut res,
+        );
+        self.descriptor.check_init_result(res)
+    }
+
     /// Sets the array parameter `param` of the instance: `vals` holds its elements from the
     /// left bound of its range to the right one, as many as the descriptor says (`len`)
     pub fn set_real_array_param(&self, param: u32, vals: &[f64]) {

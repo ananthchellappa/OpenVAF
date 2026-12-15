@@ -27,6 +27,7 @@ extern double floor(double);
 extern double lgamma(double);
 extern double fmod(double, double);
 extern int strcmp(const char*, const char*);
+extern int snprintf(char *, size_t, const char *, ...);
 #define NULL ((void*)0)
 #else
 #include <math.h>
@@ -961,4 +962,606 @@ double store_delay(void *sim_info_, double *dst, double val) {
   }
 
   return *dst;
+}
+
+// $table_model with the samples in arrays (Verilog-AMS 2023, 9.21)
+//
+// "Using the above example let us assume the user requests a value for the
+// lookup pair (x1,y1). We first look through the set of isolines in y and find
+// the pair that bracket y1. Now for each isoline in y we find the two points
+// that bracket x1 and interpolate each isoline to find f(x1,yh) and f(x1,yl).
+// Having thus generated an isoline in y for the point x1 in x, we may
+// interpolate this isoline to find the value f(x1,y1). If the lookup point
+// falls off the end of any given isoline then we extrapolate its value on that
+// isoline."
+//
+// A table is a block of doubles, a part of the instance:
+//
+//   [TM_STATE]   0 while the samples are not captured, 1 from then on; 2 and
+//                more if they are no table: the place in TM_BAD of what is
+//                wrong, from 2 on
+//   [TM_COUNT]   the number of samples without those that are there twice
+//   [TM_HEAD..]  what the last look-up has: P coefficients, then the N inputs
+//   then         the samples: n rows of the N inputs, from the outermost one,
+//                and the value
+//   then         2 n doubles if the innermost input has a cubic spline: the
+//                second derivatives of the spline of each isoline at its
+//                samples, and what their computation needs besides
+//   then         what the look-up needs besides, see tm_layout()
+//
+// What a look-up has is not the value alone. Around the inputs the interpolant
+// is a polynomial of each input: of the degree 0 for the closest point, 1 for
+// linear interpolation and 3 for a cubic spline, and of a lower one beyond the
+// samples. The look-up has its Taylor coefficients at the inputs, P = the
+// product of (degree + 1) over the inputs, the innermost input counting
+// fastest. The module evaluates that polynomial at the inputs, where it is the
+// first coefficient, and so has the derivatives of the function, of every
+// order, by the rules that it has for a polynomial.
+//
+// "The state of the data source is captured on the first call to the table
+// model function. Any change after this point is ignored." table_store()
+// writes the values of the arrays while the samples are not captured, and
+// table_locate() captures them: it sorts them, "if the user provides the data
+// in random order the system will sort the data into isolines in each
+// dimension", and drops a sample that is there twice, "If there are two or
+// more data points with the same independent and dependent values, then the
+// duplicates shall be ignored".
+
+#define TM_STATE 0
+#define TM_COUNT 1
+#define TM_HEAD 2
+#define TM_MAX_DIM 16
+
+// how an input is interpolated: the degree of the polynomial
+#define TM_CLOSEST 0
+#define TM_LINEAR 1
+#define TM_CUBIC 3
+// what holds beyond an end
+#define TM_CONSTANT 0
+#define TM_BEYOND_LINEAR 1
+#define TM_ERROR 2
+
+#define TM_INTERP(c) ((c) & 15u)
+#define TM_LOW(c) (((c) >> 4) & 15u)
+#define TM_HIGH(c) (((c) >> 8) & 15u)
+
+typedef struct {
+  uint32_t ndim;
+  uint32_t width; // of a row: ndim + 1
+  uint32_t cap;   // the number of samples of the arrays
+  const uint32_t *ctrl;
+  double *rows;
+  double *aux;
+  double *ws;
+  // stride[k]: the number of coefficients of the inputs from k on
+  uint32_t stride[TM_MAX_DIM + 1];
+  // wsize[k]: what a look-up needs for the input k
+  uint32_t wsize[TM_MAX_DIM];
+  // the input of an error, its value there and the samples it is held against
+  uint32_t err_dim;
+  double err_x, err_lo, err_hi;
+} TmTable;
+
+#define TM_ROW(t, i) ((t)->rows + (size_t)(i) * (t)->width)
+
+// The parts of the block `tab` for `n` samples. Returns the size of the block,
+// which the compiler computes the same way (TableLayout in hir_ty).
+static uint32_t tm_layout(TmTable *t, double *tab, uint32_t n, uint32_t ndim,
+                          const uint32_t *ctrl) {
+  t->ndim = ndim;
+  t->width = ndim + 1;
+  t->cap = n;
+  t->ctrl = ctrl;
+  t->stride[ndim] = 1;
+  for (uint32_t k = ndim; k-- > 0;) {
+    t->stride[k] = t->stride[k + 1] * (TM_INTERP(ctrl[k]) + 1);
+  }
+  uint32_t off = TM_HEAD + t->stride[0] + ndim;
+  t->rows = tab + off;
+  off += n * t->width;
+  t->aux = tab + off;
+  if (TM_INTERP(ctrl[ndim - 1]) == TM_CUBIC) {
+    off += 2 * n;
+  }
+  t->ws = tab + off;
+  for (uint32_t k = 0; k < ndim; k++) {
+    uint32_t w;
+    if (TM_INTERP(ctrl[k]) != TM_CUBIC) {
+      // the two isolines around the input
+      w = 2 * t->stride[k + 1];
+    } else if (k + 1 == ndim) {
+      // the spline of an isoline of samples is computed when they are captured
+      w = 0;
+    } else {
+      // every isoline, their values of the input, and the spline through them
+      w = n * (t->stride[k + 1] + 3);
+    }
+    t->wsize[k] = w;
+    off += w;
+  }
+  return off;
+}
+
+// a < b in the order of the inputs from the outermost one, then of the value
+static int tm_less(const double *a, const double *b, uint32_t width) {
+  for (uint32_t c = 0; c < width; c++) {
+    if (a[c] < b[c]) {
+      return 1;
+    }
+    if (a[c] > b[c]) {
+      return 0;
+    }
+  }
+  return 0;
+}
+
+static void tm_swap(double *a, double *b, uint32_t width) {
+  for (uint32_t c = 0; c < width; c++) {
+    double tmp = a[c];
+    a[c] = b[c];
+    b[c] = tmp;
+  }
+}
+
+static void tm_sift(double *rows, uint32_t root, uint32_t n, uint32_t width) {
+  for (;;) {
+    uint32_t child = 2 * root + 1;
+    if (child >= n) {
+      return;
+    }
+    if (child + 1 < n && tm_less(rows + (size_t)child * width,
+                                 rows + (size_t)(child + 1) * width, width)) {
+      child++;
+    }
+    if (!tm_less(rows + (size_t)root * width, rows + (size_t)child * width,
+                 width)) {
+      return;
+    }
+    tm_swap(rows + (size_t)root * width, rows + (size_t)child * width, width);
+    root = child;
+  }
+}
+
+// Heap sort: it needs nothing besides the rows
+static void tm_sort(double *rows, uint32_t n, uint32_t width) {
+  for (uint32_t start = n / 2; start-- > 0;) {
+    tm_sift(rows, start, n, width);
+  }
+  for (uint32_t end = n; end-- > 1;) {
+    tm_swap(rows, rows + (size_t)end * width, width);
+    tm_sift(rows, 0, end, width);
+  }
+}
+
+// The first of the samples lo..hi, which are in the order of the input k, that
+// has more than `val` for it
+static uint32_t tm_upper(const TmTable *t, uint32_t k, uint32_t lo, uint32_t hi,
+                         double val) {
+  while (lo < hi) {
+    uint32_t mid = lo + (hi - lo) / 2;
+    if (TM_ROW(t, mid)[k] > val) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return lo;
+}
+
+// The first of the samples lo..hi that has `val` or more for the input k
+static uint32_t tm_lower(const TmTable *t, uint32_t k, uint32_t lo, uint32_t hi,
+                         double val) {
+  while (lo < hi) {
+    uint32_t mid = lo + (hi - lo) / 2;
+    if (TM_ROW(t, mid)[k] < val) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+#define TM_T(j) (t[(size_t)(j) * ts])
+#define TM_V(j) (v[(size_t)(j) * vs])
+
+// The second derivatives `M` of the cubic spline through the m samples (t, v)
+// at the samples; `c` is for the computation. "If the user selects linear
+// extrapolation this leads to a natural spline. If constant extrapolation is
+// specified the end point derivative is set to zero thus avoiding a
+// discontinuity in the first order derivative at that end point." An end with
+// E is a natural one.
+static void tm_spline(const double *t, size_t ts, const double *v, size_t vs,
+                      uint32_t m, uint32_t low, uint32_t high, double *M,
+                      double *c) {
+  if (low == TM_CONSTANT) {
+    double h = TM_T(1) - TM_T(0);
+    c[0] = 0.5;
+    M[0] = 3.0 * (TM_V(1) - TM_V(0)) / (h * h);
+  } else {
+    c[0] = 0.0;
+    M[0] = 0.0;
+  }
+  for (uint32_t i = 1; i + 1 < m; i++) {
+    double hl = TM_T(i) - TM_T(i - 1);
+    double hr = TM_T(i + 1) - TM_T(i);
+    double d = (TM_V(i + 1) - TM_V(i)) / hr - (TM_V(i) - TM_V(i - 1)) / hl;
+    double den = (hl + hr) / 3.0 - hl / 6.0 * c[i - 1];
+    c[i] = hr / 6.0 / den;
+    M[i] = (d - hl / 6.0 * M[i - 1]) / den;
+  }
+  if (high == TM_CONSTANT) {
+    double h = TM_T(m - 1) - TM_T(m - 2);
+    double d = -(TM_V(m - 1) - TM_V(m - 2)) / h;
+    double den = h / 3.0 - h / 6.0 * c[m - 2];
+    M[m - 1] = (d - h / 6.0 * M[m - 2]) / den;
+  } else {
+    M[m - 1] = 0.0;
+  }
+  for (uint32_t i = m - 1; i-- > 0;) {
+    M[i] -= c[i] * M[i + 1];
+  }
+}
+
+// The Taylor coefficients at x of the cubic spline with the second derivatives
+// M: out[0], out[os], out[2 os] and out[3 os]. Beyond the samples the spline
+// goes on as a straight line: "Linear extrapolation extends linearly to the
+// requested point from the endpoint using a slope consistent with the selected
+// interpolation method."
+static void tm_cubic_at(const double *t, size_t ts, const double *v, size_t vs,
+                        uint32_t m, const double *M, double x, double *out,
+                        size_t os) {
+  if (x < TM_T(0)) {
+    double h = TM_T(1) - TM_T(0);
+    double slope = (TM_V(1) - TM_V(0)) / h - h * (2.0 * M[0] + M[1]) / 6.0;
+    out[0] = TM_V(0) + slope * (x - TM_T(0));
+    out[os] = slope;
+    out[2 * os] = 0.0;
+    out[3 * os] = 0.0;
+    return;
+  }
+  if (x > TM_T(m - 1)) {
+    double h = TM_T(m - 1) - TM_T(m - 2);
+    double slope =
+        (TM_V(m - 1) - TM_V(m - 2)) / h + h * (M[m - 2] + 2.0 * M[m - 1]) / 6.0;
+    out[0] = TM_V(m - 1) + slope * (x - TM_T(m - 1));
+    out[os] = slope;
+    out[2 * os] = 0.0;
+    out[3 * os] = 0.0;
+    return;
+  }
+  // the last sample at or below x that has one above it
+  uint32_t lo = 0, hi = m - 1;
+  while (hi - lo > 1) {
+    uint32_t mid = lo + (hi - lo) / 2;
+    if (TM_T(mid) <= x) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  double h = TM_T(lo + 1) - TM_T(lo);
+  double a = (TM_T(lo + 1) - x) / h;
+  double b = (x - TM_T(lo)) / h;
+  double ml = M[lo], mh = M[lo + 1];
+  out[0] = a * TM_V(lo) + b * TM_V(lo + 1) +
+           ((a * a * a - a) * ml + (b * b * b - b) * mh) * (h * h / 6.0);
+  out[os] = (TM_V(lo + 1) - TM_V(lo)) / h - (3.0 * a * a - 1.0) * h * ml / 6.0 +
+            (3.0 * b * b - 1.0) * h * mh / 6.0;
+  out[2 * os] = (a * ml + b * mh) / 2.0;
+  out[3 * os] = (mh - ml) / h / 6.0;
+}
+
+#undef TM_T
+#undef TM_V
+
+// The samples lo..hi have the same values of the inputs before k. "The minimum
+// data requirement is to have the product of at least two points per
+// dimension", and "the result of the bracketing to produce intermediate points
+// (as per Figure 9-2 and description above) must also produce at least two
+// points per subsequent lower dimension." Returns 1 where that does not hold;
+// computes the spline of each isoline of samples.
+static int tm_prepare(TmTable *t, uint32_t k, uint32_t lo, uint32_t hi) {
+  uint32_t lines = 0;
+  for (uint32_t p = lo, q; p < hi; p = q) {
+    q = tm_upper(t, k, p, hi, TM_ROW(t, p)[k]);
+    lines++;
+    if (k + 1 < t->ndim && tm_prepare(t, k + 1, p, q)) {
+      return 1;
+    }
+  }
+  if (lines < 2) {
+    t->err_dim = k;
+    return 1;
+  }
+  if (k + 1 == t->ndim && TM_INTERP(t->ctrl[k]) == TM_CUBIC) {
+    tm_spline(TM_ROW(t, lo) + k, t->width, TM_ROW(t, lo) + t->ndim, t->width,
+              hi - lo, TM_LOW(t->ctrl[k]), TM_HIGH(t->ctrl[k]), t->aux + lo,
+              t->aux + t->cap + lo);
+  }
+  return 0;
+}
+
+// what is wrong with samples that are no table
+#define TM_FEW 0
+#define TM_TWICE 1
+#define TM_NOT_FINITE 2
+static const char *const TM_BAD[] = {
+    "there are less than two samples along an input",
+    "two samples have the same inputs and different values",
+    "a sample is not a finite number",
+};
+
+// What is wrong with the samples of a table in the state `state`, which is
+// not that of captured samples
+static const char *tm_bad(double state) {
+  for (uint32_t k = 0; k < sizeof(TM_BAD) / sizeof(TM_BAD[0]); k++) {
+    if (state == 2.0 + k) {
+      return TM_BAD[k];
+    }
+  }
+  // a state that nothing here leaves: the block is not that of a table
+  return "the instance has no samples";
+}
+
+// Captures the samples: the state of the table says from then on that they
+// are captured, or what is wrong with them. "The state of the data source is
+// captured on the first call to the table model function. Any change after
+// this point is ignored.": samples that are no table stay none, and what is
+// left of them here is not looked at again.
+static void tm_capture(TmTable *t, double *tab) {
+  const uint32_t width = t->width;
+  for (size_t i = 0; i < (size_t)t->cap * width; i++) {
+    if (!(t->rows[i] - t->rows[i] == 0.0)) {
+      tab[TM_STATE] = 2.0 + TM_NOT_FINITE;
+      return;
+    }
+  }
+  tm_sort(t->rows, t->cap, width);
+  uint32_t m = 1;
+  for (uint32_t i = 1; i < t->cap; i++) {
+    const double *row = TM_ROW(t, i);
+    const double *kept = TM_ROW(t, m - 1);
+    if (tm_less(kept, row, t->ndim)) {
+      if (m != i) {
+        for (uint32_t c = 0; c < width; c++) {
+          TM_ROW(t, m)[c] = row[c];
+        }
+      }
+      m++;
+    } else if (kept[t->ndim] != row[t->ndim]) {
+      // "If there are two or more data points with the same independent
+      // values but different dependent values then an error is generated."
+      tab[TM_STATE] = 2.0 + TM_TWICE;
+      return;
+    }
+  }
+  if (tm_prepare(t, 0, 0, m)) {
+    tab[TM_STATE] = 2.0 + TM_FEW;
+    return;
+  }
+  tab[TM_COUNT] = m;
+  tab[TM_STATE] = 1.0;
+}
+
+// The Taylor coefficients at the inputs x of the interpolant of the samples
+// lo..hi, which have the same values of the inputs before k, as a function of
+// the inputs from k on: out[0..stride[k]). ws is what the look-up needs for the
+// inputs from k on. Returns 1 for an input beyond an end that has E.
+static int tm_node(TmTable *t, uint32_t k, uint32_t lo, uint32_t hi,
+                   const double *x, double *out, double *ws) {
+  if (k == t->ndim) {
+    out[0] = TM_ROW(t, lo)[k];
+    return 0;
+  }
+  const uint32_t c = t->ctrl[k];
+  const uint32_t interp = TM_INTERP(c);
+  const uint32_t S = t->stride[k + 1];
+  const double xk = x[k];
+  const double first = TM_ROW(t, lo)[k], last = TM_ROW(t, hi - 1)[k];
+  const int below = xk < first, above = xk > last;
+  double *next = ws + t->wsize[k];
+
+  if ((below && TM_LOW(c) == TM_ERROR) || (above && TM_HIGH(c) == TM_ERROR)) {
+    // "With this method, an extrapolation error is reported if the
+    // $table_model function is requested to evaluate a point beyond the
+    // interpolation region."
+    t->err_dim = k;
+    t->err_x = xk;
+    t->err_lo = first;
+    t->err_hi = last;
+    return 1;
+  }
+  if ((below && TM_LOW(c) == TM_CONSTANT) ||
+      (above && TM_HIGH(c) == TM_CONSTANT)) {
+    // "The constant extrapolation method returns the table endpoint value."
+    uint32_t p = below ? lo : tm_lower(t, k, lo, hi, last);
+    uint32_t q = below ? tm_upper(t, k, lo, hi, first) : hi;
+    if (tm_node(t, k + 1, p, q, x, out, next)) {
+      return 1;
+    }
+    for (uint32_t i = S; i < t->stride[k]; i++) {
+      out[i] = 0.0;
+    }
+    return 0;
+  }
+
+  if (interp == TM_CUBIC) {
+    if (k + 1 == t->ndim) {
+      tm_cubic_at(TM_ROW(t, lo) + k, t->width, TM_ROW(t, lo) + t->ndim,
+                  t->width, hi - lo, t->aux + lo, xk, out, 1);
+      return 0;
+    }
+    // "Cubic spline interpolation generates a spline for each isoline being
+    // interpolated.": the spline through what every isoline has at the inner
+    // inputs, one for each of the coefficients
+    double *lines = ws;
+    double *ts = ws + (size_t)t->cap * S;
+    double *M = ts + t->cap;
+    double *cc = M + t->cap;
+    uint32_t m = 0;
+    for (uint32_t p = lo, q; p < hi; p = q, m++) {
+      q = tm_upper(t, k, p, hi, TM_ROW(t, p)[k]);
+      ts[m] = TM_ROW(t, p)[k];
+      if (tm_node(t, k + 1, p, q, x, lines + (size_t)m * S, next)) {
+        return 1;
+      }
+    }
+    for (uint32_t i = 0; i < S; i++) {
+      tm_spline(ts, 1, lines + i, S, m, TM_LOW(c), TM_HIGH(c), M, cc);
+      tm_cubic_at(ts, 1, lines + i, S, m, M, xk, out + i, S);
+    }
+    return 0;
+  }
+
+  // the isoline `a` at or below the input and the next one `b`; beyond an end
+  // the two isolines at that end
+  uint32_t p = tm_upper(t, k, lo, hi, xk);
+  uint32_t a_lo, a_hi, b_lo, b_hi;
+  if (p == lo) {
+    a_lo = lo;
+    a_hi = tm_upper(t, k, lo, hi, first);
+    b_lo = a_hi;
+    b_hi = tm_upper(t, k, b_lo, hi, TM_ROW(t, b_lo)[k]);
+  } else if (p == hi) {
+    b_lo = tm_lower(t, k, lo, hi, last);
+    b_hi = hi;
+    a_hi = b_lo;
+    a_lo = tm_lower(t, k, lo, a_hi, TM_ROW(t, a_hi - 1)[k]);
+  } else {
+    b_lo = p;
+    b_hi = tm_upper(t, k, p, hi, TM_ROW(t, p)[k]);
+    a_hi = p;
+    a_lo = tm_lower(t, k, lo, p, TM_ROW(t, p - 1)[k]);
+  }
+  const double ta = TM_ROW(t, a_lo)[k], tb = TM_ROW(t, b_lo)[k];
+
+  if (interp == TM_CLOSEST) {
+    // "The closest point lookup algorithm returns the closest point in the
+    // specified dimension. When the lookup ordinate is equidistant from two
+    // bracketing samples the function snaps away from zero."
+    // Beyond an end it is the isoline at that end, also for an infinite input,
+    // which is as far from one sample as from the next.
+    double da = fabs(xk - ta), db = fabs(xk - tb);
+    int upper = db < da || (db == da && fabs(tb) >= fabs(ta));
+    if (above || (!below && upper)) {
+      return tm_node(t, k + 1, b_lo, b_hi, x, out, next);
+    }
+    return tm_node(t, k + 1, a_lo, a_hi, x, out, next);
+  }
+
+  double *la = ws, *lb = ws + S;
+  if (tm_node(t, k + 1, a_lo, a_hi, x, la, next) ||
+      tm_node(t, k + 1, b_lo, b_hi, x, lb, next)) {
+    return 1;
+  }
+  const double h = tb - ta;
+  const double w = (xk - ta) / h;
+  for (uint32_t i = 0; i < S; i++) {
+    double d = lb[i] - la[i];
+    out[i] = la[i] + d * w;
+    out[S + i] = d / h;
+  }
+  return 0;
+}
+
+// A fatal error of a table: `msg` is from malloc() or NULL
+static void tm_fatal(void *handle, uint32_t *flags, char *msg) {
+  *flags |= EVAL_RET_FLAG_FATAL;
+  if (msg == NULL) {
+    osdi_log(handle, "$table_model: fatal error %s",
+             LOG_LVL_FATAL | LOG_FMT_ERR);
+  } else {
+    osdi_log(handle, msg, LOG_LVL_FATAL);
+  }
+}
+
+#define TM_MSG_LEN 384
+
+// The values `v` of the arrays at `off` of the table, eight at most, while the
+// samples are not captured. The set-up of the instance says when they are not:
+// always for samples that are made of parameters and the temperature, and else
+// when the instance starts afresh.
+double table_store(double *tab, uint32_t off, uint32_t count, double tok,
+                   double v0, double v1, double v2, double v3, double v4,
+                   double v5, double v6, double v7) {
+  if (tab[TM_STATE] == 0.0) {
+    const double v[8] = {v0, v1, v2, v3, v4, v5, v6, v7};
+    for (uint32_t i = 0; i < count; i++) {
+      tab[off + i] = v[i];
+    }
+  }
+  return tok;
+}
+
+// An input of the next look-up
+double table_input(double *tab, uint32_t off, double tok, double x) {
+  tab[off] = x;
+  return tok;
+}
+
+// The look-up: captures the samples if they are not, and leaves the
+// coefficients for table_coeff(). `total` is the size of the block, `n` the
+// number of samples of the arrays, `ctrl` has for each of the `ndim` inputs how
+// it is interpolated and what holds beyond its ends, and `where` names the
+// call for a message.
+double table_locate(double *tab, uint32_t total, uint32_t n, uint32_t ndim,
+                    const uint32_t *ctrl, void *handle, uint32_t *flags,
+                    const char *where, double tok) {
+  TmTable t;
+  uint32_t size = tm_layout(&t, tab, n, ndim, ctrl);
+  double *out = tab + TM_HEAD;
+  const double *x = out + t.stride[0];
+  const char *what = NULL;
+  if (size != total) {
+    what = "the storage has another size than the compiler gave it";
+  } else {
+    if (tab[TM_STATE] == 0.0) {
+      tm_capture(&t, tab);
+    }
+    if (tab[TM_STATE] != 1.0) {
+      what = tm_bad(tab[TM_STATE]);
+    }
+  }
+  if (what != NULL) {
+    // no value: the coefficients of an earlier look-up are not of this one
+    for (uint32_t i = 0; i < t.stride[0]; i++) {
+      out[i] = 0.0;
+    }
+    char *msg = malloc(TM_MSG_LEN);
+    if (msg != NULL) {
+      snprintf(msg, TM_MSG_LEN, "$table_model, %s: %s\n", where, what);
+    }
+    tm_fatal(handle, flags, msg);
+    return tok;
+  }
+  for (uint32_t k = 0; k < ndim; k++) {
+    if (x[k] != x[k]) {
+      // an input that is no number: neither is the value
+      for (uint32_t i = 0; i < t.stride[0]; i++) {
+        out[i] = x[k];
+      }
+      return tok;
+    }
+  }
+  if (tm_node(&t, 0, 0, (uint32_t)tab[TM_COUNT], x, out, t.ws)) {
+    for (uint32_t i = 0; i < t.stride[0]; i++) {
+      out[i] = 0.0;
+    }
+    char *msg = malloc(TM_MSG_LEN);
+    if (msg != NULL) {
+      snprintf(msg, TM_MSG_LEN,
+               "$table_model, %s: input %u is %g, beyond the samples %g to %g "
+               "at an end that has E in the control string\n",
+               where, t.err_dim + 1, t.err_x, t.err_lo, t.err_hi);
+    }
+    tm_fatal(handle, flags, msg);
+  }
+  return tok;
+}
+
+// A coefficient of the last look-up, or one of its inputs
+double table_coeff(double *tab, uint32_t off, double tok) {
+  (void)tok;
+  return tab[off];
 }
