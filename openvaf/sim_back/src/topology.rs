@@ -182,10 +182,12 @@ impl Noise {
                     name,
                 )
             }
-            CallBackKind::NoiseTable(ref table) => (
-                NoiseSourceKind::NoiseTable { log: table.log, vals: table.vals.clone() },
-                table.name,
-            ),
+            CallBackKind::NoiseTable(ref table) => {
+                let ready = func.dfg.instr_args(inst)[0];
+                let ready = ssa_builder.define_at_exit(func, F_ZERO, ready, inst);
+                let (log, site, file) = (table.log, table.site, table.file);
+                (NoiseSourceKind::NoiseTable { log, site, file, ready }, table.name)
+            }
             _ => unreachable!(),
         };
         Noise { name, kind, factor }

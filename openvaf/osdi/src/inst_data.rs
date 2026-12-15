@@ -201,7 +201,7 @@ impl NoiseSource {
         let args = match source.kind {
             dae::NoiseSourceKind::WhiteNoise { pwr } => [get_output(pwr), EvalOutput::NONE],
             dae::NoiseSourceKind::FlickerNoise { pwr, exp } => [get_output(pwr), get_output(exp)],
-            dae::NoiseSourceKind::NoiseTable { .. } => [EvalOutput::NONE; 2],
+            dae::NoiseSourceKind::NoiseTable { ready, .. } => [get_output(ready), EvalOutput::NONE],
         };
         NoiseSource { args, factor: get_output(source.factor) }
     }

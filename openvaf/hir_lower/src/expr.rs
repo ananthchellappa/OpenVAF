@@ -1,5 +1,6 @@
 use hir::builtin::{
-    FLICKER_NOISE_NAME, NOISE_TABLE_FILE_NAME, NOISE_TABLE_INLINE_NAME, WHITE_NOISE_NAME,
+    FLICKER_NOISE_NAME, NOISE_TABLE_FILE, NOISE_TABLE_FILE_NAME, NOISE_TABLE_INLINE_NAME,
+    WHITE_NOISE_NAME,
 };
 use hir::signatures::{
     ABSDELAY_MAX, ABS_INT, ABS_REAL, BOOL_EQ, DDX_POT, IDTMOD_IC, IDTMOD_IC_MODULUS,
@@ -13,6 +14,7 @@ use hir::{
     ArrayElements, ArraySelectBy, ArraySelectElements, Body, BuiltIn, Expr, ExprId, Literal,
     /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, TableDim, TableLayout, TableSource, Type,
 };
+use lasso::Spur;
 use mir::builder::InstBuilder;
 use mir::{
     InstructionData, Opcode, Value, ValueDef, FALSE, F_ONE, F_ZERO, GRAVESTONE, INFINITY, TRUE,
@@ -789,8 +791,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     self.ctx.func.interner.get_or_intern(name)
                 };
                 let log = builtin == BuiltIn::noise_table_log;
-                let noise_table = NoiseTable::new([(0.0, 0.0)], log, name, idx);
-                self.ctx.call1(CallBackKind::NoiseTable(Box::new(noise_table)), &[])
+                let file = matches!(signature, NOISE_TABLE_FILE | NOISE_TABLE_FILE_NAME);
+                self.lower_noise_table(expr, args[0], file, log, name, idx)
             }
 
             BuiltIn::abstime => self.ctx.use_param(ParamKind::Abstime),
@@ -1449,12 +1451,13 @@ impl BodyLoweringCtx<'_, '_, '_> {
         };
         tok = match file {
             None => {
-                let locate = CallBackKind::TableLocate { site, dims, points, file: None, written };
+                let (file, noise) = (None, None);
+                let locate = CallBackKind::TableLocate { site, dims, points, file, written, noise };
                 self.ctx.call1(locate, &[tok])
             }
             Some((name, columns)) => {
-                let file = Some(columns);
-                let locate = CallBackKind::TableLocate { site, dims, points, file, written };
+                let (file, noise) = (Some(columns), None);
+                let locate = CallBackKind::TableLocate { site, dims, points, file, written, noise };
                 self.ctx.call1(locate, &[tok, name])
             }
         };
@@ -1487,6 +1490,75 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let beyond = self.ctx.call1(CallBackKind::TableCoeff { site, at: first }, &[tok]);
         let is_number = self.ctx.ins().feq(val, val);
         self.ctx.make_select(is_number, |_, is_number| if is_number { val } else { beyond })
+    }
+
+    /// `noise_table` and `noise_table_log` (Verilog-AMS 2023, 4.6.4.3 and 4.6.4.4): "The
+    /// noise_table() function interpolates a set of values to model a process where the
+    /// spectral density of the noise varies as a piecewise linear function of frequency."
+    ///
+    /// The module looks the frequency up itself, when the simulator asks for the densities
+    /// of its noise sources at a frequency (`table_noise` in stdlib.c, called by the
+    /// function that loads the noise). The instance keeps the pairs for that, as it keeps
+    /// the samples of a `$table_model` call with one input ([`TableDim::NOISE`]). Here the
+    /// values of the vector go there, and a callback captures them: it sorts them,
+    /// "the simulator shall internally sort the pairs into ascending frequency if
+    /// required", checks them, and returns 1, or 0 with a fatal error for pairs that are no
+    /// table. The pairs of a file are read by that callback, which gets the name of the
+    /// file.
+    ///
+    /// What the callback returns is the argument of the noise source: where the call is
+    /// not reached the source has none, as a source of white noise has no power there.
+    fn lower_noise_table(
+        &mut self,
+        expr: ExprId,
+        input: ExprId,
+        file: bool,
+        log: bool,
+        name: Spur,
+        idx: u32,
+    ) -> Value {
+        let site = self.ctx.new_table_site();
+        let dims: Box<[TableDim]> = Box::new([TableDim::NOISE]);
+        let mut tok = F_ZERO;
+        let mut points = 0;
+        let mut file_name = None;
+        if file {
+            file_name = Some(self.lower_expr(input));
+        } else {
+            // a frequency and its power, pair after pair: the rows of the table
+            let vals = self.lower_laplace_array_arg(input);
+            points = (vals.len() / 2) as u32;
+            let layout = TableLayout::new(&dims, points).expect("the limits are checked");
+            let mut at = layout.rows_at;
+            for vals in vals.chunks(TABLE_STORE_VALS) {
+                let count = vals.len() as u32;
+                let mut args = vec![tok];
+                args.extend_from_slice(vals);
+                args.resize(1 + TABLE_STORE_VALS, F_ZERO);
+                tok = self.ctx.call1(CallBackKind::TableStore { site, at, count }, &args);
+                at += count;
+            }
+        }
+        let written = match self.body.expr_location(self.ctx.db, expr) {
+            Some((file, line)) => format!("{file}:{line}").into_boxed_str(),
+            None => Box::default(),
+        };
+        // the columns of a file: the frequency, then the power
+        let columns: Option<Box<[u32]>> = file.then(|| Box::from([0, 1]));
+        let locate = CallBackKind::TableLocate {
+            site,
+            dims,
+            points,
+            file: columns,
+            written,
+            noise: Some(log),
+        };
+        let ready = match file_name {
+            None => self.ctx.call1(locate, &[tok]),
+            Some(file_name) => self.ctx.call1(locate, &[tok, file_name]),
+        };
+        let table = NoiseTable { name, log, site, file, idx };
+        self.ctx.call1(CallBackKind::NoiseTable(Box::new(table)), &[ready])
     }
 
     /// The polynomial of the inputs from `k` on whose coefficients the look-up has from

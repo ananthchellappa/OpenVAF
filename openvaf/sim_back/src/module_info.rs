@@ -212,9 +212,7 @@ impl ModuleInfo {
 
         // Functions that pass the type check and that have no equations here. They are
         // refused at this point because the lowering has no way to report them.
-        let no_equations = |function| {
-            matches!(function, BuiltIn::ac_stim | BuiltIn::noise_table | BuiltIn::noise_table_log)
-        };
+        let no_equations = |function| matches!(function, BuiltIn::ac_stim);
         for (function, span) in module.builtin_calls(db, no_equations) {
             sink.add_diagnostic(&NoEquations { function, span }, cu.root_file(), db)
         }
@@ -322,7 +320,7 @@ impl Diagnostic for NoEquations {
     fn build_report(&self, _root_file: FileId, _db: &dyn BaseDB) -> Report {
         let why = match self.function {
             BuiltIn::ac_stim => "OSDI has no small-signal stimulus that a module could set",
-            _ => "noise tables are not implemented",
+            _ => "it cannot be compiled into equations",
         };
         Report::error()
             .with_message(format!(

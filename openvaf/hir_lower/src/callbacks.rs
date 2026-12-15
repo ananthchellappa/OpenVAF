@@ -3,7 +3,6 @@ use std::fmt::Display;
 use hir::{Node, Parameter, TableDim};
 use lasso::Spur;
 use mir::{FunctionSignature, Param};
-use stdx::Ieee64;
 
 use crate::fmt::{DisplayKind, FmtArg};
 use crate::LimitState;
@@ -115,6 +114,13 @@ pub enum CallBackKind {
         file: Option<Box<[u32]>>,
         /// Where the call is written, `file:line`, for a message of the module
         written: Box<str>,
+        /// `Some` for the pairs of `noise_table`, and of `noise_table_log` if it is true
+        /// (Verilog-AMS 2023, 4.6.4.3 and 4.6.4.4). The call then captures and checks the
+        /// pairs and looks nothing up: the module does that when the simulator asks for
+        /// the densities of its noise sources. It returns 1, and 0 with a fatal error for
+        /// pairs that are no table (`table_noise_locate` and `table_noise_locate_file` in
+        /// stdlib.c).
+        noise: Option<bool>,
     },
     /// What the last look-up of the call `site` has at the place `at`: a coefficient, or
     /// an input. Takes the token of the look-up.
@@ -331,10 +337,10 @@ impl CallBackKind {
             },
             CallBackKind::NoiseTable(table) => FunctionSignature {
                 name: format!(
-                    "table_noise{}({:?}, {:?})",
-                    if table.log { "lob" } else { "" },
+                    "noise_table{}({:?})[{}]",
+                    if table.log { "_log" } else { "" },
                     table.name,
-                    &table.vals
+                    table.site
                 ),
                 params: 1,
                 returns: 1,
@@ -370,6 +376,17 @@ impl CallBackKind {
                 returns: 1,
                 has_sideeffects: true,
             },
+            CallBackKind::TableLocate { site, points, file, noise: Some(log), .. } => {
+                FunctionSignature {
+                    name: format!(
+                        "table_noise_locate{}[{site}, {points}, {log}]",
+                        if file.is_some() { "_file" } else { "" }
+                    ),
+                    params: 1 + u16::from(file.is_some()),
+                    returns: 1,
+                    has_sideeffects: true,
+                }
+            }
             CallBackKind::TableLocate { site, dims, points, file: None, .. } => FunctionSignature {
                 name: format!("table_locate[{site}, {dims:?}, {points}]"),
                 params: 1,
@@ -423,29 +440,20 @@ impl CallBackKind {
     }
 }
 
+/// A call of `noise_table`, or of `noise_table_log` if `log` (Verilog-AMS 2023, 4.6.4.3
+/// and 4.6.4.4). The callback takes what the capture of the pairs returned
+/// ([`CallBackKind::TableLocate`] with `noise`): 1 where the call was reached with pairs
+/// that are a table.
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct NoiseTable {
+    /// The name of the noise source
     pub name: Spur,
     pub log: bool,
-    pub vals: Box<[(Ieee64, Ieee64)]>,
-    idx: u32,
-}
-
-impl NoiseTable {
-    // TODO: read from disk
-    pub fn new(
-        vals: impl IntoIterator<Item = (f64, f64)>,
-        log: bool,
-        name: Spur,
-        idx: u32,
-    ) -> Self {
-        let mut vals: Vec<(Ieee64, Ieee64)> = if log {
-            vals.into_iter().map(|(f, pwr)| (f.into(), pwr.into())).collect()
-        } else {
-            vals.into_iter().map(|(f, pwr)| (f.log10().into(), pwr.into())).collect()
-        };
-        vals.sort_unstable_by(|(f1, _), (f2, _)| f1.partial_cmp(f2).unwrap());
-        vals.dedup_by_key(|(f, _)| *f);
-        Self { name, log, vals: vals.into_boxed_slice(), idx }
-    }
+    /// The call among those that keep samples in the instance
+    /// ([`CallBackKind::TableLocate`])
+    pub site: u32,
+    /// The pairs are those of a file
+    pub file: bool,
+    /// The call among those of the noise functions: no two calls are one source
+    pub idx: u32,
 }

@@ -26,14 +26,16 @@ use typed_index_collections::{TiSlice, TiVec};
 use crate::builtin::{
     DDX_FLOW, DDX_POT, DDX_POT_DIFF, DDX_TEMP, LAPALCE_TOL, LAPLACE_NATURE_TOL, LAPLACE_NO_TOL,
     LIMIT_BUILTIN_FUNCTION, LIMIT_USER_FUNCTION, NATURE_ACCESS_BRANCH, NATURE_ACCESS_NODES,
-    NATURE_ACCESS_NODE_GND, NATURE_ACCESS_PORT_FLOW,
+    NATURE_ACCESS_NODE_GND, NATURE_ACCESS_PORT_FLOW, NOISE_TABLE_FILE, NOISE_TABLE_FILE_NAME,
+    NOISE_TABLE_INLINE, NOISE_TABLE_INLINE_NAME,
 };
 use crate::db::{Alias, HirTyDB};
 use crate::diagnostics::{ArrayTypeMismatch, SignatureMismatch, TypeMismatch};
 use crate::inference::fmt_parser::parse_fmt_spec;
 use crate::lower::{nets_access, BranchTy, DisciplineAccess};
 use crate::table_model::{
-    TableColumn, TableControl, TableDim, TableLayout, TableModel, TableModelError, TableSource,
+    NoiseTableError, TableColumn, TableControl, TableDim, TableLayout, TableModel, TableModelError,
+    TableSource,
 };
 use crate::types::{default_return_ty, BuiltinInfo, Signature, SignatureData, Ty, TyRequirement};
 
@@ -1384,6 +1386,11 @@ impl Ctx<'_> {
 
             BuiltIn::table_model => return self.infere_table_model(stmt, expr, args),
 
+            BuiltIn::noise_table | BuiltIn::noise_table_log => {
+                let log = builtin == BuiltIn::noise_table_log;
+                return self.infere_noise_table(stmt, expr, log, args);
+            }
+
             BuiltIn::limit => {
                 if args.len() >= 2 {
                     infere_args = &args[0..2];
@@ -1900,6 +1907,99 @@ impl Ctx<'_> {
             return None;
         }
         Some(ty)
+    }
+
+    /// The arguments of `noise_table` and `noise_table_log` (Verilog-AMS 2023, Syntax 4-4):
+    ///
+    /// "noise_table ( noise_table_input_arg [ , string ] )", "noise_table_input_arg ::=
+    /// parameter_identifier | parameter_identifier [ msb_constant_expression :
+    /// lsb_constant_expression ] | string | constant_assignment_pattern".
+    ///
+    /// "When the input is a vector it contains pairs of real numbers: the first number in
+    /// each pair is the frequency in Hertz and the second is the power." "When the input is
+    /// a file name, the indicated file will contain the frequency / power pairs. The file
+    /// name argument shall be constant and will be either a string literal or a string
+    /// parameter."
+    ///
+    /// The vector is inferred as the coefficients of a Laplace filter are: an assignment
+    /// pattern, or the name of an array as a whole, which the common way to infer an
+    /// argument refuses. That its values are constants is checked with the body
+    /// (`hir_ty::validation::body`).
+    fn infere_noise_table(
+        &mut self,
+        stmt: StmtId,
+        expr: ExprId,
+        log: bool,
+        args: &[ExprId],
+    ) -> (Option<Ty>, bool) {
+        let ty = Some(Ty::Val(Type::Real));
+        let mut valid = true;
+        let mut err = |sel: &mut Self, arg: ExprId, err: NoiseTableError| {
+            sel.result.diagnostics.push(InferenceDiagnostic::NoiseTable { expr, arg, log, err });
+            valid = false;
+        };
+
+        let input = args[0];
+        let is_array = match self.body.exprs[input] {
+            Expr::Array { .. } => true,
+            Expr::Path { ref path, port: false } => {
+                path.as_ident().and_then(|name| self.find_array(stmt, &name)).is_some()
+            }
+            _ => false,
+        };
+        let mut failed = false;
+        let file = if is_array {
+            let vector = self.infere_laplace_array_arg(stmt, input);
+            let is_variable =
+                self.result.array_refs.get(&input).is_some_and(|elems| !elems.vars().is_empty());
+            match vector {
+                Some(_) if is_variable => err(self, input, NoiseTableError::Variable),
+                Some(Ty::Val(Type::Array { len, .. })) if len % 2 == 0 => (),
+                Some(Ty::Val(Type::Array { len, .. })) => {
+                    err(self, input, NoiseTableError::Pairs { len })
+                }
+                Some(_) => err(self, input, NoiseTableError::Pairs { len: 0 }),
+                None => failed = true,
+            }
+            false
+        } else {
+            match self.infere_expr(stmt, input) {
+                Some(found) if matches!(found.to_value(), Some(Type::String)) => {
+                    let is_literal =
+                        matches!(self.body.exprs[input], Expr::Literal(Literal::String(_)));
+                    if !is_literal && !matches!(found, Ty::Param(..)) {
+                        err(self, input, NoiseTableError::FileName);
+                    }
+                    true
+                }
+                Some(_) => {
+                    err(self, input, NoiseTableError::Input);
+                    false
+                }
+                None => {
+                    failed = true;
+                    false
+                }
+            }
+        };
+        let named = match args.get(1) {
+            Some(&name) => {
+                self.infere_expr(stmt, name);
+                if !matches!(self.body.exprs[name], Expr::Literal(Literal::String(_))) {
+                    err(self, name, NoiseTableError::Name);
+                }
+                true
+            }
+            None => false,
+        };
+        let signature = match (file, named) {
+            (false, false) => NOISE_TABLE_INLINE,
+            (false, true) => NOISE_TABLE_INLINE_NAME,
+            (true, false) => NOISE_TABLE_FILE,
+            (true, true) => NOISE_TABLE_FILE_NAME,
+        };
+        self.result.resolved_signatures.insert(expr, signature);
+        (ty, valid && !failed)
     }
 
     /// The arguments of `$table_model` (Verilog-AMS 2023, Syntax 9-16):
@@ -2790,6 +2890,14 @@ pub enum InferenceDiagnostic {
         expr: ExprId,
         arg: Option<ExprId>,
         err: TableModelError,
+    },
+    /// The call `expr` of `noise_table`, or of `noise_table_log` if `log`, is none: `arg`
+    /// is the argument that shows it.
+    NoiseTable {
+        expr: ExprId,
+        arg: ExprId,
+        log: bool,
+        err: NoiseTableError,
     },
     /// The function `func` that `$limit` calls at `expr` has an argument that is an array.
     LimitFunctionArrayArg {

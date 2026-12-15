@@ -25,6 +25,8 @@ extern int ferror (FILE *__stream);
 extern int fclose (FILE *__stream);
 extern double strtod (const char *__s, char **__end);
 extern double log(double);
+extern double log10(double);
+extern double pow(double, double);
 extern double sqrt(double);
 extern double round(double);
 extern double exp(double);
@@ -1033,6 +1035,10 @@ double store_delay(void *sim_info_, double *dst, double val) {
 #define TM_INTERP(c) ((c) & 15u)
 #define TM_LOW(c) (((c) >> 4) & 15u)
 #define TM_HIGH(c) (((c) >> 8) & 15u)
+// The samples are the pairs of noise_table(), see there: a frequency and a
+// power; with TM_NOISE_LOG those of noise_table_log()
+#define TM_NOISE (1u << 12)
+#define TM_NOISE_LOG (1u << 13)
 
 typedef struct {
   uint32_t ndim;
@@ -1470,6 +1476,75 @@ static void tm_capture(TmTable *t, double *tab) {
   }
   tab[TM_COUNT] = m;
   tab[TM_STATE] = 1.0;
+}
+
+// what is wrong with pairs that are no table of noise
+#define TN_NONE 0
+#define TN_TWICE 1
+#define TN_NOT_FINITE 2
+#define TN_NEGATIVE 3
+#define TN_LOG_FREQ 4
+#define TN_LOG_POWER 5
+static const char *const TN_BAD[] = {
+    "there is no pair of a frequency and a power",
+    "a frequency is there twice",
+    "a value is not a finite number",
+    "a frequency is negative",
+    "a frequency of 0 has no logarithm",
+    "a negative power has no logarithm",
+};
+
+static const char *tn_bad(double state) {
+  for (uint32_t k = 0; k < sizeof(TN_BAD) / sizeof(TN_BAD[0]); k++) {
+    if (state == 2.0 + k) {
+      return TN_BAD[k];
+    }
+  }
+  return "the instance has no pairs";
+}
+
+// Captures the n pairs of a frequency and a power of noise_table(), or of
+// noise_table_log() if `log`: state[TM_STATE] says from then on that they are
+// captured, or what is wrong with them. "Although the user is encouraged to
+// specify each noise pair in order of ascending frequency, the simulator shall
+// internally sort the pairs into ascending frequency if required. Each
+// frequency value must be unique."
+static void tn_capture(double *rows, uint32_t n, uint32_t log, double *state) {
+  if (n == 0) {
+    state[TM_STATE] = 2.0 + TN_NONE;
+    return;
+  }
+  for (size_t i = 0; i < (size_t)n * 2; i++) {
+    if (!(rows[i] - rows[i] == 0.0)) {
+      state[TM_STATE] = 2.0 + TN_NOT_FINITE;
+      return;
+    }
+  }
+  tm_sort(rows, n, 2);
+  if (rows[0] < 0.0) {
+    state[TM_STATE] = 2.0 + TN_NEGATIVE;
+    return;
+  }
+  for (uint32_t i = 1; i < n; i++) {
+    if (rows[2 * (size_t)i] == rows[2 * (size_t)i - 2]) {
+      state[TM_STATE] = 2.0 + TN_TWICE;
+      return;
+    }
+  }
+  if (log) {
+    if (rows[0] == 0.0) {
+      state[TM_STATE] = 2.0 + TN_LOG_FREQ;
+      return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+      if (rows[2 * (size_t)i + 1] < 0.0) {
+        state[TM_STATE] = 2.0 + TN_LOG_POWER;
+        return;
+      }
+    }
+  }
+  state[TM_COUNT] = n;
+  state[TM_STATE] = 1.0;
 }
 
 // The Taylor coefficients at the inputs x of the interpolant of the samples
@@ -1937,6 +2012,7 @@ static int tm_blank(char c) {
 // Returns 0, or 1 with what is wrong in `what`; 2 if there is no memory.
 static int tm_parse(TmFile *f, const char *text, size_t len, char *what) {
   const uint32_t width = f->ndim + 1;
+  const int noise = (f->ctrl[0] & TM_NOISE) != 0;
   // the number of columns that the call needs: one more than the last one
   uint64_t need = 0;
   for (uint32_t j = 0; j < width; j++) {
@@ -2000,6 +2076,14 @@ static int tm_parse(TmFile *f, const char *text, size_t len, char *what) {
     if (col == 0) {
       continue;
     }
+    if (noise && col != 2) {
+      // "Each frequency / power pair shall be separated by a newline and the
+      // numbers in the pair shall be separated by one or more spaces or tabs."
+      snprintf(what, TM_WHAT_LEN,
+               "line %u has %u column%s, and a pair is a frequency and a power",
+               line, col, col == 1 ? "" : "s");
+      return 1;
+    }
     if (n == 0) {
       ncol = col;
       if (ncol < need) {
@@ -2035,7 +2119,7 @@ static int tm_parse(TmFile *f, const char *text, size_t len, char *what) {
     n++;
   }
   if (n == 0) {
-    snprintf(what, TM_WHAT_LEN, "it has no samples");
+    snprintf(what, TM_WHAT_LEN, noise ? "it has no pair" : "it has no samples");
     return 1;
   }
   f->cap = (uint32_t)n;
@@ -2089,7 +2173,16 @@ static TmFile *tm_file_new(const char *name, const char *text, size_t len,
   } else {
     bad = tm_parse(f, text, len, what);
   }
-  if (bad == 0) {
+  if (bad == 0 && (ctrl[0] & TM_NOISE)) {
+    double state[TM_HEAD] = {0.0, 0.0};
+    tn_capture(f->rows, f->cap, ctrl[0] & TM_NOISE_LOG, state);
+    if (state[TM_STATE] == 1.0) {
+      f->count = f->cap;
+    } else {
+      snprintf(what, TM_WHAT_LEN, "%s", tn_bad(state[TM_STATE]));
+      bad = 1;
+    }
+  } else if (bad == 0) {
     TmTable t;
     tm_shape(&t, 0, ndim, f->ctrl);
     t.cap = f->cap;
@@ -2210,6 +2303,37 @@ static TmFile *tm_file(const char *name, uint32_t ndim, const uint32_t *ctrl,
   return f;
 }
 
+// What the instance with the block `tab` has of the file `name` for a call:
+// reads the file if the instance has not, or has it under another name. NULL
+// if there is no memory.
+static TmFile *tm_instance_file(double *tab, const char *name, uint32_t ndim,
+                                const uint32_t *ctrl, const uint32_t *cols) {
+  if (name == NULL) {
+    name = "";
+  }
+  TmFile *f = NULL;
+  // where the set-ups are counted: what the set-up of an instance that starts
+  // afresh left, and nothing in an instance whose memory is zero
+  const uint64_t *setups = NULL;
+  if (tab[TM_STATE] != 0.0) {
+    memcpy(&f, tab + TM_COUNT, sizeof(f));
+    if (f == NULL || strcmp(f->name, name) != 0) {
+      tab[TM_STATE] = 0.0;
+    }
+  } else {
+    memcpy(&setups, tab + TM_COUNT, sizeof(setups));
+  }
+  if (tab[TM_STATE] == 0.0) {
+    f = tm_file(name, ndim, ctrl, cols, setups);
+    if (f == NULL) {
+      return NULL;
+    }
+    memcpy(tab + TM_COUNT, &f, sizeof(f));
+    tab[TM_STATE] = 1.0;
+  }
+  return f;
+}
+
 // The look-up in the samples of the file `name`: reads the file if the
 // instance has not, and leaves the coefficients for table_coeff(). `total` is
 // the size of the block of the instance, `ctrl` has for each of the `ndim`
@@ -2229,30 +2353,11 @@ double table_locate_file(double *tab, uint32_t total, uint32_t ndim,
                 "the storage has another size than the compiler gave it");
     return tok;
   }
-  if (name == NULL) {
-    name = "";
-  }
-  TmFile *f = NULL;
-  // where the set-ups are counted: what the set-up of an instance that starts
-  // afresh left, and nothing in an instance whose memory is zero
-  const uint64_t *setups = NULL;
-  if (tab[TM_STATE] != 0.0) {
-    memcpy(&f, tab + TM_COUNT, sizeof(f));
-    if (f == NULL || strcmp(f->name, name) != 0) {
-      tab[TM_STATE] = 0.0;
-    }
-  } else {
-    memcpy(&setups, tab + TM_COUNT, sizeof(setups));
-  }
-  if (tab[TM_STATE] == 0.0) {
-    f = tm_file(name, ndim, ctrl, cols, setups);
-    if (f == NULL) {
-      tm_no_value(&t, out, handle, flags, where,
-                  "no memory for the samples of the file");
-      return tok;
-    }
-    memcpy(tab + TM_COUNT, &f, sizeof(f));
-    tab[TM_STATE] = 1.0;
+  TmFile *f = tm_instance_file(tab, name, ndim, ctrl, cols);
+  if (f == NULL) {
+    tm_no_value(&t, out, handle, flags, where,
+                "no memory for the samples of the file");
+    return tok;
   }
   if (f->msg != NULL) {
     tm_no_value(&t, out, handle, flags, where, f->msg);
@@ -2289,4 +2394,178 @@ double table_locate_file(double *tab, uint32_t total, uint32_t ndim,
     free(ws);
   }
   return tok;
+}
+
+// noise_table() and noise_table_log() (Verilog-AMS 2023, 4.6.4.3 and 4.6.4.4)
+//
+// "The noise_table() function interpolates a set of values to model a process
+// where the spectral density of the noise varies as a piecewise linear
+// function of frequency." "When the input is a vector it contains pairs of
+// real numbers: the first number in each pair is the frequency in Hertz and
+// the second is the power." "When the input is a file name, the indicated
+// file will contain the frequency / power pairs."
+//
+// An instance keeps the pairs of a call as it keeps the samples of a table
+// with one input: table_store() writes those of a vector, and
+// table_noise_locate() captures them, at the set-up of the instance or in an
+// evaluation, where a message has a way to the simulator. The pairs of a file
+// are a TmFile. table_noise() looks a frequency up, for the function of the
+// module that loads the densities of its noise sources.
+
+// the pairs of a file, and those of noise_table_log(): `kind` of table_noise()
+#define TN_LOG 1u
+#define TN_FILE 2u
+
+// how the frequency is looked up: see TM_NOISE
+static uint32_t tn_ctrl(uint32_t log) {
+  return TM_LINEAR | TM_NOISE | (log ? TM_NOISE_LOG : 0u);
+}
+
+// A fatal error of the call that `where` names
+static void tn_fatal(void *handle, uint32_t *flags, uint32_t log,
+                     const char *where, const char *what) {
+  const char *fun = log ? "noise_table_log" : "noise_table";
+  size_t len = strlen(fun) + strlen(where) + strlen(what) + 16;
+  char *msg = malloc(len);
+  if (msg != NULL) {
+    snprintf(msg, len, "%s, %s: %s\n", fun, where, what);
+  }
+  tm_fatal(handle, flags, msg);
+}
+
+// Captures the `n` pairs that table_store() wrote, if they are not captured.
+// `total` is the size of the block, and `where` names the call for a message.
+// Returns 1, and 0 with a fatal error for pairs that are no table.
+double table_noise_locate(double *tab, uint32_t total, uint32_t n, uint32_t log,
+                          void *handle, uint32_t *flags, const char *where,
+                          double tok) {
+  (void)tok;
+  TmTable t;
+  const uint32_t ctrl = tn_ctrl(log);
+  const char *what = NULL;
+  if (tm_layout(&t, tab, n, 1, &ctrl) != total) {
+    what = "the storage has another size than the compiler gave it";
+  } else {
+    if (tab[TM_STATE] == 0.0) {
+      tn_capture(t.rows, n, log, tab);
+    }
+    if (tab[TM_STATE] != 1.0) {
+      what = tn_bad(tab[TM_STATE]);
+    }
+  }
+  if (what != NULL) {
+    tn_fatal(handle, flags, log, where, what);
+    return 0.0;
+  }
+  return 1.0;
+}
+
+// The pairs of the file `name`: reads the file if the instance has not.
+// "Each frequency / power pair shall be separated by a newline and the numbers
+// in the pair shall be separated by one or more spaces or tabs." A comment
+// begins with '#' and ends with its line. Returns 1, and 0 with a fatal error
+// for a file that has no table.
+double table_noise_locate_file(double *tab, uint32_t total, uint32_t log,
+                               void *handle, uint32_t *flags, const char *where,
+                               double tok, const char *name) {
+  (void)tok;
+  TmTable t;
+  const uint32_t ctrl = tn_ctrl(log);
+  // the frequency, then the power
+  const uint32_t cols[2] = {0, 1};
+  if (tm_layout(&t, tab, 0, 1, &ctrl) != total) {
+    tn_fatal(handle, flags, log, where,
+             "the storage has another size than the compiler gave it");
+    return 0.0;
+  }
+  const TmFile *f = tm_instance_file(tab, name, 1, &ctrl, cols);
+  if (f == NULL) {
+    tn_fatal(handle, flags, log, where, "no memory for the pairs of the file");
+    return 0.0;
+  }
+  if (f->msg != NULL) {
+    tn_fatal(handle, flags, log, where, f->msg);
+    return 0.0;
+  }
+  return 1.0;
+}
+
+// The power at the frequency `freq` of the pairs that the instance keeps in
+// `tab`: those of a vector, or those of a file if `kind` has TN_FILE. 0 if the
+// pairs are not captured or are no table.
+//
+// "noise_table() performs piecewise linear interpolation to compute the power
+// spectral density generated by the function at each frequency between the
+// lowest and highest frequency in the set of values. For frequencies lower
+// than the lowest frequency in the value set, noise_table() returns the power
+// specified for the lowest frequency, and for frequencies higher than the
+// highest frequency, noise_table() returns the power specified for the
+// highest frequency."
+//
+// noise_table_log(), with TN_LOG: "the noise power shall be computed using the
+// two pairs (f1,p1) and (f2,p2) in the input (whether an array or file), where
+// f1 is the largest frequency value in the input data less than f and f2 is
+// the smallest frequency larger than f (that is, f1 < f < f2); the noise power
+// P is computed as: P = pow(10, log(p1) + (log(p2)-log(p1)) *
+// (log(f)-log(f1)) / (log(f2)-log(f1)) )". A power of 0 has no logarithm:
+// between such a pair and the next one the power is 0, which is where the
+// formula goes as that power goes to 0.
+double table_noise(double *tab, uint32_t kind, double freq) {
+  if (tab[TM_STATE] != 1.0) {
+    return 0.0;
+  }
+  const double *rows;
+  uint32_t m;
+  if (kind & TN_FILE) {
+    const TmFile *f;
+    memcpy(&f, tab + TM_COUNT, sizeof(f));
+    if (f == NULL || f->msg != NULL) {
+      return 0.0;
+    }
+    rows = f->rows;
+    m = f->count;
+  } else {
+    // where the pairs begin does not depend on how many there are
+    TmTable t;
+    const uint32_t ctrl = tn_ctrl(kind & TN_LOG);
+    tm_layout(&t, tab, 0, 1, &ctrl);
+    rows = t.rows;
+    m = (uint32_t)tab[TM_COUNT];
+  }
+  if (m == 0) {
+    return 0.0;
+  }
+  // also for a frequency that is no number
+  if (!(freq > rows[0])) {
+    return rows[1];
+  }
+  if (freq >= rows[2 * (size_t)(m - 1)]) {
+    return rows[2 * (size_t)(m - 1) + 1];
+  }
+  // the last pair at or below the frequency: there is one above it
+  uint32_t lo = 0, hi = m - 1;
+  while (hi - lo > 1) {
+    uint32_t mid = lo + (hi - lo) / 2;
+    if (rows[2 * (size_t)mid] <= freq) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const double f1 = rows[2 * (size_t)lo], p1 = rows[2 * (size_t)lo + 1];
+  const double f2 = rows[2 * (size_t)hi], p2 = rows[2 * (size_t)hi + 1];
+  if (freq == f1) {
+    return p1;
+  }
+  if (!(kind & TN_LOG)) {
+    // the part of the way from f1 to f2 first: its product with a large
+    // power is a number
+    return p1 + (p2 - p1) * ((freq - f1) / (f2 - f1));
+  }
+  if (p1 == 0.0 || p2 == 0.0) {
+    return 0.0;
+  }
+  return pow(10.0, log10(p1) + (log10(p2) - log10(p1)) *
+                                   (log10(freq) - log10(f1)) /
+                                   (log10(f2) - log10(f1)));
 }

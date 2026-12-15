@@ -1,0 +1,57 @@
+// noise_table and noise_table_log (Verilog-AMS 2023, 4.6.4.3 and 4.6.4.4): "noise_table (
+// noise_table_input_arg [ , string ] )" (Syntax 4-4), "noise_table_input_arg ::=
+// parameter_identifier | parameter_identifier [ msb_constant_expression :
+// lsb_constant_expression ] | string | constant_assignment_pattern" (A.8.2). "When the input
+// is a vector it contains pairs of real numbers: the first number in each pair is the
+// frequency in Hertz and the second is the power." "The file name argument shall be constant
+// and will be either a string literal or a string parameter." What a call must have is known
+// when the module is compiled, but for the values of the pairs.
+`include "disciplines.vams"
+
+module nt_errors(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real pairs[0:3] = '{1.0, 2e-18, 10.0, 4e-18};
+    parameter real odd[0:2] = '{1.0, 2e-18, 10.0};
+    parameter real grid[0:1][0:1] = '{'{1.0, 2e-18}, '{10.0, 4e-18}};
+    parameter real pw = 2e-18;
+    parameter string fname = "noise.tbl";
+    parameter string label = "n";
+    parameter real q = noise_table(pairs);
+    real v[0:3];
+    real x;
+    string name;
+    analog function real hiss;
+        input u;
+        real u;
+        hiss = u * noise_table('{1.0, 2e-18});
+    endfunction
+    analog begin
+        v = '{1.0, 2e-18, 10.0, 4e-18};
+        name = "noise.tbl";
+        // calls that are right
+        I(a, b) <+ noise_table(pairs, "p") + noise_table_log(pairs);
+        I(a, b) <+ noise_table('{1, pw, 10, 2.0 * pw}) + noise_table({1.0, 2e-18});
+        I(a, b) <+ noise_table("noise.tbl", "f") + noise_table_log(fname);
+        // calls that are none
+        I(a, b) <+ noise_table();
+        I(a, b) <+ noise_table(pairs, "p", "q");
+        I(a, b) <+ noise_table('{1.0, 2e-18, 10.0});
+        I(a, b) <+ noise_table_log('{});
+        I(a, b) <+ noise_table_log(odd, "o");
+        I(a, b) <+ noise_table(grid);
+        I(a, b) <+ noise_table(v);
+        I(a, b) <+ noise_table('{1.0, V(a, b)});
+        I(a, b) <+ noise_table_log('{1.0, x});
+        I(a, b) <+ noise_table('{1.0, $temperature});
+        I(a, b) <+ noise_table(1.0);
+        I(a, b) <+ noise_table(pw);
+        I(a, b) <+ noise_table('{"a", "b"});
+        I(a, b) <+ noise_table(name);
+        I(a, b) <+ noise_table(1 > 0 ? "a.tbl" : "b.tbl");
+        I(a, b) <+ noise_table(pairs, label);
+        I(a, b) <+ noise_table_log(pairs, 1);
+        I(a, b) <+ noise_table("noise.tbl", fname);
+        x = hiss(1.0);
+    end
+endmodule

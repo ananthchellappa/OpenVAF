@@ -22,7 +22,7 @@ use crate::db::HirTyDB;
 use crate::inference::{
     ArrayArgError, ArrayAssignError, InferenceDiagnostic, PatternShapeError, MAX_FMT_FIELD,
 };
-use crate::table_model::{TableControlError, TableModelError};
+use crate::table_model::{NoiseTableError, TableControlError, TableModelError};
 use crate::types::{Signature, SignatureData, Ty, TyRequirement};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -917,6 +917,68 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                          product of 1 for D, 2 for 1 and 4 for 3 over the inputs), and 2^27 \
                          numbers that an instance keeps for the call"
                             .to_owned(),
+                    ),
+                };
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: label,
+                    }])
+                    .with_message(message)
+                    .with_notes(vec![note])
+            }
+            InferenceDiagnostic::NoiseTable { expr: _, arg, log, ref err } => {
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[arg].as_ref().unwrap().range(),
+                    self.sm,
+                );
+                let fun = if log { "noise_table_log" } else { "noise_table" };
+                let call = format!(
+                    "help: the call is {fun}(vector or name of a file, name of the noise \
+                     source); the vector has pairs: a frequency in Hertz, then the power"
+                );
+                let (message, label, note) = match *err {
+                    NoiseTableError::Pairs { len: 0 } => (
+                        format!("the vector of {fun} has no values"),
+                        "expected pairs of a frequency and a power".to_owned(),
+                        call,
+                    ),
+                    NoiseTableError::Pairs { len } => (
+                        format!("the vector of {fun} has an odd number of values: {len}"),
+                        "expected pairs of a frequency and a power".to_owned(),
+                        call,
+                    ),
+                    NoiseTableError::Variable => (
+                        format!("the vector of {fun} is an array variable"),
+                        "expected an array parameter or an assignment pattern of constants"
+                            .to_owned(),
+                        "help: the pairs are those of the set-up of an instance: a variable can \
+                         change while the module runs"
+                            .to_owned(),
+                    ),
+                    NoiseTableError::Input => (
+                        format!("the first argument of {fun} is neither a vector nor a string"),
+                        "expected an array parameter, an assignment pattern or the name of a \
+                         file"
+                            .to_owned(),
+                        call,
+                    ),
+                    NoiseTableError::FileName => (
+                        format!(
+                            "the name of the file of {fun} is neither a string literal nor a \
+                             string parameter"
+                        ),
+                        "expected a string literal or the name of a string parameter".to_owned(),
+                        "help: a string variable or an expression can change while the module \
+                         runs; the file is read at the set-up of an instance"
+                            .to_owned(),
+                    ),
+                    NoiseTableError::Name => (
+                        format!("the name of the noise source of {fun} is no string literal"),
+                        "expected a string literal".to_owned(),
+                        call,
                     ),
                 };
                 Report::error()

@@ -71,6 +71,18 @@ impl Default for TableDim {
 }
 
 impl TableDim {
+    /// The frequency of `noise_table` and `noise_table_log` (Verilog-AMS 2023, 4.6.4.3):
+    /// "For frequencies lower than the lowest frequency in the value set, noise_table()
+    /// returns the power specified for the lowest frequency, and for frequencies higher
+    /// than the highest frequency, noise_table() returns the power specified for the
+    /// highest frequency." What an instance keeps of the pairs is what it keeps of the
+    /// samples of a `$table_model` call with this one input ([`TableLayout`]).
+    pub const NOISE: TableDim = TableDim {
+        interp: TableInterp::Linear,
+        low: TableExtrap::Constant,
+        high: TableExtrap::Constant,
+    };
+
     /// The input as the look-up of the module (`table_locate` in stdlib.c) reads it
     pub fn encode(self) -> u32 {
         let end = |end| match end {
@@ -336,6 +348,26 @@ impl TableModel {
             TableSource::File { .. } => 0,
         }
     }
+}
+
+/// What is wrong with a call of `noise_table` or `noise_table_log` (Verilog-AMS 2023,
+/// 4.6.4.3 and 4.6.4.4)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoiseTableError {
+    /// The vector has `len` values. "When the input is a vector it contains pairs of real
+    /// numbers: the first number in each pair is the frequency in Hertz and the second is
+    /// the power."
+    Pairs { len: u32 },
+    /// The vector is an array variable. "The vector can either be specified as an array
+    /// parameter or an array assignment pattern."
+    Variable,
+    /// The first argument is neither a vector nor the name of a file
+    Input,
+    /// "The file name argument shall be constant and will be either a string literal or a
+    /// string parameter."
+    FileName,
+    /// The name of the noise source is no string literal
+    Name,
 }
 
 /// What is wrong with a call of `$table_model`

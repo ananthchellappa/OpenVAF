@@ -483,23 +483,8 @@ fn functions_without_equations() {
            |
            = help: OSDI has no small-signal stimulus that a module could set
 
-        error: function 'noise_table' is currently not supported by OpenVAF
-           --> /root.va:14:20
-           |
-        14 |         I(a, b) <+ noise_table({1, 2, 10, 3}, "n") + noise_table_log({1, 2, 10, 3});
-           |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsupported function
-           |
-           = help: noise tables are not implemented
+        error: could not compile `root.va` due to 2 previous errors
 
-        error: function 'noise_table_log' is currently not supported by OpenVAF
-           --> /root.va:14:54
-           |
-        14 |         I(a, b) <+ noise_table({1, 2, 10, 3}, "n") + noise_table_log({1, 2, 10, 3});
-           |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsupported function
-           |
-           = help: noise tables are not implemented
-
-        error: could not compile `root.va` due to 4 previous errors
-
-    "#]].assert_eq(&String::from_utf8(buf.into_inner()).unwrap());
+    "#]]
+    .assert_eq(&String::from_utf8(buf.into_inner()).unwrap());
 }

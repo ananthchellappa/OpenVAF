@@ -1,0 +1,137 @@
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /noise_table_errors.va:37:20
+   |
+37 |         I(a, b) <+ noise_table();
+   |                    ^^^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at most 2 arguments but found 3
+   --> /noise_table_errors.va:38:20
+   |
+38 |         I(a, b) <+ noise_table(pairs, "p", "q");
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected at most 2 arguments
+
+error: the vector of noise_table has an odd number of values: 3
+   --> /noise_table_errors.va:39:32
+   |
+39 |         I(a, b) <+ noise_table('{1.0, 2e-18, 10.0});
+   |                                ^^^^^^^^^^^^^^^^^^^ expected pairs of a frequency and a power
+   |
+   = help: the call is noise_table(vector or name of a file, name of the noise source); the vector has pairs: a frequency in Hertz, then the power
+
+error: the vector of noise_table_log has no values
+   --> /noise_table_errors.va:40:36
+   |
+40 |         I(a, b) <+ noise_table_log('{});
+   |                                    ^^^ expected pairs of a frequency and a power
+   |
+   = help: the call is noise_table_log(vector or name of a file, name of the noise source); the vector has pairs: a frequency in Hertz, then the power
+
+error: the vector of noise_table_log has an odd number of values: 3
+   --> /noise_table_errors.va:41:36
+   |
+41 |         I(a, b) <+ noise_table_log(odd, "o");
+   |                                    ^^^ expected pairs of a frequency and a power
+   |
+   = help: the call is noise_table_log(vector or name of a file, name of the noise source); the vector has pairs: a frequency in Hertz, then the power
+
+error: the array 'grid' has 2 ranges where an array with 1 range is expected
+   --> /noise_table_errors.va:42:32
+   |
+42 |         I(a, b) <+ noise_table(grid);
+   |                                ^^^^ an array with 2 ranges
+   |
+   = help: the coefficients of a filter are a list of values: an array with one range or an assignment pattern '{...}
+
+error: the vector of noise_table is an array variable
+   --> /noise_table_errors.va:43:32
+   |
+43 |         I(a, b) <+ noise_table(v);
+   |                                ^ expected an array parameter or an assignment pattern of constants
+   |
+   = help: the pairs are those of the set-up of an instance: a variable can change while the module runs
+
+error: the first argument of noise_table is neither a vector nor a string
+   --> /noise_table_errors.va:47:32
+   |
+47 |         I(a, b) <+ noise_table(1.0);
+   |                                ^^^ expected an array parameter, an assignment pattern or the name of a file
+   |
+   = help: the call is noise_table(vector or name of a file, name of the noise source); the vector has pairs: a frequency in Hertz, then the power
+
+error: the first argument of noise_table is neither a vector nor a string
+   --> /noise_table_errors.va:48:32
+   |
+48 |         I(a, b) <+ noise_table(pw);
+   |                                ^^ expected an array parameter, an assignment pattern or the name of a file
+   |
+   = help: the call is noise_table(vector or name of a file, name of the noise source); the vector has pairs: a frequency in Hertz, then the power
+
+error: type mismatch: expected array (real) but found string[0:1] value
+   --> /noise_table_errors.va:49:32
+   |
+49 |         I(a, b) <+ noise_table('{"a", "b"});
+   |                                ^^^^^^^^^^^ expected array (real)
+
+error: the name of the file of noise_table is neither a string literal nor a string parameter
+   --> /noise_table_errors.va:50:32
+   |
+50 |         I(a, b) <+ noise_table(name);
+   |                                ^^^^ expected a string literal or the name of a string parameter
+   |
+   = help: a string variable or an expression can change while the module runs; the file is read at the set-up of an instance
+
+error: the name of the file of noise_table is neither a string literal nor a string parameter
+   --> /noise_table_errors.va:51:32
+   |
+51 |         I(a, b) <+ noise_table(1 > 0 ? "a.tbl" : "b.tbl");
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^ expected a string literal or the name of a string parameter
+   |
+   = help: a string variable or an expression can change while the module runs; the file is read at the set-up of an instance
+
+error: the name of the noise source of noise_table is no string literal
+   --> /noise_table_errors.va:52:39
+   |
+52 |         I(a, b) <+ noise_table(pairs, label);
+   |                                       ^^^^^ expected a string literal
+   |
+   = help: the call is noise_table(vector or name of a file, name of the noise source); the vector has pairs: a frequency in Hertz, then the power
+
+error: the name of the noise source of noise_table_log is no string literal
+   --> /noise_table_errors.va:53:43
+   |
+53 |         I(a, b) <+ noise_table_log(pairs, 1);
+   |                                           ^ expected a string literal
+   |
+   = help: the call is noise_table_log(vector or name of a file, name of the noise source); the vector has pairs: a frequency in Hertz, then the power
+
+error: the name of the noise source of noise_table is no string literal
+   --> /noise_table_errors.va:54:45
+   |
+54 |         I(a, b) <+ noise_table("noise.tbl", fname);
+   |                                             ^^^^^ expected a string literal
+   |
+   = help: the call is noise_table(vector or name of a file, name of the noise source); the vector has pairs: a frequency in Hertz, then the power
+
+error: nature access is not allowed in constants
+   --> /noise_table_errors.va:44:39
+   |
+44 |         I(a, b) <+ noise_table('{1.0, V(a, b)});
+   |                                       ^^^^^^^ not allowed here
+   |
+   = help: nature access is only allowed in module-level analog blocks
+
+error: constant expressions must not contain variable references
+   --> /noise_table_errors.va:45:43
+   |
+22 |     real x;
+   |          - help: 'x' was declared here
+   .
+45 |         I(a, b) <+ noise_table_log('{1.0, x});
+   |                                           ^ not allowed here
+
+error: analysis function 'noise_table' is not allowed in constants
+   --> /noise_table_errors.va:20:24
+   |
+20 |     parameter real q = noise_table(pairs);
+   |                        ^^^^^^^^^^^^^^^^^^ not allowed here
+

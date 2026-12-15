@@ -44,6 +44,7 @@ mod mock_sim;
 mod natures;
 mod networks;
 mod noise;
+mod noise_table;
 mod not_written;
 mod output_vars;
 mod param_dependence;
@@ -2726,12 +2727,7 @@ fn unsupported_in_equations_test() -> Result<()> {
         return Ok(());
     }
 
-    const CALLS: [&str; 4] = [
-        r#"V(a, b) <+ ac_stim("ac", 2.0, 0.5);"#,
-        r#"x = ac_stim();"#,
-        r#"I(a, b) <+ noise_table({1, 2, 10, 3}, "n");"#,
-        r#"I(a, b) <+ noise_table_log({1, 2, 10, 3}, "n");"#,
-    ];
+    const CALLS: [&str; 2] = [r#"V(a, b) <+ ac_stim("ac", 2.0, 0.5);"#, r#"x = ac_stim();"#];
     for (k, call) in CALLS.iter().enumerate() {
         let src = format!(
             "`include \"disciplines.vams\"\nmodule test(a, b);\n    inout a, b;\n    \
@@ -3223,6 +3219,17 @@ harness! {
         Test::new("table_quadratic_inputs", &table_model::quadratic::several_inputs),
         Test::new("table_quadratic_derivatives", &table_model::quadratic::derivatives),
         Test::new("table_quadratic_mirror", &table_model::quadratic::in_a_mirror),
-        Test::new("table_quadratic_sizes", &table_model::quadratic::sizes)
+        Test::new("table_quadratic_sizes", &table_model::quadratic::sizes),
+        Test::new("noise_table_values", &noise_table::values),
+        Test::new("noise_table_standard", &noise_table::standard),
+        Test::new("noise_table_data_sources", &noise_table::data_sources),
+        Test::new("noise_table_twins", &noise_table::twins),
+        Test::new("noise_table_one_instance", &noise_table::one_instance),
+        Test::new("noise_table_files", &noise_table::files),
+        Test::new("noise_table_bad_tables", &noise_table::bad_tables),
+        Test::new("noise_table_not_compiled", &noise_table::not_compiled),
+        Test::new("noise_table_other_analyses", &noise_table::other_analyses),
+        Test::new("noise_table_descriptor", &noise_table::descriptor),
+        Test::new("noise_table_sizes", &noise_table::sizes)
     ]
 }

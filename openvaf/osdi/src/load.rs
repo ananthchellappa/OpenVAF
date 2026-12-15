@@ -119,7 +119,38 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
 
                         pwr
                     }
-                    NoiseSourceKind::NoiseTable { .. } => unimplemented!("noise tables"),
+                    // The module looks the frequency up in the pairs that the instance
+                    // keeps (`table_noise` in stdlib.c). The source has no noise where
+                    // its call was not reached, or had pairs that are no table.
+                    NoiseSourceKind::NoiseTable { log, site, file, .. } => {
+                        let ready = self.load_eval_output(
+                            eval_outputs.args[0],
+                            &*inst,
+                            &*model,
+                            &*llbuilder,
+                        );
+                        let table = self.inst_data.table_ptr(&*llbuilder, &*inst, site);
+                        let fun = cx
+                            .get_func_by_name("table_noise")
+                            .expect("stdlib function table_noise is missing");
+                        let fun_ty =
+                            cx.ty_func(&[cx.ty_ptr(), cx.ty_int(), cx.ty_double()], cx.ty_double());
+                        let kind = u32::from(log) | u32::from(file) << 1;
+                        let mut call_args: [llvm_sys::prelude::LLVMValueRef; 3] = [
+                            table as *const llvm_sys::LLVMValue as *mut _,
+                            cx.const_unsigned_int(kind) as *const llvm_sys::LLVMValue as *mut _,
+                            freq as *const llvm_sys::LLVMValue as *mut _,
+                        ];
+                        let dens = LLVMBuildCall2(
+                            llbuilder,
+                            NonNull::from(fun_ty).as_ptr(),
+                            NonNull::from(fun).as_ptr(),
+                            call_args.as_mut_ptr(),
+                            3,
+                            UNNAMED,
+                        );
+                        &*LLVMBuildFMul(llbuilder, dens, NonNull::from(ready).as_ptr(), UNNAMED)
+                    }
                 };
 
                 // Multiply with squared factor because factor is in terms of signal, but
@@ -196,7 +227,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     NoiseSourceKind::FlickerNoise { .. } => {
                         self.load_eval_output(eval_outputs.args[0], &*inst, &*model, &*llbuilder)
                     }
-                    NoiseSourceKind::NoiseTable { .. } => unimplemented!("noise tables"),
+                    // A table has no power and exponent that would say what it is: a
+                    // simulator has its density at a frequency from the function above
+                    NoiseSourceKind::NoiseTable { .. } => cx.const_real(0.0),
                 };
 
                 // Multiply with squared factor because factor is in terms of signal, but
@@ -223,7 +256,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     NoiseSourceKind::FlickerNoise { .. } => {
                         self.load_eval_output(eval_outputs.args[1], &*inst, &*model, &*llbuilder)
                     }
-                    NoiseSourceKind::NoiseTable { .. } => unimplemented!("noise tables"),
+                    NoiseSourceKind::NoiseTable { .. } => cx.const_real(0.0),
                 };
 
                 // Store power

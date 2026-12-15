@@ -292,15 +292,36 @@ pub fn table_callbacks<'ll>(
             CallBackKind::TableInput { at, .. } => {
                 ("table_input", vec![ptr, int, real, real], vec![table, uint(*at)])
             }
-            CallBackKind::TableLocate { dims, points, file, written, .. } => {
+            CallBackKind::TableLocate { dims, points, file, written, noise, .. } => {
                 let layout =
                     TableLayout::new(dims, *points).expect("the limits of a table are checked");
                 let ctrl: Vec<_> = dims.iter().map(|dim| uint(dim.encode())).collect();
                 let ctrl = cx.const_arr_ptr(int, &ctrl);
                 let call = cx.const_str_uninterned(&module.table_model_call(db, written));
                 let ndim = uint(dims.len() as u32);
-                match file {
-                    None => {
+                match (noise, file) {
+                    // the pairs of a noise table: the token follows, and the name of a file
+                    (Some(log), None) => {
+                        let log = uint(u32::from(*log));
+                        let state = vec![
+                            table,
+                            uint(layout.size),
+                            uint(*points),
+                            log,
+                            handle,
+                            ret_flags,
+                            call,
+                        ];
+                        let params = vec![ptr, int, int, int, ptr, ptr, ptr, real];
+                        ("table_noise_locate", params, state)
+                    }
+                    (Some(log), Some(_)) => {
+                        let log = uint(u32::from(*log));
+                        let state = vec![table, uint(layout.size), log, handle, ret_flags, call];
+                        let params = vec![ptr, int, int, ptr, ptr, ptr, real, ptr];
+                        ("table_noise_locate_file", params, state)
+                    }
+                    (None, None) => {
                         let state = vec![
                             table,
                             uint(layout.size),
@@ -315,7 +336,7 @@ pub fn table_callbacks<'ll>(
                         ("table_locate", params, state)
                     }
                     // the token and the name of the file follow
-                    Some(columns) => {
+                    (None, Some(columns)) => {
                         let columns: Vec<_> = columns.iter().map(|&column| uint(column)).collect();
                         let columns = cx.const_arr_ptr(int, &columns);
                         let state = vec![
