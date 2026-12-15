@@ -19,6 +19,8 @@
 //! - the entries of the Jacobian for that flow: the derivatives of the function by the
 //!   potentials that its inputs are made of.
 
+pub mod files;
+
 use std::ops::{Add, Div, Mul, Sub};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 

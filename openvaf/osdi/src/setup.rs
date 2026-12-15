@@ -439,6 +439,17 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         // The samples of a $table_model call are not captured where the instance starts
         // afresh. Samples that are made of parameters and the temperature are those of
         // this set-up: they are captured anew after each one.
+        //
+        // The samples of a file: the instances that are set up one after the other,
+        // before one of them looks a value up, read the file once. The set-ups are
+        // counted, and an instance that starts afresh knows where (`table_setup` and
+        // `table_locate_file` in stdlib.c).
+        let setups = inst_data.tables_in_files.contains(&true).then(|| {
+            let fun =
+                cx.get_func_by_name("table_setup").expect("stdlib function table_setup is missing");
+            let fun_ty = cx.ty_func(&[], cx.ty_ptr());
+            unsafe { builder.call(fun_ty, fun, &[]) }
+        });
         for (site, &of_the_setup) in inst_data.tables_of_the_setup.iter().enumerate() {
             let state = inst_data.table_ptr(builder.llbuilder, instance, site as u32);
             unsafe {
@@ -448,7 +459,13 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     let old = builder.load(cx.ty_double(), state);
                     builder.select(init_hidden, cx.const_real(0.0), old)
                 };
-                builder.store(state, val)
+                builder.store(state, val);
+                if let (Some(setups), true) = (setups, inst_data.tables_in_files[site]) {
+                    let slot = builder.gep(cx.ty_double(), state, &[cx.const_unsigned_int(1)]);
+                    let old = builder.load(cx.ty_ptr(), slot);
+                    let val = builder.select(init_hidden, setups, old);
+                    builder.store(slot, val);
+                }
             };
         }
 

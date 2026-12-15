@@ -175,6 +175,47 @@ impl TableControl {
         }
         Ok(TableControl { columns, dependent })
     }
+
+    /// The columns of a file that a call with `inputs` inputs reads, counted from 0: one
+    /// for each input, from the outermost one, then that of the values; and how each
+    /// input is looked up.
+    ///
+    /// "A table of M dependent variables of dimension N are laid out in N+M columns in the
+    /// file, with the independent variables appearing in the first N columns followed by
+    /// the dependent variables in the remaining M columns." A sub-string stands for a
+    /// column, and one with `I` for a column that is none of the N: "Ignore column 1,
+    /// linear interpolation and constant extrapolation in all dimensions, interpolation
+    /// applies to dependent variable 3. There are at least 6 column in the data file." An
+    /// input without a sub-string has the default one, and the column after those before
+    /// it: "Null string, default linear interpolation and extrapolation. Dimensionality of
+    /// the data is assumed to be N. Column N+1 is taken as the dependent."
+    pub fn file_columns(
+        &self,
+        inputs: usize,
+    ) -> Result<(Vec<TableDim>, Vec<u32>), TableModelError> {
+        let mut dims = Vec::new();
+        let mut columns = Vec::new();
+        for (column, sub) in self.columns.iter().enumerate() {
+            if let TableColumn::Input(dim) = *sub {
+                dims.push(dim);
+                columns.push(column as u32);
+            }
+        }
+        if dims.len() > inputs {
+            return Err(TableModelError::FileInputs { inputs, subs: dims.len() });
+        }
+        let mut next = self.columns.len() as u32;
+        while dims.len() < inputs {
+            dims.push(TableDim::default());
+            columns.push(next);
+            next = next.checked_add(1).ok_or(TableModelError::TooLarge)?;
+        }
+        // "This is the default behavior when there are multiple dependent variables in the
+        // file and there is no dependent variable selector specified in the control string"
+        let selector = self.dependent.unwrap_or(1);
+        columns.push(next.checked_add(selector - 1).ok_or(TableModelError::TooLarge)?);
+        Ok((dims, columns))
+    }
 }
 
 /// The most inputs of a call (`TM_MAX_DIM` in stdlib.c)
@@ -187,6 +228,9 @@ pub const TABLE_MAX_SIZE: u64 = 1 << 27;
 /// What a call keeps in the instance, in doubles (`tm_layout` in stdlib.c computes the
 /// same): two for the state, the coefficients of the last look-up, its inputs, the
 /// samples, and what the look-up needs besides.
+///
+/// The samples of a file are not in the instance (`points` is 0 for them): the instances
+/// of a library share what the module reads from a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TableLayout {
     /// The number of coefficients of a look-up: the product of (degree + 1) of the inputs
@@ -246,17 +290,42 @@ impl TableLayout {
     }
 }
 
-/// A call of `$table_model` with the data in arrays, as the inference has it
+/// A call of `$table_model`, as the inference has it
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableModel {
     /// The table_inputs, from the outermost one
     pub inputs: Vec<ExprId>,
-    /// The arrays of the inputs in the same order, without those that are ignored, and
-    /// the array of the values
-    pub columns: Vec<ExprId>,
+    /// How each input is looked up
     pub dims: Vec<TableDim>,
-    /// The number of samples: of elements of each array
-    pub points: u32,
+    pub source: TableSource,
+}
+
+/// "table_data_source ::= file_name | table_model_array"
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableSource {
+    Arrays {
+        /// The arrays of the inputs in the order of the inputs, without those that are
+        /// ignored, and the array of the values
+        columns: Vec<ExprId>,
+        /// The number of samples: of elements of each array
+        points: u32,
+    },
+    /// "file_name ::= string_literal | string_parameter"
+    File {
+        name: ExprId,
+        /// The columns that the call reads ([`TableControl::file_columns`])
+        columns: Vec<u32>,
+    },
+}
+
+impl TableModel {
+    /// The number of samples that the instance keeps: those of arrays
+    pub fn points(&self) -> u32 {
+        match self.source {
+            TableSource::Arrays { points, .. } => points,
+            TableSource::File { .. } => 0,
+        }
+    }
 }
 
 /// What is wrong with a call of `$table_model`
@@ -266,8 +335,17 @@ pub enum TableModelError {
     NoInput,
     /// There is nothing but inputs
     NoSource,
-    /// The data source is a file
-    File,
+    /// The name of the file is neither a string literal nor a string parameter
+    FileName,
+    /// More arguments after the name of the file than the control string: `args` of them
+    AfterFile {
+        args: usize,
+    },
+    /// More sub-strings of inputs than inputs, for a file
+    FileInputs {
+        inputs: usize,
+        subs: usize,
+    },
     /// The control string is no string literal
     ControlNotLiteral,
     Control(TableControlError),
@@ -383,6 +461,57 @@ mod tests {
         assert_eq!(parse("1;-1"), Err(TableControlError::Selector));
     }
 
+    /// The columns of a file for "Table 9-32—Example control strings"
+    #[test]
+    fn the_columns_of_a_file() {
+        use TableExtrap::{Constant as C, Linear as L};
+        use TableInterp::{Closest, Cubic, Linear};
+        let d = |interp, low, high| TableDim { interp, low, high };
+        let columns = |ctrl, inputs| TableControl::parse(ctrl).unwrap().file_columns(inputs);
+        let linear = d(Linear, L, L);
+        // "Null string, default linear interpolation and extrapolation. Dimensionality of
+        // the data is assumed to be N. Column N+1 is taken as the dependent."
+        assert_eq!(columns("", 2), Ok((vec![linear; 2], vec![0, 1, 2])));
+        assert_eq!(columns("", 1), Ok((vec![linear], vec![0, 1])));
+        assert_eq!(columns("1L,1L", 2), columns("", 2));
+        // "Same as above, dependent variable 1 is specified. This is the default behavior
+        // when there are multiple dependent variables in the file and there is no
+        // dependent variable selector specified in the control string"
+        assert_eq!(columns("1LL,1LL;1", 2), columns("", 2));
+        assert_eq!(columns(";2", 2), Ok((vec![linear; 2], vec![0, 1, 3])));
+        // "Ignore column 1, linear interpolation and constant extrapolation in all
+        // dimensions, interpolation applies to dependent variable 3. There are at least 6
+        // column in the data file."
+        let constant = d(Linear, C, C);
+        assert_eq!(columns("I,1CC,1CC;3", 2), Ok((vec![constant; 2], vec![1, 2, 5])));
+        // "Cubic spline interpolation in dimension 3, (column 1), closest lookup in
+        // dimension 2 (column 2), ignore column 3, and use linear interpolation on the
+        // innermost dimension (dimension 1, column 4). Interpolate dependent variable 3
+        // (column 7). This file has at least 7 columns."
+        assert_eq!(
+            columns("3,D,I,1;3", 3),
+            Ok((vec![d(Cubic, L, L), d(Closest, L, L), linear], vec![0, 1, 3, 6]))
+        );
+        // "Data is 3D, equivalent to “1CC, 1LL, 3LL”."
+        assert_eq!(
+            columns("C,,3", 3),
+            Ok((vec![constant, linear, d(Cubic, L, L)], vec![0, 1, 2, 3]))
+        );
+
+        // an input without a sub-string reads the column after those of the sub-strings
+        assert_eq!(columns("D", 2), Ok((vec![d(Closest, L, L), linear], vec![0, 1, 2])));
+        assert_eq!(columns("I", 1), Ok((vec![linear], vec![1, 2])));
+        assert_eq!(columns("I,I", 2), Ok((vec![linear; 2], vec![2, 3, 4])));
+        assert_eq!(columns("1,I", 1), Ok((vec![linear], vec![0, 2])));
+        assert_eq!(columns("1,I;2", 1), Ok((vec![linear], vec![0, 3])));
+        // more sub-strings of inputs than inputs
+        assert_eq!(columns("1,1", 1), Err(TableModelError::FileInputs { inputs: 1, subs: 2 }));
+        assert_eq!(columns("1,I,3,D", 2), Err(TableModelError::FileInputs { inputs: 2, subs: 3 }));
+        // a column that no number counts
+        assert_eq!(columns(";4294967295", 2), Err(TableModelError::TooLarge));
+        assert_eq!(columns(";4294967294", 1), Ok((vec![linear], vec![0, 4294967294])));
+    }
+
     /// The sizes that `tm_layout` of stdlib.c has for the same calls
     #[test]
     fn the_layout() {
@@ -409,6 +538,13 @@ mod tests {
         // linear outside, cubic inside: 2 * 4 for two isolines, 2 n for their splines
         let two = layout(&[linear, cubic], 12);
         assert_eq!((two.coeffs, two.rows_at, two.size), (8, 12, 12 + 36 + 24 + 8));
+
+        // a file: the samples are not in the instance, nor is what a spline through
+        // isolines needs of them
+        let file = layout(&[linear, cubic], 0);
+        assert_eq!((file.coeffs, file.rows_at, file.size), (8, 12, 12 + 8));
+        assert_eq!(layout(&[cubic, linear], 0).size, 12 + 2);
+        assert_eq!(layout(&[closest], 0).size, 2 + 1 + 1 + 2);
 
         assert_eq!(TableLayout::new(&[], 4), None);
         assert_eq!(TableLayout::new(&[cubic; 7], 200), None);

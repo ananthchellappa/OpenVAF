@@ -34,6 +34,7 @@ use crate::inference::fmt_parser::parse_fmt_spec;
 use crate::lower::{nets_access, BranchTy, DisciplineAccess};
 use crate::table_model::{
     TableColumn, TableControl, TableDim, TableInterp, TableLayout, TableModel, TableModelError,
+    TableSource,
 };
 use crate::types::{default_return_ty, BuiltinInfo, Signature, SignatureData, Ty, TyRequirement};
 
@@ -1911,8 +1912,9 @@ impl Ctx<'_> {
     ///
     /// The inputs end where the data source begins: at the first argument that is an array
     /// ("Arrays may be specified directly via the concatenation operator or via array
-    /// variable names.") or a string, the name of a file. The call with its arrays is
-    /// recorded in `InferenceResult::table_models`.
+    /// variable names.") or a string, the name of a file ("file_name ::= string_literal |
+    /// string_parameter"). The call with its data source is recorded in
+    /// `InferenceResult::table_models`.
     fn infere_table_model(
         &mut self,
         stmt: StmtId,
@@ -1949,7 +1951,7 @@ impl Ctx<'_> {
                 continue;
             };
             if matches!(arg_ty.to_value(), Some(Type::String)) {
-                file = Some(arg);
+                file = Some((arg, matches!(arg_ty, Ty::Param(..))));
                 rest = &args[i + 1..];
                 break;
             }
@@ -1959,13 +1961,50 @@ impl Ctx<'_> {
             valid &= self.expect::<false>(arg, None, arg_ty, req).is_some();
             inputs.push(arg);
         }
-        if let Some(file) = file {
-            for &arg in rest {
-                self.infere_expr(stmt, arg);
+        if let Some((file, is_param)) = file {
+            if inputs.is_empty() {
+                return err(self, Some(file), TableModelError::NoInput);
             }
-            let what =
-                if inputs.is_empty() { TableModelError::NoInput } else { TableModelError::File };
-            return err(self, Some(file), what);
+            let is_literal = matches!(self.body.exprs[file], Expr::Literal(Literal::String(_)));
+            if !is_literal && !is_param {
+                return err(self, Some(file), TableModelError::FileName);
+            }
+            // "$table_model ( table_inputs , table_data_source [, table_control_string] )"
+            let ctrl = match *rest {
+                [] => None,
+                [ctrl] => {
+                    self.infere_expr(stmt, ctrl);
+                    Some(ctrl)
+                }
+                [_, extra, ..] => {
+                    let what = TableModelError::AfterFile { args: rest.len() };
+                    return err(self, Some(extra), what);
+                }
+            };
+            let control = match ctrl.map(|ctrl| &self.body.exprs[ctrl]) {
+                Some(Expr::Literal(Literal::String(lit))) => match TableControl::parse(lit) {
+                    Ok(control) => control,
+                    Err(what) => return err(self, ctrl, TableModelError::Control(what)),
+                },
+                Some(_) => return err(self, ctrl, TableModelError::ControlNotLiteral),
+                None => TableControl { columns: Vec::new(), dependent: None },
+            };
+            if !valid {
+                return (ty, false);
+            }
+            let (dims, columns) = match control.file_columns(inputs.len()) {
+                Ok(read) => read,
+                Err(what) => return err(self, ctrl, what),
+            };
+            if dims.iter().any(|dim| dim.interp == TableInterp::Quadratic) {
+                return err(self, ctrl, TableModelError::Quadratic);
+            }
+            if TableLayout::new(&dims, 0).is_none() {
+                return err(self, None, TableModelError::TooLarge);
+            }
+            let source = TableSource::File { name: file, columns };
+            self.result.table_models.insert(expr, TableModel { inputs, dims, source });
+            return (ty, true);
         }
         let Some((&last, before)) = rest.split_last() else {
             return err(self, None, TableModelError::NoSource);
@@ -2088,7 +2127,8 @@ impl Ctx<'_> {
         if TableLayout::new(&dims, points).is_none() {
             return err(self, None, TableModelError::TooLarge);
         }
-        self.result.table_models.insert(expr, TableModel { inputs, columns: kept, dims, points });
+        let source = TableSource::Arrays { columns: kept, points };
+        self.result.table_models.insert(expr, TableModel { inputs, dims, source });
         (ty, true)
     }
 

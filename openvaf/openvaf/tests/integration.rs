@@ -3203,6 +3203,18 @@ harness! {
         Test::new("table_model_third_derivative", &table_model::third_derivative),
         Test::new("table_model_no_numbers", &table_model::inputs_that_are_no_numbers),
         Test::new("table_model_sizes", &table_model::sizes),
-        Test::new("table_model_message", &table_model::the_call_in_a_message)
+        Test::new("table_model_message", &table_model::the_call_in_a_message),
+        Test::new("table_file_one_input", &table_model::files::one_input),
+        Test::new("table_file_text", &table_model::files::text_of_a_file),
+        Test::new("table_file_standard", &table_model::files::the_example_of_the_standard),
+        Test::new("table_file_columns", &table_model::files::columns),
+        Test::new("table_file_splines", &table_model::files::splines_through_isolines),
+        Test::new("table_file_parameter", &table_model::files::name_from_a_parameter),
+        Test::new("table_file_captured_once", &table_model::files::captured_once),
+        Test::new("table_file_read_once", &table_model::files::read_once_for_a_setup),
+        Test::new("table_file_bad_files", &table_model::files::bad_files),
+        Test::new("table_file_setup", &table_model::files::look_ups_of_the_setup),
+        Test::new("table_file_at_once", &table_model::files::instances_at_once),
+        Test::new("table_file_sizes", &table_model::files::sizes)
     ]
 }

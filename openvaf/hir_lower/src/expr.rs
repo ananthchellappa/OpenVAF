@@ -11,7 +11,7 @@ use hir::signatures::{
 };
 use hir::{
     ArrayElements, ArraySelectBy, ArraySelectElements, Body, BuiltIn, Expr, ExprId, Literal,
-    /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, TableDim, TableLayout, Type,
+    /*ParamSysFun,*/ RandomForm, Ref, ResolvedFun, TableDim, TableLayout, TableSource, Type,
 };
 use mir::builder::InstBuilder;
 use mir::{
@@ -1390,14 +1390,15 @@ impl BodyLoweringCtx<'_, '_, '_> {
         self.laplace_state_space(input, &num, &den)
     }
 
-    /// `$table_model` with the samples in arrays (Verilog-AMS 2023, 9.21).
+    /// `$table_model` (Verilog-AMS 2023, 9.21).
     ///
     /// The look-up is done by the module itself (`table_locate` in stdlib.c), with what
     /// the instance keeps for the call ([`TableLayout`]): the samples, "The state of the
     /// data source is captured on the first call to the table model function. Any change
     /// after this point is ignored.", and what the last look-up has. The values of the
     /// arrays and the inputs go there first; a token leads from each call to the next
-    /// one, so that they stay in that order.
+    /// one, so that they stay in that order. The samples of a file are read by the
+    /// look-up itself (`table_locate_file`), which gets the name of the file.
     ///
     /// Around its inputs the interpolant is a polynomial of each of them: of the degree
     /// 0 for the closest point, 1 for linear interpolation, 3 for a cubic spline. What
@@ -1408,25 +1409,34 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// has none.
     fn lower_table_model(&mut self, expr: ExprId) -> Value {
         let table = self.body.table_model(expr).expect("a $table_model call is inferred");
-        let layout = TableLayout::new(&table.dims, table.points).expect("the limits are checked");
+        let points = table.points();
+        let layout = TableLayout::new(&table.dims, points).expect("the limits are checked");
         let site = self.ctx.new_table_site();
         let inputs: Vec<Value> = table.inputs.iter().map(|&input| self.lower_expr(input)).collect();
-        let columns: Vec<Vec<Value>> =
-            table.columns.iter().map(|&array| self.lower_laplace_array_arg(array)).collect();
 
-        // the samples: for each one its inputs from the outermost one, and its value
         let mut tok = F_ZERO;
-        let mut at = layout.rows_at;
-        let vals: Vec<Value> = (0..table.points as usize)
-            .flat_map(|row| columns.iter().map(move |column| column[row]))
-            .collect();
-        for vals in vals.chunks(TABLE_STORE_VALS) {
-            let count = vals.len() as u32;
-            let mut args = vec![tok];
-            args.extend_from_slice(vals);
-            args.resize(1 + TABLE_STORE_VALS, F_ZERO);
-            tok = self.ctx.call1(CallBackKind::TableStore { site, at, count }, &args);
-            at += count;
+        let mut file = None;
+        match table.source {
+            TableSource::Arrays { ref columns, .. } => {
+                let columns: Vec<Vec<Value>> =
+                    columns.iter().map(|&array| self.lower_laplace_array_arg(array)).collect();
+                // the samples: for each one its inputs from the outermost one, and its value
+                let mut at = layout.rows_at;
+                let vals: Vec<Value> = (0..points as usize)
+                    .flat_map(|row| columns.iter().map(move |column| column[row]))
+                    .collect();
+                for vals in vals.chunks(TABLE_STORE_VALS) {
+                    let count = vals.len() as u32;
+                    let mut args = vec![tok];
+                    args.extend_from_slice(vals);
+                    args.resize(1 + TABLE_STORE_VALS, F_ZERO);
+                    tok = self.ctx.call1(CallBackKind::TableStore { site, at, count }, &args);
+                    at += count;
+                }
+            }
+            TableSource::File { name, ref columns } => {
+                file = Some((self.lower_expr(name), columns.clone().into_boxed_slice()));
+            }
         }
         for (i, &input) in inputs.iter().enumerate() {
             let at = layout.inputs_at + i as u32;
@@ -1437,8 +1447,17 @@ impl BodyLoweringCtx<'_, '_, '_> {
             Some((file, line)) => format!("{file}:{line}").into_boxed_str(),
             None => Box::default(),
         };
-        let locate = CallBackKind::TableLocate { site, dims, points: table.points, written };
-        tok = self.ctx.call1(locate, &[tok]);
+        tok = match file {
+            None => {
+                let locate = CallBackKind::TableLocate { site, dims, points, file: None, written };
+                self.ctx.call1(locate, &[tok])
+            }
+            Some((name, columns)) => {
+                let file = Some(columns);
+                let locate = CallBackKind::TableLocate { site, dims, points, file, written };
+                self.ctx.call1(locate, &[tok, name])
+            }
+        };
 
         // the difference of each input to what the look-up kept of it
         let diffs: Vec<Option<Value>> = zip(&inputs, &table.dims)

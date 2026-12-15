@@ -17,6 +17,13 @@ extern void *memcpy (void *__restrict __dest, const void *__restrict __src,
 		     size_t __n);
 extern void *malloc (size_t __size);
 extern void *realloc (void *__ptr, size_t __size);
+extern void free (void *__ptr);
+typedef struct TmCFile FILE;
+extern FILE *fopen (const char *__name, const char *__mode);
+extern size_t fread (void *__ptr, size_t __size, size_t __n, FILE *__stream);
+extern int ferror (FILE *__stream);
+extern int fclose (FILE *__stream);
+extern double strtod (const char *__s, char **__end);
 extern double log(double);
 extern double sqrt(double);
 extern double round(double);
@@ -964,7 +971,7 @@ double store_delay(void *sim_info_, double *dst, double val) {
   return *dst;
 }
 
-// $table_model with the samples in arrays (Verilog-AMS 2023, 9.21)
+// $table_model (Verilog-AMS 2023, 9.21), first with the samples in arrays
 //
 // "Using the above example let us assume the user requests a value for the
 // lookup pair (x1,y1). We first look through the set of isolines in y and find
@@ -1037,6 +1044,8 @@ typedef struct {
   uint32_t stride[TM_MAX_DIM + 1];
   // wsize[k]: what a look-up needs for the input k
   uint32_t wsize[TM_MAX_DIM];
+  // lines[k]: the most isolines that a spline of the input k goes through
+  uint32_t lines[TM_MAX_DIM];
   // the input of an error, its value there and the samples it is held against
   uint32_t err_dim;
   double err_x, err_lo, err_hi;
@@ -1044,18 +1053,29 @@ typedef struct {
 
 #define TM_ROW(t, i) ((t)->rows + (size_t)(i) * (t)->width)
 
-// The parts of the block `tab` for `n` samples. Returns the size of the block,
-// which the compiler computes the same way (TableLayout in hir_ty).
-static uint32_t tm_layout(TmTable *t, double *tab, uint32_t n, uint32_t ndim,
-                          const uint32_t *ctrl) {
+// A table of `n` samples of `ndim` inputs, without its places
+static void tm_shape(TmTable *t, uint32_t n, uint32_t ndim,
+                     const uint32_t *ctrl) {
   t->ndim = ndim;
   t->width = ndim + 1;
   t->cap = n;
   t->ctrl = ctrl;
+  t->rows = NULL;
+  t->aux = NULL;
+  t->ws = NULL;
   t->stride[ndim] = 1;
   for (uint32_t k = ndim; k-- > 0;) {
     t->stride[k] = t->stride[k + 1] * (TM_INTERP(ctrl[k]) + 1);
+    t->lines[k] = n;
+    t->wsize[k] = 0;
   }
+}
+
+// The parts of the block `tab` for `n` samples. Returns the size of the block,
+// which the compiler computes the same way (TableLayout in hir_ty).
+static uint32_t tm_layout(TmTable *t, double *tab, uint32_t n, uint32_t ndim,
+                          const uint32_t *ctrl) {
+  tm_shape(t, n, ndim, ctrl);
   uint32_t off = TM_HEAD + t->stride[0] + ndim;
   t->rows = tab + off;
   off += n * t->width;
@@ -1274,6 +1294,9 @@ static int tm_prepare(TmTable *t, uint32_t k, uint32_t lo, uint32_t hi) {
     t->err_dim = k;
     return 1;
   }
+  if (lines > t->lines[k]) {
+    t->lines[k] = lines;
+  }
   if (k + 1 == t->ndim && TM_INTERP(t->ctrl[k]) == TM_CUBIC) {
     tm_spline(TM_ROW(t, lo) + k, t->width, TM_ROW(t, lo) + t->ndim, t->width,
               hi - lo, TM_LOW(t->ctrl[k]), TM_HIGH(t->ctrl[k]), t->aux + lo,
@@ -1396,9 +1419,9 @@ static int tm_node(TmTable *t, uint32_t k, uint32_t lo, uint32_t hi,
     // interpolated.": the spline through what every isoline has at the inner
     // inputs, one for each of the coefficients
     double *lines = ws;
-    double *ts = ws + (size_t)t->cap * S;
-    double *M = ts + t->cap;
-    double *cc = M + t->cap;
+    double *ts = ws + (size_t)t->lines[k] * S;
+    double *M = ts + t->lines[k];
+    double *cc = M + t->lines[k];
     uint32_t m = 0;
     for (uint32_t p = lo, q; p < hi; p = q, m++) {
       q = tm_upper(t, k, p, hi, TM_ROW(t, p)[k]);
@@ -1500,6 +1523,52 @@ double table_input(double *tab, uint32_t off, double tok, double x) {
   return tok;
 }
 
+// A look-up without a value, for the reason `what`: a fatal error of the call
+// that `where` names. The coefficients of an earlier look-up are not of this
+// one.
+static void tm_no_value(const TmTable *t, double *out, void *handle,
+                        uint32_t *flags, const char *where, const char *what) {
+  for (uint32_t i = 0; i < t->stride[0]; i++) {
+    out[i] = 0.0;
+  }
+  size_t len = strlen(where) + strlen(what) + 32;
+  char *msg = malloc(len);
+  if (msg != NULL) {
+    snprintf(msg, len, "$table_model, %s: %s\n", where, what);
+  }
+  tm_fatal(handle, flags, msg);
+}
+
+// The look-up in the `count` samples of the table for the inputs x: leaves the
+// coefficients in `out`. ws is what the look-up needs besides.
+static void tm_look_up(TmTable *t, uint32_t count, const double *x, double *out,
+                       double *ws, void *handle, uint32_t *flags,
+                       const char *where) {
+  for (uint32_t k = 0; k < t->ndim; k++) {
+    if (x[k] != x[k]) {
+      // an input that is no number: neither is the value
+      for (uint32_t i = 0; i < t->stride[0]; i++) {
+        out[i] = x[k];
+      }
+      return;
+    }
+  }
+  if (tm_node(t, 0, 0, count, x, out, ws)) {
+    for (uint32_t i = 0; i < t->stride[0]; i++) {
+      out[i] = 0.0;
+    }
+    size_t len = strlen(where) + TM_MSG_LEN;
+    char *msg = malloc(len);
+    if (msg != NULL) {
+      snprintf(msg, len,
+               "$table_model, %s: input %u is %g, beyond the samples %g to %g "
+               "at an end that has E in the control string\n",
+               where, t->err_dim + 1, t->err_x, t->err_lo, t->err_hi);
+    }
+    tm_fatal(handle, flags, msg);
+  }
+}
+
 // The look-up: captures the samples if they are not, and leaves the
 // coefficients for table_coeff(). `total` is the size of the block, `n` the
 // number of samples of the arrays, `ctrl` has for each of the `ndim` inputs how
@@ -1524,39 +1593,10 @@ double table_locate(double *tab, uint32_t total, uint32_t n, uint32_t ndim,
     }
   }
   if (what != NULL) {
-    // no value: the coefficients of an earlier look-up are not of this one
-    for (uint32_t i = 0; i < t.stride[0]; i++) {
-      out[i] = 0.0;
-    }
-    char *msg = malloc(TM_MSG_LEN);
-    if (msg != NULL) {
-      snprintf(msg, TM_MSG_LEN, "$table_model, %s: %s\n", where, what);
-    }
-    tm_fatal(handle, flags, msg);
+    tm_no_value(&t, out, handle, flags, where, what);
     return tok;
   }
-  for (uint32_t k = 0; k < ndim; k++) {
-    if (x[k] != x[k]) {
-      // an input that is no number: neither is the value
-      for (uint32_t i = 0; i < t.stride[0]; i++) {
-        out[i] = x[k];
-      }
-      return tok;
-    }
-  }
-  if (tm_node(&t, 0, 0, (uint32_t)tab[TM_COUNT], x, out, t.ws)) {
-    for (uint32_t i = 0; i < t.stride[0]; i++) {
-      out[i] = 0.0;
-    }
-    char *msg = malloc(TM_MSG_LEN);
-    if (msg != NULL) {
-      snprintf(msg, TM_MSG_LEN,
-               "$table_model, %s: input %u is %g, beyond the samples %g to %g "
-               "at an end that has E in the control string\n",
-               where, t.err_dim + 1, t.err_x, t.err_lo, t.err_hi);
-    }
-    tm_fatal(handle, flags, msg);
-  }
+  tm_look_up(&t, (uint32_t)tab[TM_COUNT], x, out, t.ws, handle, flags, where);
   return tok;
 }
 
@@ -1564,4 +1604,552 @@ double table_locate(double *tab, uint32_t total, uint32_t n, uint32_t ndim,
 double table_coeff(double *tab, uint32_t off, double tok) {
   (void)tok;
   return tab[off];
+}
+
+// $table_model with the samples in a file (Verilog-AMS 2023, 9.21.1)
+//
+// "A table of M dependent variables of dimension N are laid out in N+M columns
+// in the file, with the independent variables appearing in the first N columns
+// followed by the dependent variables in the remaining M columns." "Each
+// sample point is separated by a newline and each column is separated by one
+// or more spaces or tabs." A comment begins with '#' and goes on to the end of
+// its line. "They may appear anywhere in the file. Blank lines are ignored.
+// The numbers shall be real or integer."
+//
+// The module reads the file itself, at the first call of an instance: "The
+// state of the data source is captured on the first call to the table model
+// function. Any change after this point is ignored." What it reads is not in
+// the instance: the instances of a library share the samples that a call reads
+// from a file, as a TmFile. An instance has a pointer to it at [TM_COUNT], and
+// 1 at [TM_STATE] once it has one. The samples of a TmFile do not change and
+// it is never freed: an instance that has it may live as long as the library.
+//
+// An instance reads the file again where the simulator starts it afresh (the
+// set-up then has 0 for [TM_STATE]) and where the call has another name than
+// the one of its TmFile, which a string parameter that the simulator changes
+// brings about. The file is then read, and it is the TmFile of before if its
+// bytes are the same.
+//
+// The instances that a simulator sets up one after the other, before one of
+// them looks a value up, read the file once. The set-ups of the instances of a
+// module are counted (table_setup()), and the set-up of an instance that
+// starts afresh leaves at [TM_COUNT] where the count is. A TmFile has the
+// count at which the file was read or was found to be what it has: while no
+// instance is set up, it is the file for a first call.
+
+typedef struct TmFile {
+  struct TmFile *next;
+  // The file: its name, what could not be done with it (TM_NO_FILE, ...) and,
+  // if it was read, the number of its bytes and their hash
+  char *name;
+  uint32_t failed;
+  uint64_t len, hash;
+  // How the call reads it: the inputs and the columns of the file, one for each
+  // input and that of the value
+  uint32_t ndim;
+  uint32_t ctrl[TM_MAX_DIM];
+  uint32_t cols[TM_MAX_DIM + 1];
+  // What is wrong with the samples, NULL if they are a table
+  char *msg;
+  // The samples: `cap` in the file, `count` without those that are there twice
+  uint32_t cap, count;
+  double *rows;
+  double *aux;
+  uint32_t lines[TM_MAX_DIM];
+  // The count of set-ups (*setups) at which the file was what this is, the
+  // last time that an instance read it; NULL if no count was known
+  const uint64_t *setups;
+  uint64_t stamp;
+} TmFile;
+
+#define TM_NO_FILE 1
+#define TM_NO_READ 2
+
+// The files that the instances of this part of the library have read. Threads
+// may evaluate instances at the same time: one at a time looks at the list.
+static TmFile *tm_files;
+static int tm_files_busy;
+
+static void tm_files_lock(void) {
+  while (__atomic_exchange_n(&tm_files_busy, 1, __ATOMIC_ACQUIRE)) {
+  }
+}
+
+static void tm_files_unlock(void) {
+  __atomic_store_n(&tm_files_busy, 0, __ATOMIC_RELEASE);
+}
+
+// The number of set-ups of the instances of the module whose set-up this part
+// of the library has
+static uint64_t tm_setups;
+
+// The set-up of an instance of a module that has a table in a file: counts it
+// and returns where the count is
+void *table_setup(void) {
+  __atomic_add_fetch(&tm_setups, 1, __ATOMIC_RELAXED);
+  return &tm_setups;
+}
+
+// The bytes of the file: NULL with *failed TM_NO_FILE or TM_NO_READ if the
+// file cannot be opened or read, and with 0 if there is no memory for them
+static char *tm_read(const char *name, size_t *len, uint32_t *failed) {
+  *len = 0;
+  *failed = 0;
+  FILE *file = fopen(name, "rb");
+  if (file == NULL) {
+    *failed = TM_NO_FILE;
+    return NULL;
+  }
+  size_t cap = 1 << 16, n = 0;
+  char *text = malloc(cap);
+  while (text != NULL) {
+    n += fread(text + n, 1, cap - n, file);
+    if (n < cap) {
+      break;
+    }
+    cap *= 2;
+    char *more = realloc(text, cap);
+    if (more == NULL) {
+      free(text);
+    }
+    text = more;
+  }
+  if (text != NULL && ferror(file)) {
+    free(text);
+    text = NULL;
+    *failed = TM_NO_READ;
+  }
+  fclose(file);
+  *len = n;
+  return text;
+}
+
+// A hash of the bytes of a file, eight of them at a time. Each step is one to
+// one in what it takes in: files that differ in one place have another hash.
+static uint64_t tm_hash(const char *text, size_t len) {
+  uint64_t hash = 14695981039346656037ull;
+  size_t i = 0;
+  for (; i + 8 <= len; i += 8) {
+    uint64_t word;
+    memcpy(&word, text + i, 8);
+    hash = (hash ^ word) * 0x9E3779B97F4A7C15ull;
+    hash ^= hash >> 32;
+  }
+  for (; i < len; i++) {
+    hash = (hash ^ (unsigned char)text[i]) * 1099511628211ull;
+  }
+  return hash;
+}
+
+#define TM_NUM_LEN 64
+
+static int tm_digit(char c) { return c >= '0' && c <= '9'; }
+
+// The number that the n characters at s are: a sign, digits with a point
+// among them or without one, and an exponent, or less of that. Returns 0 if
+// they are none. `point` is what the C library has for the point.
+static int tm_number(const char *s, size_t n, char point, double *val) {
+  char buf[TM_NUM_LEN];
+  if (n == 0 || n >= TM_NUM_LEN) {
+    return 0;
+  }
+  size_t i = 0, digits = 0;
+  if (s[i] == '+' || s[i] == '-') {
+    i++;
+  }
+  for (; i < n && tm_digit(s[i]); i++) {
+    digits++;
+  }
+  if (i < n && s[i] == '.') {
+    for (i++; i < n && tm_digit(s[i]); i++) {
+      digits++;
+    }
+  }
+  if (digits == 0) {
+    return 0;
+  }
+  if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+    i++;
+    if (i < n && (s[i] == '+' || s[i] == '-')) {
+      i++;
+    }
+    size_t exp = 0;
+    for (; i < n && tm_digit(s[i]); i++) {
+      exp++;
+    }
+    if (exp == 0) {
+      return 0;
+    }
+  }
+  if (i != n) {
+    return 0;
+  }
+  for (i = 0; i < n; i++) {
+    buf[i] = s[i] == '.' ? point : s[i];
+  }
+  buf[n] = 0;
+  char *end = NULL;
+  *val = strtod(buf, &end);
+  return end == buf + n;
+}
+
+static int tm_blank(char c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v';
+}
+
+#define TM_WHAT_LEN 224
+
+// Reads the samples of the call from the `len` bytes of the file into f->rows.
+// Returns 0, or 1 with what is wrong in `what`; 2 if there is no memory.
+static int tm_parse(TmFile *f, const char *text, size_t len, char *what) {
+  const uint32_t width = f->ndim + 1;
+  // the number of columns that the call needs: one more than the last one
+  uint64_t need = 0;
+  for (uint32_t j = 0; j < width; j++) {
+    if (f->cols[j] >= need) {
+      need = (uint64_t)f->cols[j] + 1;
+    }
+  }
+  char num[8];
+  snprintf(num, sizeof(num), "%.1f", 0.5);
+  const char point = num[1];
+  // the most samples: what an instance can keep of the arrays of a call
+  const size_t most = ((size_t)1 << 27) / (width + 2);
+  size_t room = 0, n = 0;
+  uint32_t line = 0, ncol = 0;
+  size_t pos = 0;
+  // the mark that an editor may put at the start of a file of UTF-8
+  if (len >= 3 && (unsigned char)text[0] == 0xEF &&
+      (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) {
+    pos = 3;
+  }
+  while (pos < len) {
+    line++;
+    double row[TM_MAX_DIM + 1];
+    uint32_t col = 0;
+    for (;;) {
+      while (pos < len && tm_blank(text[pos])) {
+        pos++;
+      }
+      if (pos == len || text[pos] == '\n' || text[pos] == '#') {
+        break;
+      }
+      size_t start = pos;
+      while (pos < len && !tm_blank(text[pos]) && text[pos] != '\n' &&
+             text[pos] != '#') {
+        pos++;
+      }
+      for (uint32_t j = 0; j < width; j++) {
+        if (f->cols[j] == col &&
+            !tm_number(text + start, pos - start, point, &row[j])) {
+          // what stands there, as far as a message can show it
+          char shown[41];
+          size_t m = 0;
+          for (; m < 40 && start + m < pos; m++) {
+            char c = text[start + m];
+            shown[m] = c >= ' ' && c <= '~' ? c : '?';
+          }
+          shown[m] = 0;
+          snprintf(what, TM_WHAT_LEN, "line %u: '%s' is no number", line,
+                   shown);
+          return 1;
+        }
+      }
+      if (col != UINT32_MAX) {
+        col++;
+      }
+    }
+    while (pos < len && text[pos] != '\n') {
+      pos++;
+    }
+    pos++;
+    if (col == 0) {
+      continue;
+    }
+    if (n == 0) {
+      ncol = col;
+      if (ncol < need) {
+        snprintf(what, TM_WHAT_LEN,
+                 "line %u has %u column%s and the call reads the column %llu",
+                 line, ncol, ncol == 1 ? "" : "s", (unsigned long long)need);
+        return 1;
+      }
+    } else if (col != ncol) {
+      // "thus keeping the input data as a set of data rows all with the same
+      // number of points"
+      snprintf(what, TM_WHAT_LEN,
+               "line %u has %u column%s and the lines before it have %u", line,
+               col, col == 1 ? "" : "s", ncol);
+      return 1;
+    }
+    if (n == most) {
+      snprintf(what, TM_WHAT_LEN, "it has more than %u samples",
+               (uint32_t)most);
+      return 1;
+    }
+    if (n == room) {
+      room = room == 0 ? 256 : 2 * room;
+      double *more = realloc(f->rows, room * width * sizeof(double));
+      if (more == NULL) {
+        return 2;
+      }
+      f->rows = more;
+    }
+    for (uint32_t j = 0; j < width; j++) {
+      f->rows[n * width + j] = row[j];
+    }
+    n++;
+  }
+  if (n == 0) {
+    snprintf(what, TM_WHAT_LEN, "it has no samples");
+    return 1;
+  }
+  f->cap = (uint32_t)n;
+  return 0;
+}
+
+// What the call reads from the file with the bytes `text`, or what is wrong
+// with it: NULL if there is no memory
+static TmFile *tm_file_new(const char *name, const char *text, size_t len,
+                           uint64_t hash, uint32_t failed, uint32_t ndim,
+                           const uint32_t *ctrl, const uint32_t *cols) {
+  TmFile *f = malloc(sizeof(TmFile));
+  size_t name_len = strlen(name);
+  char *copy = malloc(name_len + 1);
+  size_t msg_len = name_len + TM_WHAT_LEN + 32;
+  char *msg = malloc(msg_len);
+  if (f == NULL || copy == NULL || msg == NULL) {
+    free(f);
+    free(copy);
+    free(msg);
+    return NULL;
+  }
+  memcpy(copy, name, name_len + 1);
+  f->next = NULL;
+  f->name = copy;
+  f->failed = failed;
+  f->len = len;
+  f->hash = hash;
+  f->ndim = ndim;
+  for (uint32_t k = 0; k < ndim; k++) {
+    f->ctrl[k] = ctrl[k];
+    f->lines[k] = 0;
+  }
+  for (uint32_t j = 0; j <= ndim; j++) {
+    f->cols[j] = cols[j];
+  }
+  f->msg = msg;
+  f->cap = 0;
+  f->count = 0;
+  f->rows = NULL;
+  f->aux = NULL;
+  f->setups = NULL;
+  f->stamp = 0;
+
+  char what[TM_WHAT_LEN];
+  int bad = 1;
+  if (failed == TM_NO_FILE) {
+    snprintf(what, TM_WHAT_LEN, "it cannot be opened");
+  } else if (failed == TM_NO_READ) {
+    snprintf(what, TM_WHAT_LEN, "it cannot be read");
+  } else {
+    bad = tm_parse(f, text, len, what);
+  }
+  if (bad == 0) {
+    TmTable t;
+    tm_shape(&t, 0, ndim, f->ctrl);
+    t.cap = f->cap;
+    t.rows = f->rows;
+    if (TM_INTERP(ctrl[ndim - 1]) == TM_CUBIC) {
+      f->aux = malloc(2 * (size_t)f->cap * sizeof(double));
+      bad = f->aux == NULL ? 2 : 0;
+    }
+    t.aux = f->aux;
+    if (bad == 0) {
+      double state[TM_HEAD] = {0.0, 0.0};
+      tm_capture(&t, state);
+      if (state[TM_STATE] == 1.0) {
+        f->count = (uint32_t)state[TM_COUNT];
+        // what a look-up needs for the splines through isolines
+        uint64_t room = 0;
+        for (uint32_t k = 0; k < ndim; k++) {
+          f->lines[k] = t.lines[k];
+          if (k + 1 < ndim && TM_INTERP(ctrl[k]) == TM_CUBIC) {
+            room += (uint64_t)t.lines[k] * (t.stride[k + 1] + 3);
+          }
+        }
+        if (room > ((uint64_t)1 << 27)) {
+          snprintf(what, TM_WHAT_LEN,
+                   "a spline through its isolines needs more than 2^27 "
+                   "numbers");
+          bad = 1;
+        }
+      } else {
+        snprintf(what, TM_WHAT_LEN, "%s", tm_bad(state[TM_STATE]));
+        bad = 1;
+      }
+    }
+  }
+  if (bad == 0) {
+    free(f->msg);
+    f->msg = NULL;
+    return f;
+  }
+  free(f->rows);
+  free(f->aux);
+  f->rows = NULL;
+  f->aux = NULL;
+  if (bad == 2) {
+    free(f->name);
+    free(f->msg);
+    free(f);
+    return NULL;
+  }
+  snprintf(f->msg, msg_len, "the file '%s': %s", name, what);
+  return f;
+}
+
+// Whether the TmFile is of this call for the file `name`
+static int tm_same_call(const TmFile *f, const char *name, uint32_t ndim,
+                        const uint32_t *ctrl, const uint32_t *cols) {
+  if (f->ndim != ndim || strcmp(f->name, name) != 0) {
+    return 0;
+  }
+  int same = f->cols[ndim] == cols[ndim];
+  for (uint32_t k = 0; k < ndim; k++) {
+    same = same && f->ctrl[k] == ctrl[k] && f->cols[k] == cols[k];
+  }
+  return same;
+}
+
+// What the call reads from the file `name`: NULL if there is no memory.
+// `setups` is where the set-ups of the instances are counted, NULL if the
+// instance does not know. The file is not read if an instance has read it
+// since the last set-up of one: it is then what that instance read.
+static TmFile *tm_file(const char *name, uint32_t ndim, const uint32_t *ctrl,
+                       const uint32_t *cols, const uint64_t *setups) {
+  TmFile *f;
+  uint64_t now = 0;
+  if (setups != NULL) {
+    now = __atomic_load_n(setups, __ATOMIC_RELAXED);
+    tm_files_lock();
+    for (f = tm_files; f != NULL; f = f->next) {
+      if (f->setups == setups && f->stamp == now &&
+          tm_same_call(f, name, ndim, ctrl, cols)) {
+        break;
+      }
+    }
+    tm_files_unlock();
+    if (f != NULL) {
+      return f;
+    }
+  }
+  size_t len;
+  uint32_t failed;
+  char *text = tm_read(name, &len, &failed);
+  if (text == NULL && failed == 0) {
+    return NULL;
+  }
+  uint64_t hash = text == NULL ? 0 : tm_hash(text, len);
+  tm_files_lock();
+  for (f = tm_files; f != NULL; f = f->next) {
+    if (f->failed == failed && f->len == len && f->hash == hash &&
+        tm_same_call(f, name, ndim, ctrl, cols)) {
+      break;
+    }
+  }
+  if (f == NULL) {
+    f = tm_file_new(name, text, len, hash, failed, ndim, ctrl, cols);
+    if (f != NULL) {
+      f->next = tm_files;
+      tm_files = f;
+    }
+  }
+  if (f != NULL && setups != NULL) {
+    f->setups = setups;
+    f->stamp = now;
+  }
+  tm_files_unlock();
+  free(text);
+  return f;
+}
+
+// The look-up in the samples of the file `name`: reads the file if the
+// instance has not, and leaves the coefficients for table_coeff(). `total` is
+// the size of the block of the instance, `ctrl` has for each of the `ndim`
+// inputs how it is interpolated and what holds beyond its ends, `cols` the
+// column of the file for each input and that of the value, counted from 0,
+// and `where` names the call for a message.
+double table_locate_file(double *tab, uint32_t total, uint32_t ndim,
+                         const uint32_t *ctrl, const uint32_t *cols,
+                         void *handle, uint32_t *flags, const char *where,
+                         double tok, const char *name) {
+  TmTable t;
+  uint32_t size = tm_layout(&t, tab, 0, ndim, ctrl);
+  double *out = tab + TM_HEAD;
+  const double *x = out + t.stride[0];
+  if (size != total) {
+    tm_no_value(&t, out, handle, flags, where,
+                "the storage has another size than the compiler gave it");
+    return tok;
+  }
+  if (name == NULL) {
+    name = "";
+  }
+  TmFile *f = NULL;
+  // where the set-ups are counted: what the set-up of an instance that starts
+  // afresh left, and nothing in an instance whose memory is zero
+  const uint64_t *setups = NULL;
+  if (tab[TM_STATE] != 0.0) {
+    memcpy(&f, tab + TM_COUNT, sizeof(f));
+    if (f == NULL || strcmp(f->name, name) != 0) {
+      tab[TM_STATE] = 0.0;
+    }
+  } else {
+    memcpy(&setups, tab + TM_COUNT, sizeof(setups));
+  }
+  if (tab[TM_STATE] == 0.0) {
+    f = tm_file(name, ndim, ctrl, cols, setups);
+    if (f == NULL) {
+      tm_no_value(&t, out, handle, flags, where,
+                  "no memory for the samples of the file");
+      return tok;
+    }
+    memcpy(tab + TM_COUNT, &f, sizeof(f));
+    tab[TM_STATE] = 1.0;
+  }
+  if (f->msg != NULL) {
+    tm_no_value(&t, out, handle, flags, where, f->msg);
+    return tok;
+  }
+  t.cap = f->cap;
+  t.rows = f->rows;
+  t.aux = f->aux;
+  // A spline through isolines needs room for each of them, which the instance
+  // does not have: the number of isolines is that of the file
+  size_t more = 0;
+  for (uint32_t k = 0; k + 1 < ndim; k++) {
+    if (TM_INTERP(ctrl[k]) == TM_CUBIC) {
+      t.lines[k] = f->lines[k];
+      t.wsize[k] = f->lines[k] * (t.stride[k + 1] + 3);
+      more = 1;
+    }
+  }
+  double *ws = t.ws;
+  if (more) {
+    size_t room = 0;
+    for (uint32_t k = 0; k < ndim; k++) {
+      room += t.wsize[k];
+    }
+    ws = malloc(room * sizeof(double));
+    if (ws == NULL) {
+      tm_no_value(&t, out, handle, flags, where, "no memory for the look-up");
+      return tok;
+    }
+  }
+  tm_look_up(&t, f->count, x, out, ws, handle, flags, where);
+  if (more) {
+    free(ws);
+  }
+  return tok;
 }

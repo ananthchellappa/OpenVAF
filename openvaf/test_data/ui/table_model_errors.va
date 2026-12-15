@@ -1,4 +1,4 @@
-// $table_model with the samples in arrays (Verilog-AMS 2023, 9.21): "table_model_function ::=
+// $table_model (Verilog-AMS 2023, 9.21): "table_model_function ::=
 // $table_model ( table_inputs , table_data_source [, table_control_string] )",
 // "table_model_array ::= 1st_dim_array_identifier [, 2nd_dim_array_identifier [,
 // nth_dim_array_identifier]], output_array_identifier", "table_control_string::=
@@ -19,12 +19,29 @@ module tm_errors(a, b);
     parameter real p = $table_model(1.0, xs, fs); // error: '$table_model' is not allowed in constants
     real x;
     string names[0:2];
+    string name;
     analog begin
         x = $table_model(xs, fs); // error: $table_model has no input
         x = $table_model(V(a)); // error: invalid argument count: expected at least 2 arguments but found 1
         x = $table_model(V(a), V(b)); // error: $table_model has no data source
-        x = $table_model(V(a), "samples.tbl"); // error: the samples of $table_model in a file are not supported
-        x = $table_model(V(a), ctrl, "1L"); // error: the samples of $table_model in a file are not supported
+        // "table_data_source ::= file_name | table_model_array", "file_name ::= string_literal |
+        // string_parameter": calls with a file that are none
+        x = $table_model(V(a), "samples.tbl");
+        x = $table_model(V(a), ctrl);
+        x = $table_model(V(a), V(b), "samples.tbl", "I,1,3;2");
+        x = $table_model(V(a), ctrl, "");
+        x = $table_model(V(a), name, "1L"); // error: the name of the file of $table_model is neither a string literal nor a string parameter
+        x = $table_model(V(a), 1 > 0 ? "samples.tbl" : "others.tbl"); // error: the name of the file of $table_model is neither a string literal nor a string parameter
+        x = $table_model(V(a), "samples.tbl", "1L", "1L"); // error: $table_model has 2 arguments after the name of the file
+        x = $table_model(V(a), "samples.tbl", xs, fs); // error: $table_model has 2 arguments after the name of the file
+        x = $table_model(V(a), "samples.tbl", ctrl); // error: the control string of $table_model is no string literal
+        x = $table_model(V(a), "samples.tbl", 1); // error: the control string of $table_model is no string literal
+        x = $table_model(V(a), "samples.tbl", "1,1"); // error: the control string of $table_model has 2 sub-strings of inputs for 1 input
+        x = $table_model(V(a), V(b), "samples.tbl", "1,I,3,D"); // error: the control string of $table_model has 3 sub-strings of inputs for 2 inputs
+        x = $table_model(V(a), "samples.tbl", "2"); // error: quadratic spline interpolation ('2') of $table_model is not supported
+        x = $table_model(V(a), "samples.tbl", "I,4"); // error: invalid control string of $table_model: '4' in the sub-string 2
+        x = $table_model(V(a), "samples.tbl", ";0"); // error: invalid control string of $table_model: the number of the dependent variable is expected after ';'
+        x = $table_model(V(a), V(a), V(a), V(a), V(a), V(a), V(a), "samples.tbl", "3,3,3,3,3,3,3"); // error: $table_model is beyond the limits of the compiler
         x = $table_model("samples.tbl", "1L"); // error: $table_model has no input
         x = $table_model(V(a), xs, fs, ctrl); // error: the control string of $table_model is no string literal
         x = $table_model(V(a), xs, fs, "4"); // error: invalid control string of $table_model: '4' in the sub-string 1

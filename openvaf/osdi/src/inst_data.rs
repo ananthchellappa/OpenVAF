@@ -273,6 +273,10 @@ pub struct OsdiInstanceData<'ll> {
     /// ([`tables_of_the_setup`]): then every set-up of the instance has them captured
     /// anew.
     pub tables_of_the_setup: Vec<bool>,
+    /// For each call of `$table_model`, whether its samples are in a file: the set-up of
+    /// an instance that starts afresh then leaves in the second number of the call's
+    /// array where the set-ups are counted (`table_setup` in stdlib.c).
+    pub tables_in_files: Vec<bool>,
     /// The references of the stored quantities (`react_ref_off` of the descriptor,
     /// `MODULEFLAG_REACT_REF`): the node of an implicit equation whose reactive
     /// residual is its unknown itself, and the eval-output slot of its reference r
@@ -339,6 +343,10 @@ fn stores_its_unknown(module: &OsdiModule<'_>, eq: ImplicitEquation, unknown: Si
 /// $table_model(...)`). A value that is chosen among several (a phi) or that a function
 /// returns counts as one of the evaluation, and so does a chain of more than 64
 /// operations.
+///
+/// The samples of a file are not of the set-up: the module reads the file at the first
+/// call of an instance that starts afresh, and again where the call has another name of
+/// the file than the one that the instance read (`table_locate_file` in stdlib.c).
 fn tables_of_the_setup(module: &OsdiModule<'_>, sites: usize) -> Vec<bool> {
     fn of_the_setup(module: &OsdiModule<'_>, val: mir::Value, depth: u32) -> bool {
         let func = module.eval;
@@ -362,6 +370,11 @@ fn tables_of_the_setup(module: &OsdiModule<'_>, sites: usize) -> Vec<bool> {
 
     let func = module.eval;
     let mut tables = vec![true; sites];
+    for kind in module.intern.callbacks.raw.iter() {
+        if let CallBackKind::TableLocate { site, file: Some(_), .. } = *kind {
+            tables[site as usize] = false;
+        }
+    }
     for bb in func.layout.blocks() {
         for inst in func.layout.block_insts(bb) {
             let InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] else { continue };
@@ -556,6 +569,12 @@ impl<'ll> OsdiInstanceData<'ll> {
         debug_assert!(tables.iter().enumerate().all(|(i, &(site, _))| i as u32 == site));
         let tables: Vec<u32> = tables.into_iter().map(|(_, size)| size).collect();
         let tables_of_the_setup = tables_of_the_setup(module, tables.len());
+        let mut tables_in_files = vec![false; tables.len()];
+        for kind in module.intern.callbacks.raw.iter() {
+            if let CallBackKind::TableLocate { site, file: Some(_), .. } = *kind {
+                tables_in_files[site as usize] = true;
+            }
+        }
 
         let state_idx = cx.ty_array(cx.ty_int(), module.intern.lim_state.len() as u32);
         let static_fields: [_; NUM_CONST_FIELDS as usize] = [
@@ -616,6 +635,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             accept_watch,
             tables,
             tables_of_the_setup,
+            tables_in_files,
             react_refs,
         }
     }

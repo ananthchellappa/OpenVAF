@@ -778,6 +778,8 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                 );
                 let call = "help: the call is $table_model(inputs, arrays, control string): an \
                             array for each input, from the outermost one, and one for the values";
+                let of_file = "help: the call is $table_model(inputs, name of the file, control \
+                               string)";
                 let subs = "help: a sub-string is one of I, D, 1, 2 and 3 or none of them, and \
                             then up to two of C, L and E";
                 let s = |n: usize| if n == 1 { "" } else { "s" };
@@ -792,10 +794,30 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         "the arrays of the samples are missing".to_owned(),
                         call.to_owned(),
                     ),
-                    TableModelError::File => (
-                        "the samples of $table_model in a file are not supported".to_owned(),
-                        "the name of a file".to_owned(),
-                        "help: give the samples as arrays".to_owned(),
+                    TableModelError::FileName => (
+                        "the name of the file of $table_model is neither a string literal nor \
+                         a string parameter"
+                            .to_owned(),
+                        "expected a string literal or the name of a string parameter".to_owned(),
+                        "help: a string variable or an expression can change while the module \
+                         runs; the file is read once"
+                            .to_owned(),
+                    ),
+                    TableModelError::AfterFile { args } => (
+                        format!("$table_model has {args} arguments after the name of the file"),
+                        "expected nothing after the control string".to_owned(),
+                        of_file.to_owned(),
+                    ),
+                    TableModelError::FileInputs { inputs, subs: found } => (
+                        format!(
+                            "the control string of $table_model has {found} sub-strings of \
+                             inputs for {inputs} input{}",
+                            s(inputs)
+                        ),
+                        "too many sub-strings".to_owned(),
+                        "help: a sub-string stands for a column of the file; one with I is no \
+                         input"
+                            .to_owned(),
                     ),
                     TableModelError::ControlNotLiteral => (
                         "the control string of $table_model is no string literal".to_owned(),

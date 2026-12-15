@@ -152,7 +152,8 @@ impl<'a> BodyRef<'a> {
     }
 
     /// The call `expr` of `$table_model` (Verilog-AMS 2023, 9.21): its inputs, the arrays
-    /// of its samples and how each input is looked up. See `hir_ty::table_model`.
+    /// or the file of its samples and how each input is looked up. See
+    /// `hir_ty::table_model`.
     pub fn table_model(&self, expr: ExprId) -> Option<&'a hir_ty::table_model::TableModel> {
         self.infere.table_models.get(&expr)
     }

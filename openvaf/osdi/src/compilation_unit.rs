@@ -292,23 +292,46 @@ pub fn table_callbacks<'ll>(
             CallBackKind::TableInput { at, .. } => {
                 ("table_input", vec![ptr, int, real, real], vec![table, uint(*at)])
             }
-            CallBackKind::TableLocate { dims, points, written, .. } => {
+            CallBackKind::TableLocate { dims, points, file, written, .. } => {
                 let layout =
                     TableLayout::new(dims, *points).expect("the limits of a table are checked");
                 let ctrl: Vec<_> = dims.iter().map(|dim| uint(dim.encode())).collect();
                 let ctrl = cx.const_arr_ptr(int, &ctrl);
-                let call = module.table_model_call(db, written);
-                let state = vec![
-                    table,
-                    uint(layout.size),
-                    uint(*points),
-                    uint(dims.len() as u32),
-                    ctrl,
-                    handle,
-                    ret_flags,
-                    cx.const_str_uninterned(&call),
-                ];
-                ("table_locate", vec![ptr, int, int, int, ptr, ptr, ptr, ptr, real], state)
+                let call = cx.const_str_uninterned(&module.table_model_call(db, written));
+                let ndim = uint(dims.len() as u32);
+                match file {
+                    None => {
+                        let state = vec![
+                            table,
+                            uint(layout.size),
+                            uint(*points),
+                            ndim,
+                            ctrl,
+                            handle,
+                            ret_flags,
+                            call,
+                        ];
+                        let params = vec![ptr, int, int, int, ptr, ptr, ptr, ptr, real];
+                        ("table_locate", params, state)
+                    }
+                    // the token and the name of the file follow
+                    Some(columns) => {
+                        let columns: Vec<_> = columns.iter().map(|&column| uint(column)).collect();
+                        let columns = cx.const_arr_ptr(int, &columns);
+                        let state = vec![
+                            table,
+                            uint(layout.size),
+                            ndim,
+                            ctrl,
+                            columns,
+                            handle,
+                            ret_flags,
+                            call,
+                        ];
+                        let params = vec![ptr, int, int, ptr, ptr, ptr, ptr, ptr, real, ptr];
+                        ("table_locate_file", params, state)
+                    }
+                }
             }
             CallBackKind::TableCoeff { at, .. } => {
                 ("table_coeff", vec![ptr, int, real], vec![table, uint(*at)])

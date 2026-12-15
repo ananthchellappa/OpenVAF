@@ -103,12 +103,16 @@ pub enum CallBackKind {
         at: u32,
     },
     /// The look-up of the call `site` with the inputs and the samples that are kept:
-    /// takes a token and returns it (`table_locate` in stdlib.c)
+    /// takes a token and returns it (`table_locate` in stdlib.c). With the samples in a
+    /// file it takes the name of the file after the token (`table_locate_file`).
     TableLocate {
         site: u32,
         dims: Box<[TableDim]>,
-        /// The number of samples of the arrays
+        /// The number of samples of the arrays, 0 for a file
         points: u32,
+        /// For a file the columns that the call reads, counted from 0: one for each
+        /// input, then that of the values (`hir::TableSource::File`)
+        file: Option<Box<[u32]>>,
         /// Where the call is written, `file:line`, for a message of the module
         written: Box<str>,
     },
@@ -366,12 +370,20 @@ impl CallBackKind {
                 returns: 1,
                 has_sideeffects: true,
             },
-            CallBackKind::TableLocate { site, dims, points, .. } => FunctionSignature {
+            CallBackKind::TableLocate { site, dims, points, file: None, .. } => FunctionSignature {
                 name: format!("table_locate[{site}, {dims:?}, {points}]"),
                 params: 1,
                 returns: 1,
                 has_sideeffects: true,
             },
+            CallBackKind::TableLocate { site, dims, file: Some(columns), .. } => {
+                FunctionSignature {
+                    name: format!("table_locate_file[{site}, {dims:?}, {columns:?}]"),
+                    params: 2,
+                    returns: 1,
+                    has_sideeffects: true,
+                }
+            }
             CallBackKind::TableCoeff { site, at } => FunctionSignature {
                 name: format!("table_coeff[{site}, {at}]"),
                 params: 1,
