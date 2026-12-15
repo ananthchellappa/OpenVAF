@@ -95,12 +95,13 @@ impl Type {
             ) => Some(Type::EmptyArray),
 
             _ if self == other => Some(self.clone()),
-            _ if self.dim() == other.dim() => {
-                let base_type1 = self.base_type();
-                let base_type2 = self.base_type();
-                let ty = base_type1.union(base_type2)?;
-                debug_assert_ne!(self.dim(), &[]);
-                Some(ty.to_dim(&self.dim()))
+            // arrays of one length: the union of the types of their elements. Two types
+            // that are no arrays and none of the pairs above (a number and a string) have
+            // none.
+            (Type::Array { ty, len }, Type::Array { ty: other, len: other_len })
+                if len == other_len =>
+            {
+                Some(Type::Array { ty: Box::new(ty.union(other)?), len: *len })
             }
             _ => None,
         }
@@ -170,5 +171,39 @@ impl AsType for ast::Type {
 impl AsType for Option<ast::Type> {
     fn as_type(&self) -> Type {
         self.as_ref().map_or(Type::Err, AsType::as_type)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Type;
+
+    fn array(ty: Type, len: u32) -> Type {
+        Type::Array { ty: Box::new(ty), len }
+    }
+
+    /// The type of a list of values: that of all of them, if there is one
+    #[test]
+    fn union() {
+        use Type::{Bool, Integer, Real, String};
+        assert_eq!(Real.union(&Integer), Some(Real));
+        assert_eq!(Bool.union(&Real), Some(Real));
+        assert_eq!(Integer.union(&Bool), Some(Integer));
+        assert_eq!(String.union(&String), Some(String));
+        // a number and a string have no type in common
+        for number in [Real, Integer, Bool] {
+            assert_eq!(number.union(&String), None);
+            assert_eq!(String.union(&number), None);
+        }
+        // arrays: the types of the elements of both count, and the shape
+        assert_eq!(array(Integer, 2).union(&array(Real, 2)), Some(array(Real, 2)));
+        assert_eq!(array(Real, 2).union(&array(Integer, 2)), Some(array(Real, 2)));
+        let nested = |ty: Type| array(array(ty, 3), 2);
+        assert_eq!(nested(Integer).union(&nested(Real)), Some(nested(Real)));
+        assert_eq!(array(Real, 2).union(&array(String, 2)), None);
+        assert_eq!(array(String, 2).union(&array(Integer, 2)), None);
+        assert_eq!(array(Real, 2).union(&array(Real, 3)), None);
+        assert_eq!(array(Real, 2).union(&Real), None);
+        assert_eq!(Type::EmptyArray.union(&array(Real, 0)), Some(Type::EmptyArray));
     }
 }

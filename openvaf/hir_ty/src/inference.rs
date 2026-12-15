@@ -1926,24 +1926,29 @@ impl Ctx<'_> {
             }
         };
 
-        let ty = iter.fold(ty, |ty, arg| {
+        // the type of the values so far, and the value that it comes from: the first one,
+        // or the one that made a real of integers
+        let (ty, _) = iter.fold((ty, first_expr), |(ty, of), arg| {
             let arg_ty = match infere_value_ty(self, *arg) {
                 Some(arg_ty) => arg_ty,
-                None => return ty,
+                None => return (ty, of),
             };
             match ty.union(&arg_ty) {
-                Some(ty) => ty,
+                Some(union) => {
+                    let of = if union == ty { of } else { *arg };
+                    (union, of)
+                }
                 None => {
                     self.result.diagnostics.push(
                         ArrayTypeMismatch {
                             expected: ty.clone(),
                             found_ty: arg_ty,
                             found_expr: *arg,
-                            expected_expr: first_expr,
+                            expected_expr: of,
                         }
                         .into(),
                     );
-                    ty
+                    (ty, of)
                 }
             }
         });

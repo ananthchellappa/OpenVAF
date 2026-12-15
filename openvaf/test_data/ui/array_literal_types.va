@@ -1,0 +1,19 @@
+// A list of values has the type of all of them, and a number and a string have no type in
+// common. Before, the list '{1.0, "b"} was taken for a list of numbers and the compiler
+// ended with an internal error; upstream's compiler does.
+`include "disciplines.vams"
+
+module lists(a, b);
+    inout a, b;
+    electrical a, b;
+    real x;
+    analog begin
+        x = laplace_nd(V(a, b), '{1.0, "b"}, '{1.0, 1.0}); // error: type mismatch: expected real but found string
+        x = laplace_nd(V(a, b), {1, 0.5, "c"}, '{1.0, 1.0}); // error: type mismatch: expected real but found string
+        x = laplace_nd(V(a, b), '{1.0, 1.0}, '{2, "d", 1}); // error: type mismatch: expected integer but found string
+        x = laplace_nd(V(a, b), '{1, 2.5}, '{"a", "b"}); // error: type mismatch: expected array (real) but found string[0:1] value
+        // numbers of two types are numbers
+        x = laplace_nd(V(a, b), '{1, 2.5}, '{1.0, 1});
+        I(a, b) <+ x;
+    end
+endmodule

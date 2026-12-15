@@ -1,0 +1,36 @@
+error: type mismatch: expected real but found string
+   --> /array_literal_types.va:11:40
+   |
+11 |         x = laplace_nd(V(a, b), '{1.0, "b"}, '{1.0, 1.0}); // error: type mismatch: expected real but found string
+   |                                   ---  ^^^ expected real
+   |                                   |     
+   |                                   expected because this is real
+   |
+   = help: all array elements must have the same type
+
+error: type mismatch: expected real but found string
+   --> /array_literal_types.va:12:42
+   |
+12 |         x = laplace_nd(V(a, b), {1, 0.5, "c"}, '{1.0, 1.0}); // error: type mismatch: expected real but found string
+   |                                     ---  ^^^ expected real
+   |                                     |     
+   |                                     expected because this is real
+   |
+   = help: all array elements must have the same type
+
+error: type mismatch: expected integer but found string
+   --> /array_literal_types.va:13:51
+   |
+13 |         x = laplace_nd(V(a, b), '{1.0, 1.0}, '{2, "d", 1}); // error: type mismatch: expected integer but found string
+   |                                                -  ^^^ expected integer
+   |                                                |   
+   |                                                expected because this is integer
+   |
+   = help: all array elements must have the same type
+
+error: type mismatch: expected array (real) but found string[0:1] value
+   --> /array_literal_types.va:14:44
+   |
+14 |         x = laplace_nd(V(a, b), '{1, 2.5}, '{"a", "b"}); // error: type mismatch: expected array (real) but found string[0:1] value
+   |                                            ^^^^^^^^^^^ expected array (real)
+
