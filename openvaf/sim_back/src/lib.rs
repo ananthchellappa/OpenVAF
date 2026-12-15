@@ -211,11 +211,24 @@ impl<'a> CompiledModule<'a> {
         dump_hs: bool,
     ) -> Result<CompiledModule<'a>, NeverEnds> {
         // full Verilog-A semantics (hidden state, events) unless compiling a compact model
-        let hidden_vars =
-            if compact { Vec::new() } else { Context::detect_hidden_state(db, literals, module) };
+        let setup_statements =
+            (!compact).then(|| Context::detect_setup_statements(db, literals, module));
+        let hidden_vars = match &setup_statements {
+            Some(setup_statements) => {
+                Context::detect_hidden_state(db, literals, module, setup_statements)
+            }
+            None => Vec::new(),
+        };
 
         // Build MIR for the module
-        let mut cx = Context::new(db, literals, module, &hidden_vars, compact);
+        let mut cx = Context::with_setup_statements(
+            db,
+            literals,
+            module,
+            &hidden_vars,
+            compact,
+            setup_statements.as_ref(),
+        );
 
         // slew(), last_crossing(), transition(), and random number generator state
         // is always hidden state. So is the offset of an idt() with a reset, the

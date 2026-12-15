@@ -25,5 +25,4 @@ s_ainit -> v45
 s_blkloc -> v46
 p_case_par -> v47
 p_loop_par -> v48
-p_istep_marker -> v49
-p_fcnt -> v50
+p_fcnt -> v49

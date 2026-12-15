@@ -1,5 +1,5 @@
 use ahash::AHashSet;
-use hir::{BranchWrite, CompilationDB, Node, Parameter, Type, Variable};
+use hir::{BranchWrite, CompilationDB, Node, Parameter, StmtId, Type, Variable};
 use mir::builder::{InsertBuilder, InstBuilder};
 use mir::{
     Block, DataFlowGraph, FuncRef, Inst, Opcode, SourceLoc, Value, FALSE, F_ZERO, INFINITY, TRUE,
@@ -9,7 +9,7 @@ use typed_indexmap::TiSet;
 
 use crate::{
     CallBackKind, HiddenStateKey, HirInterner, ImplicitEquation, ImplicitEquationKind, LimitState,
-    ParamKind, PlaceKind,
+    ParamKind, PlaceKind, SetupStatements,
 };
 
 pub struct LoweringCtx<'a, 'c> {
@@ -72,6 +72,27 @@ pub struct LoweringCtx<'a, 'c> {
     /// last: the block that a `return` of the function jumps to. It is made by the first
     /// `return`, so that a function without one is lowered as it was.
     pub(crate) returns: Vec<Option<Block>>,
+    /// How the statements of the set-up are lowered ([`SetupStatements`])
+    pub(crate) setup_statements: SetupStatements,
+    /// The statements `@(initial_step) statement` at the top of the analog block, while it
+    /// is lowered with [`setup_statements`](Self::setup_statements): the candidates
+    pub(crate) setup_candidates: AHashSet<StmtId>,
+    /// The statement of the set-up whose body is lowered
+    pub(crate) setup_stmt: Option<SetupStmt>,
+}
+
+/// What the body of a statement of the set-up did so far ([`SetupStatements`])
+pub(crate) struct SetupStmt {
+    /// The body is lowered for its values, which are computed in every evaluation: without
+    /// its system tasks. Otherwise for its system tasks, under the flag of the event.
+    pub(crate) values_only: bool,
+    /// The variables that the body assigned, in the order of their first assignments
+    pub(crate) written: Vec<Place>,
+    /// The number of system tasks that were left out
+    pub(crate) tasks: u32,
+    /// Whether the body has something that must run at the event only and that is no
+    /// system task
+    pub(crate) refused: bool,
 }
 
 /// Where the jumps of a loop go
@@ -115,6 +136,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             num_event_waits: 0,
             loops: Vec::new(),
             returns: Vec::new(),
+            setup_statements: SetupStatements::default(),
+            setup_candidates: AHashSet::default(),
+            setup_stmt: None,
         }
     }
 
@@ -181,6 +205,8 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 PlaceKind::AbsDelayMax(_) => F_ZERO,
                 // transition() is never called conditionally
                 PlaceKind::Transition(..) => F_ZERO,
+                // defined where a statement of the set-up ends: at the top of the block
+                PlaceKind::InitialStepValue(_) | PlaceKind::InitialStepEntry(_) => F_ZERO,
                 // an event control that is not reached stores no arguments
                 PlaceKind::EventArg(..) => F_ZERO,
                 // not raised unless a statement that triggers the event runs
@@ -199,6 +225,20 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
 
     pub fn def_place(&mut self, kind: PlaceKind, val: Value) {
         let place = self.dec_place(kind);
+        if let Some(stmt) = &mut self.setup_stmt {
+            match kind {
+                PlaceKind::Var(_) => {
+                    if !stmt.written.contains(&place) {
+                        stmt.written.push(place)
+                    }
+                }
+                // the values of an analog function that is lowered where it is called
+                PlaceKind::FunctionReturn(_) | PlaceKind::FunctionArg(_) => (),
+                // the bound of the time step, the trigger of a named event, the state of
+                // a random number generator ...: at the event only
+                _ => stmt.refused = true,
+            }
+        }
         self.func.def_var(place, val)
     }
 
@@ -244,6 +284,25 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
     }
 
     pub fn call(&mut self, kind: CallBackKind, args: &[Value]) -> Inst {
+        // in a statement of the set-up, which computes in every evaluation
+        if let Some(stmt) = &mut self.setup_stmt {
+            match kind {
+                // a system task: left out where the values are computed
+                // (`system_task`)
+                CallBackKind::Print { .. }
+                | CallBackKind::SetRetFlag(_)
+                | CallBackKind::Discontinuity { .. } => debug_assert!(!stmt.values_only),
+                // a value that reading it does not change
+                CallBackKind::SimParam
+                | CallBackKind::SimParamOpt
+                | CallBackKind::SimParamStr
+                | CallBackKind::Analysis
+                | CallBackKind::Derivative(_)
+                | CallBackKind::NodeDerivative(_) => (),
+                // anything else may keep something from one call to the next
+                _ => stmt.refused = true,
+            }
+        }
         let tracked = !self.no_equations && kind.tracked();
         let func = self.dec_callback(kind);
         let res = self.func.ins().call(func, args);
@@ -251,6 +310,26 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             self.intern.callback_uses[func].push(res)
         }
         res
+    }
+
+    /// A system task: a call that tells the simulator something and gives no value (a
+    /// line of text, a discontinuity, the end of the run). Left out where a statement of
+    /// the set-up is lowered for its values ([`SetupStmt::values_only`]).
+    pub fn system_task(&mut self, kind: CallBackKind, args: &[Value]) {
+        if !self.leaves_out_system_task() {
+            self.call(kind, args);
+        }
+    }
+
+    /// Whether a system task is left out here, and counts it if it is
+    pub fn leaves_out_system_task(&mut self) -> bool {
+        match &mut self.setup_stmt {
+            Some(stmt) if stmt.values_only => {
+                stmt.tasks += 1;
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn dec_callback(&mut self, kind: CallBackKind) -> FuncRef {
@@ -334,6 +413,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
     ///
     /// The returned limit state *must* be passed to `finish_limit` to ensure corectness
     pub fn start_limit(&mut self, probe: Value) -> LimitState {
+        if let Some(stmt) = &mut self.setup_stmt {
+            stmt.refused = true;
+        }
         let mut unknown = probe;
         if let Some(inst) = self.func.func.dfg.value_def(unknown).inst() {
             debug_assert_eq!(self.func.func.dfg.insts[inst].opcode(), Opcode::Fneg);
@@ -357,6 +439,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
     }
 
     pub fn implicit_equation(&mut self, kind: ImplicitEquationKind) -> (ImplicitEquation, Value) {
+        if let Some(stmt) = &mut self.setup_stmt {
+            stmt.refused = true;
+        }
         let equation = self.intern.implicit_equations.push_and_get_key(kind);
         let place = self.dec_place(PlaceKind::CollapseImplicitEquation(equation));
         self.func.def_var(place, FALSE);

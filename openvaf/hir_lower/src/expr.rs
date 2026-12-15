@@ -701,17 +701,21 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
             BuiltIn::fatal => {
                 self.ins_display(DisplayKind::Fatal, true, args);
-                // Fatal code is 0 (used for translation MIR->IR)
-                let call_args = vec![];
-                self.ctx.call(CallBackKind::SetRetFlag(RetFlag::Abort), &call_args);
-                self.ctx.ins().exit();
+                // the values of a statement of the set-up are computed as if the run went
+                // on: it ends where the system tasks of the statement run
+                if !self.ctx.leaves_out_system_task() {
+                    // Fatal code is 0 (used for translation MIR->IR)
+                    let call_args = vec![];
+                    self.ctx.call(CallBackKind::SetRetFlag(RetFlag::Abort), &call_args);
+                    self.ctx.ins().exit();
 
-                // Create unreachable block for the remainder of iftrue (after $fatal).
-                // Seal it (it is the replacement of the original iftrue block).
-                // Because it has no incoming edges it will be removed from MIR.
-                let unreachable_bb = self.ctx.create_block();
-                self.ctx.switch_to_block(unreachable_bb);
-                self.ctx.seal_block(unreachable_bb);
+                    // Create unreachable block for the remainder of iftrue (after $fatal).
+                    // Seal it (it is the replacement of the original iftrue block).
+                    // Because it has no incoming edges it will be removed from MIR.
+                    let unreachable_bb = self.ctx.create_block();
+                    self.ctx.switch_to_block(unreachable_bb);
+                    self.ctx.seal_block(unreachable_bb);
+                }
 
                 GRAVESTONE
             }
@@ -990,20 +994,20 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 // without an argument it behaves as $discontinuity(0)
                 let degree = args.first().map_or(ZERO, |&arg| self.lower_expr(arg));
                 let in_limit = self.ctx.inside_lim;
-                self.ctx.call(CallBackKind::Discontinuity { in_limit }, &[degree]);
+                self.ctx.system_task(CallBackKind::Discontinuity { in_limit }, &[degree]);
                 GRAVESTONE
             }
             BuiltIn::finish => {
                 // Finish code is 1 (used for translation MIR->IR)
                 let call_args = vec![];
-                self.ctx.call(CallBackKind::SetRetFlag(RetFlag::Finish), &call_args);
+                self.ctx.system_task(CallBackKind::SetRetFlag(RetFlag::Finish), &call_args);
                 GRAVESTONE
             }
 
             BuiltIn::stop => {
                 // Stop code is 2 (used for translation MIR->IR)
                 let call_args = vec![];
-                self.ctx.call(CallBackKind::SetRetFlag(RetFlag::Stop), &call_args);
+                self.ctx.system_task(CallBackKind::SetRetFlag(RetFlag::Stop), &call_args);
                 GRAVESTONE
             }
 

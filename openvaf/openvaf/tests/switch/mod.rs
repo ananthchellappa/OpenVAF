@@ -13,11 +13,14 @@
 //!
 //! A potential of zero whose statement is not known to be reached at the set-up (it is under
 //! a condition that depends on the solution, or on a variable that is kept from one
-//! evaluation to the next, as every variable that an event statement assigns is with `-s`)
-//! is the same: no simulator makes one node of the two nets, the branch is a source of 0 V
+//! evaluation to the next, as a variable that an event statement assigns is with `-s`) is
+//! the same: no simulator makes one node of the two nets, the branch is a source of 0 V
 //! where the statement is reached, and a flow behind it is nothing but a flow of zero. The
 //! BSIM4 of `integration_tests` has its choices from `@(initial_step)`, and the noise of its
-//! series resistances behind `V(d, di) <+ 0.0;`.
+//! series resistances behind `V(d, di) <+ 0.0;`. (Its statement stands at the top of the
+//! analog block and computes from the parameters: those choices are known at the set-up,
+//! see `initial_step`. The modules here have the statement under a condition, where it
+//! runs at its event only.)
 //!
 //! Each module is compared with the module that says the same with `if` and `else`, in the
 //! circuit of `port_flow`: the potentials of the terminals at the operating point and the
@@ -164,12 +167,13 @@ const PAIRS_READ: &[Pair] = &[
 ];
 
 /// A potential of zero that is not known at the set-up, and flows behind it. `s` is a
-/// variable of `@(initial_step)`: what a parameter gives without `-s`, and a variable that
-/// is kept with `-s`.
+/// variable of an `@(initial_step)` under a condition: what a parameter gives without
+/// `-s`, and a variable that is kept with `-s` (at the top of the analog block such a
+/// statement gives a value of the set-up, see `initial_step`).
 const LATER: &[Pair] = &[
     Pair {
         what: "noise behind a potential of zero under a variable that is kept",
-        stmts: "@(initial_step) s = r1 > 0.0; \
+        stmts: "if (1) @(initial_step) s = r1 > 0.0; \
                 if (s) I(a, n1) <+ V(a, n1) / r1; else V(a, n1) <+ 0.0; \
                 I(a, n1) <+ white_noise(1e-18, \"rs\");",
         plain: "if (r1 > 0.0) I(a, n1) <+ V(a, n1) / r1 + white_noise(1e-18, \"rs\"); \
@@ -180,7 +184,7 @@ const LATER: &[Pair] = &[
     Pair {
         what: "noise in the other direction behind a potential of zero under a variable that \
                is kept",
-        stmts: "@(initial_step) s = r1 > 0.0; \
+        stmts: "if (1) @(initial_step) s = r1 > 0.0; \
                 if (s) I(a, n1) <+ V(a, n1) / r1; else V(a, n1) <+ 0.0; \
                 I(n1, a) <+ white_noise(1e-18, \"rs\");",
         plain: "if (r1 > 0.0) I(a, n1) <+ V(a, n1) / r1 + white_noise(1e-18, \"rs\"); \
@@ -190,7 +194,7 @@ const LATER: &[Pair] = &[
     Pair {
         what: "a conductance and a capacitance behind a potential of zero under a variable \
                that is kept",
-        stmts: "@(initial_step) s = r1 > 0.0; \
+        stmts: "if (1) @(initial_step) s = r1 > 0.0; \
                 if (s) I(a, n1) <+ V(a, n1) / r1; else V(a, n1) <+ 0.0; \
                 I(a, n1) <+ V(a, n1) / 8.0 + ddt(2.0 * V(a, n1));",
         plain: "if (r1 > 0.0) I(a, n1) <+ V(a, n1) / r1 + V(a, n1) / 8.0 + ddt(2.0 * V(a, n1)); \
@@ -199,7 +203,7 @@ const LATER: &[Pair] = &[
     },
     Pair {
         what: "a potential of zero without `else` under a variable that is kept",
-        stmts: "@(initial_step) s = r1 > 0.0; if (!s) V(a, n1) <+ 0.0; \
+        stmts: "if (1) @(initial_step) s = r1 > 0.0; if (!s) V(a, n1) <+ 0.0; \
                 I(a, n1) <+ V(a, n1) / 8.0 + white_noise(1e-18, \"rs\");",
         plain: "if (r1 > 0.0) I(a, n1) <+ V(a, n1) / 8.0 + white_noise(1e-18, \"rs\"); \
                 else V(a, n1) <+ 0.0;",
@@ -216,7 +220,7 @@ const LATER: &[Pair] = &[
     },
     Pair {
         what: "between two nets of the module, under a variable that is kept",
-        stmts: "@(initial_step) s = r1 > 0.0; \
+        stmts: "if (1) @(initial_step) s = r1 > 0.0; \
                 if (s) I(n1, n2) <+ V(n1, n2) / r1; else V(n1, n2) <+ 0.0; \
                 I(n2, n1) <+ white_noise(1e-18, \"rs\"); \
                 I(a, n2) <+ V(a, n2) / 2.0; I(n2) <+ V(n2) / 8.0;",
@@ -227,7 +231,8 @@ const LATER: &[Pair] = &[
     },
     Pair {
         what: "from a net of the module to the reference node, under a variable that is kept",
-        stmts: "@(initial_step) s = r1 > 0.0; if (s) I(n2) <+ V(n2) / r1; else V(n2) <+ 0.0; \
+        stmts:
+            "if (1) @(initial_step) s = r1 > 0.0; if (s) I(n2) <+ V(n2) / r1; else V(n2) <+ 0.0; \
                 I(n2) <+ white_noise(1e-18, \"rs\"); I(a, n2) <+ V(a, n2) / 2.0;",
         plain: "if (r1 > 0.0) I(n2) <+ V(n2) / r1 + white_noise(1e-18, \"rs\"); \
                 else V(n2) <+ 0.0; I(a, n2) <+ V(a, n2) / 2.0;",
@@ -235,7 +240,8 @@ const LATER: &[Pair] = &[
     },
     Pair {
         what: "a branch that is declared, under a variable that is kept",
-        stmts: "@(initial_step) s = r1 > 0.0; if (s) I(br) <+ V(br) / r1; else V(br) <+ 0.0; \
+        stmts:
+            "if (1) @(initial_step) s = r1 > 0.0; if (s) I(br) <+ V(br) / r1; else V(br) <+ 0.0; \
                 I(br) <+ white_noise(1e-18, \"rs\");",
         plain: "if (r1 > 0.0) I(br) <+ V(br) / r1 + white_noise(1e-18, \"rs\"); \
                 else V(br) <+ 0.0;",
@@ -245,7 +251,7 @@ const LATER: &[Pair] = &[
     Pair {
         what: "a flow of zero and noise behind a potential of zero, each under a variable that \
                is kept",
-        stmts: "@(initial_step) begin s = r1 > 0.0; t = r1 > 1.0; end \
+        stmts: "if (1) @(initial_step) begin s = r1 > 0.0; t = r1 > 1.0; end \
                 if (!s) V(a, n1) <+ 0.0; if (t) I(a, n1) <+ 0.0; \
                 I(a, n1) <+ white_noise(1e-18, \"rs\");",
         plain: "if (r1 > 0.0) I(a, n1) <+ white_noise(1e-18, \"rs\"); else V(a, n1) <+ 0.0;",
@@ -258,7 +264,7 @@ const LATER_READ: &[Pair] = &[
     Pair {
         what: "noise behind a potential of zero under a variable that is kept, with the flow \
                into the port read",
-        stmts: "@(initial_step) s = r1 > 0.0; \
+        stmts: "if (1) @(initial_step) s = r1 > 0.0; \
                 if (s) I(a, b) <+ V(a, b) / r1; else V(a, b) <+ 0.0; \
                 I(b, a) <+ white_noise(1e-18, \"rs\");",
         plain: "if (r1 > 0.0) I(a, b) <+ V(a, b) / r1 + white_noise(1e-18, \"rs\"); \
@@ -309,6 +315,21 @@ fn against_plain(tag: &str, sets: &[(bool, &[Pair])]) -> Result<()> {
                 };
                 let module = descriptor("module", pair.stmts)?;
                 let reference = descriptor("plain", pair.plain)?;
+                // a potential of zero under a variable that is kept is not known at the
+                // set-up: the twin, which has the parameter, has a pair of nodes for it
+                // (not where the flow into the port is read: there it stays a branch in the
+                // twin as well)
+                if !compact && !read && pair.stmts.contains("@(initial_step)") {
+                    assert!(
+                        module.collapsible().len() < reference.collapsible().len(),
+                        "{}: {}: with -s the module has {} pairs of nodes for the set-up and \
+                         its twin {}",
+                        pair.what,
+                        pair.stmts,
+                        module.collapsible().len(),
+                        reference.collapsible().len()
+                    );
+                }
                 for r1 in [0.0, 2.0] {
                     for mfactor in [1.0, 3.0] {
                         let at = format!(

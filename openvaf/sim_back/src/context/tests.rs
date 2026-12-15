@@ -19,7 +19,6 @@ fn expected_hidden_state(module: &str) -> &'static [&'static str] {
         "hidden_state" => &[
             "p_case_par",
             "p_fcnt",
-            "p_istep_marker",
             "p_loop_par",
             "s_acc",
             "s_ainit",
@@ -76,11 +75,99 @@ endmodule
     db.set_full_semantics_flag(true).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
-    let found: Vec<String> = Context::detect_hidden_state(&db, &mut literals, &modules[0])
-        .into_iter()
-        .map(|var| var.name(&db).to_string())
-        .collect();
+    let setup_statements = Context::detect_setup_statements(&db, &mut literals, &modules[0]);
+    let found: Vec<String> =
+        Context::detect_hidden_state(&db, &mut literals, &modules[0], &setup_statements)
+            .into_iter()
+            .map(|var| var.name(&db).to_string())
+            .collect();
     assert_eq!(found, ["seed"]);
+}
+
+/// The variables that have the value of their statement of `@(initial_step)` in every
+/// evaluation, and how many such statements at the top of the analog block stay at their
+/// event (`Context::detect_setup_statements`).
+#[test]
+fn setup_statements() {
+    let cases: &[(&str, &[&str], usize)] = &[
+        // from a parameter and the temperature
+        ("@(initial_step) begin x = 2.0 * p; y = $temperature; end", &["x", "y"], 0),
+        // system tasks do not keep the statement at its event
+        ("@(initial_step) begin x = p; $strobe(\"x %g\", x); end", &["x"], 0),
+        ("@(initial_step) begin $strobe(\"p %g\", p); x = p; y = 2.0 * x; end", &["x", "y"], 0),
+        (
+            "@(initial_step) begin if (p > 1.0) begin $strobe(\"big\"); x = 2.0; end else x = 3.0; \
+             if (p < 0.0) $strobe(\"negative\"); y = x + p; end",
+            &["x", "y"],
+            0,
+        ),
+        (
+            "@(initial_step) begin x = 0.0; while (x < 3.0) begin $strobe(\"x %g\", x); \
+             x = x + p; end y = x; end",
+            &["x", "y"],
+            0,
+        ),
+        ("@(initial_step) begin x = p; if (x < 0.0) $fatal(0, \"x %g\", x); y = 2.0 * x; end", &["x", "y"], 0),
+        // one of the two depends on the operating point: the other is known
+        ("@(initial_step) begin x = 2.0 * p; y = V(a); end", &["x"], 0),
+        ("@(initial_step) begin x = p; y = x + $abstime; end", &["x"], 0),
+        // no variable is known: the statement stays at its event
+        ("@(initial_step) x = V(a);", &[], 1),
+        ("@(initial_step) x = $simparam(\"gmin\");", &[], 1),
+        // a statement reads what another gave
+        ("@(initial_step) x = p; @(initial_step) y = 2.0 * x;", &["x", "y"], 0),
+        ("@(initial_step) x = V(a); @(initial_step) y = 2.0 * x;", &[], 2),
+        // something else assigns the variable: in front, behind, another such statement
+        ("x = 1.0; @(initial_step) x = 2.0 * p;", &[], 1),
+        ("@(initial_step) x = 2.0 * p; x = x + 1.0;", &[], 1),
+        ("@(initial_step) x = p; @(initial_step) x = 2.0 * p;", &[], 2),
+        ("@(initial_step) x = p; @(initial_step) x = p;", &[], 2),
+        // read from a variable that something else assigns
+        ("x = 1.0; @(initial_step) x = 2.0 * p; @(initial_step) y = 2.0 * x;", &[], 2),
+        // assigned under a condition: else it is what was kept
+        ("@(initial_step) begin if (p > 1.0) x = 1.0; end", &[], 1),
+        ("@(initial_step) begin if (p > 1.0) x = 1.0; else x = 3.0; end", &["x"], 0),
+        // what must run at the event only and is no system task
+        ("@(initial_step) begin x = p; $bound_step(1.0); end", &[], 1),
+        // an array: its elements by constant indices, a pattern, an index of a loop
+        ("@(initial_step) begin w[0] = p; w[1] = 2.0 * p; end", &["w[0]", "w[1]"], 0),
+        ("@(initial_step) w = '{p, 2.0 * p};", &["w[0]", "w[1]"], 0),
+        ("@(initial_step) for (i = 0; i < 2; i = i + 1) w[i] = p * i;", &["i"], 0),
+        ("@(initial_step) begin w[0] = p; end w[1] = V(a);", &["w[0]"], 0),
+        // not such a statement: an analysis list, an event list, under a condition
+        ("@(initial_step(\"dc\")) x = p;", &[], 0),
+        ("@(initial_step or cross(V(a))) x = p;", &[], 0),
+        ("if (p > 0.0) begin @(initial_step) x = p; end", &[], 0),
+        ("@(final_step) x = p;", &[], 0),
+    ];
+    for &(stmts, vars, at_event) in cases {
+        let src = format!(
+            r#"`include "disciplines.vams"
+module m(a, c);
+    inout a, c;
+    electrical a, c;
+    parameter real p = 2.0;
+    real x, y, w[0:1];
+    integer i;
+    analog begin
+        {stmts}
+        I(a) <+ (x + w[0]) * V(a);
+        I(c) <+ (y + w[1]) * V(c);
+    end
+endmodule
+"#
+        );
+        let mut db = CompilationDB::new_virtual(&src).unwrap();
+        db.set_full_semantics_flag(true).unwrap();
+        let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
+        let mut literals = Rodeo::new();
+        let plan = Context::detect_setup_statements(&db, &mut literals, &modules[0]);
+        let mut found: Vec<String> =
+            plan.vars.iter().map(|var| var.name(&db).to_string()).collect();
+        found.sort();
+        assert_eq!(found, vars, "the variables of `{stmts}`");
+        assert_eq!(plan.at_event.len(), at_event, "the statements at their event of `{stmts}`");
+    }
 }
 
 /// An output variable (one with a `desc` or `units` attribute) that the statement of an
@@ -169,10 +256,12 @@ endmodule
     db.set_full_semantics_flag(true).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
-    let mut found: Vec<String> = Context::detect_hidden_state(&db, &mut literals, &modules[0])
-        .into_iter()
-        .map(|var| var.name(&db).to_string())
-        .collect();
+    let setup_statements = Context::detect_setup_statements(&db, &mut literals, &modules[0]);
+    let mut found: Vec<String> =
+        Context::detect_hidden_state(&db, &mut literals, &modules[0], &setup_statements)
+            .into_iter()
+            .map(|var| var.name(&db).to_string())
+            .collect();
     found.sort();
     assert_eq!(
         found,
@@ -324,10 +413,12 @@ fn hidden_state() {
     let mut literals = Rodeo::new();
     for module in &modules {
         let name = module.module.name(&db);
-        let mut found: Vec<String> = Context::detect_hidden_state(&db, &mut literals, module)
-            .into_iter()
-            .map(|var| var.name(&db).to_string())
-            .collect();
+        let setup_statements = Context::detect_setup_statements(&db, &mut literals, module);
+        let mut found: Vec<String> =
+            Context::detect_hidden_state(&db, &mut literals, module, &setup_statements)
+                .into_iter()
+                .map(|var| var.name(&db).to_string())
+                .collect();
         found.sort();
         for var in &found {
             assert!(

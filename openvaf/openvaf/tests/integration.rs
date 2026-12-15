@@ -31,6 +31,7 @@ mod functions;
 mod genvar;
 mod ground;
 mod hier_paths;
+mod initial_step;
 mod instance_names;
 mod instances;
 mod jacobian_const;
@@ -436,10 +437,10 @@ fn step_events_test() -> Result<()> {
     }
 
     const SRC: &str = r#"`include "disciplines.vams"
-module step_events(a, b, c, e, d);
-    inout a, b, c, e, d;
-    electrical a, b, c, e, d;
-    real x_any, x_ph, x_keep, x_fin;
+module step_events(a, b, c, e, f, d);
+    inout a, b, c, e, f, d;
+    electrical a, b, c, e, f, d;
+    real x_any, x_ph, x_keep, x_hold, x_fin;
     analog begin
         x_any = 1.0;
         x_ph = 1.0;
@@ -448,14 +449,19 @@ module step_events(a, b, c, e, d);
             x_any = 2.0;
         @(initial_step("dc", "tran"))
             x_ph = 3.0;
-        // hidden state with -s: set only in the initial step
+        // a value of the set-up with -s: nothing else assigns it and it depends on
+        // nothing that an evaluation changes (tests/initial_step)
         @(initial_step)
             x_keep = 5.0;
+        // hidden state with -s: set only in the initial step
+        @(initial_step)
+            x_hold = 5.0 + $abstime;
         @(final_step("tran"))
             x_fin = 7.0;
         I(a, d) <+ x_any * V(a, d);
         I(b, d) <+ x_ph * V(b, d);
         I(c, d) <+ x_keep * V(c, d);
+        I(f, d) <+ x_hold * V(f, d);
         I(e, d) <+ x_fin * V(e, d);
     end
 endmodule
@@ -493,23 +499,23 @@ endmodule
             sim.clear();
             instance.eval(&model, &mut sim, flags);
             instance.load_dae(&model, &mut sim);
-            ["a", "b", "c", "e"].map(|node| sim.read_jacobian(node, node))
+            ["a", "b", "c", "f", "e"].map(|node| sim.read_jacobian(node, node))
         };
 
         if !compact {
             // the accepted state starts at the initializer (0) and is never accepted here
             for (flags, x_any, x_ph, x_fin) in cases {
-                let x_keep = if flags.contains(EvalFlags::INITIAL_STEP) { 5.0 } else { 0.0 };
-                let expected = [(x_any, 0.0), (x_ph, 0.0), (x_keep, 0.0), (x_fin, 0.0)];
+                let x_hold = if flags.contains(EvalFlags::INITIAL_STEP) { 5.0 } else { 0.0 };
+                let expected = [(x_any, 0.0), (x_ph, 0.0), (5.0, 0.0), (x_hold, 0.0), (x_fin, 0.0)];
                 assert_eq!(eval(flags), expected, "-s, {flags:?}");
             }
             // the value set in the initial step persists once it is accepted
             eval(EvalFlags::INITIAL_STEP);
             instance.accept(&model, 0.0, 0.0);
-            assert_eq!(eval(EvalFlags::ANALYSIS_TRAN)[2], (5.0, 0.0), "-s, x_keep accepted");
+            assert_eq!(eval(EvalFlags::ANALYSIS_TRAN)[3], (5.0, 0.0), "-s, x_hold accepted");
         } else {
             for (flags, ..) in cases {
-                let expected = [(2.0, 0.0), (3.0, 0.0), (5.0, 0.0), (7.0, 0.0)];
+                let expected = [(2.0, 0.0), (3.0, 0.0), (5.0, 0.0), (5.0, 0.0), (7.0, 0.0)];
                 assert_eq!(eval(flags), expected, "no -s, {flags:?}");
             }
         }
@@ -3083,6 +3089,10 @@ harness! {
         Test::new("tie_flow_collapsible", &tie_flow::collapsible),
         Test::new("flow_probe_read", &flow_probe::read),
         Test::new("flow_probe_pairs", &flow_probe::pairs),
+        Test::new("initial_step_structure", &initial_step::structure),
+        Test::new("initial_step_values", &initial_step::values),
+        Test::new("initial_step_tasks", &initial_step::tasks),
+        Test::new("initial_step_follows_setup", &initial_step::follows_setup),
         Test::new("noise_generated", &noise::generated),
         Test::new("noise_readers", &noise::readers_of_noise),
         Test::new("noise_readers_generated", &noise::readers_generated),

@@ -162,7 +162,12 @@ module hidden_state(a, b);
     real p_istep_marker;        // P6  @(initial_step) x = 100; read always
                                 //     (crashed Meisam's E7, case 2). Every
                                 //     observed value is 100, so ideal: constant;
-                                //     the plain fixpoint says state.
+                                //     the plain fixpoint says state. Constant:
+                                //     the statement stands at the top of the
+                                //     analog block, its value is known at the
+                                //     set-up and nothing else assigns the
+                                //     variable (a statement of the set-up, see
+                                //     SetupStatements of hir_lower).
 
     // P7  analog-function local read before written. LRM-static semantics:
     //     state (a single slot shared by all calls). Per-call semantics

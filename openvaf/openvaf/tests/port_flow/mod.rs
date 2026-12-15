@@ -1462,8 +1462,9 @@ struct Generated {
 /// opens the branch (see `switch`).
 ///
 /// By chance (`kept` decides, so that the modules of a seed are what they were without
-/// this) the condition of a series resistance is a variable that `@(initial_step)` assigns:
-/// what the parameter gives without `-s`, and with `-s` a variable that is kept from one
+/// this) the condition of a series resistance is a variable that an `@(initial_step)`
+/// under a condition assigns: what the parameter gives without `-s`, and with `-s` a
+/// variable that is kept from one
 /// evaluation to the next, so that the potential of zero is not known at the set-up. The
 /// twin has the parameter. Not where the two series resistances are a chain from a port
 /// over n1 to another port or to the reference node: with both at zero the simulator of
@@ -1678,7 +1679,9 @@ fn generated(rng: &mut Rng, kept: &mut Rng, on_ties: bool) -> Generated {
             }
         }
         if !assigns.is_empty() {
-            stmts = format!("@(initial_step) begin{assigns} end {stmts}");
+            // under a condition: at the top of the analog block the statement would give
+            // values of the set-up (see `initial_step`)
+            stmts = format!("if (1) @(initial_step) begin{assigns} end {stmts}");
             decls.push_str(" integer s1, s2;");
         }
     }

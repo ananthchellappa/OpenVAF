@@ -438,6 +438,13 @@ impl<'a> FunctionBuilder<'a> {
         self.func_ctx.ssa.use_var(self.func, var, self.position)
     }
 
+    /// The value of a user variable at the end of the block `bb`, as it is when this is
+    /// called: for a block that is complete (nothing defines a variable in it any more),
+    /// read from anywhere behind it.
+    pub fn use_var_at(&mut self, var: Place, bb: Block) -> Value {
+        self.func_ctx.ssa.use_var(self.func, var, bb)
+    }
+
     /// Register a new definition of a user variable. The type of the value must be
     /// the same as the type registered for the variable.
     pub fn def_var(&mut self, var: Place, val: Value) {

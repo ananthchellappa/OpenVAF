@@ -1,14 +1,14 @@
 use ahash::{AHashMap, AHashSet};
 use bitset::{BitSet, SparseBitMatrix};
-use hir::{CompilationDB, Variable};
+use hir::{CompilationDB, StmtId, Variable};
 use hir_lower::{
     EventKind, EventSite, HiddenStateKey, HirInterner, LoweredBlocks, MirBuilder, ParamKind,
-    PlaceKind,
+    PlaceKind, SetupStatements,
 };
 use lasso::Rodeo;
 use mir::{
     strip_optbarrier, Block, ControlFlowGraph, DominatorTree, Function, Inst, InstructionData,
-    Value, FALSE,
+    Opcode, Value, FALSE,
 };
 use mir_opt::{
     aggressive_dead_code_elimination, aggressive_dead_code_elimination_with_param_edges,
@@ -46,12 +46,28 @@ pub enum OptimiziationStage {
 }
 
 impl<'a> Context<'a> {
+    /// The module with every statement of an event at its event, also the statements
+    /// `@(initial_step) statement` that the compiler makes statements of the set-up
+    /// ([`with_setup_statements`](Self::with_setup_statements)).
     pub fn new(
         db: &'a CompilationDB,
         literals: &mut Rodeo,
         module: &'a ModuleInfo,
         hidden_state_vars: &[Variable],
         compact: bool,
+    ) -> Self {
+        Self::with_setup_statements(db, literals, module, hidden_state_vars, compact, None)
+    }
+
+    /// `setup_statements`: of [`detect_setup_statements`](Self::detect_setup_statements),
+    /// with full Verilog-A semantics
+    pub fn with_setup_statements(
+        db: &'a CompilationDB,
+        literals: &mut Rodeo,
+        module: &'a ModuleInfo,
+        hidden_state_vars: &[Variable],
+        compact: bool,
+        setup_statements: Option<&SetupStatements>,
     ) -> Self {
         let hidden_state: AHashSet<Variable> = hidden_state_vars.iter().copied().collect();
         let (mut func, mut intern) = MirBuilder::new(
@@ -88,6 +104,7 @@ impl<'a> Context<'a> {
         .with_tagged_writes()
         .with_hidden_state(hidden_state_vars)
         .with_compact(compact)
+        .with_setup_statements(setup_statements)
         .build(literals);
         // The HiddenState parameters of hidden state variables are kept. They are
         // read from the accepted state slot. Their initializers are lowered by the
@@ -106,6 +123,160 @@ impl<'a> Context<'a> {
             op_dependent_insts: BitSet::new_empty(0),
             op_dependent_vals: Vec::new(),
         }
+    }
+
+    /// Finds the statements `@(initial_step) statement` at the top of the analog block that
+    /// are statements of the set-up, and the variables that have the value of their
+    /// statement in every evaluation: see [`SetupStatements`] for what that means and why
+    /// it is what the standard says.
+    ///
+    /// The module is lowered once to ask ([`SetupStatements::asking`]): every such
+    /// statement computes its values in every evaluation, and each variable that it
+    /// assigns is behind the statement a value of its own. A variable has the value of its
+    /// statement in every evaluation if
+    /// - in front of the statement it is what was kept from the evaluation before (its
+    ///   `HiddenState` parameter): nothing assigns it in front of the statement,
+    /// - at the end of the analog block it is the value behind the statement: nothing
+    ///   assigns it behind the statement (so one of those statements assigns it, and no
+    ///   more), and
+    /// - the value that the statement computes does not depend on the operating point, as
+    ///   the compiler knows that for the set-up of an instance: on a potential or a flow,
+    ///   the time, what was kept from an earlier evaluation, a flag of an event or of the
+    ///   analysis, what the simulator is asked for with a call.
+    ///
+    /// A variable that fails one of the first two is, behind its statement, the value of
+    /// the statement at the event only, which depends on the flag of the event. So its
+    /// value behind the statement is taken as one that depends on the operating point when
+    /// the others are asked the third. That is no less than the module will
+    /// have: there the variable is one of the two values under the flag.
+    ///
+    /// A statement with something that must run at its event only and that is no system
+    /// task is lowered like any statement of an event (the lowering says which, see
+    /// [`SetupStatements::at_event`]): all of its variables fail. So is a statement that is
+    /// left with no such variable: it would compute in every evaluation for nothing.
+    pub fn detect_setup_statements(
+        db: &CompilationDB,
+        literals: &mut Rodeo,
+        module: &ModuleInfo,
+    ) -> SetupStatements {
+        let asking = SetupStatements { asking: true, ..SetupStatements::default() };
+        let (mut func, intern) = MirBuilder::new(
+            db,
+            module.module,
+            &|kind| {
+                matches!(
+                    kind,
+                    PlaceKind::Var(_)
+                        | PlaceKind::InitialStepValue(_)
+                        | PlaceKind::InitialStepEntry(_)
+                )
+            },
+            &mut module.op_vars.keys().copied(),
+        )
+        .with_equations()
+        .with_blocks(LoweredBlocks::Analog)
+        .with_compact(false)
+        .with_setup_statements(Some(&asking))
+        .build(literals);
+
+        let mut plan = SetupStatements::default();
+        plan.at_event.extend(intern.setup_stmts.iter().copied());
+        if intern.setup_stmt_vars.is_empty() {
+            return plan;
+        }
+
+        // the same passes as for the hidden state, with every value that is asked about
+        // kept alive
+        let mut output_values = BitSet::new_empty(func.dfg.num_values() + 1);
+        output_values.extend(intern.outputs.values().copied().filter_map(PackedOption::expand));
+        let mut cfg = ControlFlowGraph::new();
+        cfg.compute(&func);
+        dead_code_elimination(&mut func, &output_values);
+        sparse_conditional_constant_propagation(&mut func, &cfg);
+        inst_combine(&mut func);
+        simplify_cfg(&mut func, &mut cfg);
+        let mut dom_tree = DominatorTree::default();
+        dom_tree.compute(&func, &cfg, true, true, false);
+        let mut gvn = GVN::default();
+        gvn.init(&func, &dom_tree, intern.params.len() as u32);
+        gvn.solve(&mut func);
+        gvn.remove_unnecessary_insts(&mut func, &dom_tree);
+
+        // The variables that one statement assigns, with nothing else that assigns them:
+        // the variable, its statement, and its value behind the statement
+        let output = |kind: PlaceKind| intern.outputs.get(&kind).and_then(|val| val.expand());
+        let mut candidates: Vec<(Variable, StmtId, Value)> = Vec::new();
+        for &(stmt, var) in &intern.setup_stmt_vars {
+            if intern.setup_stmts_refused.contains(&stmt) {
+                continue;
+            }
+            let kept = intern.params.get(&ParamKind::HiddenState(HiddenStateKey::Var(var)));
+            let (Some(behind), Some(in_front), Some(at_end), Some(&kept)) = (
+                output(PlaceKind::InitialStepValue(var)),
+                output(PlaceKind::InitialStepEntry(var)),
+                output(PlaceKind::Var(var)),
+                kept,
+            ) else {
+                continue;
+            };
+            // the value at the end is the value behind the statement, or an optbarrier of
+            // it (the output of a value that the function builder read through a phi)
+            let mut at_end = at_end;
+            while at_end != behind {
+                match func.dfg.value_def(at_end).inst().map(|inst| &func.dfg.insts[inst]) {
+                    Some(&InstructionData::Unary { opcode: Opcode::OptBarrier, arg }) => {
+                        at_end = arg
+                    }
+                    _ => break,
+                }
+            }
+            if strip_optbarrier(&func, in_front) == kept && at_end == behind {
+                candidates.push((var, stmt, behind));
+            }
+        }
+
+        // What depends on the operating point: the parameters that do, the result of every
+        // call (the simulator answers it, or it keeps something), and every variable of
+        // such a statement that is no candidate, behind its statement
+        let mut dom_frontiers = SparseBitMatrix::new_square(func.layout.num_blocks());
+        dom_tree.compute_dom_frontiers(&cfg, &mut dom_frontiers);
+        let mut tainted: Vec<Value> = Vec::new();
+        let mut calls: Vec<Inst> = Vec::new();
+        for block in func.layout.blocks() {
+            for inst in func.layout.block_insts(block) {
+                if matches!(func.dfg.insts[inst], InstructionData::Call { .. }) {
+                    calls.push(inst);
+                    tainted.extend(func.dfg.inst_results(inst));
+                }
+            }
+        }
+        for (param, &val) in intern.params.iter() {
+            if !func.dfg.value_dead(val) && param.op_dependent() {
+                tainted.push(val)
+            }
+        }
+        for &(_, var) in &intern.setup_stmt_vars {
+            if !candidates.iter().any(|it| it.0 == var) {
+                tainted.extend(output(PlaceKind::InitialStepValue(var)));
+            }
+        }
+        let mut op_dependent: BitSet<Inst> = BitSet::new_empty(func.dfg.num_insts());
+        for &call in &calls {
+            op_dependent.insert(call);
+        }
+        propagate_direct_taint(&func, &dom_frontiers, tainted.iter().copied(), &mut op_dependent);
+        // a value that depends on the operating point makes what reads it depend on it, so
+        // one answer for each candidate is the answer for all of them together
+        candidates.retain(|&(_, _, behind)| {
+            let value = strip_optbarrier(&func, behind);
+            !crate::util::is_op_dependent(&func, value, &op_dependent, &intern)
+        });
+
+        for &(var, stmt, _) in &candidates {
+            plan.vars.insert(var);
+            plan.at_event.remove(&stmt);
+        }
+        plan
     }
 
     /// Find variables whose value must be carried from one evaluation to the next.
@@ -136,10 +307,15 @@ impl<'a> Context<'a> {
     /// (`@(cross(...)) held = V(in);`). Such a statement runs only when its event
     /// occurs, so what it assigns is meant to last until the next occurrence: the
     /// variable is treated like any other variable.
+    ///
+    /// `setup_statements`: of [`detect_setup_statements`](Self::detect_setup_statements).
+    /// A variable that has the value of its statement in every evaluation is hidden state
+    /// only where it is read in front of that statement.
     pub fn detect_hidden_state(
         db: &CompilationDB,
         literals: &mut Rodeo,
         module: &ModuleInfo,
+        setup_statements: &SetupStatements,
     ) -> Vec<Variable> {
         let is_real_output = |kind: PlaceKind| match kind {
             PlaceKind::Contribute { .. }
@@ -171,6 +347,7 @@ impl<'a> Context<'a> {
         .with_equations()
         .with_blocks(LoweredBlocks::Analog)
         .with_compact(false)
+        .with_setup_statements(Some(setup_statements))
         .build(literals);
 
         let event_assigned: AHashSet<Variable> =

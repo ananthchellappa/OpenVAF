@@ -187,7 +187,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
 
         call_args[0] = self.ctx.sconst(&fmt_lit);
-        self.ctx
-            .call(CallBackKind::Print { kind, arg_tys: arg_tys.into_boxed_slice() }, &call_args);
+        self.ctx.system_task(
+            CallBackKind::Print { kind, arg_tys: arg_tys.into_boxed_slice() },
+            &call_args,
+        );
     }
 }

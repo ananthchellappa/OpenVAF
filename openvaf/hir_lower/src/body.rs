@@ -1,4 +1,5 @@
-use hir::{BodyRef, ExprId, Node};
+use ahash::AHashSet;
+use hir::{BodyRef, Event, ExprId, GlobalEvent, Node, Stmt, StmtId};
 use mir::builder::InstBuilder;
 use mir::{Block, Value};
 use stdx::iter::zip;
@@ -17,6 +18,28 @@ impl<'c1, 'c2> BodyLoweringCtx<'_, 'c1, 'c2> {
         for &stmnt in self.body.entry() {
             self.lower_stmt(stmnt)
         }
+    }
+
+    /// The statements `@(initial_step) statement` at the top of the body: in the body
+    /// itself or in a block of it, under no condition, in no loop and in no statement of
+    /// another event, so that each is reached in every evaluation. With no analysis list:
+    /// the event of every analysis.
+    pub(crate) fn setup_candidates(&self) -> AHashSet<StmtId> {
+        let mut candidates = AHashSet::new();
+        let mut stmts: Vec<StmtId> = self.body.entry().to_vec();
+        while let Some(stmt) = stmts.pop() {
+            match self.body.get_stmt(stmt) {
+                Some(Stmt::Block { body }) => stmts.extend_from_slice(body),
+                Some(Stmt::EventControl {
+                    events: [Event::Global { kind: GlobalEvent::InitialStep, phases }],
+                    ..
+                }) if phases.is_empty() => {
+                    candidates.insert(stmt);
+                }
+                _ => (),
+            }
+        }
+        candidates
     }
 
     pub fn nodes_from_args(

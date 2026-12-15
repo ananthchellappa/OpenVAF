@@ -6,11 +6,12 @@ use mir::builder::InstBuilder;
 use mir::{Block, Opcode, Value, FALSE, F_ONE, F_ZERO, ONE, TRUE, ZERO};
 
 use crate::body::BodyLoweringCtx;
-use crate::ctx::LoopTargets;
+use crate::ctx::{LoopTargets, SetupStmt};
 use crate::{CallBackKind, CurrentKind, EventKind, EventSite, LoweringCtx, ParamKind, PlaceKind};
 
 impl BodyLoweringCtx<'_, '_, '_> {
     pub(super) fn lower_stmt(&mut self, stmnt: StmtId) {
+        let id = stmnt;
         // TODO(msrv): let .. else
         let stmnt = if let Some(stmnt) = self.body.get_stmt(stmnt) {
             stmnt
@@ -20,6 +21,17 @@ impl BodyLoweringCtx<'_, '_, '_> {
         match stmnt {
             Stmt::Expr(expr) => {
                 self.lower_expr(expr);
+            }
+            // a candidate is a statement of the analog block: none while the body of an
+            // analog function is lowered, which has statements with numbers of its own
+            Stmt::EventControl { events: [Event::Global { .. }], body }
+                if !self.ctx.compact
+                    && self.ctx.returns.is_empty()
+                    && self.ctx.setup_stmt.is_none()
+                    && self.ctx.setup_candidates.contains(&id)
+                    && !self.ctx.setup_statements.at_event.contains(&id) =>
+            {
+                self.lower_setup_statement(id, body)
             }
             Stmt::EventControl { events: [Event::Global { kind, phases }], body }
                 if !self.ctx.compact =>
@@ -135,6 +147,10 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// if the simulator sets the INITIAL_STEP / FINAL_STEP flag and (when phases
     /// are given) one of the phases is the current analysis.
     fn lower_global_event(&mut self, kind: GlobalEvent, phases: &[String], body: StmtId) {
+        // in a statement of the set-up: that one computes in every evaluation
+        if let Some(stmt) = &mut self.ctx.setup_stmt {
+            stmt.refused = true;
+        }
         let flag = match kind {
             GlobalEvent::InitialStep => ParamKind::InitialStep,
             GlobalEvent::FinalStep => ParamKind::FinalStep,
@@ -157,6 +173,118 @@ impl BodyLoweringCtx<'_, '_, '_> {
         });
     }
 
+    /// `@(initial_step) body` at the top of the analog block as a statement of the set-up,
+    /// see [`SetupStatements`](crate::SetupStatements).
+    ///
+    /// The body is lowered for its values, which are computed in every evaluation: without
+    /// its system tasks. A variable that the plan names has, behind the statement, the
+    /// value that this computed.
+    ///
+    /// Then the body is lowered once more under the flag of the event, from the values
+    /// that the variables had in front of the statement and with its system tasks: that is
+    /// the statement at its event, as it was lowered before. Every other variable that the
+    /// body assigned has, behind the statement, the value of this one at the event and the
+    /// value from in front of the statement otherwise, as before. For a variable that the
+    /// plan names it computes what the first one computed, and nothing reads it: so no
+    /// value of the first one depends on the flag. It is left out where the body has no
+    /// system task and assigns no other variable.
+    ///
+    /// One lowering with each system task under the flag where it stands would be smaller,
+    /// and would lose what this is for: a branch on the flag in the body makes every value
+    /// that is joined behind it one that depends on the flag, for the analysis of what the
+    /// set-up knows (it marks the phis in the dominance frontier of a branch). In
+    /// `if (p < 0) begin $strobe("..."); x = 1; end else x = 2;` the set-up would not know
+    /// `x` (the cases of `setup_statements` in `sim_back`; the statement of the BSIM4 has
+    /// more than 200 system tasks, most of them under conditions).
+    ///
+    /// Where `sim_back` asks which variables the plan is to name
+    /// ([`SetupStatements::asking`](crate::SetupStatements::asking)), the body is lowered
+    /// for its values alone, and each variable that it assigned is behind the statement a
+    /// value of its own, with one place for that value and one for the value in front.
+    fn lower_setup_statement(&mut self, stmt: StmtId, body: StmtId) {
+        let flag = self.ctx.use_param(ParamKind::InitialStep);
+        // the values in front of the statement are those at the end of this block, which
+        // is complete once the body begins in a block of its own
+        let front = self.ctx.current_block();
+        let first = self.ctx.create_block();
+        self.ctx.ins().jump(first);
+        self.ctx.switch_to_block(first);
+        self.ctx.seal_block(first);
+
+        let values_only = true;
+        self.ctx.setup_stmt =
+            Some(SetupStmt { values_only, written: Vec::new(), tasks: 0, refused: false });
+        self.lower_stmt(body);
+        let SetupStmt { written, tasks, refused, .. } = self.ctx.setup_stmt.take().unwrap();
+        self.ctx.intern.setup_stmts.push(stmt);
+
+        // the variables: the place, the variable, the value of the body, the value in front
+        let written: Vec<(mir_build::Place, hir::Variable, Value, Value)> = written
+            .into_iter()
+            .map(|place| {
+                let PlaceKind::Var(var) = self.ctx.places[place] else {
+                    unreachable!("a statement of the set-up assigns variables")
+                };
+                let value = self.ctx.func.use_var(place);
+                let in_front = self.ctx.func.use_var_at(place, front);
+                (place, var, value, in_front)
+            })
+            .collect();
+        for &(_, var, ..) in &written {
+            self.ctx.intern.setup_stmt_vars.push((stmt, var));
+        }
+
+        if self.ctx.setup_statements.asking {
+            for (place, var, value, in_front) in written {
+                let behind = self.ctx.ins().optbarrier(value);
+                self.ctx.func.def_var(place, behind);
+                self.ctx.def_place(PlaceKind::InitialStepValue(var), behind);
+                self.ctx.def_place(PlaceKind::InitialStepEntry(var), in_front);
+            }
+            if refused {
+                self.ctx.intern.setup_stmts_refused.push(stmt);
+            }
+            return;
+        }
+        // a statement that was refused when the plan was asked for stays at its event
+        debug_assert!(!refused);
+
+        let in_every_evaluation =
+            |ctx: &LoweringCtx, var: hir::Variable| ctx.setup_statements.vars.contains(&var);
+        let at_event_only = written.iter().any(|&(_, var, ..)| !in_every_evaluation(self.ctx, var));
+        if tasks != 0 || at_event_only {
+            self.ctx.make_cond(flag, |ctx, is_set| {
+                if is_set {
+                    for &(place, _, _, in_front) in &written {
+                        ctx.func.def_var(place, in_front);
+                    }
+                    let values_only = false;
+                    ctx.setup_stmt = Some(SetupStmt {
+                        values_only,
+                        written: Vec::new(),
+                        tasks: 0,
+                        refused: false,
+                    });
+                    BodyLoweringCtx { body: self.body, path: self.path, ctx }.lower_stmt(body);
+                    ctx.setup_stmt = None;
+                } else {
+                    for &(place, var, _, in_front) in &written {
+                        if !in_every_evaluation(ctx, var) {
+                            ctx.func.def_var(place, in_front);
+                        }
+                    }
+                }
+            });
+        }
+        // what the body computed in every evaluation: also behind the body at its event,
+        // which computed the same
+        for (place, var, value, _) in written {
+            if in_every_evaluation(self.ctx, var) {
+                self.ctx.func.def_var(place, value);
+            }
+        }
+    }
+
     /// `@(event or event ...) body` runs its body if one of the events is active.
     ///
     /// A monitored event (the call of an event function) and a named event are active
@@ -166,6 +294,10 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// [`lower_global_event`](Self::lower_global_event), with compact-model Verilog-A
     /// they are always active.
     fn lower_event_control(&mut self, events: &[Event], body: StmtId) {
+        // in a statement of the set-up: that one computes in every evaluation
+        if let Some(stmt) = &mut self.ctx.setup_stmt {
+            stmt.refused = true;
+        }
         let mut always = false;
         let mut active: Option<Value> = None;
         for event in events {

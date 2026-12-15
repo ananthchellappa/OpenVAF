@@ -113,8 +113,17 @@ fn hidden_state() {
     let mut literals = Rodeo::new();
     for module in &modules {
         let name = module.module.name(&db);
-        let hidden_state = Context::detect_hidden_state(&db, &mut literals, module);
-        let mut cx = Context::new(&db, &mut literals, module, &hidden_state, false);
+        let setup_statements = Context::detect_setup_statements(&db, &mut literals, module);
+        let hidden_state =
+            Context::detect_hidden_state(&db, &mut literals, module, &setup_statements);
+        let mut cx = Context::with_setup_statements(
+            &db,
+            &mut literals,
+            module,
+            &hidden_state,
+            false,
+            Some(&setup_statements),
+        );
         let init = build_init(&mut cx);
 
         let mut outputs = String::new();

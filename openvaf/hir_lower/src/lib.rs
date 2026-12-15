@@ -6,7 +6,7 @@ use bitset::HybridBitSet;
 pub use callbacks::{CallBackKind, NoiseTable, ParamInfoKind, RandomGen, RetFlag};
 use hir::{
     Branch, BranchWrite, CompilationDB, Module, MonitoredEvent, NamedEvent, Node, ParamSysFun,
-    Parameter, Type, Variable,
+    Parameter, StmtId, Type, Variable,
 };
 use indexmap::IndexMap;
 use lasso::Rodeo;
@@ -438,12 +438,74 @@ pub enum PlaceKind {
     /// (`MODULEFLAG_REACT_REF` in the header of the osdi crate). 0 where the call
     /// site does not run, like the residuals.
     ReactRef(ImplicitEquation),
+    /// The variable behind a statement of the set-up that assigns it, where `sim_back`
+    /// asks ([`SetupStatements::asking`]): a value of its own (an `optbarrier` of the
+    /// value that the statement computes), so that what reads the variable behind the
+    /// statement is told from what reads the value in the statement. Nothing stores it.
+    InitialStepValue(Variable),
+    /// The value that the variable has in front of that statement, where `sim_back` asks.
+    /// Nothing stores it.
+    InitialStepEntry(Variable),
+}
+
+/// How the statements `@(initial_step) statement` at the top of the analog block are lowered
+/// with full Verilog-A semantics (`-s`): the statements of the set-up.
+///
+/// "initial_step and final_step generate global events on the first and the last point in
+/// an analysis respectively." (Verilog-AMS 2023, 5.10.2) A statement of an event runs at the
+/// event only, and what it assigns is kept until the event occurs again. Compact models
+/// compute in such a statement what follows from the parameters and the temperature, among
+/// it the switches that decide which nets are one node. Kept values are not known at the
+/// set-up of an instance, so every such switch was a branch with a flow of its own.
+///
+/// A statement of the set-up computes in every evaluation, and
+/// - its system tasks run at the event only (under the flag of the event),
+/// - a variable of [`vars`](Self::vars) has the value that the statement computes, and
+/// - every other variable that it assigns has that value at the event only, and the value
+///   that it had in front of the statement otherwise.
+///
+/// That is what the standard says where, for each variable of `vars`,
+/// - the statement is reached in every evaluation (it stands at the top of the analog
+///   block, under no condition and in no loop),
+/// - the value is made of nothing but what the set-up knows, so it is the same in every
+///   evaluation that follows the first point of the analysis, and
+/// - nothing else assigns the variable: in front of the statement the variable has the
+///   value that was kept, and at the end of the analog block the value of the statement.
+///
+/// The value that is kept is then the value that the statement computes again. `sim_back`
+/// finds the variables (`Context::detect_setup_statements`) in a lowering of its own
+/// ([`asking`](Self::asking)).
+///
+/// What differs from a statement that runs at the event only: the value follows the set-up.
+/// A parameter or a temperature that changes without a first point of an analysis (a sweep
+/// of the temperature has one first point, Table 5-1) changes the value, as it does without
+/// `-s`. And an evaluation that no first point of an analysis preceded has the value
+/// already.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SetupStatements {
+    /// The statements that are lowered like any statement of an event after all: their
+    /// bodies have something that must run at the event only and that cannot be put under
+    /// the flag (another event control, a trigger of a named event, `$bound_step`, a
+    /// random number: [`HirInterner::setup_stmts_refused`])
+    pub at_event: AHashSet<StmtId>,
+    /// The variables that have the value of their statement in every evaluation
+    pub vars: AHashSet<Variable>,
+    /// The lowering in which `sim_back` asks which variables those are. Every statement
+    /// `@(initial_step) statement` at the top of the analog block is lowered for its
+    /// values alone (its system tasks are left out: they give no variable a value), and
+    /// every variable that it assigns is behind it [`PlaceKind::InitialStepValue`], with
+    /// [`PlaceKind::InitialStepEntry`] for what it was in front. No module is built from
+    /// this lowering.
+    pub asking: bool,
 }
 
 impl PlaceKind {
     pub fn ty(&self, db: &CompilationDB) -> Type {
         match *self {
-            PlaceKind::Var(var) | PlaceKind::HiddenStateInit(var) => var.ty(db),
+            PlaceKind::Var(var)
+            | PlaceKind::HiddenStateInit(var)
+            | PlaceKind::InitialStepValue(var)
+            | PlaceKind::InitialStepEntry(var) => var.ty(db),
             PlaceKind::FunctionReturn(fun) => fun.return_ty(db),
             PlaceKind::FunctionArg(arg) => arg.ty(db),
 
@@ -537,6 +599,15 @@ pub struct HirInterner {
     /// while the potential of zero holds) whether the hint makes one node of its nets in
     /// another instance or not.
     pub flow_read_ties: Vec<BranchWrite>,
+    /// The statements that were lowered as statements of the set-up ([`SetupStatements`]),
+    /// in the order of the source
+    pub setup_stmts: Vec<StmtId>,
+    /// The variables that they assign, with their statements, in the order of the source.
+    /// A variable that two of them assign stands twice.
+    pub setup_stmt_vars: Vec<(StmtId, Variable)>,
+    /// The statements that were lowered as statements of the set-up and must not be: see
+    /// [`SetupStatements::at_event`]. What was lowered is of no use then.
+    pub setup_stmts_refused: Vec<StmtId>,
 }
 
 pub type LiveParams<'a> = FilterMap<
@@ -558,6 +629,9 @@ impl Default for HirInterner {
             indirect_branch_equations: Vec::default(),
             events: Vec::default(),
             flow_read_ties: Vec::default(),
+            setup_stmts: Vec::default(),
+            setup_stmt_vars: Vec::default(),
+            setup_stmts_refused: Vec::default(),
         }
     }
 }
@@ -746,6 +820,7 @@ pub struct MirBuilder<'a> {
     ctx: Option<&'a mut FunctionBuilderContext>,
     lower_equations: bool,
     compact: bool,
+    setup_statements: Option<&'a SetupStatements>,
 }
 
 impl<'a> MirBuilder<'a> {
@@ -767,6 +842,7 @@ impl<'a> MirBuilder<'a> {
             lower_equations: false,
             tag_writes: false,
             compact: true,
+            setup_statements: None,
         }
     }
 
@@ -816,6 +892,15 @@ impl<'a> MirBuilder<'a> {
     /// `InitialStep` parameter is set (and one of the phases is the current analysis).
     pub fn with_compact(mut self, compact: bool) -> Self {
         self.compact = compact;
+        self
+    }
+
+    /// With full Verilog-A semantics: the statements `@(initial_step) statement` at the
+    /// top of the analog block are statements of the set-up ([`SetupStatements`]). With
+    /// `None`, as without this call, they run at their event only, like every statement
+    /// of an event.
+    pub fn with_setup_statements(mut self, setup_statements: Option<&'a SetupStatements>) -> Self {
+        self.setup_statements = setup_statements;
         self
     }
 
@@ -874,7 +959,13 @@ impl<'a> MirBuilder<'a> {
         }
         // ... and normal analog blocks afterwards
         body_ctx.body = analog_body.borrow();
+        if let (Some(setup_statements), false) = (self.setup_statements, self.compact) {
+            let candidates = body_ctx.setup_candidates();
+            body_ctx.ctx.setup_candidates = candidates;
+            body_ctx.ctx.setup_statements = setup_statements.clone();
+        }
         body_ctx.lower_entry_stmts();
+        body_ctx.ctx.setup_candidates.clear();
         // the branches whose flow is read and that nothing contributes to: flow probes,
         // with a potential of zero
         body_ctx.lower_flow_probes();
