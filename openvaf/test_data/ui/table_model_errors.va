@@ -38,7 +38,8 @@ module tm_errors(a, b);
         x = $table_model(V(a), "samples.tbl", 1); // error: the control string of $table_model is no string literal
         x = $table_model(V(a), "samples.tbl", "1,1"); // error: the control string of $table_model has 2 sub-strings of inputs for 1 input
         x = $table_model(V(a), V(b), "samples.tbl", "1,I,3,D"); // error: the control string of $table_model has 3 sub-strings of inputs for 2 inputs
-        x = $table_model(V(a), "samples.tbl", "2"); // error: quadratic spline interpolation ('2') of $table_model is not supported
+        x = $table_model(V(a), "samples.tbl", "2");
+        x = $table_model(V(a), V(a), V(a), V(a), V(a), V(a), V(a), V(a), "samples.tbl", "2,2,2,2,2,2,2,2"); // error: $table_model is beyond the limits of the compiler
         x = $table_model(V(a), "samples.tbl", "I,4"); // error: invalid control string of $table_model: '4' in the sub-string 2
         x = $table_model(V(a), "samples.tbl", ";0"); // error: invalid control string of $table_model: the number of the dependent variable is expected after ';'
         x = $table_model(V(a), V(a), V(a), V(a), V(a), V(a), V(a), "samples.tbl", "3,3,3,3,3,3,3"); // error: $table_model is beyond the limits of the compiler
@@ -62,7 +63,7 @@ module tm_errors(a, b);
         x = $table_model(V(a), ys, xs, fy, "I"); // error: an array of $table_model has 3 elements and the first one has 4
         x = $table_model(V(a), V(b), xs, xs, fs); // error: $table_model has 3 samples for 2 inputs
         x = $table_model(V(a), '{0.0}, '{1.0}); // error: $table_model has 1 sample for 1 input
-        x = $table_model(V(a), xs, fs, "2"); // error: quadratic spline interpolation ('2') of $table_model is not supported
+        x = $table_model(V(a), xs, fs, "2CL");
         x = $table_model(V(a), xs, 1.0); // error: type mismatch: expected array (real) but found real literal
         x = $table_model(V(a), xs, fs, 3); // error: type mismatch: expected array (real) but found integer literal
         x = $table_model(V(a), xs, "1", fs); // error: type mismatch: expected array (real) but found string literal

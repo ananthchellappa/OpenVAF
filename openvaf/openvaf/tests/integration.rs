@@ -3216,6 +3216,13 @@ harness! {
         Test::new("table_file_bad_files", &table_model::files::bad_files),
         Test::new("table_file_setup", &table_model::files::look_ups_of_the_setup),
         Test::new("table_file_at_once", &table_model::files::instances_at_once),
-        Test::new("table_file_sizes", &table_model::files::sizes)
+        Test::new("table_file_sizes", &table_model::files::sizes),
+        Test::new("table_file_quadratic", &table_model::files::quadratic),
+        Test::new("table_quadratic_one_input", &table_model::quadratic::one_input),
+        Test::new("table_quadratic_ends", &table_model::quadratic::ends_and_no_numbers),
+        Test::new("table_quadratic_inputs", &table_model::quadratic::several_inputs),
+        Test::new("table_quadratic_derivatives", &table_model::quadratic::derivatives),
+        Test::new("table_quadratic_mirror", &table_model::quadratic::in_a_mirror),
+        Test::new("table_quadratic_sizes", &table_model::quadratic::sizes)
     ]
 }

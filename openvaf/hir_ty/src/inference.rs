@@ -33,8 +33,7 @@ use crate::diagnostics::{ArrayTypeMismatch, SignatureMismatch, TypeMismatch};
 use crate::inference::fmt_parser::parse_fmt_spec;
 use crate::lower::{nets_access, BranchTy, DisciplineAccess};
 use crate::table_model::{
-    TableColumn, TableControl, TableDim, TableInterp, TableLayout, TableModel, TableModelError,
-    TableSource,
+    TableColumn, TableControl, TableDim, TableLayout, TableModel, TableModelError, TableSource,
 };
 use crate::types::{default_return_ty, BuiltinInfo, Signature, SignatureData, Ty, TyRequirement};
 
@@ -1996,9 +1995,6 @@ impl Ctx<'_> {
                 Ok(read) => read,
                 Err(what) => return err(self, ctrl, what),
             };
-            if dims.iter().any(|dim| dim.interp == TableInterp::Quadratic) {
-                return err(self, ctrl, TableModelError::Quadratic);
-            }
             if TableLayout::new(&dims, 0).is_none() {
                 return err(self, None, TableModelError::TooLarge);
             }
@@ -2106,9 +2102,6 @@ impl Ctx<'_> {
         // selector specified in the control string"
         if let Some(selector) = control.dependent.filter(|&selector| selector != 1) {
             return err(self, ctrl, TableModelError::Dependent { selector });
-        }
-        if dims.iter().any(|dim| dim.interp == TableInterp::Quadratic) {
-            return err(self, ctrl, TableModelError::Quadratic);
         }
         // "thus keeping the input data as a set of data rows all with the same number of
         // points"

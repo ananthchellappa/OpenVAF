@@ -910,12 +910,6 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                             s(inputs)
                         ),
                     ),
-                    TableModelError::Quadratic => (
-                        "quadratic spline interpolation ('2') of $table_model is not supported"
-                            .to_owned(),
-                        "'2' in the control string".to_owned(),
-                        "help: '3' is the cubic spline and '1' linear interpolation".to_owned(),
-                    ),
                     TableModelError::TooLarge => (
                         "$table_model is beyond the limits of the compiler".to_owned(),
                         "too large".to_owned(),

@@ -20,6 +20,7 @@
 //!   potentials that its inputs are made of.
 
 pub mod files;
+pub mod quadratic;
 
 use std::ops::{Add, Div, Mul, Sub};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -98,11 +99,12 @@ impl Sub<f64> for D {
 // the look-up, a second time
 // ------------------------------------------------------------------------------------------
 
-/// "Table 9-30—Interpolation control character": `D`, `1` and `3`
+/// "Table 9-30—Interpolation control character": `D`, `1`, `2` and `3`
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Interp {
     Closest,
     Linear,
+    Quadratic,
     Cubic,
 }
 
@@ -140,6 +142,7 @@ fn controls(ctrl: &str, n: usize) -> Vec<Ctrl> {
             let interp = match chars.first() {
                 Some('D') => Some(Interp::Closest),
                 Some('1') => Some(Interp::Linear),
+                Some('2') => Some(Interp::Quadratic),
                 Some('3') => Some(Interp::Cubic),
                 _ => None,
             };
@@ -239,6 +242,20 @@ fn look_up(node: &Node, x: &[D], ctrl: &[Ctrl]) -> std::result::Result<D, String
             let (low, high) = (at(j)?, at(j + 1)?);
             Ok(low + (high - low) * ((x0 - t(j)) / h))
         }
+        // A parabola between two samples, with the slopes of [`slopes`] at them
+        Interp::Quadratic => {
+            let ts: Vec<f64> = (0..n).map(t).collect();
+            let v: Vec<D> = (0..n).map(at).collect::<std::result::Result<_, _>>()?;
+            let z = slopes(&ts, &v, c);
+            if below {
+                return Ok(v[0] + z[0] * (x0 - ts[0]));
+            }
+            if above {
+                return Ok(v[n - 1] + z[n - 1] * (x0 - ts[n - 1]));
+            }
+            let u = x0 - ts[j];
+            Ok(v[j] + z[j] * u + (z[j + 1] - z[j]) * (u * u) / (2.0 * h))
+        }
         Interp::Cubic => {
             let ts: Vec<f64> = (0..n).map(t).collect();
             let v: Vec<D> = (0..n).map(at).collect::<std::result::Result<_, _>>()?;
@@ -289,7 +306,13 @@ fn second_derivatives(t: &[f64], v: &[D], c: Ctrl) -> Vec<D> {
     } else {
         a[n - 1][n - 1] = 1.0;
     }
-    // elimination with the largest element of the column as the pivot
+    solve(a, r)
+}
+
+/// The solution of the system with the matrix `a` and the right-hand side `r`:
+/// elimination with the largest element of the column as the pivot
+fn solve(mut a: Vec<Vec<f64>>, mut r: Vec<D>) -> Vec<D> {
+    let n = r.len();
     for col in 0..n {
         let pivot = (col..n).max_by(|&i, &k| a[i][col].abs().total_cmp(&a[k][col].abs())).unwrap();
         a.swap(col, pivot);
@@ -313,6 +336,75 @@ fn second_derivatives(t: &[f64], v: &[D], c: Ctrl) -> Vec<D> {
         m[row] = sum / a[row][row];
     }
     m
+}
+
+/// The slopes at the samples of the quadratic spline through `(t, v)`: a parabola between
+/// two samples, and the parabolas of two pieces have the same slope where they meet. That
+/// is one equation for each piece, the mean of the slopes at its ends is the slope of its
+/// chord, and leaves one slope free. "Again one should attempt to avoid end point
+/// discontinuities, though it is not always possible in this case.":
+/// - an end with `C` has no slope, as for the cubic spline ("If constant extrapolation is
+///   specified the end point derivative is set to zero");
+/// - of two ends with `C` both cannot have none: the sum of the squares of the two slopes
+///   is the least that it can be;
+/// - without an end with `C` the spline is the one that bends least: the integral of the
+///   square of its second derivative is the least that it can be, as it is for the
+///   natural cubic spline among all functions.
+///
+/// The least of a sum of squares is where its derivative by the free slope is zero. A
+/// change of the first slope by one changes the slope at the sample j by (-1)^j, so that
+/// is one more linear equation, and the system is solved as a whole.
+fn slopes(t: &[f64], v: &[D], c: Ctrl) -> Vec<D> {
+    let n = t.len();
+    let h = |j: usize| t[j + 1] - t[j];
+    let sign = |j: usize| if j % 2 == 0 { 1.0 } else { -1.0 };
+    let mut a = vec![vec![0.0; n]; n];
+    let mut r = vec![D::from(0.0); n];
+    for j in 0..n - 1 {
+        a[j][j] = 0.5;
+        a[j][j + 1] = 0.5;
+        r[j] = (v[j + 1] - v[j]) / h(j);
+    }
+    let (low, high) = (c.low == Extrap::Constant, c.high == Extrap::Constant);
+    if low || high {
+        // z[0] = 0, z[n - 1] = 0, or z[0] + (-1)^(n - 1) z[n - 1] = 0
+        if low {
+            a[n - 1][0] = 1.0;
+        }
+        if high {
+            a[n - 1][n - 1] += if low { sign(n - 1) } else { 1.0 };
+        }
+    } else {
+        // the sum over the pieces of (-1)^j (z[j + 1] - z[j]) / h[j] is zero
+        for j in 0..n - 1 {
+            a[n - 1][j + 1] += sign(j) / h(j);
+            a[n - 1][j] -= sign(j) / h(j);
+        }
+    }
+    let z = solve(a, r);
+
+    // What is the least is the least: the other splines through the samples have the
+    // slopes z[j] + (-1)^j e, and more of what is kept small
+    let kept_small = |e: f64| -> f64 {
+        let at = |j: usize| z[j].v + sign(j) * e;
+        if low && high {
+            at(0) * at(0) + at(n - 1) * at(n - 1)
+        } else {
+            (0..n - 1).map(|j| (at(j + 1) - at(j)).powi(2) / h(j)).sum()
+        }
+    };
+    if low == high {
+        let e = 1e-3 * (1.0 + z.iter().map(|z| z.v.abs()).fold(0.0, f64::max));
+        assert!(
+            kept_small(0.0) < kept_small(e) && kept_small(0.0) < kept_small(-e),
+            "the slopes {:?} are not those of the least: {} against {} and {}",
+            z.iter().map(|z| z.v).collect::<Vec<_>>(),
+            kept_small(0.0),
+            kept_small(e),
+            kept_small(-e)
+        );
+    }
+    z
 }
 
 // ------------------------------------------------------------------------------------------

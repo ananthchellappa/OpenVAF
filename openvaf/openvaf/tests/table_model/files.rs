@@ -403,6 +403,40 @@ pub fn splines_through_isolines() -> Result<()> {
     check("file_splines_three", &cases, &three_input_points())
 }
 
+/// The quadratic spline of the samples of a file: the spline of an isoline of samples,
+/// which the module computes once for the instances that share the samples, and the
+/// spline through isolines
+pub fn quadratic() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let rows = one_input_rows();
+    let file = write_file("quadratic", "one", &lines(&rows));
+    let cases: Vec<Case> = ["2", "2C", "2CL", "2LC", "2E"]
+        .iter()
+        .map(|&ctrl| file_case(&[IN_A], &file, Some(ctrl), &rows, Some(ctrl)))
+        .collect();
+    check("file_quadratic_one", &cases, &along_a(&ONE_INPUT_AT))?;
+
+    let rows = hill_rows();
+    let file = write_file("quadratic", "two", &lines(&rows));
+    let ctrls = ["2,2", "2,3", "3,2", "2,1", "1,2", "2C,D", "D,2LC", "2E,2C"];
+    let cases: Vec<Case> = ctrls
+        .iter()
+        .map(|&ctrl| file_case(&[IN_B, IN_A], &file, Some(ctrl), &rows, Some(ctrl)))
+        .collect();
+    check("file_quadratic_two", &cases, &two_input_points())?;
+
+    let rows = grid_rows();
+    let file = write_file("quadratic", "three", &lines(&rows));
+    let ctrls = ["2,2,2", "2,3,1", "3,2,2", "1,2,D", "2C,1,2"];
+    let cases: Vec<Case> = ctrls
+        .iter()
+        .map(|&ctrl| file_case(&[IN_C, IN_B, IN_A], &file, Some(ctrl), &rows, Some(ctrl)))
+        .collect();
+    check("file_quadratic_three", &cases, &three_input_points())
+}
+
 /// "file_name ::= string_literal | string_parameter": the name of the file as a parameter
 /// and as a local parameter. A simulator that changes a parameter sets the model and its
 /// instances up again; the instance then reads the file of the new name.

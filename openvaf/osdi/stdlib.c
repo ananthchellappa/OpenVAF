@@ -993,17 +993,18 @@ double store_delay(void *sim_info_, double *dst, double val) {
 //                and the value
 //   then         2 n doubles if the innermost input has a cubic spline: the
 //                second derivatives of the spline of each isoline at its
-//                samples, and what their computation needs besides
+//                samples, and what their computation needs besides; n doubles
+//                if it has a quadratic spline: the slopes at the samples
 //   then         what the look-up needs besides, see tm_layout()
 //
 // What a look-up has is not the value alone. Around the inputs the interpolant
 // is a polynomial of each input: of the degree 0 for the closest point, 1 for
-// linear interpolation and 3 for a cubic spline, and of a lower one beyond the
-// samples. The look-up has its Taylor coefficients at the inputs, P = the
-// product of (degree + 1) over the inputs, the innermost input counting
-// fastest. The module evaluates that polynomial at the inputs, where it is the
-// first coefficient, and so has the derivatives of the function, of every
-// order, by the rules that it has for a polynomial.
+// linear interpolation, 2 for a quadratic spline and 3 for a cubic one, and of
+// a lower one beyond the samples. The look-up has its Taylor coefficients at
+// the inputs, P = the product of (degree + 1) over the inputs, the innermost
+// input counting fastest. The module evaluates that polynomial at the inputs,
+// where it is the first coefficient, and so has the derivatives of the
+// function, of every order, by the rules that it has for a polynomial.
 //
 // "The state of the data source is captured on the first call to the table
 // model function. Any change after this point is ignored." table_store()
@@ -1022,6 +1023,7 @@ double store_delay(void *sim_info_, double *dst, double val) {
 // how an input is interpolated: the degree of the polynomial
 #define TM_CLOSEST 0
 #define TM_LINEAR 1
+#define TM_QUADRATIC 2
 #define TM_CUBIC 3
 // what holds beyond an end
 #define TM_CONSTANT 0
@@ -1053,6 +1055,13 @@ typedef struct {
 
 #define TM_ROW(t, i) ((t)->rows + (size_t)(i) * (t)->width)
 
+// The numbers that a spline has for each of its samples besides the sample:
+// the second derivative and one for its computation (cubic), or the slope
+// (quadratic). None for what is no spline.
+static uint32_t tm_spline_numbers(uint32_t interp) {
+  return interp == TM_CUBIC ? 2 : interp == TM_QUADRATIC ? 1 : 0;
+}
+
 // A table of `n` samples of `ndim` inputs, without its places
 static void tm_shape(TmTable *t, uint32_t n, uint32_t ndim,
                      const uint32_t *ctrl) {
@@ -1080,13 +1089,12 @@ static uint32_t tm_layout(TmTable *t, double *tab, uint32_t n, uint32_t ndim,
   t->rows = tab + off;
   off += n * t->width;
   t->aux = tab + off;
-  if (TM_INTERP(ctrl[ndim - 1]) == TM_CUBIC) {
-    off += 2 * n;
-  }
+  off += tm_spline_numbers(TM_INTERP(ctrl[ndim - 1])) * n;
   t->ws = tab + off;
   for (uint32_t k = 0; k < ndim; k++) {
+    const uint32_t spline = tm_spline_numbers(TM_INTERP(ctrl[k]));
     uint32_t w;
-    if (TM_INTERP(ctrl[k]) != TM_CUBIC) {
+    if (spline == 0) {
       // the two isolines around the input
       w = 2 * t->stride[k + 1];
     } else if (k + 1 == ndim) {
@@ -1094,7 +1102,7 @@ static uint32_t tm_layout(TmTable *t, double *tab, uint32_t n, uint32_t ndim,
       w = 0;
     } else {
       // every isoline, their values of the input, and the spline through them
-      w = n * (t->stride[k + 1] + 3);
+      w = n * (t->stride[k + 1] + 1 + spline);
     }
     t->wsize[k] = w;
     off += w;
@@ -1272,6 +1280,99 @@ static void tm_cubic_at(const double *t, size_t ts, const double *v, size_t vs,
   out[3 * os] = (mh - ml) / h / 6.0;
 }
 
+// The slopes `z` of the quadratic spline through the m samples (t, v) at the
+// samples. "Quadratic splines are similar to cubic splines, offering more
+// efficient evaluation with generally less favorable interpolation results.
+// Again one should attempt to avoid end point discontinuities, though it is
+// not always possible in this case."
+//
+// The spline is a parabola between two samples, and two parabolas have the
+// same slope where they meet: the mean of the slopes at the ends of a piece is
+// the slope of its chord, z[i + 1] = 2 d[i] - z[i]. One slope is free: a
+// change of z[0] by e changes z[i] by (-1)^i e.
+// - An end with C has no slope, as for the cubic spline: "If constant
+//   extrapolation is specified the end point derivative is set to zero thus
+//   avoiding a discontinuity in the first order derivative at that end point."
+// - Of two ends with C both cannot have none: z[0]^2 + z[m - 1]^2 is the least
+//   that it can be.
+// - Without an end with C the spline is the one that bends least: the
+//   integral of the square of its second derivative, the sum of
+//   (z[i + 1] - z[i])^2 / h[i], is the least that it can be, as it is for the
+//   natural cubic spline among all functions.
+static void tm_quadratic(const double *t, size_t ts, const double *v, size_t vs,
+                         uint32_t m, uint32_t low, uint32_t high, double *z) {
+  // the slopes for z[0] = 0
+  z[0] = 0.0;
+  for (uint32_t i = 0; i + 1 < m; i++) {
+    z[i + 1] = 2.0 * (TM_V(i + 1) - TM_V(i)) / (TM_T(i + 1) - TM_T(i)) - z[i];
+  }
+  // (-1)^(m - 1)
+  const double last = (m - 1) % 2 == 0 ? 1.0 : -1.0;
+  double z0;
+  if (low == TM_CONSTANT && high == TM_CONSTANT) {
+    z0 = -last * z[m - 1] / 2.0;
+  } else if (low == TM_CONSTANT) {
+    z0 = 0.0;
+  } else if (high == TM_CONSTANT) {
+    z0 = -last * z[m - 1];
+  } else {
+    // The sum of (z[i + 1] - z[i] - 2 (-1)^i z0)^2 / h[i] is least where its
+    // derivative by z0 is zero
+    double num = 0.0, den = 0.0, sign = 1.0;
+    for (uint32_t i = 0; i + 1 < m; i++) {
+      double h = TM_T(i + 1) - TM_T(i);
+      num += sign * (z[i + 1] - z[i]) / h;
+      den += 1.0 / h;
+      sign = -sign;
+    }
+    z0 = num / (2.0 * den);
+  }
+  double sign = 1.0;
+  for (uint32_t i = 0; i < m; i++) {
+    z[i] += sign * z0;
+    sign = -sign;
+  }
+}
+
+// The Taylor coefficients at x of the quadratic spline with the slopes z:
+// out[0], out[os] and out[2 os]. Beyond the samples the spline goes on as a
+// straight line with the slope that it has at the end.
+static void tm_quadratic_at(const double *t, size_t ts, const double *v,
+                            size_t vs, uint32_t m, const double *z, double x,
+                            double *out, size_t os) {
+  if (x < TM_T(0)) {
+    out[0] = TM_V(0) + z[0] * (x - TM_T(0));
+    out[os] = z[0];
+    out[2 * os] = 0.0;
+    return;
+  }
+  if (x > TM_T(m - 1)) {
+    out[0] = TM_V(m - 1) + z[m - 1] * (x - TM_T(m - 1));
+    out[os] = z[m - 1];
+    out[2 * os] = 0.0;
+    return;
+  }
+  // the last sample at or below x that has one above it
+  uint32_t lo = 0, hi = m - 1;
+  while (hi - lo > 1) {
+    uint32_t mid = lo + (hi - lo) / 2;
+    if (TM_T(mid) <= x) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  double h = TM_T(lo + 1) - TM_T(lo);
+  double a = (TM_T(lo + 1) - x) / h;
+  double b = (x - TM_T(lo)) / h;
+  // half the second derivative of the piece
+  double c2 = (z[lo + 1] - z[lo]) / (2.0 * h);
+  // the chord and what the parabola has besides: the samples are given back
+  out[0] = a * TM_V(lo) + b * TM_V(lo + 1) - c2 * h * h * a * b;
+  out[os] = z[lo] + 2.0 * c2 * (x - TM_T(lo));
+  out[2 * os] = c2;
+}
+
 #undef TM_T
 #undef TM_V
 
@@ -1301,6 +1402,10 @@ static int tm_prepare(TmTable *t, uint32_t k, uint32_t lo, uint32_t hi) {
     tm_spline(TM_ROW(t, lo) + k, t->width, TM_ROW(t, lo) + t->ndim, t->width,
               hi - lo, TM_LOW(t->ctrl[k]), TM_HIGH(t->ctrl[k]), t->aux + lo,
               t->aux + t->cap + lo);
+  }
+  if (k + 1 == t->ndim && TM_INTERP(t->ctrl[k]) == TM_QUADRATIC) {
+    tm_quadratic(TM_ROW(t, lo) + k, t->width, TM_ROW(t, lo) + t->ndim, t->width,
+                 hi - lo, TM_LOW(t->ctrl[k]), TM_HIGH(t->ctrl[k]), t->aux + lo);
   }
   return 0;
 }
@@ -1409,15 +1514,21 @@ static int tm_node(TmTable *t, uint32_t k, uint32_t lo, uint32_t hi,
     return 0;
   }
 
-  if (interp == TM_CUBIC) {
+  if (interp == TM_CUBIC || interp == TM_QUADRATIC) {
     if (k + 1 == t->ndim) {
-      tm_cubic_at(TM_ROW(t, lo) + k, t->width, TM_ROW(t, lo) + t->ndim,
-                  t->width, hi - lo, t->aux + lo, xk, out, 1);
+      if (interp == TM_CUBIC) {
+        tm_cubic_at(TM_ROW(t, lo) + k, t->width, TM_ROW(t, lo) + t->ndim,
+                    t->width, hi - lo, t->aux + lo, xk, out, 1);
+      } else {
+        tm_quadratic_at(TM_ROW(t, lo) + k, t->width, TM_ROW(t, lo) + t->ndim,
+                        t->width, hi - lo, t->aux + lo, xk, out, 1);
+      }
       return 0;
     }
     // "Cubic spline interpolation generates a spline for each isoline being
     // interpolated.": the spline through what every isoline has at the inner
-    // inputs, one for each of the coefficients
+    // inputs, one for each of the coefficients. M is its second derivatives
+    // or, for a quadratic one, its slopes.
     double *lines = ws;
     double *ts = ws + (size_t)t->lines[k] * S;
     double *M = ts + t->lines[k];
@@ -1431,8 +1542,13 @@ static int tm_node(TmTable *t, uint32_t k, uint32_t lo, uint32_t hi,
       }
     }
     for (uint32_t i = 0; i < S; i++) {
-      tm_spline(ts, 1, lines + i, S, m, TM_LOW(c), TM_HIGH(c), M, cc);
-      tm_cubic_at(ts, 1, lines + i, S, m, M, xk, out + i, S);
+      if (interp == TM_CUBIC) {
+        tm_spline(ts, 1, lines + i, S, m, TM_LOW(c), TM_HIGH(c), M, cc);
+        tm_cubic_at(ts, 1, lines + i, S, m, M, xk, out + i, S);
+      } else {
+        tm_quadratic(ts, 1, lines + i, S, m, TM_LOW(c), TM_HIGH(c), M);
+        tm_quadratic_at(ts, 1, lines + i, S, m, M, xk, out + i, S);
+      }
     }
     return 0;
   }
@@ -1978,8 +2094,9 @@ static TmFile *tm_file_new(const char *name, const char *text, size_t len,
     tm_shape(&t, 0, ndim, f->ctrl);
     t.cap = f->cap;
     t.rows = f->rows;
-    if (TM_INTERP(ctrl[ndim - 1]) == TM_CUBIC) {
-      f->aux = malloc(2 * (size_t)f->cap * sizeof(double));
+    const size_t numbers = tm_spline_numbers(TM_INTERP(ctrl[ndim - 1]));
+    if (numbers != 0) {
+      f->aux = malloc(numbers * (size_t)f->cap * sizeof(double));
       bad = f->aux == NULL ? 2 : 0;
     }
     t.aux = f->aux;
@@ -1992,8 +2109,9 @@ static TmFile *tm_file_new(const char *name, const char *text, size_t len,
         uint64_t room = 0;
         for (uint32_t k = 0; k < ndim; k++) {
           f->lines[k] = t.lines[k];
-          if (k + 1 < ndim && TM_INTERP(ctrl[k]) == TM_CUBIC) {
-            room += (uint64_t)t.lines[k] * (t.stride[k + 1] + 3);
+          const uint32_t spline = tm_spline_numbers(TM_INTERP(ctrl[k]));
+          if (k + 1 < ndim && spline != 0) {
+            room += (uint64_t)t.lines[k] * (t.stride[k + 1] + 1 + spline);
           }
         }
         if (room > ((uint64_t)1 << 27)) {
@@ -2147,9 +2265,10 @@ double table_locate_file(double *tab, uint32_t total, uint32_t ndim,
   // does not have: the number of isolines is that of the file
   size_t more = 0;
   for (uint32_t k = 0; k + 1 < ndim; k++) {
-    if (TM_INTERP(ctrl[k]) == TM_CUBIC) {
+    const uint32_t spline = tm_spline_numbers(TM_INTERP(ctrl[k]));
+    if (spline != 0) {
       t.lines[k] = f->lines[k];
-      t.wsize[k] = f->lines[k] * (t.stride[k + 1] + 3);
+      t.wsize[k] = f->lines[k] * (t.stride[k + 1] + 1 + spline);
       more = 1;
     }
   }

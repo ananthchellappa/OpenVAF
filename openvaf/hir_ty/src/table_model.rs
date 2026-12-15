@@ -26,6 +26,17 @@ impl TableInterp {
             TableInterp::Cubic => 3,
         }
     }
+
+    /// The numbers that a spline has for each of its samples besides the sample: the
+    /// second derivative and one for its computation (cubic), or the slope (quadratic).
+    /// None for what is no spline (`tm_spline_numbers` in stdlib.c).
+    pub fn spline_numbers(self) -> u64 {
+        match self {
+            TableInterp::Closest | TableInterp::Linear => 0,
+            TableInterp::Quadratic => 1,
+            TableInterp::Cubic => 2,
+        }
+    }
 }
 
 /// "Table 9-31—Extrapolation control character"
@@ -265,16 +276,15 @@ impl TableLayout {
         let inputs_at = coeffs_at + stride[0];
         let rows_at = inputs_at + ndim as u64;
         let mut size = rows_at + n * (ndim as u64 + 1);
-        if dims[ndim - 1].interp == TableInterp::Cubic {
-            size += 2 * n;
-        }
+        size += n * dims[ndim - 1].interp.spline_numbers();
         for k in 0..ndim {
-            size += if dims[k].interp != TableInterp::Cubic {
+            let spline = dims[k].interp.spline_numbers();
+            size += if spline == 0 {
                 2 * stride[k + 1]
             } else if k + 1 == ndim {
                 0
             } else {
-                n * (stride[k + 1] + 3)
+                n * (stride[k + 1] + 1 + spline)
             };
             if size > TABLE_MAX_SIZE {
                 return None;
@@ -379,8 +389,6 @@ pub enum TableModelError {
         points: u32,
         inputs: usize,
     },
-    /// `2` in the control string
-    Quadratic,
     /// Beyond [`TABLE_MAX_INPUTS`], [`TABLE_MAX_COEFFS`] or [`TABLE_MAX_SIZE`]
     TooLarge,
 }
@@ -545,6 +553,23 @@ mod tests {
         assert_eq!((file.coeffs, file.rows_at, file.size), (8, 12, 12 + 8));
         assert_eq!(layout(&[cubic, linear], 0).size, 12 + 2);
         assert_eq!(layout(&[closest], 0).size, 2 + 1 + 1 + 2);
+
+        // The quadratic spline: three coefficients; n for the slopes of the spline of an
+        // isoline of samples, and n (the coefficients inside + 2) for one through isolines
+        let quadratic = d(TableInterp::Quadratic);
+        let one = layout(&[quadratic], 6);
+        assert_eq!((one.coeffs, one.rows_at, one.size), (3, 6, 6 + 12 + 6));
+        let two = layout(&[quadratic, linear], 12);
+        assert_eq!((two.coeffs, two.rows_at, two.size), (6, 10, 10 + 36 + 12 * 4 + 2));
+        let two = layout(&[linear, quadratic], 12);
+        assert_eq!((two.coeffs, two.rows_at, two.size), (6, 10, 10 + 36 + 12 + 6));
+        let two = layout(&[quadratic, cubic], 12);
+        assert_eq!((two.coeffs, two.rows_at, two.size), (12, 16, 16 + 36 + 24 + 12 * 6));
+        assert_eq!(layout(&[linear, quadratic], 0).size, 10 + 6);
+        assert_eq!(layout(&[quadratic, linear], 0).size, 10 + 2);
+        // 3^7 coefficients are within the limit, 3^8 are not
+        assert!(TableLayout::new(&[quadratic; 7], 200).is_some());
+        assert_eq!(TableLayout::new(&[quadratic; 8], 200), None);
 
         assert_eq!(TableLayout::new(&[], 4), None);
         assert_eq!(TableLayout::new(&[cubic; 7], 200), None);
