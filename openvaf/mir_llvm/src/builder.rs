@@ -227,6 +227,17 @@ pub enum FastMathMode {
     Partial,
     Disabled,
 }
+
+/// The fast-math flags of [`FastMathMode::Partial`], with which a derivative is compiled:
+/// those that only change how a result is rounded. Not "no NaNs" (`1 << 1`) or "no
+/// infinities" (`1 << 2`): with those a NaN or an infinity is a value that the optimiser
+/// may replace by any other.
+pub const PARTIAL_FAST_MATH: c_uint = ALLOW_REASSOC | ALLOW_RECIPROCAL | ALLOW_CONTRACT;
+
+// `LLVMFastMathFlags` of llvm-c/Core.h
+const ALLOW_REASSOC: c_uint = 1 << 0;
+const ALLOW_RECIPROCAL: c_uint = 1 << 4;
+const ALLOW_CONTRACT: c_uint = 1 << 5;
 impl<'a, 'cx, 'll> Builder<'a, 'cx, 'll> {
     pub fn new(
         cx: &'a CodegenCx<'cx, 'll>,
@@ -1104,9 +1115,8 @@ impl<'ll> Builder<'_, '_, 'll> {
                 }
                 FastMathMode::Partial => {
                     // Set specific fast-math flags
-                    let fast_math_flags: c_uint = 0x01 | 0x02 | 0x10; // Reassoc | Reciprocal | Contract
                     unsafe {
-                        llvm_sys::core::LLVMSetFastMathFlags(val, fast_math_flags);
+                        llvm_sys::core::LLVMSetFastMathFlags(val, PARTIAL_FAST_MATH);
                     }
                 }
                 FastMathMode::Disabled => (), // No fast-math flags

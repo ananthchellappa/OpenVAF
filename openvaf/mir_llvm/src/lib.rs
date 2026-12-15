@@ -110,7 +110,7 @@ mod callbacks;
 #[cfg(test)]
 mod tests;
 
-pub use builder::{Builder, BuilderVal, MemLoc};
+pub use builder::{Builder, BuilderVal, MemLoc, PARTIAL_FAST_MATH};
 pub use callbacks::{BuiltCallbackFun, CallbackFun, InlineCallbackBuilder};
 pub use context::CodegenCx;
 
