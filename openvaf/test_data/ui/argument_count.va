@@ -1,0 +1,24 @@
+// The number of arguments of a built-in function that can be called with more than one
+// number of them: a call with too few says the least that the function takes, and a call
+// with too many the most.
+`include "disciplines.vams"
+
+module argument_count(a, b);
+    inout a, b;
+    electrical a, b;
+    real x;
+    analog begin
+        // "white_noise ( pwr [ , name ] )", "flicker_noise ( pwr , exp [ , name ] )"
+        // (Verilog-AMS 2023, 4.6.4.1 and 4.6.4.2)
+        I(a, b) <+ white_noise();
+        I(a, b) <+ white_noise(1e-18, "w", 2.0);
+        I(a, b) <+ flicker_noise(1e-18);
+        I(a, b) <+ flicker_noise(1e-18, 1.0, "f", 2.0);
+        // "absdelay ( input , td [ , maxdelay ] )" (4.5.7)
+        x = absdelay(V(a, b));
+        x = absdelay(V(a, b), 1n, 2n, 3n);
+        // a function with one number of arguments
+        x = sin();
+        x = sin(1.0, 2.0);
+    end
+endmodule

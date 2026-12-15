@@ -1,0 +1,48 @@
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /argument_count.va:13:20
+   |
+13 |         I(a, b) <+ white_noise();
+   |                    ^^^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at most 2 arguments but found 3
+   --> /argument_count.va:14:20
+   |
+14 |         I(a, b) <+ white_noise(1e-18, "w", 2.0);
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected at most 2 arguments
+
+error: invalid argument count: expected at least 2 arguments but found 1
+   --> /argument_count.va:15:20
+   |
+15 |         I(a, b) <+ flicker_noise(1e-18);
+   |                    ^^^^^^^^^^^^^^^^^^^^ expected at least 2 arguments
+
+error: invalid argument count: expected at most 3 arguments but found 4
+   --> /argument_count.va:16:20
+   |
+16 |         I(a, b) <+ flicker_noise(1e-18, 1.0, "f", 2.0);
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected at most 3 arguments
+
+error: invalid argument count: expected at least 2 arguments but found 1
+   --> /argument_count.va:18:13
+   |
+18 |         x = absdelay(V(a, b));
+   |             ^^^^^^^^^^^^^^^^^ expected at least 2 arguments
+
+error: invalid argument count: expected at most 3 arguments but found 4
+   --> /argument_count.va:19:13
+   |
+19 |         x = absdelay(V(a, b), 1n, 2n, 3n);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected at most 3 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /argument_count.va:21:13
+   |
+21 |         x = sin();
+   |             ^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /argument_count.va:22:13
+   |
+22 |         x = sin(1.0, 2.0);
+   |             ^^^^^^^^^^^^^ expected 1 arguments
+

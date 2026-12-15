@@ -1358,9 +1358,9 @@ impl Ctx<'_> {
             return (default_return_ty(info.signatures), false);
         }
 
-        if info.max_args.map_or(false, |max_args| max_args < args.len()) {
+        if let Some(max_args) = info.max_args.filter(|&max_args| max_args < args.len()) {
             self.result.diagnostics.push(InferenceDiagnostic::ArgCntMismatch {
-                expected: info.min_args,
+                expected: max_args,
                 found: args.len(),
                 expr,
                 exact,
