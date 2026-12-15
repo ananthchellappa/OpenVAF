@@ -1224,7 +1224,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             )
         };
 
-        let fast_math_flags: c_uint = 0x1F; // This represents all flags set
+        let fast_math_flags: c_uint = llvm_sys::LLVMFastMathAll;
         llvm_sys::core::LLVMSetFastMathFlags(val, fast_math_flags);
         //LLVMSetFastMath(val);
         LLVMBuildStore(NonNull::from(llbuilder).as_ptr(), val, dst);
@@ -1331,7 +1331,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             UNNAMED,
         );
         // Set fast math flags on result
-        let fast_math_flags: c_uint = 0x1F; // This represents all flags set
+        let fast_math_flags: c_uint = llvm_sys::LLVMFastMathAll;
         llvm_sys::core::LLVMSetFastMathFlags(val, fast_math_flags);
         // Store value where dst pointer points to
         LLVMBuildStore(NonNull::from(llbuilder).as_ptr(), val, dst);

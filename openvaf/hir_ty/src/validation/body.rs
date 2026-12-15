@@ -6,7 +6,7 @@ use hir_def::expr::{CaseCond, Event};
 use hir_def::nameres::ScopeDefItem;
 use hir_def::{
     BranchId, BuiltIn, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId, Literal, Lookup,
-    NamedEventId, NatureId, NodeId, ParamId, Path, Stmt, StmtId, VarId,
+    NamedEventId, NatureId, NodeId, ParamId, Path, Stmt, StmtId, Type, VarId,
 };
 use stdx::impl_display;
 use syntax::ast::AssignOp;
@@ -222,6 +222,23 @@ pub enum BodyValidationDiagnostic {
         contribute: StmtId,
         reset: ExprId,
         through_operator: bool,
+    },
+
+    /// A vector of roots of a `laplace_*` filter has an odd number of elements: roots are
+    /// pairs of a real and an imaginary part (Verilog-AMS 2023, 4.5.11.1). `expr` is the
+    /// vector argument.
+    LaplaceOddRoots {
+        expr: ExprId,
+        func: BuiltIn,
+        len: u32,
+    },
+
+    /// The denominator coefficients of a `laplace_nd`/`laplace_zd` filter are empty or all
+    /// literal zeros: the transfer function has a denominator of zero. `expr` is the vector
+    /// argument.
+    LaplaceZeroDenominator {
+        expr: ExprId,
+        func: BuiltIn,
     },
 }
 
@@ -1370,12 +1387,54 @@ impl ExprValidator<'_, '_> {
             }
 
             (
-                BuiltIn::laplace_nd
+                func @ (BuiltIn::laplace_nd
                 | BuiltIn::laplace_np
                 | BuiltIn::laplace_zp
-                | BuiltIn::laplace_zd,
+                | BuiltIn::laplace_zd),
                 Some(_),
             ) => {
+                // Roots are pairs of a real and an imaginary part (Verilog-AMS 2023,
+                // 4.5.11.1): a vector of roots must have an even number of elements
+                let roots: &[usize] = match func {
+                    BuiltIn::laplace_zp => &[1, 2],
+                    BuiltIn::laplace_zd => &[1],
+                    BuiltIn::laplace_np => &[2],
+                    _ => &[],
+                };
+                for &i in roots {
+                    let Some(&arg) = args.get(i) else { continue };
+                    if let Ty::Val(Type::Array { len, .. }) = &self.parent.infer.expr_types[arg] {
+                        if len % 2 != 0 {
+                            self.report(BodyValidationDiagnostic::LaplaceOddRoots {
+                                expr: arg,
+                                func,
+                                len: *len,
+                            });
+                        }
+                    }
+                }
+
+                // Denominator coefficients that are empty or all literal zeros: the
+                // denominator is zero. (Only literals are known here; an array variable
+                // or a parameter is not checked.)
+                if matches!(func, BuiltIn::laplace_nd | BuiltIn::laplace_zd) {
+                    if let Some(&den) = args.get(2) {
+                        if let Expr::Array { vals: elems, .. } = &self.parent.body.exprs[den] {
+                            let is_zero = |&e: &ExprId| match self.parent.body.exprs[e] {
+                                Expr::Literal(Literal::Int(0)) => true,
+                                Expr::Literal(Literal::Float(val)) => f64::from(val) == 0.0,
+                                _ => false,
+                            };
+                            if elems.iter().all(is_zero) {
+                                self.report(BodyValidationDiagnostic::LaplaceZeroDenominator {
+                                    expr: den,
+                                    func,
+                                });
+                            }
+                        }
+                    }
+                }
+
                 // args[0] (input signal) and args[1]/args[2] (num/den, or zero/pole) are
                 // validated normally below: num/den may be either an array literal (whose
                 // elements may be ordinary runtime expressions, e.g. parameters) or a bare

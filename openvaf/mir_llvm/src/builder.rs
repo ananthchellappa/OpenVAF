@@ -1005,7 +1005,10 @@ impl<'ll> Builder<'_, '_, 'll> {
             }
             Opcode::Sqrt => NonNull::from(self.intrinsic(args, "llvm.sqrt.f64")).as_ptr(),
             Opcode::Exp => NonNull::from(self.intrinsic(args, "llvm.exp.f64")).as_ptr(),
+            // no LLVM intrinsics exist for these two; call libm directly
+            Opcode::Expm1 => NonNull::from(self.intrinsic(args, "expm1")).as_ptr(),
             Opcode::Ln => NonNull::from(self.intrinsic(args, "llvm.log.f64")).as_ptr(),
+            Opcode::Ln1p => NonNull::from(self.intrinsic(args, "log1p")).as_ptr(),
             Opcode::Log => NonNull::from(self.intrinsic(args, "llvm.log10.f64")).as_ptr(),
             // $clog2: the number of bits of the argument less one, and 0 for an argument of
             // 0 (mir::arith::clog2). ctlz is asked for its value of 0, which is 32: that
@@ -1084,7 +1087,9 @@ impl<'ll> Builder<'_, '_, 'll> {
                 | Opcode::Fge
                 | Opcode::Sqrt
                 | Opcode::Exp
+                | Opcode::Expm1
                 | Opcode::Ln
+                | Opcode::Ln1p
                 | Opcode::Log
                 | Opcode::Clog2
                 | Opcode::Floor
@@ -1108,7 +1113,7 @@ impl<'ll> Builder<'_, '_, 'll> {
             match fast_math_mode {
                 FastMathMode::Full => {
                     // Use all fast-math flags
-                    let fast_math_flags: c_uint = 0x1F; // This represents all flags set
+                    let fast_math_flags: c_uint = llvm_sys::LLVMFastMathAll;
                     unsafe {
                         llvm_sys::core::LLVMSetFastMathFlags(val, fast_math_flags);
                     }

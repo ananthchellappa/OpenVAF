@@ -26,7 +26,8 @@ impl_display! {
         Bool => "integer";
         Void => "void";
         String => "string";
-        EmptyArray => "_[0:0]";
+        EmptyArray => "_[]";
+        Array{ty,len: 0} => "{}[]",ty;
         array @ Array{..} => "{}{}", array.base_type(), array.display_ranges();
     }
 }

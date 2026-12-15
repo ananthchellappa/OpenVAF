@@ -183,7 +183,6 @@ bultins! {
     const fn REAL_INFO() -> Real;
     const fn REAL_MATH_1(Val(Real)) -> Real;
     const fn REAL_MATH_2(Val(Real),Val(Real)) -> Real;
-    // $clog2 (Verilog-AMS 2023, 9.14) has one argument
     const fn INT_MATH_1(Val(Integer)) -> Integer;
 
     // The conversion functions of 9.11: $rtoi cuts the fraction off, $itor is the real
@@ -467,8 +466,10 @@ copied_builtins! {
     COS = REAL_MATH_1
     COSH = REAL_MATH_1
     EXP = REAL_MATH_1
+    EXPM1 = REAL_MATH_1
     FLOOR = REAL_MATH_1
     LN = REAL_MATH_1
+    LN1P = REAL_MATH_1
     LOG = REAL_MATH_1
     CLOG2 = INT_MATH_1
     LOG10 = REAL_MATH_1

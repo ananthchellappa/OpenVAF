@@ -40,6 +40,7 @@ mod laplace;
 mod load;
 mod local_params;
 mod loops;
+mod math;
 mod mock_sim;
 mod natures;
 mod networks;
@@ -1283,90 +1284,6 @@ endmodule
     Ok(())
 }
 
-// ~ is the bitwise negation: ~5 is -6, ~0 is -1 (Verilog-AMS 2023, 4.2.9).
-fn bitwise_negation_test() -> Result<()> {
-    if stdx::IS_CI && cfg!(windows) {
-        return Ok(());
-    }
-
-    const SRC: &str = r#"`include "disciplines.vams"
-module bitnot_test(a, b);
-    inout a, b;
-    electrical a, b;
-    parameter integer k = 5;
-    integer n, m;
-    analog begin
-        n = ~k;
-        m = ~5 & 15;
-        I(a, b) <+ (n + 100.0 * m + 10000.0 * (~0)) * V(a, b);
-    end
-endmodule
-"#;
-    let root_file: Utf8PathBuf =
-        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_bitwise_negation_test.va");
-    std::fs::write(&root_file, SRC)?;
-    // with and without -s
-    for compact in [true, false] {
-        let libs = compile_and_load_modules(&root_file, compact);
-        assert_eq!(libs.len(), 1);
-        let desc = &libs[0];
-        let model = desc.new_model();
-        model.process_params()?;
-        let mut instance = model.new_instance();
-        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
-        sim.set_voltage("a", 1.0);
-        sim.set_voltage("b", 0.0);
-        instance.eval(&model, &mut sim, EvalFlags::empty());
-        instance.load_dae(&model, &mut sim);
-        // ~5 = -6, ~5 & 15 = 10, ~0 = -1
-        let g = -6.0 + 100.0 * 10.0 - 10000.0;
-        assert_eq!(sim.read_residual("a").0, g, "compact = {compact}");
-    }
-    Ok(())
-}
-
-// >> shifts zeroes in from the left (Verilog-AMS 2023, 4.2.11), also where the compiler
-// works the value out itself: -8 >> 1 is 2147483644 with constants as with parameters.
-fn shift_right_constant_test() -> Result<()> {
-    if stdx::IS_CI && cfg!(windows) {
-        return Ok(());
-    }
-
-    const SRC: &str = r#"`include "disciplines.vams"
-module shr_test(a, b);
-    inout a, b;
-    electrical a, b;
-    parameter integer m = -8;
-    integer c, r;
-    analog begin
-        c = (-8) >> 1;
-        r = m >> 1;
-        I(a, b) <+ ((c == 2147483644 ? 1.0 : 0.0) + (r == 2147483644 ? 10.0 : 0.0)
-            + (c == r ? 100.0 : 0.0)) * V(a, b);
-    end
-endmodule
-"#;
-    let root_file: Utf8PathBuf =
-        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_shift_right_constant_test.va");
-    std::fs::write(&root_file, SRC)?;
-    // with and without -s
-    for compact in [true, false] {
-        let libs = compile_and_load_modules(&root_file, compact);
-        assert_eq!(libs.len(), 1);
-        let desc = &libs[0];
-        let model = desc.new_model();
-        model.process_params()?;
-        let mut instance = model.new_instance();
-        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
-        sim.set_voltage("a", 1.0);
-        sim.set_voltage("b", 0.0);
-        instance.eval(&model, &mut sim, EvalFlags::empty());
-        instance.load_dae(&model, &mut sim);
-        assert_eq!(sim.read_residual("a").0, 111.0, "compact = {compact}");
-    }
-    Ok(())
-}
-
 /// The text of the module of [`integer_edges_test`]
 const INTEGER_EDGES_SRC: &str = r#"`include "disciplines.vams"
 module int_edges(a, b);
@@ -1645,171 +1562,6 @@ endmodule
         }
         for logged in &log {
             assert!(expected.contains(&logged.msg), "compact = {compact}: unexpected {logged:?}");
-        }
-    }
-    Ok(())
-}
-
-// ceil() and hypot() of a value that is known only when the module is evaluated. With
-// constant arguments the compiler works the value out itself and makes no call.
-fn ceil_hypot_test() -> Result<()> {
-    if stdx::IS_CI && cfg!(windows) {
-        return Ok(());
-    }
-
-    const SRC: &str = r#"`include "disciplines.vams"
-module ceil_test(a, b);
-    inout a, b;
-    electrical a, b;
-    analog I(a, b) <+ ceil(V(a, b)) + 10.0 * $ceil(-V(a, b));
-endmodule
-
-module hypot_test(a, b);
-    inout a, b;
-    electrical a, b;
-    parameter real p = 4.0;
-    analog I(a, b) <+ hypot(V(a, b), p) + 10.0 * $hypot(p, 2.0 * V(a, b));
-endmodule
-"#;
-    let root_file: Utf8PathBuf =
-        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_ceil_hypot_test.va");
-    std::fs::write(&root_file, SRC)?;
-    // with and without -s
-    for compact in [true, false] {
-        let libs = compile_and_load_modules(&root_file, compact);
-        assert_eq!(libs.len(), 2);
-        // (voltage, current, its derivative by the voltage). The derivative of ceil() is
-        // zero, so that module has no entry in the Jacobian.
-        let ceil = [(2.5, 3.0 - 20.0, None), (-2.5, -2.0 + 30.0, None), (3.0, 3.0 - 30.0, None)];
-        let hypot = |v: f64| {
-            let (h1, h2) = (v.hypot(4.0), 4.0f64.hypot(2.0 * v));
-            (v, h1 + 10.0 * h2, Some(v / h1 + 10.0 * 4.0 * v / h2))
-        };
-        let hypot = [hypot(3.0), hypot(-1.5), hypot(0.25)];
-        for (desc, points) in libs.iter().zip([ceil, hypot]) {
-            let model = desc.new_model();
-            model.process_params()?;
-            let mut instance = model.new_instance();
-            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
-            for (v, current, conductance) in points {
-                sim.clear();
-                sim.set_voltage("a", v);
-                sim.set_voltage("b", 0.0);
-                instance.eval(&model, &mut sim, EvalFlags::empty());
-                instance.load_dae(&model, &mut sim);
-                let i = sim.read_residual("a").0;
-                assert!((i - current).abs() < 1e-12, "compact = {compact}, V = {v}: I = {i}");
-                if let Some(conductance) = conductance {
-                    let g = sim.read_jacobian("a", "a").0;
-                    assert!(
-                        (g - conductance).abs() < 1e-12,
-                        "compact = {compact}, V = {v}: g = {g}"
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-// The derivatives of atan2(y, x): x / (x^2 + y^2) by y and -y / (x^2 + y^2) by x.
-fn atan2_derivative_test() -> Result<()> {
-    if stdx::IS_CI && cfg!(windows) {
-        return Ok(());
-    }
-
-    const SRC: &str = r#"`include "disciplines.vams"
-module atan2_test(a, b);
-    inout a, b;
-    electrical a, b;
-    parameter real p = 2.0;
-    real v;
-    analog begin
-        v = V(a, b);
-        I(a, b) <+ atan2(v, p) + 10.0 * atan2(p, v) + 100.0 * $atan2(v, 0.5 * v + 1.0);
-    end
-endmodule
-"#;
-    let root_file: Utf8PathBuf =
-        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_atan2_derivative_test.va");
-    std::fs::write(&root_file, SRC)?;
-    // with and without -s
-    for compact in [true, false] {
-        let libs = compile_and_load_modules(&root_file, compact);
-        assert_eq!(libs.len(), 1);
-        let desc = &libs[0];
-        let model = desc.new_model();
-        model.process_params()?;
-        let mut instance = model.new_instance();
-        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
-        for v in [-1.0f64, 0.5, 3.0] {
-            let w = 0.5 * v + 1.0;
-            let current = v.atan2(2.0) + 10.0 * 2.0f64.atan2(v) + 100.0 * v.atan2(w);
-            let conductance = 2.0 / (v * v + 4.0) - 10.0 * 2.0 / (v * v + 4.0)
-                + 100.0 * (w - 0.5 * v) / (v * v + w * w);
-            sim.clear();
-            sim.set_voltage("a", v);
-            sim.set_voltage("b", 0.0);
-            instance.eval(&model, &mut sim, EvalFlags::empty());
-            instance.load_dae(&model, &mut sim);
-            let (i, g) = (sim.read_residual("a").0, sim.read_jacobian("a", "a").0);
-            assert!((i - current).abs() < 1e-10, "compact = {compact}, V = {v}: I = {i}");
-            assert!(
-                (g - conductance).abs() < 1e-10,
-                "compact = {compact}, V = {v}: g = {g}, expected {conductance}"
-            );
-        }
-    }
-    Ok(())
-}
-
-// The derivatives of the modulus of two reals, x % y = x - trunc(x / y) * y:
-// 1 by x and -trunc(x / y) by y, away from the points where x / y is an integer.
-fn real_modulus_derivative_test() -> Result<()> {
-    if stdx::IS_CI && cfg!(windows) {
-        return Ok(());
-    }
-
-    const SRC: &str = r#"`include "disciplines.vams"
-module rem_test(a, b);
-    inout a, b;
-    electrical a, b;
-    parameter real p = 2.0;
-    real v;
-    analog begin
-        v = V(a, b);
-        I(a, b) <+ (v % p) + 10.0 * (7.5 % (v + 3.0)) + 100.0 * ((2.0 * v) % (0.5 * v + 3.0));
-    end
-endmodule
-"#;
-    let root_file: Utf8PathBuf = Utf8PathBuf::try_from(std::env::temp_dir())?
-        .join("openvaf_real_modulus_derivative_test.va");
-    std::fs::write(&root_file, SRC)?;
-    // with and without -s
-    for compact in [true, false] {
-        let libs = compile_and_load_modules(&root_file, compact);
-        assert_eq!(libs.len(), 1);
-        let desc = &libs[0];
-        let model = desc.new_model();
-        model.process_params()?;
-        let mut instance = model.new_instance();
-        let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
-        for v in [-2.3f64, 0.5, 3.25] {
-            let (x, y) = (2.0 * v, 0.5 * v + 3.0);
-            let current = v % 2.0 + 10.0 * (7.5 % (v + 3.0)) + 100.0 * (x % y);
-            let conductance =
-                1.0 - 10.0 * (7.5 / (v + 3.0)).trunc() + 100.0 * (2.0 - 0.5 * (x / y).trunc());
-            sim.clear();
-            sim.set_voltage("a", v);
-            sim.set_voltage("b", 0.0);
-            instance.eval(&model, &mut sim, EvalFlags::empty());
-            instance.load_dae(&model, &mut sim);
-            let (i, g) = (sim.read_residual("a").0, sim.read_jacobian("a", "a").0);
-            assert!((i - current).abs() < 1e-10, "compact = {compact}, V = {v}: I = {i}");
-            assert!(
-                (g - conductance).abs() < 1e-10,
-                "compact = {compact}, V = {v}: g = {g}, expected {conductance}"
-            );
         }
     }
     Ok(())
@@ -2952,9 +2704,7 @@ module string_range(p, n);
     analog I(p, n) <+ 1e-3 * V(p, n);
 endmodule
 "#;
-    let root_file: Utf8PathBuf =
-        Utf8PathBuf::try_from(std::env::temp_dir())?.join("openvaf_string_param_range_test.va");
-    std::fs::write(&root_file, src)?;
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
     let cases: [(&str, &'static std::ffi::CStr, bool); 13] = [
         ("one", c"only", true),
         ("one", c"other", false),
@@ -2971,6 +2721,11 @@ endmodule
         ("both", c"dd", false),
     ];
     for compact in [true, false] {
+        // A file of its own for each pass: a library loaded from the same path again is the
+        // one already loaded.
+        let root_file =
+            tmp_dir.join(format!("openvaf_string_param_range_compact_{compact}_test.va"));
+        std::fs::write(&root_file, src)?;
         let desc = &compile_and_load_modules(&root_file, compact)[0];
         for (name, val, allowed) in cases {
             let model = desc.new_model();
@@ -3014,16 +2769,19 @@ harness! {
         Test::new("string_param_range", &string_param_range_test),
         Test::new("indirect_opamp", &indirect_opamp_test),
         Test::new("step_events", &step_events_test),
-        Test::new("bitwise_negation", &bitwise_negation_test),
-        Test::new("shift_right_constant", &shift_right_constant_test),
+        Test::new("bitwise_negation", &math::bitwise_negation),
+        Test::new("shift_right_constant", &math::shift_right_constant),
+        Test::new("shift_out_of_range", &math::shift_out_of_range),
         Test::new("integer_edges", &integer_edges_test),
         Test::new("analysis_list", &analysis_list_test),
+        Test::new("clog2", &math::clog2),
         Test::new("clog2_rtoi_itor", &clog2_rtoi_itor_test),
         Test::new("conversions_out_of_range", &conversions::out_of_range),
         Test::new("conversions_every_real", &conversions::every_real),
-        Test::new("ceil_hypot", &ceil_hypot_test),
-        Test::new("atan2_derivative", &atan2_derivative_test),
-        Test::new("real_modulus_derivative", &real_modulus_derivative_test),
+        Test::new("ceil_hypot", &math::ceil_hypot),
+        Test::new("expm1_ln1p", &math::expm1_ln1p),
+        Test::new("atan2_derivative", &math::atan2_derivative),
+        Test::new("real_modulus_derivative", &math::real_modulus_derivative),
         Test::new("slew", &slew_test),
         Test::new("last_crossing", &last_crossing_test),
         Test::new("transition", &transition_test),
@@ -3182,6 +2940,8 @@ harness! {
         Test::new("laplace_nd_more_zeros", &laplace::nd_more_zeros),
         Test::new("laplace_nd_more_zeros_2", &laplace::nd_more_zeros_2),
         Test::new("laplace_zd_no_poles", &laplace::zd_no_poles),
+        Test::new("laplace_nd_zero_top", &laplace::nd_zero_top),
+        Test::new("laplace_nd_zero_top_den", &laplace::nd_zero_top_den),
         Test::new("laplace_zp_null_zeros", &laplace::zp_null_zeros),
         Test::new("laplace_zd_null_zeros", &laplace::zd_null_zeros),
         Test::new("table_model_one_input", &table_model::one_input),

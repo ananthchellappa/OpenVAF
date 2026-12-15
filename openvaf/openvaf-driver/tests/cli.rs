@@ -387,6 +387,24 @@ endmodule
     Ok(())
 }
 
+/// Code from automatic differentiation carries the fast-math flags reassoc,
+/// arcp and contract. It must not carry nnan.
+fn fast_math_flags() -> Result {
+    let sh = xshell::Shell::new().unwrap();
+    sh.change_dir(project_root());
+    let openvaf = cargo_bin("openvaf-r");
+    let out = target_dir().join("diode_fast_math.osdi");
+    let ir = xshell::cmd!(
+        sh,
+        "{openvaf} -O 0 --dump-unopt-ir integration_tests/DIODE/diode.va -o {out}"
+    )
+    .read()?;
+    sh.remove_path(&out)?;
+    assert!(ir.contains("fmul reassoc arcp contract double"), "no contractable fmul");
+    assert!(!ir.contains("reassoc nnan arcp"), "nnan is set");
+    Ok(())
+}
+
 /// Whether a WebAssembly linker can be found, the same way the linker crate
 /// looks for one (OPENVAF_WASM_LD, $EMSDK/upstream/bin/wasm-ld, wasm-ld).
 fn have_wasm_ld() -> bool {
@@ -442,13 +460,61 @@ fn link_diode_wasm() -> Result {
     Ok(())
 }
 
+/// `-D NAME=VALUE` defines the macro NAME with the text VALUE, `-D NAME` defines it without
+/// a text. The expansion that `--print-expansion` prints is what the compiler goes on with.
+fn define_macro() -> Result {
+    const SRC: &str = r#"`ifndef G
+`define G 1.0
+`endif
+module res(a, b);
+    inout a, b;
+    electrical a, b;
+`ifdef FLAG
+    analog I(a, b) <+ 2.0 * `G * V(a, b);
+`else
+    analog I(a, b) <+ `G * V(a, b);
+`endif
+endmodule
+"#;
+    let openvaf = cargo_bin("openvaf-r");
+    let dir = target_dir().join("cli_define_macro");
+    std::fs::create_dir_all(&dir)?;
+    let source = dir.join("res.va");
+    std::fs::write(&source, SRC)?;
+    for (flags, contribution) in [
+        (&[][..], "I(a,b)<+1.0*V(a,b);"),
+        (&["-D", "FLAG"][..], "I(a,b)<+2.0*1.0*V(a,b);"),
+        (&["-D", "G=3.0"][..], "I(a,b)<+3.0*V(a,b);"),
+        (&["-D", "FLAG=1"][..], "I(a,b)<+2.0*1.0*V(a,b);"),
+        (&["-D", "FLAG", "-D", "G=3.0"][..], "I(a,b)<+2.0*3.0*V(a,b);"),
+        // the text of a macro is source text: it may hold an operator and a space
+        (&["-D", "G=(1.5 + 1.5)"][..], "I(a,b)<+(1.5+1.5)*V(a,b);"),
+    ] {
+        let out = std::process::Command::new(&openvaf)
+            .args(flags)
+            .arg("--print-expansion")
+            .arg(&source)
+            .output()?;
+        let expansion: String = String::from_utf8_lossy(&out.stdout).split_whitespace().collect();
+        assert!(
+            out.status.success() && expansion.contains(contribution),
+            "{flags:?}: expected {contribution} in\n{expansion}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 harness! {
     Test::new("cli::link_diode", &link_diode),
     Test::new("cli::exit_status", &exit_status),
     Test::new("cli::event_value_lints", &event_value_lints),
     Test::new("cli::undeclared_net_lint", &undeclared_net_lint),
     Test::new("cli::output_not_writable", &output_not_writable),
+    Test::new("cli::define_macro", &define_macro),
     Test::new("cli::link_diode_wasm", &link_diode_wasm),
+    Test::new("cli::fast_math_flags", &fast_math_flags),
     Test::from_list(
         "cli::smoke_test",
          &smoke_test,

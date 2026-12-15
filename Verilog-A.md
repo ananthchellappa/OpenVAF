@@ -105,12 +105,14 @@ One construct keeps hidden state without `-s` as well: the reset of `idt(expr, i
 
 See the tests and demos in VACASK to find out more. 
 
+Macros can be defined on the command line. `-D NAME=VALUE` defines the macro `NAME` with the text `VALUE`, just like `` `define NAME VALUE `` at the top of the root file. The text may contain operators and spaces, and a macro with arguments works too (`-D "SUM(x,y)=(x)+(y)"`). `-D NAME` defines the macro without a text, just like `` `define NAME ``: `` `ifdef NAME `` is true and `` `NAME `` expands to nothing. A `` `define `` of the same name in the source overrides the command line with the `macro_overwritten` warning. To make a value in the source a default that the command line can override, guard it with `` `ifndef NAME ``. 
+
 The compilers that this document compares with
 ==============================================
 Where a section says what was there "before", that is this compiler at the commit before the change. Two other compilers are named:
 
 - **The release v24.0.2mob** is the binary release of 25 August 2026 of the repository `OpenVAF/OpenVAF-Reloaded` (its branch `mob`). That repository is not the upstream of this fork. The two have most of their code in common and not all of it: the release has noise tables of its own, for instance, where upstream's branch refuses them. What the release does was measured with its binary. Nothing here concludes from the release what upstream's branch does.
-- **Upstream's branch `mb-experimental`** is that of `OpenVAF-Reloaded/OpenVAF`, the upstream of this fork. What a section says of it was read in its source as it was when the section was written (up to its commit `cdade270`, from which this fork continues); it was not built.
+- **Upstream's branch `mb-experimental`** is that of `OpenVAF-Reloaded/OpenVAF`, the upstream of this fork. What a section says of it was read in its source as it was when the section was written (up to its commit `cdade270`, from which the work described here started); it was not built. Since then upstream has taken 14 of the corrections of this fork in, and this fork has taken upstream's branch in as it was at its commit `dbfb4a37` (15 December 2026): the built-in functions `expm1()` and `ln1p()`, the spellings `$min`, `$max` and `$abs`, and `ddx()` by `$abstime` come from there.
 
 Monitored events
 ================
