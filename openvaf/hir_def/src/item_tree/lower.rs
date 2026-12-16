@@ -13,8 +13,8 @@ use super::{
     ArrayDims, ArrayElem, Block, Branch, BranchElem, BranchKind, BusDecl, Discipline,
     DisciplineAttr, DisciplineAttrKind, Domain, Function, FunctionArg, FunctionItem, Genvar,
     Instantiation, ItemTree, ItemTreeDiagnostic, ItemTreeId, Module, ModuleItem, NamedEvent,
-    Nature, NatureAttr, NatureRef, NatureRefKind, Net, Node, Param, Port, RangeOwner, RootItem,
-    Var, MAX_ARRAY_LEN, MAX_ARRAY_PARAM_LEN,
+    Nature, NatureAttr, NatureRef, NatureRefKind, Net, Node, NodeTypeDecl, Param, Port, RangeOwner,
+    RootItem, Var, MAX_ARRAY_LEN, MAX_ARRAY_PARAM_LEN,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
@@ -636,36 +636,49 @@ impl Ctx {
         }
     }
 
-    /// Post-pass run once a module's `buses` registry is fully known: a bus that is
-    /// declared more than once (a port in its port direction declaration and in its port
-    /// type declaration) has the same range in every declaration. "the range specification
-    /// between the two declarations of a port shall be identical" (Verilog-AMS 2023,
-    /// 6.5.2): each declaration with another range than the first one of its bus is
-    /// reported. The bits of a bus are counted from the left of its range where an
-    /// instance connects a bus port and where a vector branch has the bus as a terminal,
-    /// and the range that is held against is that of the first declaration: with two
-    /// ranges the nets would follow the order of two declarations.
+    /// Post-pass run once a module's `buses` registry is fully known: a bus port has the
+    /// same range in its port direction declaration and in its port type declarations.
+    /// "If a port is declared as a vector, the range specification between the two
+    /// declarations of a port shall be identical." (Verilog-AMS 2023, 6.5.2) Of a bus
+    /// with a port direction declaration, each declaration with another range than the
+    /// first one is reported. The bits of a bus are counted from the left of its range
+    /// where an instance connects a bus port and where a vector branch has the bus as a
+    /// terminal, and the range that is held against is that of the first declaration:
+    /// with two ranges the nets would follow the order of two declarations.
     ///
-    /// Two ranges that leave a bit of the bus without a discipline (`input [0:3] d;
-    /// electrical [0:1] d;`) are an error of that bit already (`no discipline for net
-    /// 'd[2]'`), and are not reported here as well.
+    /// The sentence is about a port and its two kinds of declaration, and nothing else
+    /// is held against a range here: not a `ground` declaration, which may name some of
+    /// the bits of a bus (`electrical [0:3] g; ground [0:1] g;`), and not the
+    /// declarations of a bus that has no port direction declaration.
     fn check_bus_ranges(&mut self, buses: &[BusDecl], nodes: &TiVec<LocalNodeId, Node>) {
+        // What each entry of `buses` was made for, which is one of the declarations of
+        // its bits: a port direction declaration (`Some(true)`), a declaration of a
+        // discipline or of a net type (`Some(false)`), or a `ground` declaration (`None`).
+        let direction: Vec<Option<bool>> = buses
+            .iter()
+            .map(|bus| {
+                let bit = bus.bit_name(bus.min_max().0);
+                let node = nodes.iter().find(|node| node.name == bit)?;
+                let decl = node.decls.iter().find(|decl| decl.ast_id(&self.tree) == bus.ast_id)?;
+                (!decl.is_gnd(&self.tree)).then_some(matches!(decl, NodeTypeDecl::Port(_)))
+            })
+            .collect();
         for (pos, bus) in buses.iter().enumerate() {
-            let Some(first) = buses[..pos].iter().find(|first| first.base_name == bus.base_name)
-            else {
+            // the declarations of this bus that are held against each other
+            let of_bus = |other: &usize| {
+                direction[*other].is_some() && buses[*other].base_name == bus.base_name
+            };
+            if !of_bus(&pos) {
+                continue;
+            }
+            let Some(first) = (0..pos).find(of_bus).map(|first| &buses[first]) else {
                 continue;
             };
             if (first.msb, first.lsb) == (bus.msb, bus.lsb) {
                 continue;
             }
-            let no_discipline = |bus: &BusDecl| {
-                let (lo, hi) = bus.min_max();
-                (lo..=hi).map(|bit| bus.bit_name(bit)).any(|bit| {
-                    let node = nodes.iter().find(|node| node.name == bit);
-                    node.is_some_and(|node| node.discipline(&self.tree).is_none())
-                })
-            };
-            if no_discipline(first) || no_discipline(bus) {
+            // a port: one of them is a port direction declaration
+            if !(0..buses.len()).filter(of_bus).any(|other| direction[other] == Some(true)) {
                 continue;
             }
             self.tree.diagnostics.push(ItemTreeDiagnostic::BusRanges {

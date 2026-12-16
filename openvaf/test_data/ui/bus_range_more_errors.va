@@ -1,0 +1,37 @@
+`include "disciplines.vams"
+
+// The range of a bus port in its declarations (see bus_range_errors.va), where a line has
+// the range error and errors of the nets as well. The range error comes first.
+
+// three declarations, the discipline twice with the same range, which is not that of the
+// port direction declaration: the range error for each of the two, and the second
+// discipline of every bit
+module range_three_same_twice(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [3:0] a;
+    electrical [3:0] a;
+    electrical c;
+    analog I(a[0], c) <+ 1m*V(a[3], c);
+endmodule
+
+// three declarations, the third with the range of the first: the range error for the
+// second one alone
+module range_three_back(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [3:0] a;
+    electrical [0:3] a;
+    electrical c;
+    analog I(a[0], c) <+ 1m*V(a[3], c);
+endmodule
+
+// the same size, shifted by one, the discipline first: the range error, and the bit that is
+// left without a discipline, both at the port direction declaration
+module range_shifted_discipline_first(a, c);
+    electrical [1:4] a;
+    inout [0:3] a;
+    inout c;
+    electrical c;
+    analog I(a[1], c) <+ 1m*V(a[1], c);
+endmodule

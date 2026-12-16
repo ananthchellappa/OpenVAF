@@ -1,3 +1,14 @@
+error: the declarations of 'd' have different ranges: [0:3] and [0:1]
+  --> /bus_port_width_mismatch.va:6:5
+  |
+4 |     input [0:3] d;
+  |     ------------- help: 'd' was first declared with the range [0:3]
+5 |     output out;
+6 |     electrical [0:1] d;
+  |     ^^^^^^^^^^^^^^^^^^^ 'd' is declared with the range [0:1]
+  |
+  = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
 error: no discipline for net 'd[2]'
   --> /bus_port_width_mismatch.va:4:5
   |

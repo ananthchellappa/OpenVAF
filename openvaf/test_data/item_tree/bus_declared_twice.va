@@ -1,0 +1,54 @@
+// A bus with more than one declaration, where the declarations are not held against each
+// other (ui/bus_range_errors.va has the rule): a `ground` declaration that names some of
+// the bits, and a bus that is no port. Which nets there are, which of them are ground, and
+// the range of the bus, which is that of the declaration that comes first: the vector branch
+// of each bus (`bg` of `g`) has one element for each net of that range, from its left.
+module test(a, p, q, r);
+    inout a;
+    electrical a;
+    // ground behind the discipline, and ahead of it
+    electrical [0:3] g;
+    ground [0:1] g;
+    ground [0:1] h;
+    electrical [0:3] h;
+    // ground the other way round, behind and ahead
+    electrical [0:3] i;
+    ground [3:0] i;
+    ground [3:0] j;
+    electrical [0:3] j;
+    // one bit is ground
+    electrical [0:3] k;
+    ground [1:1] k;
+    // ground names a bit beyond the nets of the discipline
+    electrical [0:3] l;
+    ground [3:4] l;
+    // a port: ground behind its two declarations, between them, and ahead of them
+    inout [0:3] p;
+    electrical [0:3] p;
+    ground [0:1] p;
+    inout [0:3] q;
+    ground [0:1] q;
+    electrical [0:3] q;
+    ground [0:1] r;
+    inout [0:3] r;
+    electrical [0:3] r;
+    // no port: two pieces, the longer range first, the shorter range first
+    electrical [0:1] w;
+    electrical [2:3] w;
+    electrical [0:3] x;
+    electrical [0:1] x;
+    electrical [0:1] y;
+    electrical [0:3] y;
+    branch (g) bg;
+    branch (h) bh;
+    branch (i) bi;
+    branch (j) bj;
+    branch (k) bk;
+    branch (l) bl;
+    branch (p) bp;
+    branch (q) bq;
+    branch (r) br;
+    branch (w) bw;
+    branch (x) bx;
+    branch (y) by;
+endmodule

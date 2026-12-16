@@ -1,0 +1,193 @@
+error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   --> /bus_range_errors.va:19:5
+   |
+18 | module range_head_body(inout [0:3] a, inout c);
+   |                        ------------- help: 'a' was first declared with the range [0:3]
+19 |     electrical [3:0] a; // error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [3:0]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:3] and [4:5]
+   --> /bus_range_errors.va:29:5
+   |
+26 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+   .
+29 |     electrical [4:5] a; // error: the declarations of 'a' have different ranges: [0:3] and [4:5]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [4:5]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:3] and [0:1]
+   --> /bus_range_errors.va:38:5
+   |
+36 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+37 |     inout c;
+38 |     electrical [0:1] a; // error: the declarations of 'a' have different ranges: [0:3] and [0:1]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [0:1]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:3] and [2:3]
+   --> /bus_range_errors.va:39:5
+   |
+36 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+   .
+39 |     electrical [2:3] a; // error: the declarations of 'a' have different ranges: [0:3] and [2:3]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [2:3]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:1] and [0:3]
+   --> /bus_range_errors.va:47:5
+   |
+46 |     electrical [0:1] a;
+   |     ------------------- help: 'a' was first declared with the range [0:1]
+47 |     inout [0:3] a; // error: the declarations of 'a' have different ranges: [0:1] and [0:3]
+   |     ^^^^^^^^^^^^^ 'a' is declared with the range [0:3]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:1] and [2:3]
+   --> /bus_range_errors.va:49:5
+   |
+46 |     electrical [0:1] a;
+   |     ------------------- help: 'a' was first declared with the range [0:1]
+   .
+49 |     electrical [2:3] a; // error: the declarations of 'a' have different ranges: [0:1] and [2:3]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [2:3]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:3] and [1:4]
+   --> /bus_range_errors.va:59:5
+   |
+57 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+58 |     inout c;
+59 |     electrical [1:4] a; // error: the declarations of 'a' have different ranges: [0:3] and [1:4]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [1:4]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [-2:1] and [1:-2]
+   --> /bus_range_errors.va:68:5
+   |
+66 |     inout [-2:1] a;
+   |     -------------- help: 'a' was first declared with the range [-2:1]
+67 |     inout c;
+68 |     electrical [1:-2] a; // error: the declarations of 'a' have different ranges: [-2:1] and [1:-2]
+   |     ^^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [1:-2]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:0] and [1:1]
+   --> /bus_range_errors.va:77:5
+   |
+75 |     inout [0:0] a;
+   |     ------------- help: 'a' was first declared with the range [0:0]
+76 |     inout c;
+77 |     electrical [1:1] a; // error: the declarations of 'a' have different ranges: [0:0] and [1:1]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [1:1]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   --> /bus_range_errors.va:84:5
+   |
+ 2 | `define BOTH(n) inout [0:3] n; electrical [3:0] n;
+   |                 ------------- help: 'a' was first declared with the range [0:3]
+   .
+84 |     `BOTH(a) // error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   |     ^^^^^^^^ 'a' is declared with the range [3:0]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'b' have different ranges: [0:3] and [3:0]
+   --> /bus_range_errors.va:86:5
+   |
+85 |     inout `UP b;
+   |     ----------- help: 'b' was first declared with the range [0:3]
+86 |     electrical `DOWN b; // error: the declarations of 'b' have different ranges: [0:3] and [3:0]
+   |     ^^^^^^^^^^^^^^^^^^^ 'b' is declared with the range [3:0]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   --> /bus_range_errors.va:95:5
+   |
+95 |     electrical [3:0] a; // error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [3:0]
+   |
+   --> /bus_range_ports.inc:1:5
+   |
+ 1 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: no discipline for net 'a[0]'
+   --> /bus_range_errors.va:56:22
+   |
+56 | module range_shifted(a, c); // error: no discipline for net 'a[0]'
+   |                      ^ 'a[0]' is missing a discipline
+   |
+   = info: disciplineless nets are digital and therefore not supported in Verilog-A
+   = help: add a discipline with 'electrical a[0]'
+
+error: no discipline for net 'a[0]'
+   --> /bus_range_errors.va:74:22
+   |
+74 | module range_one_bit(a, c); // error: no discipline for net 'a[0]'
+   |                      ^ 'a[0]' is missing a discipline
+   |
+   = info: disciplineless nets are digital and therefore not supported in Verilog-A
+   = help: add a discipline with 'electrical a[0]'
+
+error: no discipline for net 'g[4]'
+    --> /bus_range_errors.va:119:5
+    |
+119 |     ground [3:4] g; // error: no discipline for net 'g[4]'
+    |     ^^^^^^^^^^^^^^^ 'g[4]' is missing a discipline
+    |
+    = info: disciplineless nets are digital and therefore not supported in Verilog-A
+    = help: add a discipline with 'electrical g[4]'
+
+error: multiple discipline declarations for net 'w[1]'
+    --> /bus_range_errors.va:137:5
+    |
+136 |     electrical [0:1] w;
+    |     ------------------- first declared here
+137 |     electrical [1:2] w; // error: multiple discipline declarations for net 'w[1]'
+    |     ^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error[L016]: no direction declared for port 'w[0]'
+    --> /bus_range_errors.va:143:34
+    |
+143 | module head_port_no_direction(a, w); // error: no direction declared for port 'w[0]'
+    |                                  ^ 'w[0]' is declared here without direction
+    |
+    = if port_without_direction is set to warn/allow the direciton will be set to 'inout'.
+    = note: port directions are always required by the language standard.
+    = port_without_direction is set to deny by default
+      use a CLI argument or an attribute to overwrite
+
+error: bus bit-select index out of range
+    --> /bus_range_errors.va:111:34
+    |
+111 |     analog I(a, g[0]) <+ 1m*V(a, g[3]); // error: bus bit-select index out of range
+    |                                  ^^^^ index 3 out of range
+    |
+    = help: this bus was declared with width [0:1]
+
+error: bus bit-select index out of range
+    --> /bus_range_errors.va:129:34
+    |
+129 |     analog I(a, w[0]) <+ 1m*V(a, w[3]); // error: bus bit-select index out of range
+    |                                  ^^^^ index 3 out of range
+    |
+    = help: this bus was declared with width [0:1]
+

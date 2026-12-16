@@ -120,9 +120,8 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         },
                     ])
                     .with_notes(vec![
-                        "help: a bus has the same range in all of its declarations: a port in \
-                         its port direction declaration and in its port type declaration \
-                         (Verilog-AMS 2023, 6.5.2)"
+                        "help: a port that is a bus has the same range in its port direction \
+                         declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)"
                             .to_owned(),
                     ])
             }

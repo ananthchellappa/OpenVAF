@@ -1,0 +1,116 @@
+error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   --> /bus_range_more_errors.va:12:5
+   |
+10 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+11 |     inout c;
+12 |     electrical [3:0] a;
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [3:0]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   --> /bus_range_more_errors.va:13:5
+   |
+10 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+   .
+13 |     electrical [3:0] a;
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [3:0]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   --> /bus_range_more_errors.va:23:5
+   |
+21 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+22 |     inout c;
+23 |     electrical [3:0] a;
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [3:0]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [1:4] and [0:3]
+   --> /bus_range_more_errors.va:33:5
+   |
+32 |     electrical [1:4] a;
+   |     ------------------- help: 'a' was first declared with the range [1:4]
+33 |     inout [0:3] a;
+   |     ^^^^^^^^^^^^^ 'a' is declared with the range [0:3]
+   |
+   = help: a port that is a bus has the same range in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: multiple discipline declarations for net 'a[0]'
+   --> /bus_range_more_errors.va:13:5
+   |
+12 |     electrical [3:0] a;
+   |     ------------------- first declared here
+13 |     electrical [3:0] a;
+   |     ^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: multiple discipline declarations for net 'a[1]'
+   --> /bus_range_more_errors.va:13:5
+   |
+12 |     electrical [3:0] a;
+   |     ------------------- first declared here
+13 |     electrical [3:0] a;
+   |     ^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: multiple discipline declarations for net 'a[2]'
+   --> /bus_range_more_errors.va:13:5
+   |
+12 |     electrical [3:0] a;
+   |     ------------------- first declared here
+13 |     electrical [3:0] a;
+   |     ^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: multiple discipline declarations for net 'a[3]'
+   --> /bus_range_more_errors.va:13:5
+   |
+12 |     electrical [3:0] a;
+   |     ------------------- first declared here
+13 |     electrical [3:0] a;
+   |     ^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: multiple discipline declarations for net 'a[0]'
+   --> /bus_range_more_errors.va:24:5
+   |
+23 |     electrical [3:0] a;
+   |     ------------------- first declared here
+24 |     electrical [0:3] a;
+   |     ^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: multiple discipline declarations for net 'a[1]'
+   --> /bus_range_more_errors.va:24:5
+   |
+23 |     electrical [3:0] a;
+   |     ------------------- first declared here
+24 |     electrical [0:3] a;
+   |     ^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: multiple discipline declarations for net 'a[2]'
+   --> /bus_range_more_errors.va:24:5
+   |
+23 |     electrical [3:0] a;
+   |     ------------------- first declared here
+24 |     electrical [0:3] a;
+   |     ^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: multiple discipline declarations for net 'a[3]'
+   --> /bus_range_more_errors.va:24:5
+   |
+23 |     electrical [3:0] a;
+   |     ------------------- first declared here
+24 |     electrical [0:3] a;
+   |     ^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: no discipline for net 'a[0]'
+   --> /bus_range_more_errors.va:33:5
+   |
+33 |     inout [0:3] a;
+   |     ^^^^^^^^^^^^^ 'a[0]' is missing a discipline
+   |
+   = info: disciplineless nets are digital and therefore not supported in Verilog-A
+   = help: add a discipline with 'electrical a[0]'
+

@@ -60,9 +60,11 @@ pub enum ItemTreeDiagnostic {
     /// (Verilog-AMS 2023, 3.12). `hi` and `lo` are the buses as they are declared: the
     /// name, `msb` and `lsb`. Once for a declaration, whatever the number of its names.
     VectorBranchSizes { ast_id: ErasedAstId, hi: (Name, i32, i32), lo: (Name, i32, i32) },
-    /// A bus that is declared twice with two ranges (`inout [0:3] a; electrical [3:0] a;`):
+    /// A bus port that is declared with two ranges (`inout [0:3] a; electrical [3:0] a;`):
     /// "the range specification between the two declarations of a port shall be identical"
     /// (Verilog-AMS 2023, 6.5.2). The range is the same if its bounds have the same values.
+    /// A `ground` declaration and a bus without a port direction declaration are not held
+    /// against a range.
     /// `first` is the declaration that comes first and its range (`msb`, `lsb`), `ast_id`
     /// and `range` are those of the declaration that is reported. The bits of a bus are
     /// counted from the left of its range (the ports of an instance, the elements of a
