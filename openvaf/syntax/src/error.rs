@@ -76,6 +76,14 @@ pub enum SyntaxError {
     InstanceIndex {
         range: TextRange,
     },
+    /// An indexed part select (`a[0+:2]`, `br[3-:4]`: "constant_base_expression +:
+    /// width_constant_expression", Verilog-AMS 2023, A.8.4 `constant_range_expression`)
+    /// where a part of a bus or a range is written: as a terminal of a branch, behind
+    /// the name of a branch and in a port connection. It is not supported. `range` is that
+    /// of the brackets.
+    IndexedPartSelect {
+        range: TextRange,
+    },
     IllegalInfToken {
         range: TextRange,
     },
@@ -153,6 +161,7 @@ impl_display! {
         EventArray{name, ..} => "named event '{}' is declared as an array, which is not supported", name;
         HierarchicalEventName{..} => "a hierarchical name of a named event is not supported";
         InstanceIndex{..} => "the index of an instance in a path must be an integer number";
+        IndexedPartSelect{..} => "an indexed part select (`+:`, `-:`) is not supported here; write both bounds, `[left:right]`";
         IllegalInfToken{..} => "unexpected token 'inf'; expected an expression";
         UnitsExpectedStringLiteral{..} => "'units' attribute must be a string literal";
         IllegalDisciplineAttrIdent{..} => "illegal discipline attribute identifier!";

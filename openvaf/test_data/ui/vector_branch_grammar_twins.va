@@ -1,0 +1,296 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12 and Syntax 3-9), the rest of the declaration: a
+// part of a bus as a terminal, a bit that a constant expression selects, and a range on
+// the name of the branch. Twins that compile without a diagnostic and have the same MIR
+// (test `vector_branch_grammar_twins` of hir_lower). `<name>` has the form, `<name>_ref`
+// has its elements written out by hand as branches between the nets that they join, under
+// the names of the elements (`\br[5] `).
+// The MIR does not name the nodes: which nets an element joins is checked on the item tree
+// (item_tree/vector_branch_parts.va, item_tree/vector_branch_named_ranges.va) and on the
+// compiled modules (`vector_branch` in openvaf/tests).
+
+// Two parts: `br[0]` joins the leftmost nets as they are written, `a[1]` and `b[3]`.
+module vg_parts(a, b);
+    inout [0:3] a, b;
+    electrical [0:3] a, b;
+    parameter real g = 1m;
+    branch (a[1:2], b[3:2]) br;
+    analog begin
+        I(br[0]) <+ g*1*V(br[0]);
+        I(br[1]) <+ g*2*V(br[1]);
+    end
+endmodule
+
+module vg_parts_ref(a, b);
+    inout [0:3] a, b;
+    electrical [0:3] a, b;
+    parameter real g = 1m;
+    branch (a[1], b[3]) \br[0] ;
+    branch (a[2], b[2]) \br[1] ;
+    analog begin
+        I(\br[0] ) <+ g*1*V(\br[0] );
+        I(\br[1] ) <+ g*2*V(\br[1] );
+    end
+endmodule
+
+// A part and a scalar net, in a loop on a genvar, with a charge.
+module vg_scalar(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    genvar i;
+    branch (a[3:1], c) bs;
+    analog begin
+        for (i = 0; i < 3; i = i + 1)
+            I(bs[i]) <+ (i + 1)*1m*V(bs[i]) + ddt((i + 1)*1p*V(bs[i]));
+    end
+endmodule
+
+module vg_scalar_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (a[3], c) \bs[0] ;
+    branch (a[2], c) \bs[1] ;
+    branch (a[1], c) \bs[2] ;
+    analog begin
+        I(\bs[0] ) <+ 1*1m*V(\bs[0] ) + ddt(1*1p*V(\bs[0] ));
+        I(\bs[1] ) <+ 2*1m*V(\bs[1] ) + ddt(2*1p*V(\bs[1] ));
+        I(\bs[2] ) <+ 3*1m*V(\bs[2] ) + ddt(3*1p*V(\bs[2] ));
+    end
+endmodule
+
+// A part to the ground, with potential contributions: the flow of every element is an
+// unknown.
+module vg_gnd(a);
+    inout [0:3] a;
+    electrical [0:3] a;
+    parameter real r = 1k;
+    genvar i;
+    branch (a[2:3]) bg;
+    analog begin
+        for (i = 0; i < 2; i = i + 1)
+            V(bg[i]) <+ r*(i + 1)*I(bg[i]) + 0.5*i;
+    end
+endmodule
+
+module vg_gnd_ref(a);
+    inout [0:3] a;
+    electrical [0:3] a;
+    parameter real r = 1k;
+    branch (a[2]) \bg[0] ;
+    branch (a[3]) \bg[1] ;
+    analog begin
+        V(\bg[0] ) <+ r*1*I(\bg[0] ) + 0.5*0;
+        V(\bg[1] ) <+ r*2*I(\bg[1] ) + 0.5*1;
+    end
+endmodule
+
+// A range on the name that rises: `br[1]` is the leftmost pair, `a[0]` and `b[3]`.
+module vg_up(a, b);
+    inout [0:3] a;
+    inout [3:0] b;
+    electrical [0:3] a;
+    electrical [3:0] b;
+    parameter real g = 1m;
+    genvar i;
+    branch (a, b) br[1:4];
+    analog begin
+        for (i = 1; i < 5; i = i + 1)
+            I(br[i]) <+ g*i*V(br[i]);
+    end
+endmodule
+
+module vg_up_ref(a, b);
+    inout [0:3] a;
+    inout [3:0] b;
+    electrical [0:3] a;
+    electrical [3:0] b;
+    parameter real g = 1m;
+    branch (a[0], b[3]) \br[1] ;
+    branch (a[1], b[2]) \br[2] ;
+    branch (a[2], b[1]) \br[3] ;
+    branch (a[3], b[0]) \br[4] ;
+    analog begin
+        I(\br[1] ) <+ g*1*V(\br[1] );
+        I(\br[2] ) <+ g*2*V(\br[2] );
+        I(\br[3] ) <+ g*3*V(\br[3] );
+        I(\br[4] ) <+ g*4*V(\br[4] );
+    end
+endmodule
+
+// A range on the name that falls: `br[7]` is the leftmost pair. A flow and a potential
+// contribution, and probes.
+module vg_down(a, b, out);
+    inout [0:3] a, b;
+    inout out;
+    electrical [0:3] a, b;
+    electrical out;
+    branch (a, b) br[7:4];
+    analog begin
+        I(br[7]) <+ 1m*V(br[7]);
+        V(br[4]) <+ 1k*I(br[4]) + 0.25;
+        I(out) <+ 2m*V(br[6]) + 3m*V(br[5]);
+    end
+endmodule
+
+module vg_down_ref(a, b, out);
+    inout [0:3] a, b;
+    inout out;
+    electrical [0:3] a, b;
+    electrical out;
+    branch (a[0], b[0]) \br[7] ;
+    branch (a[1], b[1]) \br[6] ;
+    branch (a[2], b[2]) \br[5] ;
+    branch (a[3], b[3]) \br[4] ;
+    analog begin
+        I(\br[7] ) <+ 1m*V(\br[7] );
+        V(\br[4] ) <+ 1k*I(\br[4] ) + 0.25;
+        I(out) <+ 2m*V(\br[6] ) + 3m*V(\br[5] );
+    end
+endmodule
+
+// A loop on a genvar over a named range of a part against a scalar net: the loop runs
+// against the range, `br[2]` is `a[3]`.
+module vg_loop(a, c);
+    inout [0:4] a;
+    inout c;
+    electrical [0:4] a;
+    electrical c;
+    genvar i;
+    branch (a[3:1], c) br[2:0];
+    analog begin
+        for (i = 0; i < 3; i = i + 1)
+            I(br[i]) <+ (i + 1)*1m*V(br[i]);
+    end
+endmodule
+
+module vg_loop_ref(a, c);
+    inout [0:4] a;
+    inout c;
+    electrical [0:4] a;
+    electrical c;
+    branch (a[3], c) \br[2] ;
+    branch (a[2], c) \br[1] ;
+    branch (a[1], c) \br[0] ;
+    analog begin
+        I(\br[0] ) <+ 1*1m*V(\br[0] );
+        I(\br[1] ) <+ 2*1m*V(\br[1] );
+        I(\br[2] ) <+ 3*1m*V(\br[2] );
+    end
+endmodule
+
+// Two names with two ranges: `p[1]` and `q[4]` are the leftmost pair, `p[4]` and `q[1]`
+// the rightmost.
+module vg_names(a, b);
+    inout [0:3] a, b;
+    electrical [0:3] a, b;
+    branch (a, b) p[1:4], q[4:1];
+    analog begin
+        I(p[1]) <+ 1m*V(q[4]);
+        I(q[1]) <+ 2m*V(p[4]);
+        I(p[2]) <+ 3m*V(p[3]);
+    end
+endmodule
+
+module vg_names_ref(a, b);
+    inout [0:3] a, b;
+    electrical [0:3] a, b;
+    branch (a[0], b[0]) \p[1] ;
+    branch (a[1], b[1]) \p[2] ;
+    branch (a[2], b[2]) \p[3] ;
+    branch (a[3], b[3]) \p[4] ;
+    branch (a[0], b[0]) \q[4] ;
+    branch (a[1], b[1]) \q[3] ;
+    branch (a[2], b[2]) \q[2] ;
+    branch (a[3], b[3]) \q[1] ;
+    analog begin
+        I(\p[1] ) <+ 1m*V(\q[4] );
+        I(\q[1] ) <+ 2m*V(\p[4] );
+        I(\p[2] ) <+ 3m*V(\p[3] );
+    end
+endmodule
+
+// A bit that a constant expression selects: a scalar net. `s` is a branch between two
+// scalar nets, and `br` a vector branch whose elements start at `a[1]`.
+module vg_bit(a, b);
+    inout [0:3] a;
+    inout [0:1] b;
+    electrical [0:3] a;
+    electrical [0:1] b;
+    genvar i;
+    branch (a[1+1], b[4-4]) s;
+    branch (a[2-1], b) br;
+    analog begin
+        I(s) <+ 5m*V(s);
+        for (i = 0; i < 2; i = i + 1)
+            I(br[i]) <+ (i + 1)*1m*V(br[i]);
+    end
+endmodule
+
+module vg_bit_ref(a, b);
+    inout [0:3] a;
+    inout [0:1] b;
+    electrical [0:3] a;
+    electrical [0:1] b;
+    branch (a[2], b[0]) s;
+    branch (a[1], b[0]) \br[0] ;
+    branch (a[1], b[1]) \br[1] ;
+    analog begin
+        I(s) <+ 5m*V(s);
+        I(\br[0] ) <+ 1*1m*V(\br[0] );
+        I(\br[1] ) <+ 2*1m*V(\br[1] );
+    end
+endmodule
+
+// A part of one net is a vector of one element, with a range of one index.
+module vg_one(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (a[3:3], c) br[6:6];
+    analog I(br[6]) <+ 3m*V(br[6]) + ddt(1p*V(br[6]));
+endmodule
+
+module vg_one_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (a[3], c) \br[6] ;
+    analog I(\br[6] ) <+ 3m*V(\br[6] ) + ddt(1p*V(\br[6] ));
+endmodule
+
+// A part with a bus that runs the other way, bounds that are expressions, and a range on
+// the name: `br[-1]` joins `a[0]` and `d[2]`.
+module vg_part_bus(a, d);
+    inout [0:3] a;
+    inout [2:0] d;
+    electrical [0:3] a;
+    electrical [2:0] d;
+    genvar i;
+    branch (a[1-1:4/2], d) br[-1:1];
+    analog begin
+        for (i = -1; i < 2; i = i + 1)
+            V(br[i]) <+ 1k*(i + 2)*I(br[i]);
+    end
+endmodule
+
+module vg_part_bus_ref(a, d);
+    inout [0:3] a;
+    inout [2:0] d;
+    electrical [0:3] a;
+    electrical [2:0] d;
+    branch (a[0], d[2]) \br[-1] ;
+    branch (a[1], d[1]) \br[0] ;
+    branch (a[2], d[0]) \br[1] ;
+    analog begin
+        V(\br[-1] ) <+ 1k*1*I(\br[-1] );
+        V(\br[0] ) <+ 1k*2*I(\br[0] );
+        V(\br[1] ) <+ 1k*3*I(\br[1] );
+    end
+endmodule

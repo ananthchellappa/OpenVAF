@@ -3,7 +3,7 @@ use basedb::{AstIdMap, BaseDB, FileId};
 use syntax::sourcemap::SourceMap;
 use syntax::{Parse, SourceFile};
 
-use super::{ItemTreeDiagnostic, RangeOwner};
+use super::{not_one_index, ItemTreeDiagnostic, NoBusPart, RangeOwner, VectorTerminal};
 use crate::pattern::{REPLICATION_COUNT, REPLICATION_COUNT_HELP};
 
 pub struct ItemTreeDiagnosticWrapped<'a> {
@@ -41,6 +41,13 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                          set the range (`define, or -D on the command line), another parameter \
                          cannot"
                     }
+                    RangeOwner::VectorBranch => {
+                        "help: the range of a vector branch is made of integer literals and \
+                         integer operators and fits in 32 bits: the branches of a module are \
+                         fixed when it is compiled. A macro can set the range (`define, or -D on \
+                         the command line), a parameter cannot; the branch was declared without \
+                         the range"
+                    }
                 };
                 let message = match owner {
                     RangeOwner::Bus => "bus width `[msb:lsb]` is not a constant expression",
@@ -49,6 +56,9 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                     }
                     RangeOwner::ArrayParam => {
                         "the range of an array parameter is not a constant expression"
+                    }
+                    RangeOwner::VectorBranch => {
+                        "the range of a vector branch is not a constant expression"
                     }
                 };
                 Report::error()
@@ -65,10 +75,16 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
             ItemTreeDiagnostic::VectorBranchSizes { ast_id, hi, lo } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
-                let size = |msb: i32, lsb: i32| u64::from(msb.abs_diff(lsb)) + 1;
-                let (hi_name, hi_msb, hi_lsb) = hi;
-                let (lo_name, lo_msb, lo_lsb) = lo;
-                let (hi_size, lo_size) = (size(*hi_msb, *hi_lsb), size(*lo_msb, *lo_lsb));
+                let size = |terminal: &VectorTerminal| {
+                    u64::from(terminal.left.abs_diff(terminal.right)) + 1
+                };
+                // a bus with the range that it is declared with, a part as it is written
+                let with_range = |terminal: &VectorTerminal| match &terminal.part {
+                    Some(part) => part.clone(),
+                    None => format!("{}[{}:{}]", terminal.bus, terminal.left, terminal.right),
+                };
+                let (hi_name, lo_name) = (hi.written(), lo.written());
+                let (hi_size, lo_size) = (size(hi), size(lo));
                 let nets = if hi_size == 1 { "net" } else { "nets" };
                 Report::error()
                     .with_message(format!(
@@ -80,13 +96,108 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         file_id: span.file,
                         range: span.range.into(),
                         message: format!(
-                            "'{hi_name}[{hi_msb}:{hi_lsb}]' has {hi_size} {nets} and \
-                             '{lo_name}[{lo_msb}:{lo_lsb}]' has {lo_size}"
+                            "'{}' has {hi_size} {nets} and '{}' has {lo_size}",
+                            with_range(hi),
+                            with_range(lo)
                         ),
                     }])
                     .with_notes(vec![
                         "help: a vector terminal goes with a scalar net or with a vector net of \
                          the same size (Verilog-AMS 2023, 3.12)"
+                            .to_owned(),
+                    ])
+            }
+            ItemTreeDiagnostic::VectorBranchRange { ast_id, name, range, elements } => {
+                let src_range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(src_range, self.sm);
+                let (msb, lsb) = *range;
+                let indices = u64::from(msb.abs_diff(lsb)) + 1;
+                let of_indices = if indices == 1 { "index" } else { "indices" };
+                let of_elements = if *elements == 1 { "element" } else { "elements" };
+                Report::error()
+                    .with_message(format!(
+                        "the range [{msb}:{lsb}] of the vector branch '{name}' has {indices} \
+                         {of_indices} for {elements} {of_elements}"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("'{name}' has {elements} {of_elements}"),
+                    }])
+                    .with_notes(vec![
+                        "help: the range of a vector branch has one index for each of its \
+                         elements; a branch without a range is indexed from 0"
+                            .to_owned(),
+                    ])
+            }
+            ItemTreeDiagnostic::ScalarBranchRange { ast_id, name, range } => {
+                let src_range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(src_range, self.sm);
+                let (msb, lsb) = *range;
+                Report::error()
+                    .with_message(format!(
+                        "the branch '{name}' has the range [{msb}:{lsb}] and no vector terminal"
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: format!("'{name}' is a scalar branch"),
+                    }])
+                    .with_notes(vec![
+                        "help: only a vector branch has a range (Verilog-AMS 2023, 3.12)"
+                            .to_owned(),
+                    ])
+            }
+            ItemTreeDiagnostic::BranchPart { ast_id, why } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                // the message is that of the port of an instance: `NoBusPart`
+                let (label, notes) = match why {
+                    NoBusPart::Missing { .. } | NoBusPart::Bounds { .. } => (
+                        "expected a constant integer expression on both sides of ':'".to_owned(),
+                        vec!["help: the bounds of a part of a bus are made of integer literals \
+                              and integer operators: the branches of a module are fixed when it \
+                              is compiled"
+                            .to_owned()],
+                    ),
+                    NoBusPart::NotABus { base, .. } => {
+                        (format!("'{base}' is not a bus of this module"), Vec::new())
+                    }
+                    NoBusPart::OutOfRange { bus_name, msb, lsb, .. } => (
+                        format!("'{bus_name}' was declared with range [{msb}:{lsb}]"),
+                        vec![format!(
+                            "help: valid bit-select indices for '{bus_name}' are between {} and {}",
+                            msb.min(lsb),
+                            msb.max(lsb)
+                        )],
+                    ),
+                };
+                Report::error()
+                    .with_message(why.to_string())
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: label,
+                    }])
+                    .with_notes(notes)
+            }
+            ItemTreeDiagnostic::BranchTerminalIndices { ast_id, text } => {
+                let range = self.ast_id_map.get_syntax(*ast_id).range();
+                let span = self.parse.to_file_span(range, self.sm);
+                Report::error()
+                    .with_message(not_one_index(text))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "expected a net, a bit of a bus or a part of a bus".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: a terminal of a branch is a net, a bus, one bit of a bus \
+                         (`a[1]`) or a part of a bus (`a[1:2]`)"
                             .to_owned(),
                     ])
             }
@@ -125,27 +236,6 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                             .to_owned(),
                     ])
             }
-            ItemTreeDiagnostic::PortBranchOfBus { ast_id, bus_name } => {
-                let range = self.ast_id_map.get_syntax(*ast_id).range();
-                let span = self.parse.to_file_span(range, self.sm);
-                Report::error()
-                    .with_message(format!(
-                        "a branch of the bus port '{bus_name}' is a vector branch, which is not \
-                         supported"
-                    ))
-                    .with_labels(vec![Label {
-                        style: LabelStyle::Primary,
-                        file_id: span.file,
-                        range: span.range.into(),
-                        message: format!(
-                            "'{bus_name}' is a bus: the branch has one flow for each bit"
-                        ),
-                    }])
-                    .with_notes(vec![format!(
-                        "help: the flow into a bit of the port is read without a branch: \
-                         I(<{bus_name}[i]>), with the access function of the flow of its discipline"
-                    )])
-            }
             ItemTreeDiagnostic::PortBranchOfBit { ast_id, bit } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
@@ -173,11 +263,12 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                         style: LabelStyle::Primary,
                         file_id: span.file,
                         range: span.range.into(),
-                        message: "expected a constant integer literal index".to_owned(),
+                        message: "expected a constant integer expression".to_owned(),
                     }])
                     .with_notes(vec![
-                        "help: only integer literals (optionally unary-negated) are supported \
-                         as bit-select indices"
+                        "help: the index is an integer expression that is known when the module \
+                         is compiled: a parameter, a variable and a genvar have no value in a \
+                         declaration"
                             .to_owned(),
                     ])
             }

@@ -92,6 +92,34 @@ fn vector_branch_twins_test() -> Result {
     Ok(())
 }
 
+/// The modules of ui/vector_branch_grammar_twins.va: `<name>` has a vector branch with a
+/// part of a bus as a terminal, with a bit that a constant expression selects, or with a
+/// range on its name (Verilog-AMS 2023, Syntax 3-9), `<name>_ref` has its elements written
+/// out by hand under their names (`\br[5] `). The same MIR, as for the twins of
+/// [`vector_branch_twins_test`].
+fn vector_branch_grammar_twins_test() -> Result {
+    twins(&openvaf_test_data("ui").join("vector_branch_grammar_twins.va"), 10, expr_tags_in_order);
+    Ok(())
+}
+
+/// The modules of ui/port_branch_bus_twins.va: `<name>` declares a branch for a bus port
+/// (Verilog-AMS 2023, 3.12.1: "A port branch is a vector branch if the port identifier is
+/// a vector port.") and reads the flow of its elements (`I(pb[1])`), `<name>_ref` reads the
+/// flow into the bits of the port (`I(<t[1]>)`). An element is the flow into one bit: the
+/// same MIR.
+fn port_branch_bus_twins_test() -> Result {
+    twins(&openvaf_test_data("ui").join("port_branch_bus_twins.va"), 7, expr_tags_in_order);
+    Ok(())
+}
+
+/// The modules of ui/port_branch_scalar_twins.va: `<name>` declares a branch for a scalar
+/// port and reads its flow (`I(pa)`), `<name>_ref` reads the flow into the port (`I(<a>)`).
+/// The same MIR, before the branch of a bus port and with it.
+fn port_branch_scalar_twins_test() -> Result {
+    twins(&openvaf_test_data("ui").join("port_branch_scalar_twins.va"), 3, expr_tags_in_order);
+    Ok(())
+}
+
 /// The MIR text with the tags of its instructions counted anew. The tag of an instruction
 /// is the number of the expression that it is lowered from (`@0005`), and `br[2]` is one
 /// expression more than `br2`: its index. So the tags of a module with a vector branch are
@@ -230,5 +258,8 @@ harness! {
     Test::from_dir_filtered("mir", &mir_test, &is_va_file, &ignore_never, &openvaf_test_data("mir")),
     Test::new("genvar_twins", &genvar_twins_test),
     Test::new("vector_branch_twins", &vector_branch_twins_test),
+    Test::new("vector_branch_grammar_twins", &vector_branch_grammar_twins_test),
+    Test::new("port_branch_bus_twins", &port_branch_bus_twins_test),
+    Test::new("port_branch_scalar_twins", &port_branch_scalar_twins_test),
     Test::new("repeat_count_once", &repeat_count_once_test)
 }

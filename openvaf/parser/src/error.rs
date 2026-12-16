@@ -18,7 +18,15 @@ pub enum SyntaxError {
     // #[error("Unexpected EOF! Expected {expected}")]
     // UnrecognizedEof { expected: ListFormatter<Vec<String>>, span: Span },
     // #[display(fmt = "unexpected token {}; expected {}", "found", "expected")]
-    UnexpectedToken { expected: pretty::List<Vec<Token>>, found: Token },
+    UnexpectedToken {
+        expected: pretty::List<Vec<Token>>,
+        found: Token,
+    },
+    /// An indexed part select (`[0+:2]`, `[3-:2]`: "constant_base_expression +:
+    /// width_constant_expression", Verilog-AMS 2023, A.8.4 `constant_range_expression`)
+    /// where a part of a bus or a range is written, which is not supported. The node of
+    /// the error holds the brackets with all that is between them.
+    IndexedPartSelect,
     // ExtraToken { span: Span, token: Token },
     //
     // #[error("Unexpected Token!")]

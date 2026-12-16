@@ -27,12 +27,13 @@ use arena::{Arena, Idx, IdxRange};
 use basedb::{AstId, ErasedAstId, FileId};
 use stdx::impl_from_typed;
 use syntax::ast::{self, BlockStmt, NameRef};
-use syntax::name::Name;
+use syntax::name::{AsIdent, Name};
 use syntax::AstNode;
 use syntax::ConstExprValue;
 use typed_index_collections::TiVec;
 
 use crate::db::HirDefDB;
+use crate::genvar_expr;
 use crate::{
     LocalDisciplineAttrId, LocalFunctionArgId, LocalNatureAttrId, LocalNodeId, Path, Type,
 };
@@ -55,11 +56,31 @@ pub enum ItemTreeDiagnostic {
     /// instead. The range of a bus (a net or a port), of an array variable and of
     /// an array parameter is made of integer literals and integer operators.
     NonConstantBusWidth { ast_id: ErasedAstId, owner: RangeOwner },
-    /// A branch with two buses of different sizes as its terminals (`branch (a, b) br;`).
-    /// A vector terminal goes with a scalar net or with a vector net of the same size
-    /// (Verilog-AMS 2023, 3.12). `hi` and `lo` are the buses as they are declared: the
-    /// name, `msb` and `lsb`. Once for a declaration, whatever the number of its names.
-    VectorBranchSizes { ast_id: ErasedAstId, hi: (Name, i32, i32), lo: (Name, i32, i32) },
+    /// A branch with two vectors of different sizes as its terminals (`branch (a, b) br;`,
+    /// `branch (a[0:2], b) br;`). A vector terminal goes with a scalar net or with a vector
+    /// net of the same size (Verilog-AMS 2023, 3.12). `hi` and `lo` are the terminals: a
+    /// bus as it is declared, or a part of a bus as it is written. Once for a declaration,
+    /// whatever the number of its names.
+    VectorBranchSizes { ast_id: ErasedAstId, hi: VectorTerminal, lo: VectorTerminal },
+    /// The range on the name of a vector branch (`branch (a, b) br[0:2];`, Verilog-AMS
+    /// 2023, Syntax 3-9: "branch_identifier [ range ]") has another number of indices than
+    /// the branch has elements. The range names the elements, its leftmost index the
+    /// element of the leftmost nets: it has one index for each. `range` is the range as it
+    /// is written, `elements` the number of elements. For the name that has the range.
+    VectorBranchRange { ast_id: ErasedAstId, name: Name, range: (i32, i32), elements: u32 },
+    /// A range on the name of a branch that has no vector as a terminal: a branch between
+    /// two scalar nets, from a scalar net to the ground, or of a scalar port (`branch (a[0],
+    /// c) s[0:0];`). Only a vector branch has elements that a range names.
+    ScalarBranchRange { ast_id: ErasedAstId, name: Name, range: (i32, i32) },
+    /// A part of a bus as a terminal of a branch (`branch (a[0:p], c) br;`, Verilog-AMS
+    /// 2023, Syntax 3-9: "net_identifier [ constant_range_expression ]") that is none:
+    /// `why` is what is wrong with it. A part is what it is at the port of an instance,
+    /// and what is wrong with it is said in the same words ([`BusPart`], [`NoBusPart`]).
+    BranchPart { ast_id: ErasedAstId, why: NoBusPart },
+    /// A terminal of a branch with more than one index (`branch (a[0][1], c) br;`): it is
+    /// no net, a bit of a bus has one index ([`not_one_index`]). `text` is the terminal as
+    /// it is written.
+    BranchTerminalIndices { ast_id: ErasedAstId, text: String },
     /// A bus port that is declared with two ranges (`inout [0:3] a; electrical [3:0] a;`):
     /// "the range specification between the two declarations of a port shall be identical"
     /// (Verilog-AMS 2023, 6.5.2). The range is the same if its bounds have the same values.
@@ -76,18 +97,15 @@ pub enum ItemTreeDiagnostic {
         first: ErasedAstId,
         first_range: (i32, i32),
     },
-    /// A branch that is declared for a bus port (`branch (<bus>) pb;`). "A port branch is
-    /// a vector branch if the port identifier is a vector port." (Verilog-AMS 2023,
-    /// 3.12.1) The vector branch of a port is not supported; the flow into a bit of the port is
-    /// `I(<bus[1]>)`.
-    PortBranchOfBus { ast_id: ErasedAstId, bus_name: Name },
     /// A branch that is declared for a bit of a bus port (`branch (<bus[1]>) pb;`). A
     /// port branch is declared for a port: "port_branch_declaration ::= branch ( <
     /// port_identifier > ) list_of_branch_identifiers ;" (Syntax 3-9). `bit` is what
-    /// stands between the angle brackets.
+    /// stands between the angle brackets. (The branch of the bus port itself, `branch
+    /// (<bus>) pb;`, is a vector branch, and `pb[1]` is the branch of that bit.)
     PortBranchOfBit { ast_id: ErasedAstId, bit: String },
-    /// A `branch` declaration used a bit-select index that did not
-    /// constant-fold to an integer literal.
+    /// A `branch` declaration used a bit-select index that is no constant integer
+    /// expression ("net_identifier [ constant_expression ]", Verilog-AMS 2023, Syntax
+    /// 3-9): it has no value when the module is compiled (`genvar_expr::eval`).
     NonConstantBranchBitSelect { ast_id: ErasedAstId },
     /// A `branch` declaration used a bit-select index that is out of the
     /// bus's declared `[msb:lsb]` range.
@@ -374,10 +392,22 @@ pub struct Module {
     /// The vector branches of the module (`branch (a, b) br;` with a bus as a terminal,
     /// Verilog-AMS 2023, 3.12), each with the range of its elements: "If the range of the
     /// vector branch is not specified then the indexing of the vector branch shall start
-    /// at 0.", so `msb` is 0 and `lsb` is the number of elements less one. Like a bus, a
-    /// vector branch is declared element by element ([`Branch::elem`]) and its name
-    /// itself is in no scope; this list is what an index is held against.
+    /// at 0.", so `msb` is 0 and `lsb` is the number of elements less one. A range on the
+    /// name of the branch (`branch (a, b) br[4:1];`) is that range: `msb` is the index of
+    /// the element of the leftmost nets. Like a bus, a vector branch is declared element
+    /// by element ([`Branch::elem`]) and its name itself is in no scope; this list is what
+    /// an index is held against. Every index of a range is that of an element.
+    ///
+    /// The branch of a bus port (`branch (<a>) pa;`) is one of them: "A port branch is a
+    /// vector branch if the port identifier is a vector port." (3.12.1)
     pub vector_branches: Vec<BusDecl>,
+    /// The names of the branches of the module whose declaration was refused: by the
+    /// parser, for a terminal that is none (a bit or a part outside its bus, a part of no
+    /// bus, an index or a bound that is no constant) or for the range on the name (of the
+    /// wrong size, no constant, on a scalar branch). The declaration is the error: a use of
+    /// such a name in the analog block, with an index or without one, is no error of its
+    /// own, whatever is declared with the name.
+    pub refused_branches: Vec<Name>,
 }
 
 /// A vectored net/port declaration (e.g. `electrical [3:0] bus;`), or an
@@ -408,6 +438,105 @@ pub(crate) fn parse_bus_bit_name(name: &Name) -> Option<(Name, i32)> {
     let idx_str = &s[open + 1..s.len() - 1];
     let idx: i32 = idx_str.parse().ok()?;
     Some((Name::resolve(&s[..open]), idx))
+}
+
+/// A part of a bus (`a[1:2]`: "net_identifier [ constant_range_expression ]", Verilog-AMS
+/// 2023, Syntax 3-9) as it is written, where it is a terminal of a branch and where it is
+/// at the port of an instance. The standard has the syntax of a part and no sentence on
+/// it. This is the rule for both places, and [`NoBusPart`] is what is said of a part that
+/// is none:
+///
+/// - Its bounds are integers that are known when the module is compiled
+///   ([`genvar_expr::eval_const`]): the nets of a module are fixed then. This is what
+///   [`BusPart::new`] holds a part against.
+/// - Its base is the name of a bus of the module and both of its bounds are bits of that
+///   bus ([`BusPart::bus`]). That is a step of its own, because a branch is declared
+///   before the buses of its module are known.
+/// - Its nets are the bits from `left` to `right`, in the order that the part is written,
+///   whatever the direction of the range of the bus: `a[2:1]` is `a[2]`, `a[1]`.
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct BusPart {
+    /// The part as it is written.
+    pub text: String,
+    /// The base as it is written.
+    pub base: String,
+    /// The name of the base. `None` for a base with a path (`x1.w[0:1]`), which names no
+    /// bus of the module.
+    pub name: Option<Name>,
+    /// The bounds, in the order that they are written.
+    pub left: i32,
+    pub right: i32,
+}
+
+/// Why a part of a bus is none. Its text ([`std::fmt::Display`]) is the message, the same
+/// one for a terminal of a branch and for the port of an instance.
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub enum NoBusPart {
+    /// A piece of the part is missing: the parser has reported that.
+    Missing { text: String },
+    /// A bound is no integer that is known when the module is compiled (`a[0:p]`).
+    Bounds { text: String },
+    /// The base is no bus of the module (`c[0:1]` with a scalar net `c`). `base` is the
+    /// base as it is written.
+    NotABus { text: String, base: String },
+    /// A bound is no bit of the bus (`a[3:4]` with `electrical [0:3] a;`). `msb` and `lsb`
+    /// are the range of the bus as it is declared.
+    OutOfRange { text: String, bus_name: Name, msb: i32, lsb: i32 },
+}
+
+impl std::fmt::Display for NoBusPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoBusPart::Missing { text } => write!(f, "invalid bus slice '{text}'"),
+            NoBusPart::Bounds { text } => {
+                write!(f, "bus slice '{text}' requires constant integer bounds")
+            }
+            NoBusPart::NotABus { text, .. } => write!(f, "bus slice '{text}' does not name a bus"),
+            NoBusPart::OutOfRange { text, bus_name, .. } => {
+                write!(f, "bus slice '{text}' is outside the declared range of '{bus_name}'")
+            }
+        }
+    }
+}
+
+impl BusPart {
+    /// The part `slice` with the values of its bounds. Whether it is a part of a bus of the
+    /// module is not looked at here ([`BusPart::bus`]).
+    pub fn new(slice: &ast::PartSelectExpr) -> Result<BusPart, NoBusPart> {
+        let text = slice.syntax().text().to_string().trim().to_owned();
+        let bounds = slice.range().and_then(|range| Some((range.start()?, range.end()?)));
+        let (Some(base), Some((left, right))) = (slice.base(), bounds) else {
+            return Err(NoBusPart::Missing { text });
+        };
+        let bound = |bound: &ast::Expr| genvar_expr::eval_const(bound).ok();
+        let (Some(left), Some(right)) = (bound(&left), bound(&right)) else {
+            return Err(NoBusPart::Bounds { text });
+        };
+        let base_text = base.syntax().text().to_string().trim().to_owned();
+        let name = Path::resolve(base).and_then(|base| base.as_ident());
+        Ok(BusPart { text, base: base_text, name, left, right })
+    }
+
+    /// The bus that this is a part of, among the buses `buses` of the module.
+    pub fn bus<'a>(&self, buses: &'a [BusDecl]) -> Result<&'a BusDecl, NoBusPart> {
+        let text = self.text.clone();
+        let bus =
+            self.name.as_ref().and_then(|name| buses.iter().find(|bus| bus.base_name == *name));
+        let Some(bus) = bus else {
+            return Err(NoBusPart::NotABus { text, base: self.base.clone() });
+        };
+        if !bus.contains_bit(self.left) || !bus.contains_bit(self.right) {
+            let bus_name = bus.base_name.clone();
+            return Err(NoBusPart::OutOfRange { text, bus_name, msb: bus.msb, lsb: bus.lsb });
+        }
+        Ok(bus)
+    }
+}
+
+/// What is said of a name with more than one index where a net is written (`a[0][1]` as a
+/// terminal of a branch and at the port of an instance). `text` is what is written.
+pub fn not_one_index(text: &str) -> String {
+    format!("'{text}' is not a net: a bit of a bus has one index")
 }
 
 impl BusDecl {
@@ -549,6 +678,9 @@ pub enum RangeOwner {
     Bus,
     ArrayVar,
     ArrayParam,
+    /// the range on the name of a vector branch (`branch (a, b) br[0:3];`); the branch
+    /// was declared without it
+    VectorBranch,
 }
 
 /// What an element of an array variable or of an array parameter knows of its array.
@@ -822,12 +954,17 @@ pub struct Branch {
     pub name_idx: usize,
     pub kind: BranchKind,
     pub ast_id: AstId<ast::BranchDecl>,
-    /// `Some` for an element of a vector branch (`branch (a, b) br;` with a bus as a
-    /// terminal, Verilog-AMS 2023, 3.12). A vector branch is taken apart here as a bus is:
-    /// every element is a branch of its own between two nets (or from one net to the
-    /// ground) with the name `bus_bit_name(vector, pos)`, and nothing behind the item tree
-    /// sees a vector branch. The elements of one vector branch share `name_idx` and
-    /// `ast_id` and follow each other in the items of the module, element 0 first.
+    /// `Some` for an element of a vector branch (`branch (a, b) br;` with a bus or a part
+    /// of a bus as a terminal, Verilog-AMS 2023, 3.12). A vector branch is taken apart
+    /// here as a bus is: every element is a branch of its own between two nets (or from
+    /// one net to the ground) with the name `bus_bit_name(vector, index)`, and nothing
+    /// behind the item tree sees a vector branch. The elements of one vector branch share
+    /// `name_idx` and `ast_id` and follow each other in the items of the module, the
+    /// element of the leftmost nets first ([`BranchElem::pos`] 0).
+    ///
+    /// The branch of a bus port (`branch (<a>) pa;`, 3.12.1) is taken apart in the same
+    /// way: every element is the port branch of one bit of the port
+    /// ([`BranchKind::PortFlow`] of that bit), the leftmost bit of the port first.
     pub elem: Option<BranchElem>,
 }
 
@@ -836,20 +973,65 @@ pub struct Branch {
 pub struct BranchElem {
     /// The name of the vector branch: `br` for the element `br[2]`.
     pub vector: Name,
-    /// The index of the element. A vector branch is indexed from 0 ("If the range of the
-    /// vector branch is not specified then the indexing of the vector branch shall start
-    /// at 0.", Verilog-AMS 2023, 3.12).
+    /// The position of the element, counted from 0 at the leftmost nets of the terminals.
+    /// It is the index of the element of a vector branch without a range on its name,
+    /// which is indexed from 0 ("If the range of the vector branch is not specified then
+    /// the indexing of the vector branch shall start at 0.", Verilog-AMS 2023, 3.12). With
+    /// a range (`ranged`) the element has the index at this position of the range,
+    /// counted from its left: `br[4]` is at position 0 of `branch (a, b) br[4:1];`.
     ///
-    /// Two buses are paired by position, from left to right of each range as it is
-    /// declared: element `pos` joins the nets at position `pos` of both, so element 0
-    /// joins the leftmost nets. (The standard has the elements join the nets of the two
-    /// buses that correspond, and does not say which ones do when the two ranges run in
-    /// opposite directions: this is a choice.) A terminal that is a scalar net is that of
-    /// every element.
+    /// Two vectors are paired by position, from left to right of each as it is declared
+    /// (a bus) or written (a part of a bus): element `pos` joins the nets at position
+    /// `pos` of both, so the first element joins the leftmost nets. (The standard has the
+    /// elements join the nets of the two buses that correspond, and does not say which
+    /// ones do when the two ranges run in opposite directions: this is a choice.) A
+    /// terminal that is a scalar net is that of every element.
     pub pos: u32,
-    /// The terminals of the vector branch that are buses, the first and the second, each
-    /// by the name of the bus: what the declaration says where the element has a bit.
+    /// The terminals of the vector branch that are vectors, the first and the second, each
+    /// as the declaration has it where the element has a bit: the name of a bus, or a part
+    /// of a bus as it is written (`a[1:2]`). The branch of a bus port has the port as its
+    /// first and only one.
     pub buses: [Option<Name>; 2],
+    /// The name of the vector branch has a range in its declaration.
+    pub ranged: bool,
+}
+
+/// A terminal of a branch that is a vector: a bus, or a part of a bus (`a[1:2]`,
+/// Verilog-AMS 2023, Syntax 3-9: "net_identifier [ constant_range_expression ]").
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct VectorTerminal {
+    /// The name of the bus.
+    pub bus: Name,
+    /// The indices of the first and of the last net of the terminal, from its left: the
+    /// range of the bus as it is declared, or the bounds of the part as they are written.
+    /// The nets of a part are taken in the order of the part, whatever the direction of
+    /// the bus is, as they are at the port of an instance: `a[2:1]` is `a[2]`, `a[1]`.
+    pub left: i32,
+    pub right: i32,
+    /// The part as it is written, `None` for a bus.
+    pub part: Option<String>,
+}
+
+impl VectorTerminal {
+    /// The number of nets.
+    pub fn len(&self) -> u32 {
+        self.left.abs_diff(self.right) + 1
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// The name of the net at position `pos`, counted from the left. `None` past the
+    /// last net.
+    pub fn net(&self, pos: u32) -> Option<Name> {
+        (pos < self.len()).then(|| bus_bit_name(&self.bus, array_index(self.left, self.right, pos)))
+    }
+
+    /// The terminal as the declaration has it: the name of the bus, or the part.
+    pub fn written(&self) -> &str {
+        self.part.as_deref().unwrap_or(&self.bus)
+    }
 }
 
 #[derive(Debug, Eq, PartialEq, Clone)]

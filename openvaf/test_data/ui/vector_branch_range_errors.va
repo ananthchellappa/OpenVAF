@@ -1,0 +1,75 @@
+`include "disciplines.vams"
+
+// A range on the name of a vector branch (Verilog-AMS 2023, Syntax 3-9:
+// "list_of_branch_identifiers ::= branch_identifier [ range ] { , branch_identifier
+// [ range ] }"): what is refused. The standard says how a branch is indexed "If the range
+// of the vector branch is not specified" (3.12), and nothing of a range that is.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+// The range has one index for each element of the branch. A range of another size is one
+// error at the declaration, with both sizes, for the name that has it. No statement uses
+// one of these branches.
+module vb_range_sizes(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    electrical [2:0] d;
+    branch (a, b) r1[0:2]; // error: the range [0:2] of the vector branch 'r1' has 3 indices for 4 elements
+    branch (a, b) r2[4:0]; // error: the range [4:0] of the vector branch 'r2' has 5 indices for 4 elements
+    branch (a, c) r3[1:1]; // error: the range [1:1] of the vector branch 'r3' has 1 index for 4 elements
+    branch (d) r4[0:3]; // error: the range [0:3] of the vector branch 'r4' has 4 indices for 3 elements
+    branch (a[1:2], b[0:1]) r5[0:2]; // error: the range [0:2] of the vector branch 'r5' has 3 indices for 2 elements
+    branch (a, b) ok1[0:3], r6[0:4]; // error: the range [0:4] of the vector branch 'r6' has 5 indices for 4 elements
+    branch (a[3:3], c) r7[0:1]; // error: the range [0:1] of the vector branch 'r7' has 2 indices for 1 element
+    branch (a, b) ok2[7:4];
+    analog I(ok1[0]) <+ 1m*V(ok2[4]);
+endmodule
+
+// Only a vector branch has a range: a branch between two scalar nets and one from a scalar
+// net to the ground have none. A bit of a bus is a scalar net.
+module vb_range_scalar(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    branch (a[0], c) s1[0:0]; // error: the branch 's1' has the range [0:0] and no vector terminal
+    branch (c) s2[0:1]; // error: the branch 's2' has the range [0:1] and no vector terminal
+    branch (a[1], b[1]) ok, s3[1:2]; // error: the branch 's3' has the range [1:2] and no vector terminal
+    branch (a[1+1], b[0]) s4[3:3]; // error: the branch 's4' has the range [3:3] and no vector terminal
+    analog I(ok) <+ 1m*V(ok);
+endmodule
+
+// An index outside the range of the branch is an error, with the range: that of the
+// declaration, or 0 to the size less one for a branch that is declared without a range.
+module vb_range_index(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    real x;
+    genvar i;
+    branch (a, b) up[1:4];
+    branch (a, b) dn[8:5];
+    branch (a, c) plain;
+    analog begin
+        x = V(up[0]); // error: vector branch index out of range
+        x = V(up[5]); // error: vector branch index out of range
+        x = I(dn[4]); // error: vector branch index out of range
+        x = I(dn[9]); // error: vector branch index out of range
+        x = V(plain[4]); // error: vector branch index out of range
+        // the name without an index
+        x = V(up); // error: 'up' requires a bit-select [i]
+        // an index that a loop takes out of the range, and none in a statement that an
+        // `if` on the genvar rules out
+        for (i = 5; i < 10; i = i + 1)
+            x = x + V(dn[i]); // error: vector branch index out of range
+        for (i = 0; i < 6; i = i + 1)
+            if (i >= 1 && i <= 4)
+                I(up[i]) <+ 1m*i*V(up[i]);
+        // what is accepted: the indices of the range, also by an expression
+        x = V(up[1]) + V(up[4]) + V(dn[8]) + V(dn[5]) + V(dn[10-3]) + V(plain[0]) + V(plain[3]);
+        I(c) <+ x;
+    end
+endmodule

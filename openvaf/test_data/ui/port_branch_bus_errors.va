@@ -1,0 +1,73 @@
+`include "disciplines.vams"
+
+// The branch of a bus port (Verilog-AMS 2023, 3.12.1): "A port branch is a vector branch if
+// the port identifier is a vector port." What is refused. An element of it is the flow into
+// one bit of the port (`I(pt[1])` is `I(<t[1]>)`): it is selected as an element of a vector
+// branch is and refused where the flow into a port is, each in the words that are there
+// already.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+// The accesses: `pt[0]` is the leftmost bit of the port, `t[0]`; `po` has a range on its
+// name and is indexed by it (`po[5]` is `o[3]`).
+module pb_access(t, o, c);
+    inout [0:2] t;
+    inout [3:1] o;
+    inout c;
+    electrical [0:2] t;
+    electrical [3:1] o;
+    electrical c;
+    parameter integer p = 1;
+    integer k;
+    real x;
+    genvar i;
+    branch (<t>) pt;
+    branch (<o>) po[5:7];
+    branch (<c>) pc;
+    analog begin
+        k = 1;
+        // an access function takes one element of a vector, not the vector
+        x = I(pt); // error: 'pt' requires a bit-select [i]
+        x = V(pt); // error: 'pt' requires a bit-select [i]
+        // the index is one of the range: 0 to 2 without a range on the name
+        x = I(pt[3]); // error: vector branch index out of range
+        x = I(pt[-1]); // error: vector branch index out of range
+        x = I(po[0]); // error: vector branch index out of range
+        x = I(po[8]); // error: vector branch index out of range
+        // the index is known when the module is compiled
+        x = I(pt[k]); // error: vector branch index must be a constant
+        x = I(pt[p]); // error: vector branch index must be a constant
+        // one index
+        x = I(pt[0][1]); // error: 'pt' has 1 range and is used with 2 indices
+        // the branch of a scalar port has no elements
+        x = I(pc[0]); // error: invalid bus bit-select
+        // a genvar has a value in a loop on it
+        x = I(pt[i]); // error: genvar 'i' is read outside a loop on it
+        // an element is the flow into a port: it is read
+        I(pt[1]) <+ 1.0; // error: the flow into a port is the destination of a contribution
+        I(pt[1]) : V(t[0], c) == 0.0; // error: the flow into a port is the destination of an indirect branch assignment
+        x = V(pt[1]); // error: access of port-branch potential
+        x = I(pt[1], c); // error: invalid argument count: expected 1 arguments but found 2
+        for (i = 0; i < 4; i = i + 1)
+            x = x + I(pt[i]); // error: vector branch index out of range
+        // what is accepted
+        for (i = 0; i < 3; i = i + 1)
+            x = x + I(pt[i]) + I(po[i + 5]);
+        I(t[0], c) <+ V(t[0], c) + x + I(pt[2 - 1]) + I(po[7]) + I(pc);
+    end
+endmodule
+
+// The declarations: a range on the name has one index for each bit of the port, the
+// branch of a scalar port has no range, and a port branch is declared for a port.
+module pb_decl(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    electrical [0:1] w;
+    branch (<t>) r1[0:1]; // error: the range [0:1] of the vector branch 'r1' has 2 indices for 3 elements
+    branch (<c>) r2[0:0]; // error: the branch 'r2' has the range [0:0] and no vector terminal
+    branch (<w>) pw; // error: expected a port reference but no direction was declared for net 'w'
+    branch (<t[1]>) pt1; // error: a port branch is declared for a port, and 't[1]' is a bit of one
+    analog I(t[0], c) <+ V(t[0], c);
+endmodule

@@ -1,18 +1,10 @@
 error: bit-select index is not a constant expression
-   --> /branch_bit_errors.va:19:5
-   |
-19 |     branch (a[2-1], b) expression;
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer literal index
-   |
-   = help: only integer literals (optionally unary-negated) are supported as bit-select indices
-
-error: bit-select index is not a constant expression
    --> /branch_bit_errors.va:20:5
    |
 20 |     branch (a[p], b) parameter_index;
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer literal index
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression
    |
-   = help: only integer literals (optionally unary-negated) are supported as bit-select indices
+   = help: the index is an integer expression that is known when the module is compiled: a parameter, a variable and a genvar have no value in a declaration
 
 error: bit-select index 7 is out of range for bus 'a[0:3]'
    --> /branch_bit_errors.va:16:5
@@ -37,22 +29,4 @@ error: bit-select index 4 is out of range for bus 'a[0:3]'
    |     ^^^^^^^^^^^^^^^^^^^^^ 'a' was declared with range [0:3]
    |
    = help: valid bit-select indices for 'a' are between 0 and 3
-
-error: 'a[7]' was not found in the current scope
-   --> /branch_bit_errors.va:16:13
-   |
-16 |     branch (a[7], b) high;
-   |             ^^^^ not found
-
-error: 'd[-2]' was not found in the current scope
-   --> /branch_bit_errors.va:17:13
-   |
-17 |     branch (d[-2], b) low;
-   |             ^^^^^ not found
-
-error: 'a[4]' was not found in the current scope
-   --> /branch_bit_errors.va:18:13
-   |
-18 |     branch (a[4]) to_gnd;
-   |             ^^^^ not found
 

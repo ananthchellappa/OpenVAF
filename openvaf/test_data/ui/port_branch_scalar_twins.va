@@ -1,0 +1,87 @@
+`include "disciplines.vams"
+
+// The branch of a scalar port (Verilog-AMS 2023, 3.12.1): "A port branch is a scalar branch
+// if the port identifier is a scalar port." Twins that compile without a diagnostic and
+// have the same MIR (test `port_branch_scalar_twins` of hir_lower). `<name>` declares a
+// branch for a port and reads its flow (`I(pa)`), `<name>_ref` reads the flow into the port
+// with the port access function (`I(<a>)`).
+// This is what the compiler did before the branch of a bus port (ui/port_branch_bus_twins.va)
+// and what it does with it: the test passes before and after.
+
+// The flow in a contribution and under `ddt`.
+module ps_read(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    branch (<a>) pa;
+    analog begin
+        I(a, b) <+ V(a, b)/2.0;
+        I(b, c) <+ ddt(0.5*I(pa));
+        I(c) <+ 2.0*I(pa);
+    end
+endmodule
+
+module ps_read_ref(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog begin
+        I(a, b) <+ V(a, b)/2.0;
+        I(b, c) <+ ddt(0.5*I(<a>));
+        I(c) <+ 2.0*I(<a>);
+    end
+endmodule
+
+// The flow in a variable, in the condition of a statement and in the power of a noise
+// source.
+module ps_var(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    real ia, ib;
+    branch (<a>) pa;
+    branch (<b>) pb;
+    analog begin
+        I(a, c) <+ V(a, c)/2.0 + white_noise(2.0*1.602e-19*abs(I(pa)), "shot");
+        ia = I(pa);
+        if (I(pb) > 0.0)
+            ib = I(pb);
+        else
+            ib = -I(pb);
+        I(b, c) <+ V(b, c)/4.0 + 0.25*ia + 0.5*ib;
+    end
+endmodule
+
+module ps_var_ref(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    real ia, ib;
+    analog begin
+        I(a, c) <+ V(a, c)/2.0 + white_noise(2.0*1.602e-19*abs(I(<a>)), "shot");
+        ia = I(<a>);
+        if (I(<b>) > 0.0)
+            ib = I(<b>);
+        else
+            ib = -I(<b>);
+        I(b, c) <+ V(b, c)/4.0 + 0.25*ia + 0.5*ib;
+    end
+endmodule
+
+// Two names of one declaration, and the flow in the value of a potential contribution.
+module ps_names(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    branch (<a>) p1, p2;
+    analog begin
+        I(a, c) <+ V(a, c)/2.0 + ddt(0.5*V(a, c));
+        V(b, c) <+ 3.0*I(p1);
+        I(c) <+ 0.5*I(p2);
+    end
+endmodule
+
+module ps_names_ref(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog begin
+        I(a, c) <+ V(a, c)/2.0 + ddt(0.5*V(a, c));
+        V(b, c) <+ 3.0*I(<a>);
+        I(c) <+ 0.5*I(<a>);
+    end
+endmodule

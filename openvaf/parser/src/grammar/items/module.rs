@@ -303,10 +303,25 @@ fn branch_decl(p: &mut Parser, m: Marker) {
     if !p.at(T!['(']) {
         p.error(p.unexpected_token_msg(T!['(']));
     }
-    arg_list(p, false);
-    decl_list(p, T![;], decl_name, MODULE_ITEM_OR_ATTR_RECOVERY);
+    branch_terminals(p, MODULE_ITEM_OR_ATTR_RECOVERY);
+    decl_list(p, T![;], branch_name, MODULE_ITEM_OR_ATTR_RECOVERY);
     p.eat(T![;]);
     m.complete(p, BRANCH_DECL);
+}
+
+/// "branch_identifier [ range ]" (Verilog-AMS 2023, Syntax 3-9): a range behind the name
+/// of a branch names the elements of a vector branch. Only a name has one behind it. A
+/// range has both of its bounds: one that is written as an indexed part select
+/// (`br[0+:4]`) is reported as that.
+fn branch_name(p: &mut Parser) -> bool {
+    let named = p.at(IDENT);
+    decl_name(p);
+    if named && p.at_indexed_part_select() {
+        p.err_brackets(SyntaxError::IndexedPartSelect);
+    } else if named && p.at(T!['[']) {
+        width_range(p);
+    }
+    true
 }
 
 /// Disambiguates a module-instantiation statement (`module_name [#(...)]

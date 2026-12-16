@@ -1,0 +1,138 @@
+error: bus slice 'a[0:p]' requires constant integer bounds
+   --> /vector_branch_part_errors.va:23:5
+   |
+23 |     branch (a[0:p], c) n1; // error: bus slice 'a[0:p]' requires constant integer bounds
+   |     ^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the bounds of a part of a bus are made of integer literals and integer operators: the branches of a module are fixed when it is compiled
+
+error: bus slice 'a[k:1]' requires constant integer bounds
+   --> /vector_branch_part_errors.va:24:5
+   |
+24 |     branch (a[k:1], c) n2; // error: bus slice 'a[k:1]' requires constant integer bounds
+   |     ^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the bounds of a part of a bus are made of integer literals and integer operators: the branches of a module are fixed when it is compiled
+
+error: bus slice 'a[0:1.5]' requires constant integer bounds
+   --> /vector_branch_part_errors.va:25:5
+   |
+25 |     branch (a[0:1.5], c) n3; // error: bus slice 'a[0:1.5]' requires constant integer bounds
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the bounds of a part of a bus are made of integer literals and integer operators: the branches of a module are fixed when it is compiled
+
+error: bus slice 'a[0:i]' requires constant integer bounds
+   --> /vector_branch_part_errors.va:26:5
+   |
+26 |     branch (a[0:i]) n4; // error: bus slice 'a[0:i]' requires constant integer bounds
+   |     ^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the bounds of a part of a bus are made of integer literals and integer operators: the branches of a module are fixed when it is compiled
+
+error: bus slice 'a[0:1/0]' requires constant integer bounds
+   --> /vector_branch_part_errors.va:27:5
+   |
+27 |     branch (a[0:1/0], c) n5; // error: bus slice 'a[0:1/0]' requires constant integer bounds
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the bounds of a part of a bus are made of integer literals and integer operators: the branches of a module are fixed when it is compiled
+
+error: bus slice 'b[p:p]' requires constant integer bounds
+   --> /vector_branch_part_errors.va:29:5
+   |
+29 |     branch (c, b[p:p]) n7; // error: bus slice 'b[p:p]' requires constant integer bounds
+   |     ^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: the bounds of a part of a bus are made of integer literals and integer operators: the branches of a module are fixed when it is compiled
+
+error: bus slice 'a[3:4]' is outside the declared range of 'a'
+   --> /vector_branch_part_errors.va:40:5
+   |
+40 |     branch (a[3:4], c) o1; // error: bus slice 'a[3:4]' is outside the declared range of 'a'
+   |     ^^^^^^^^^^^^^^^^^^^^^^ 'a' was declared with range [0:3]
+   |
+   = help: valid bit-select indices for 'a' are between 0 and 3
+
+error: bus slice 'a[-1:0]' is outside the declared range of 'a'
+   --> /vector_branch_part_errors.va:41:5
+   |
+41 |     branch (a[-1:0], c) o2; // error: bus slice 'a[-1:0]' is outside the declared range of 'a'
+   |     ^^^^^^^^^^^^^^^^^^^^^^^ 'a' was declared with range [0:3]
+   |
+   = help: valid bit-select indices for 'a' are between 0 and 3
+
+error: bus slice 'd[4:3]' is outside the declared range of 'd'
+   --> /vector_branch_part_errors.va:42:5
+   |
+42 |     branch (c, d[4:3]) o3; // error: bus slice 'd[4:3]' is outside the declared range of 'd'
+   |     ^^^^^^^^^^^^^^^^^^^^^^ 'd' was declared with range [3:0]
+   |
+   = help: valid bit-select indices for 'd' are between 0 and 3
+
+error: bus slice 'a[7:9]' is outside the declared range of 'a'
+   --> /vector_branch_part_errors.va:43:5
+   |
+43 |     branch (a[7:9]) o4; // error: bus slice 'a[7:9]' is outside the declared range of 'a'
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' was declared with range [0:3]
+   |
+   = help: valid bit-select indices for 'a' are between 0 and 3
+
+error: bus slice 'b[2:5]' is outside the declared range of 'b'
+   --> /vector_branch_part_errors.va:44:5
+   |
+44 |     branch (a[0:1], b[2:5]) o5; // error: bus slice 'b[2:5]' is outside the declared range of 'b'
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'b' was declared with range [0:3]
+   |
+   = help: valid bit-select indices for 'b' are between 0 and 3
+
+error: bus slice 'c[0:1]' does not name a bus
+   --> /vector_branch_part_errors.va:55:5
+   |
+55 |     branch (c[0:1], a[0:1]) q1; // error: bus slice 'c[0:1]' does not name a bus
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'c' is not a bus of this module
+
+error: bus slice 'nosuch[0:1]' does not name a bus
+   --> /vector_branch_part_errors.va:56:5
+   |
+56 |     branch (nosuch[0:1], c) q2; // error: bus slice 'nosuch[0:1]' does not name a bus
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'nosuch' is not a bus of this module
+
+error: bus slice 'v[0:1]' does not name a bus
+   --> /vector_branch_part_errors.va:57:5
+   |
+57 |     branch (v[0:1]) q3; // error: bus slice 'v[0:1]' does not name a bus
+   |     ^^^^^^^^^^^^^^^^^^^ 'v' is not a bus of this module
+
+error: the terminals 'a[0:2]' and 'b[0:1]' of a branch are vectors of different sizes: 3 and 2
+   --> /vector_branch_part_errors.va:69:5
+   |
+69 |     branch (a[0:2], b[0:1]) z1; // error: the terminals 'a[0:2]' and 'b[0:1]' of a branch are vectors of different sizes: 3 and 2
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'a[0:2]' has 3 nets and 'b[0:1]' has 2
+   |
+   = help: a vector terminal goes with a scalar net or with a vector net of the same size (Verilog-AMS 2023, 3.12)
+
+error: the terminals 'a[0:1]' and 'd' of a branch are vectors of different sizes: 2 and 4
+   --> /vector_branch_part_errors.va:70:5
+   |
+70 |     branch (a[0:1], d) z2; // error: the terminals 'a[0:1]' and 'd' of a branch are vectors of different sizes: 2 and 4
+   |     ^^^^^^^^^^^^^^^^^^^^^^ 'a[0:1]' has 2 nets and 'd[3:0]' has 4
+   |
+   = help: a vector terminal goes with a scalar net or with a vector net of the same size (Verilog-AMS 2023, 3.12)
+
+error: the terminals 'd' and 'b[1:1]' of a branch are vectors of different sizes: 4 and 1
+   --> /vector_branch_part_errors.va:71:5
+   |
+71 |     branch (d, b[1:1]) z3, z4; // error: the terminals 'd' and 'b[1:1]' of a branch are vectors of different sizes: 4 and 1
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ 'd[3:0]' has 4 nets and 'b[1:1]' has 1
+   |
+   = help: a vector terminal goes with a scalar net or with a vector net of the same size (Verilog-AMS 2023, 3.12)
+
+error: the terminals 'a[3:0]' and 'b[1:3]' of a branch are vectors of different sizes: 4 and 3
+   --> /vector_branch_part_errors.va:72:5
+   |
+72 |     branch (a[3:0], b[1:3]) z5; // error: the terminals 'a[3:0]' and 'b[1:3]' of a branch are vectors of different sizes: 4 and 3
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'a[3:0]' has 4 nets and 'b[1:3]' has 3
+   |
+   = help: a vector terminal goes with a scalar net or with a vector net of the same size (Verilog-AMS 2023, 3.12)
+

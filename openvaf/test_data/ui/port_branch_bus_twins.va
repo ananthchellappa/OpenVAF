@@ -1,0 +1,216 @@
+`include "disciplines.vams"
+`define TOP 2
+
+// The branch of a bus port (Verilog-AMS 2023, 3.12.1): "A port branch is a vector branch if
+// the port identifier is a vector port." Twins that compile without a diagnostic and have
+// the same MIR (test `port_branch_bus_twins` of hir_lower). `<name>` declares a branch for
+// a bus port and reads the flow of its elements (`I(pb[1])`), `<name>_ref` reads the flow
+// into the bits of the port with the port access function (`I(<t[1]>)`): an element of the
+// branch is the flow into one bit, and nothing else.
+// The MIR does not name the nodes: which bit an element is the flow into is checked on the
+// item tree (item_tree/vector_branch_ports.va) and on the compiled modules
+// (`vector_branch` in openvaf/tests).
+
+// The flow of an element in a contribution: `pb[0]` is the leftmost bit, `t[0]`. The
+// index is a constant expression, and a macro can set it.
+module pb_read(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    branch (<t>) pb;
+    analog begin
+        I(t[0], t[1]) <+ V(t[0], t[1])/1k;
+        I(t[1], t[2]) <+ V(t[1], t[2])/2k;
+        I(c) <+ 2.0*I(pb[0]) + 3.0*I(pb[3 - 2]) + 5.0*I(pb[`TOP]);
+    end
+endmodule
+
+module pb_read_ref(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    analog begin
+        I(t[0], t[1]) <+ V(t[0], t[1])/1k;
+        I(t[1], t[2]) <+ V(t[1], t[2])/2k;
+        I(c) <+ 2.0*I(<t[0]>) + 3.0*I(<t[3 - 2]>) + 5.0*I(<t[`TOP]>);
+    end
+endmodule
+
+// In a loop on a genvar.
+module pb_loop(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    genvar i;
+    branch (<t>) pb;
+    analog begin
+        for (i = 0; i < 2; i = i + 1)
+            I(t[i], t[i + 1]) <+ V(t[i], t[i + 1])/(1k*(i + 1));
+        for (i = 0; i < 3; i = i + 1)
+            I(c) <+ (i + 1)*I(pb[i]);
+    end
+endmodule
+
+module pb_loop_ref(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    genvar i;
+    analog begin
+        for (i = 0; i < 2; i = i + 1)
+            I(t[i], t[i + 1]) <+ V(t[i], t[i + 1])/(1k*(i + 1));
+        for (i = 0; i < 3; i = i + 1)
+            I(c) <+ (i + 1)*I(<t[i]>);
+    end
+endmodule
+
+// A port whose range falls: `pb[0]` is the leftmost bit, `o[3]`, and `pb[2]` is `o[1]`.
+module pb_down(o, c);
+    inout [3:1] o;
+    inout c;
+    electrical [3:1] o;
+    electrical c;
+    branch (<o>) pb;
+    analog begin
+        I(o[3], o[2]) <+ V(o[3], o[2])/1k;
+        I(o[2], o[1]) <+ V(o[2], o[1])/2k;
+        I(c) <+ 2.0*I(pb[0]) + 5.0*I(pb[2]);
+    end
+endmodule
+
+module pb_down_ref(o, c);
+    inout [3:1] o;
+    inout c;
+    electrical [3:1] o;
+    electrical c;
+    analog begin
+        I(o[3], o[2]) <+ V(o[3], o[2])/1k;
+        I(o[2], o[1]) <+ V(o[2], o[1])/2k;
+        I(c) <+ 2.0*I(<o[3]>) + 5.0*I(<o[1]>);
+    end
+endmodule
+
+// A range on the name: `pb[5]` is the leftmost bit, `t[0]`. The flow of an element under
+// `ddt`, in a loop over the range.
+module pb_range(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    genvar i;
+    branch (<t>) pb[5:7];
+    analog begin
+        I(t[0], t[2]) <+ V(t[0], t[2])/2.0;
+        I(t[1], t[2]) <+ ddt(0.5*I(pb[5]));
+        for (i = 6; i < 8; i = i + 1)
+            I(c) <+ i*I(pb[i]);
+    end
+endmodule
+
+module pb_range_ref(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    analog begin
+        I(t[0], t[2]) <+ V(t[0], t[2])/2.0;
+        I(t[1], t[2]) <+ ddt(0.5*I(<t[0]>));
+        I(c) <+ 6*I(<t[1]>);
+        I(c) <+ 7*I(<t[2]>);
+    end
+endmodule
+
+// The flow of an element in a variable, in the condition of a statement and in the power
+// of a noise source.
+module pb_var(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    real ia, ib;
+    branch (<t>) pb;
+    analog begin
+        I(t[0], c) <+ V(t[0], c)/2.0 + white_noise(2.0*1.602e-19*abs(I(pb[0])), "shot");
+        ia = I(pb[0]);
+        if (I(pb[1]) > 0.0)
+            ib = I(pb[2]);
+        else
+            ib = -I(pb[2]);
+        I(t[1], t[2]) <+ V(t[1], t[2])/4.0 + 0.25*ia + 0.5*ib;
+    end
+endmodule
+
+module pb_var_ref(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    real ia, ib;
+    analog begin
+        I(t[0], c) <+ V(t[0], c)/2.0 + white_noise(2.0*1.602e-19*abs(I(<t[0]>)), "shot");
+        ia = I(<t[0]>);
+        if (I(<t[1]>) > 0.0)
+            ib = I(<t[2]>);
+        else
+            ib = -I(<t[2]>);
+        I(t[1], t[2]) <+ V(t[1], t[2])/4.0 + 0.25*ia + 0.5*ib;
+    end
+endmodule
+
+// The flow of an element in the value of a potential contribution.
+module pb_potential(t, c);
+    inout [-1:1] t;
+    inout c;
+    electrical [-1:1] t;
+    electrical c;
+    branch (<t>) pb;
+    analog begin
+        I(t[-1], t[1]) <+ V(t[-1], t[1])/2.0 + ddt(0.5*V(t[-1], t[1]));
+        V(t[0], t[1]) <+ 3.0*I(pb[0]);
+        I(c) <+ 0.5*I(pb[1]);
+    end
+endmodule
+
+module pb_potential_ref(t, c);
+    inout [-1:1] t;
+    inout c;
+    electrical [-1:1] t;
+    electrical c;
+    analog begin
+        I(t[-1], t[1]) <+ V(t[-1], t[1])/2.0 + ddt(0.5*V(t[-1], t[1]));
+        V(t[0], t[1]) <+ 3.0*I(<t[-1]>);
+        I(c) <+ 0.5*I(<t[0]>);
+    end
+endmodule
+
+// Two names of one declaration, each a vector branch of the port, beside the branch of a
+// scalar port.
+module pb_names(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    branch (<t>) pa, pb[3:1];
+    branch (<c>) pc;
+    analog begin
+        I(t[0], t[1]) <+ V(t[0], t[1])/1k;
+        I(t[1], c) <+ V(t[1], c)/2k;
+        I(t[2]) <+ 0.5*I(pa[0]) + 0.25*I(pb[1]) + 0.125*I(pc);
+    end
+endmodule
+
+module pb_names_ref(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    analog begin
+        I(t[0], t[1]) <+ V(t[0], t[1])/1k;
+        I(t[1], c) <+ V(t[1], c)/2k;
+        I(t[2]) <+ 0.5*I(<t[0]>) + 0.25*I(<t[2]>) + 0.125*I(<c>);
+    end
+endmodule

@@ -5,8 +5,8 @@
 // is not declared, and a bit outside the range of its bus. A declaration with two names
 // declares two vector branches, and each of them has its error, as two branches between
 // scalar nets have.
-// The messages are recorded in the log and not in comments here: a declaration with an
-// index that is out of range gets two of them.
+// The messages are recorded in the log and not in comments here. A bit outside the range
+// of its bus is that one error: nothing is said of the net that is not there.
 module vb_terminals(a, b);
     inout [0:3] a;
     inout b;

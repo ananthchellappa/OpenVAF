@@ -6,14 +6,6 @@ error: a port branch is declared for a port, and 't[1]' is a bit of one
    |
    = help: the flow into the bit is read without a branch: I(<t[1]>), with the access function of the flow of its discipline
 
-error: a branch of the bus port 't' is a vector branch, which is not supported
-   --> /port_flow_bus_errors.va:17:5
-   |
-17 |     branch (<t>) pt, pu; // error: a branch of the bus port 't' is a vector branch, which is not supported
-   |     ^^^^^^^^^^^^^^^^^^^^ 't' is a bus: the branch has one flow for each bit
-   |
-   = help: the flow into a bit of the port is read without a branch: I(<t[i]>), with the access function of the flow of its discipline
-
 error: genvar 'i' is read outside a loop on it
    --> /port_flow_bus_errors.va:33:18
    |

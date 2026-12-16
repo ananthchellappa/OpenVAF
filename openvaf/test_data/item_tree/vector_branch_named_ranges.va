@@ -1,0 +1,31 @@
+// Vector branches (Verilog-AMS 2023, 3.12): a range on the name of the branch
+// ("list_of_branch_identifiers ::= branch_identifier [ range ] { , branch_identifier
+// [ range ] }", Syntax 3-9). The standard says how a branch is indexed "If the range of
+// the vector branch is not specified", and nothing of a range that is.
+//
+// The range names the elements: its leftmost index is the element of the leftmost nets of
+// the terminals, the next index the next one, in either direction (`up`, `dn`) and from
+// any bound (`sc`, `g`). The nets of an element are those of a branch without a range:
+// the nets of two buses are paired by position, from the left of each range as it is
+// declared (`a` is [0:3], `b` is [5:2], `d` is [2:0]). Each name of a declaration has its
+// own range or none (`p`, `q`; `u`, `v`). The range has as many indices as the branch has
+// elements: with a part of a bus (`pt`), with one element (`one`). Its bounds are constant
+// expressions (`e`).
+module test(a, b, c);
+    inout [0:3] a;
+    inout [5:2] b;
+    inout c;
+    electrical [0:3] a;
+    electrical [5:2] b;
+    electrical c;
+    electrical [2:0] d;
+    branch (a, b) up[0:3];
+    branch (a, b) dn[3:0];
+    branch (a, b) p[1:4], q[4:1];
+    branch (a, b) u, v[5:8];
+    branch (d, c) sc[-1:1];
+    branch (d) g[7:9];
+    branch (a[1:2], b[4:3]) pt[9:8];
+    branch (a, b) e[2-2:4-1];
+    branch (a[3:3], c) one[6:6];
+endmodule

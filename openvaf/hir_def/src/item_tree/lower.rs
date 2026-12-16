@@ -2,19 +2,20 @@ use ordered_float::OrderedFloat;
 use std::mem;
 use std::sync::Arc;
 
+use ahash::AHashMap;
 use arena::IdxRange;
 use basedb::{AstId, AstIdMap, ErasedAstId, FileId};
 use syntax::ast::{self, ParamRef, PathSegmentKind};
 use syntax::name::{kw, AsIdent, AsName, Name};
-use syntax::{match_ast, AstNode, ConstExprValue, WalkEvent};
+use syntax::{match_ast, AstNode, ConstExprValue, SyntaxKind, WalkEvent};
 use typed_index_collections::TiVec;
 
 use super::{
-    ArrayDims, ArrayElem, Block, Branch, BranchElem, BranchKind, BusDecl, Discipline,
+    ArrayDims, ArrayElem, Block, Branch, BranchElem, BranchKind, BusDecl, BusPart, Discipline,
     DisciplineAttr, DisciplineAttrKind, Domain, Function, FunctionArg, FunctionItem, Genvar,
     Instantiation, ItemTree, ItemTreeDiagnostic, ItemTreeId, Module, ModuleItem, NamedEvent,
-    Nature, NatureAttr, NatureRef, NatureRefKind, Net, Node, NodeTypeDecl, Param, Port, RangeOwner,
-    RootItem, Var, MAX_ARRAY_LEN, MAX_ARRAY_PARAM_LEN,
+    Nature, NatureAttr, NatureRef, NatureRefKind, Net, NoBusPart, Node, NodeTypeDecl, Param, Port,
+    RangeOwner, RootItem, Var, VectorTerminal, MAX_ARRAY_LEN, MAX_ARRAY_PARAM_LEN,
 };
 // use tracing::trace;
 use crate::db::HirDefDB;
@@ -40,13 +41,10 @@ fn fold_width_range(range: &ast::Range) -> Option<(i32, i32)> {
 /// The range `[msb:lsb]` of a bus (a net or a port): two genvar expressions without a
 /// genvar, that is integer literals and the integer operators (``[0:`W-1]``). The nodes of
 /// a module are fixed when it is compiled, so a macro can set the range and a parameter
-/// can not. `None` if a bound is missing, is no such expression or has no value (an
-/// overflow, a division by zero).
+/// can not ([`genvar_expr::eval_const`]). `None` if a bound is missing, is no such
+/// expression or has no value (an overflow, a division by zero).
 fn fold_bus_range(range: &ast::Range) -> Option<(i32, i32)> {
-    let bound = |bound: Option<ast::Expr>| {
-        let (val, _) = genvar_expr::eval(&bound?, &mut |_| Err(NoValue::Other)).ok()?;
-        Some(val)
-    };
+    let bound = |bound: Option<ast::Expr>| genvar_expr::eval_const(&bound?).ok();
     Some((bound(range.start())?, bound(range.end())?))
 }
 
@@ -58,14 +56,43 @@ fn is_output(direction: &Option<ast::Direction>) -> bool {
     direction.as_ref().map_or(false, |it| it.output_token().is_some() || it.inout_token().is_some())
 }
 
+/// What `Ctx::lower_branch` keeps of the declaration of a branch beside its `BranchKind`,
+/// for the post-passes that run once the buses of the module are known
+/// (`check_branch_bus_refs`, `expand_vector_branches`).
+struct BranchForm {
+    /// The terminals that are parts of a bus, the first and the second, each as it is
+    /// before the buses of the module are known ([`BusPart::new`]). In the `BranchKind`
+    /// such a terminal is the path of its base.
+    parts: [Option<BusPart>; 2],
+    /// The range behind the name.
+    range: Option<(i32, i32)>,
+    /// Of a declaration with two terminals of which one is none, which leaves the branch
+    /// without terminals (`BranchKind::Missing`): the other one, at its place. It is held
+    /// against its bus as it is in a declaration that has both (`check_branch_bus_refs`),
+    /// so that what is wrong with a declaration does not depend on the order of its
+    /// terminals.
+    rest: [Option<Path>; 2],
+}
+
 pub(super) struct Ctx {
     tree: ItemTree,
     source_ast_id_map: Arc<AstIdMap>,
+    /// The branches of the module that is being lowered which have a part of a bus as a
+    /// terminal or a range behind their name. `expand_vector_branches` takes them all.
+    branch_forms: AHashMap<ItemTreeId<Branch>, BranchForm>,
+    /// The names of the branches of the module that is being lowered whose declaration
+    /// was refused (`Module::refused_branches`).
+    refused_branches: Vec<Name>,
 }
 
 impl Ctx {
     pub(super) fn new(db: &dyn HirDefDB, file: FileId) -> Self {
-        Self { tree: ItemTree::default(), source_ast_id_map: db.ast_id_map(file) }
+        Self {
+            tree: ItemTree::default(),
+            source_ast_id_map: db.ast_id_map(file),
+            branch_forms: AHashMap::new(),
+            refused_branches: Vec::new(),
+        }
     }
 
     pub(super) fn lower_root_items(mut self, file: &ast::SourceFile) -> ItemTree {
@@ -333,10 +360,20 @@ impl Ctx {
 
         self.check_bus_ranges(&buses, &nodes);
         self.check_branch_bus_refs(&items, &buses);
-        let vector_branches = self.expand_vector_branches(&mut items, &buses);
+        let vector_branches = self.expand_vector_branches(&mut items, &buses, &nodes);
+        let refused_branches = mem::take(&mut self.refused_branches);
 
-        let res =
-            Module { name, nodes, items, ast_id, num_ports, buses, var_arrays, vector_branches };
+        let res = Module {
+            name,
+            nodes,
+            items,
+            ast_id,
+            num_ports,
+            buses,
+            var_arrays,
+            vector_branches,
+            refused_branches,
+        };
         Some(self.tree.data.modules.push_and_get_key(res))
     }
 
@@ -566,10 +603,28 @@ impl Ctx {
     /// `"bus[2]"` path the bus's expanded scalar `Node` was declared under (see
     /// `expand_bus_names`). A non-constant index is diagnosed and fails to resolve (the
     /// branch becomes `BranchKind::Missing`).
+    ///
+    /// The index of a bit is a constant expression ("net_identifier [ constant_expression
+    /// ]", Verilog-AMS 2023, Syntax 3-9): what the index of a bit of a bus is in the
+    /// analog block, a genvar expression, here without a genvar, which has no value in a
+    /// declaration (`branch (a[1+1], b[0]) s;`).
+    ///
+    /// A part of a bus (`bus[1:2]`, Syntax 3-9: "net_identifier [ constant_range_expression
+    /// ]") makes the branch a vector branch as well. Its path is that of its base, and
+    /// `part` is what it selects. A part is what it is at the port of an instance, and
+    /// what is wrong with it is said in the same words ([`BusPart`]): its bounds are
+    /// integers that are known when the module is compiled, which is checked here; its
+    /// base is a bus of the module and both bounds are bits of that bus, which is checked
+    /// once the buses of the module are known (`check_branch_bus_refs`). A part is not
+    /// looked at in a declaration that the parser has reported (`malformed`).
+    ///
+    /// A name with more than one index (`a[0][1]`) is no net, which is reported.
     fn resolve_branch_endpoint(
         &mut self,
         endpoint: ast::BranchEndpoint,
         ast_id: ErasedAstId,
+        part: &mut Option<BusPart>,
+        malformed: bool,
     ) -> Option<Path> {
         match endpoint {
             ast::BranchEndpoint::Plain(path) => Path::resolve(path),
@@ -578,9 +633,11 @@ impl Ctx {
                 // instance (`x1.w[1]`)
                 let mut path = Path::resolve(base)?;
                 let base_name = path.segments.pop()?;
-                let idx = match index.as_constexprval() {
-                    Some(ConstExprValue::Int(i)) => i,
-                    _ => {
+                let idx = match genvar_expr::eval_const(&index) {
+                    Ok(idx) => idx,
+                    // a piece of the index is missing: the parser has reported that
+                    Err((_, NoValue::Missing)) => return None,
+                    Err(_) => {
                         self.tree
                             .diagnostics
                             .push(ItemTreeDiagnostic::NonConstantBranchBitSelect { ast_id });
@@ -590,11 +647,65 @@ impl Ctx {
                 path.segments.push(super::bus_bit_name(&base_name, idx));
                 Some(path)
             }
+            ast::BranchEndpoint::PartSelect(_) | ast::BranchEndpoint::Indices(_) if malformed => {
+                None
+            }
+            ast::BranchEndpoint::PartSelect(slice) => match BusPart::new(&slice) {
+                Ok(found) => {
+                    let path = Path::new_ident(Name::resolve(&found.base));
+                    *part = Some(found);
+                    Some(path)
+                }
+                // a piece of the part is missing: the parser has reported that
+                Err(NoBusPart::Missing { .. }) => None,
+                Err(why) => {
+                    self.tree.diagnostics.push(ItemTreeDiagnostic::BranchPart { ast_id, why });
+                    None
+                }
+            },
+            ast::BranchEndpoint::Indices(select) => {
+                let text = select.syntax().text().to_string().trim().to_owned();
+                let reported = ItemTreeDiagnostic::BranchTerminalIndices { ast_id, text };
+                self.tree.diagnostics.push(reported);
+                None
+            }
         }
+    }
+
+    /// The range behind the name of a branch (`branch (a, b) br[4:1];`, Verilog-AMS 2023,
+    /// Syntax 3-9: "branch_identifier [ range ]"; A.2.5: "range ::= [
+    /// msb_constant_expression : lsb_constant_expression ]"). Its bounds are what those of
+    /// the range of a bus are ([`fold_bus_range`]).
+    ///
+    /// `None` is a range without a value, and the branch is declared without it: it is
+    /// reported, once for a declaration.
+    fn lower_branch_range(
+        &mut self,
+        range: &ast::Range,
+        ast_id: ErasedAstId,
+    ) -> Option<(i32, i32)> {
+        let range = fold_bus_range(range);
+        let reported =
+            ItemTreeDiagnostic::NonConstantBusWidth { ast_id, owner: RangeOwner::VectorBranch };
+        if range.is_none() && !self.tree.diagnostics.contains(&reported) {
+            self.tree.diagnostics.push(reported);
+        }
+        range
     }
 
     fn lower_branch(&mut self, decl: ast::BranchDecl, dst: &mut Vec<ModuleItem>) {
         let ast_id = self.source_ast_id_map.ast_id(&decl);
+        // The parser has reported the declaration: an error leaves a node in its syntax
+        // tree. The parts of a bus among its terminals and the ranges behind its names
+        // are not looked at then, and a port branch is not held against what it is
+        // declared for, so that it is that one error (`branch (a, b) br[0:1][0:1];`,
+        // `branch (<a[0:1]>) pa;`).
+        let malformed = decl.syntax().descendants().any(|node| node.kind() == SyntaxKind::ERROR);
+        // the terminals that are parts of a bus
+        let mut parts = [None, None];
+        // of two terminals of which one is none, the other one (`BranchForm::rest`)
+        let mut rest = [None, None];
+        let reported = self.tree.diagnostics.len();
         let kind = decl
             .branch_kind()
             .and_then(|kind| {
@@ -602,6 +713,9 @@ impl Ctx {
                     ast::BranchKind::PortFlow(flow) => {
                         let port = flow.port()?;
                         if flow.indices().next().is_some() {
+                            if malformed {
+                                return None;
+                            }
                             // `branch (<a[1]>) pa;`: what stands between `<` and `>`
                             let text = flow.syntax().text().to_string();
                             let bit: String = text
@@ -618,21 +732,61 @@ impl Ctx {
                         BranchKind::PortFlow(Path::resolve(port)?)
                     }
                     ast::BranchKind::NodeGnd(node) => {
-                        BranchKind::NodeGnd(self.resolve_branch_endpoint(node, ast_id.into())?)
+                        let part = &mut parts[0];
+                        let node =
+                            self.resolve_branch_endpoint(node, ast_id.into(), part, malformed)?;
+                        BranchKind::NodeGnd(node)
                     }
-                    ast::BranchKind::Nodes(hi, lo) => BranchKind::Nodes(
-                        self.resolve_branch_endpoint(hi, ast_id.into())?,
-                        self.resolve_branch_endpoint(lo, ast_id.into())?,
-                    ),
+                    ast::BranchKind::Nodes(hi, lo) => {
+                        let [hi_part, lo_part] = &mut parts;
+                        let ast_id = ast_id.into();
+                        // both are looked at: each mistake of the declaration is reported
+                        let hi = self.resolve_branch_endpoint(hi, ast_id, hi_part, malformed);
+                        let lo = self.resolve_branch_endpoint(lo, ast_id, lo_part, malformed);
+                        match (hi, lo) {
+                            (Some(hi), Some(lo)) => BranchKind::Nodes(hi, lo),
+                            (hi, lo) => {
+                                rest = [hi, lo];
+                                return None;
+                            }
+                        }
+                    }
                 };
                 Some(res)
             })
             .unwrap_or(BranchKind::Missing);
-        for (name_idx, name) in decl.names().enumerate() {
+        // A declaration that was reported, by the parser or here: a use of one of its
+        // names is no error of its own. (A branch that is left without terminals and
+        // without a word here is not one of them: what is said of it is said at its use.)
+        let refused = malformed || self.tree.diagnostics.len() != reported;
+        for (name_idx, (name, range)) in decl.names_with_ranges().enumerate() {
+            let name = name.as_name();
             let branch =
-                Branch { name: name.as_name(), kind: kind.clone(), ast_id, name_idx, elem: None };
+                Branch { name: name.clone(), kind: kind.clone(), ast_id, name_idx, elem: None };
             let id = self.tree.data.branches.push_and_get_key(branch);
             dst.push(id.into());
+            if refused {
+                self.refused_branches.push(name.clone());
+            }
+            // a branch without terminals was reported: its range is not looked at
+            if kind == BranchKind::Missing {
+                if !malformed && rest.iter().any(Option::is_some) {
+                    let form = BranchForm { parts: parts.clone(), range: None, rest: rest.clone() };
+                    self.branch_forms.insert(id, form);
+                }
+                continue;
+            }
+            let written = range.filter(|_| !malformed);
+            let range =
+                written.as_ref().and_then(|range| self.lower_branch_range(range, ast_id.into()));
+            if written.is_some() && range.is_none() && !refused {
+                // a range without a value was reported
+                self.refused_branches.push(name);
+            }
+            if range.is_some() || parts.iter().any(Option::is_some) {
+                let form = BranchForm { parts: parts.clone(), range, rest: [None, None] };
+                self.branch_forms.insert(id, form);
+            }
         }
     }
 
@@ -692,108 +846,183 @@ impl Ctx {
     }
 
     /// Post-pass run once a module's `buses` registry is fully known: diagnoses branch
-    /// endpoints that select a bit outside the range of their bus, and the branches that
-    /// are declared for a bus port. A bus named without an index is the terminal of a
-    /// vector branch, which `expand_vector_branches` takes apart after this pass.
+    /// endpoints that select a bit outside the range of their bus and the parts of a bus
+    /// that are none (`branch (a[3:4], c) br;`). A bus named without an index and a part
+    /// of a bus are terminals of a vector branch, and the branch of a bus port (`branch
+    /// (<a>) pa;`) is one as well: `expand_vector_branches` takes them apart after this
+    /// pass.
+    ///
+    /// A part is what it is at the port of an instance, in the same words
+    /// ([`BusPart::bus`]): its base is a bus of the module, and both of its bounds are bits
+    /// of that bus, in either direction.
+    ///
+    /// Each terminal of a declaration is held against its bus, in the order that they are
+    /// written, also the one that is left where the other one was refused before
+    /// (`BranchForm::rest`): what is wrong with each is reported, once for a declaration
+    /// whatever the number of its names, and the first terminal in front of the second
+    /// one, also where the second one was reported before. A branch with a terminal that
+    /// is reported here is left without terminals (`BranchKind::Missing`), so that
+    /// nothing else is said of a net that is not there, and it is one of the
+    /// `refused_branches`.
     fn check_branch_bus_refs(&mut self, dst: &[ModuleItem], buses: &[BusDecl]) {
-        if buses.is_empty() {
+        if buses.is_empty() && self.branch_forms.is_empty() {
             return;
         }
-        // the branches that are declared for a bus port: reported here, and without a
-        // port for what follows
-        let mut of_bus_port = Vec::new();
         for item in dst {
-            if let ModuleItem::Branch(id) = item {
-                let branch = &self.tree.data.branches[*id];
-                let ast_id = branch.ast_id.into();
-                if let BranchKind::PortFlow(port) = &branch.kind {
-                    let bus = port
-                        .as_ident()
-                        .and_then(|ident| buses.iter().find(|bus| bus.base_name == ident));
-                    if let Some(bus) = bus {
-                        of_bus_port.push((*id, bus.base_name.clone()));
-                        continue;
+            let ModuleItem::Branch(id) = item else { continue };
+            let branch = &self.tree.data.branches[*id];
+            let ast_id = branch.ast_id.into();
+            let form = self.branch_forms.get(id);
+            // the terminals, each with its place in the declaration
+            let endpoints: Vec<(usize, &Path)> = match &branch.kind {
+                BranchKind::PortFlow(p) | BranchKind::NodeGnd(p) => vec![(0, p)],
+                BranchKind::Nodes(p1, p2) => vec![(0, p1), (1, p2)],
+                BranchKind::Missing => form
+                    .into_iter()
+                    .flat_map(|form| form.rest.iter().enumerate())
+                    .filter_map(|(pos, path)| Some((pos, path.as_ref()?)))
+                    .collect(),
+            };
+            let parts = form.map(|form| &form.parts);
+            // the second terminal was refused where the declaration was lowered
+            let second_refused = branch.kind == BranchKind::Missing
+                && form.map_or(false, |form| form.rest[1].is_none());
+            // what is wrong with the terminals
+            let mut reported = Vec::new();
+            for (pos, path) in endpoints {
+                if let Some(part) = parts.and_then(|parts| parts[pos].as_ref()) {
+                    if let Err(why) = part.bus(buses) {
+                        reported.push(ItemTreeDiagnostic::BranchPart { ast_id, why });
                     }
+                    continue;
                 }
-                let endpoints: Vec<&Path> = match &branch.kind {
-                    BranchKind::PortFlow(p) | BranchKind::NodeGnd(p) => vec![p],
-                    BranchKind::Nodes(p1, p2) => vec![p1, p2],
-                    BranchKind::Missing => vec![],
-                };
-                for path in endpoints {
-                    let Some(ident) = path.as_ident() else { continue };
-                    if buses.iter().any(|b| b.base_name == ident) {
-                        // a bus without a bit-select: the branch is a vector branch
-                        continue;
-                    }
-                    // a synthesized "base[idx]" bit-select path: range-check it against
-                    // the bus's declared width, if its base matches a known bus.
-                    if let Some((base, idx)) = super::parse_bus_bit_name(&ident) {
-                        if let Some(bus) = buses.iter().find(|b| b.base_name == base) {
-                            if !bus.contains_bit(idx) {
-                                self.tree.diagnostics.push(
-                                    ItemTreeDiagnostic::BranchBitSelectOutOfRange {
-                                        ast_id,
-                                        bus_name: bus.base_name.clone(),
-                                        index: idx,
-                                        msb: bus.msb,
-                                        lsb: bus.lsb,
-                                    },
-                                );
-                            }
+                let Some(ident) = path.as_ident() else { continue };
+                if buses.iter().any(|b| b.base_name == ident) {
+                    // a bus without a bit-select: the branch is a vector branch
+                    continue;
+                }
+                // a synthesized "base[idx]" bit-select path: range-check it against
+                // the bus's declared width, if its base matches a known bus.
+                if let Some((base, idx)) = super::parse_bus_bit_name(&ident) {
+                    if let Some(bus) = buses.iter().find(|b| b.base_name == base) {
+                        if !bus.contains_bit(idx) {
+                            reported.push(ItemTreeDiagnostic::BranchBitSelectOutOfRange {
+                                ast_id,
+                                bus_name: bus.base_name.clone(),
+                                index: idx,
+                                msb: bus.msb,
+                                lsb: bus.lsb,
+                            });
                         }
                     }
                 }
             }
-        }
-        for (id, bus_name) in of_bus_port {
-            let ast_id = self.tree.data.branches[id].ast_id.into();
-            // once for a declaration with more than one name (`branch (<t>) p1, p2;`)
-            let reported = ItemTreeDiagnostic::PortBranchOfBus { ast_id, bus_name };
-            if !self.tree.diagnostics.contains(&reported) {
-                self.tree.diagnostics.push(reported);
+            if reported.is_empty() {
+                continue;
             }
-            self.tree.data.branches[id].kind = BranchKind::Missing;
+            let name = branch.name.clone();
+            // in front of what was said of the second terminal of this declaration
+            let second = self.tree.diagnostics.iter().position(|diag| match diag {
+                ItemTreeDiagnostic::NonConstantBranchBitSelect { ast_id: of }
+                | ItemTreeDiagnostic::BranchTerminalIndices { ast_id: of, .. }
+                | ItemTreeDiagnostic::BranchPart { ast_id: of, why: NoBusPart::Bounds { .. } } => {
+                    second_refused && *of == ast_id
+                }
+                _ => false,
+            });
+            for reported in reported {
+                // once for a declaration with more than one name (`branch (a[3:4], c) p1, p2;`)
+                if !self.tree.diagnostics.contains(&reported) {
+                    match second {
+                        Some(second) => self.tree.diagnostics.insert(second, reported),
+                        None => self.tree.diagnostics.push(reported),
+                    }
+                }
+            }
+            self.tree.data.branches[*id].kind = BranchKind::Missing;
+            self.branch_forms.remove(id);
+            if !self.refused_branches.contains(&name) {
+                self.refused_branches.push(name);
+            }
         }
     }
 
     /// Post-pass run once a module's `buses` registry is fully known: takes the vector
-    /// branches apart (Verilog-AMS 2023, 3.12). A branch with a bus as a terminal, named
-    /// without an index (`branch (a, b) br;`, `branch (a, c) br;`, `branch (a) br;`), is
-    /// declared element by element, as a bus is declared bit by bit: one branch for each
-    /// net of the bus, named `bus_bit_name(br, pos)` and indexed from 0, in the place of
-    /// the declaration among the items of the module. Element `pos` joins the nets at
-    /// position `pos` of two buses, counted from the left of each range as it is declared
-    /// ([`BranchElem::pos`]); a terminal that is a scalar net is that of every element,
-    /// and with one bus alone every element goes to the ground.
+    /// branches apart (Verilog-AMS 2023, 3.12). A branch with a vector as a terminal, which
+    /// is a bus named without an index or a part of a bus (`branch (a, b) br;`, `branch
+    /// (a[1:2], c) br;`, `branch (a) br;`), is declared element by element, as a bus is
+    /// declared bit by bit: one branch for each net of the vector, in the place of the
+    /// declaration among the items of the module. Element `pos` joins the nets at position
+    /// `pos` of two vectors, counted from the left of each: of the range of a bus as it is
+    /// declared, and of a part as it is written ([`BranchElem::pos`]); a terminal that is
+    /// a scalar net is that of every element, and with one vector alone every element goes
+    /// to the ground.
     ///
-    /// Two buses of different sizes are an error, once for a declaration. The elements
-    /// are declared all the same, as many as the larger bus has nets, so that a use of one
-    /// is no error of its own: an element that only the larger bus has a net for is a
-    /// branch from that net to the ground. (A branch without terminals,
+    /// The elements are named `bus_bit_name(br, index)`. Without a range on the name of
+    /// the branch the index is the position: a vector branch is indexed from 0. With a
+    /// range (`branch (a, b) br[4:1];`) it is the index at that position of the range,
+    /// counted from its left: the leftmost index names the leftmost nets. The range has
+    /// one index for each element. A range of another size is an error, for the name that
+    /// has it; the elements are named by it as far as both go. A range on a branch without
+    /// a vector as a terminal is an error, and the branch is the scalar branch that it is
+    /// without the range. (A use of a name with such a range is no error of its own.)
+    ///
+    /// Two vectors of different sizes are an error, once for a declaration. The elements
+    /// are declared all the same, as many as the larger vector has nets, so that a use of
+    /// one is no error of its own: an element that only the larger vector has a net for is
+    /// a branch from that net to the ground. (A branch without terminals,
     /// `BranchKind::Missing`, is no destination of a contribution.)
+    ///
+    /// The branch of a bus port (`branch (<a>) pa;`) is taken apart in the same way: "A
+    /// port branch is a vector branch if the port identifier is a vector port." (3.12.1)
+    /// Each element is the port branch of one bit of the port
+    /// (`BranchKind::PortFlow(a[i])`), which is what the branch of a scalar port is, so
+    /// that its flow is the flow into that bit (`I(<a[i]>)`). Element 0 is the branch of
+    /// the leftmost bit of the port as it is declared, and a range on the name names the
+    /// elements as it does for a vector branch between nets. Whether the bus is a port is
+    /// checked where that is checked for the branch of a scalar port (`verify_branch` in
+    /// hir_ty).
+    ///
+    /// A range on the name is held against the terminals that the declaration has, and
+    /// not against what is reported of them elsewhere: a range on a branch between two
+    /// scalar terminals is no error where one of them is no net of the module (`branch
+    /// (nosuch, c) br[0:3];`: that it is not found is the error), and a range of the wrong
+    /// size is none on the branch of a bus that is no port. A name with a range that is
+    /// reported is one of the `refused_branches`.
     ///
     /// Returns the vector branches of the module (`Module::vector_branches`).
     fn expand_vector_branches(
         &mut self,
         items: &mut Vec<ModuleItem>,
         buses: &[BusDecl],
+        nodes: &TiVec<LocalNodeId, Node>,
     ) -> Vec<BusDecl> {
         let mut vector_branches = Vec::new();
-        if buses.is_empty() {
+        // what the branches of this module have beside their terminals
+        let mut forms = mem::take(&mut self.branch_forms);
+        if buses.is_empty() && forms.is_empty() {
             return vector_branches;
         }
-        let bus_of = |path: &Path| {
-            let ident = path.as_ident()?;
-            buses.iter().find(|bus| bus.base_name == ident)
-        };
-        // the net of a terminal for the element at `pos`: none past the last net of a bus
-        let net = |path: &Path, bus: Option<&BusDecl>, pos: u32| match bus {
-            Some(bus) if pos < bus.len() => {
-                let bit = super::array_index(bus.msb, bus.lsb, pos);
-                Some(Path::new_ident(bus.bit_name(bit)))
+        // A terminal that is a vector: a part of a bus, which `check_branch_bus_refs` has
+        // held against its bus, or a bus that is named without an index.
+        let vector_of = |path: &Path, part: Option<&BusPart>| match part {
+            Some(part) => Some(VectorTerminal {
+                bus: part.name.clone()?,
+                left: part.left,
+                right: part.right,
+                part: Some(part.text.clone()),
+            }),
+            None => {
+                let ident = path.as_ident()?;
+                let bus = buses.iter().find(|bus| bus.base_name == ident)?;
+                let (left, right) = (bus.msb, bus.lsb);
+                Some(VectorTerminal { bus: bus.base_name.clone(), left, right, part: None })
             }
-            Some(_) => None,
+        };
+        // the net of a terminal for the element at `pos`: none past the last net of a
+        // vector
+        let net = |path: &Path, terminal: Option<&VectorTerminal>, pos: u32| match terminal {
+            Some(terminal) => terminal.net(pos).map(Path::new_ident),
             None => Some(path.clone()),
         };
 
@@ -804,63 +1033,118 @@ impl Ctx {
                 continue;
             };
             let branch = self.tree.data.branches[id].clone();
-            let (hi, lo) = match &branch.kind {
-                BranchKind::NodeGnd(hi) => (hi, None),
-                BranchKind::Nodes(hi, lo) => (hi, Some(lo)),
-                // the branch of a bus port was reported (`check_branch_bus_refs`)
-                BranchKind::PortFlow(_) | BranchKind::Missing => {
+            let form = forms.remove(&id);
+            let part = |pos: usize| form.as_ref().and_then(|form| form.parts[pos].as_ref());
+            let range = form.as_ref().and_then(|form| form.range);
+            // the terminals, and whether the branch is that of a port
+            let (hi, lo, of_port) = match &branch.kind {
+                BranchKind::NodeGnd(hi) => (hi, None, false),
+                BranchKind::Nodes(hi, lo) => (hi, Some(lo), false),
+                // the branch of a port: a vector branch if the port is a bus
+                BranchKind::PortFlow(port) => (port, None, true),
+                // a branch without terminals was reported where it lost them
+                BranchKind::Missing => {
                     expanded.push(item);
                     continue;
                 }
             };
-            let hi_bus = bus_of(hi);
-            let lo_bus = lo.and_then(bus_of);
-            let len = match (hi_bus, lo_bus) {
-                // a branch between scalar nets
+            let hi_vector = vector_of(hi, part(0));
+            let lo_vector = lo.and_then(|lo| vector_of(lo, part(1)));
+            // the number of elements, and whether two vectors have different sizes
+            let (len, sizes_differ) = match (&hi_vector, &lo_vector) {
+                // a branch between scalar nets, or of a scalar port
                 (None, None) => {
+                    // a terminal that is a name is a net of the module: what else it is, or
+                    // that it is not found, is reported for the terminal
+                    let is_net = |path: &Path| {
+                        path.as_ident().map_or(true, |name| nodes.iter().any(|it| it.name == name))
+                    };
+                    if let Some(range) = range.filter(|_| is_net(hi) && lo.map_or(true, is_net)) {
+                        self.scalar_branch_range(&branch, range);
+                    }
                     expanded.push(item);
                     continue;
                 }
-                (Some(bus), None) | (None, Some(bus)) => bus.len(),
-                (Some(hi_bus), Some(lo_bus)) => {
-                    if hi_bus.len() != lo_bus.len() {
+                (Some(vector), None) | (None, Some(vector)) => (vector.len(), false),
+                (Some(hi_vector), Some(lo_vector)) => {
+                    let sizes_differ = hi_vector.len() != lo_vector.len();
+                    if sizes_differ {
                         // once for a declaration with more than one name
-                        let bus = |bus: &BusDecl| (bus.base_name.clone(), bus.msb, bus.lsb);
                         let reported = ItemTreeDiagnostic::VectorBranchSizes {
                             ast_id: branch.ast_id.into(),
-                            hi: bus(hi_bus),
-                            lo: bus(lo_bus),
+                            hi: hi_vector.clone(),
+                            lo: lo_vector.clone(),
                         };
                         if !self.tree.diagnostics.contains(&reported) {
                             self.tree.diagnostics.push(reported);
                         }
                     }
-                    hi_bus.len().max(lo_bus.len())
+                    (hi_vector.len().max(lo_vector.len()), sizes_differ)
                 }
             };
 
-            let buses =
-                [hi_bus.map(|bus| bus.base_name.clone()), lo_bus.map(|bus| bus.base_name.clone())];
-            for pos in 0..len {
-                let kind = match (net(hi, hi_bus, pos), lo.map(|lo| net(lo, lo_bus, pos))) {
+            // The indices of the elements, from the element of the leftmost nets, and the
+            // number of elements that have one: all of them, unless the range is too small.
+            // The branch of a bus that is no port is reported as that, where the branch
+            // of a scalar net that is no port is (`verify_branch` in hir_ty): a net is a
+            // port by its direction.
+            let no_port = of_port
+                && hi_vector.as_ref().and_then(|bus| bus.net(0)).map_or(false, |bit| {
+                    let bit = nodes.iter().find(|node| node.name == bit);
+                    bit.map_or(false, |bit| bit.direction(&self.tree) == (false, false))
+                });
+            let (msb, lsb, named) = match range {
+                Some((msb, lsb)) => {
+                    let indices = u64::from(msb.abs_diff(lsb)) + 1;
+                    // (two vectors of different sizes are the error of this declaration,
+                    // and so is a bus that is no port)
+                    if indices != u64::from(len) && !sizes_differ {
+                        if !no_port {
+                            self.tree.diagnostics.push(ItemTreeDiagnostic::VectorBranchRange {
+                                ast_id: branch.ast_id.into(),
+                                name: branch.name.clone(),
+                                range: (msb, lsb),
+                                elements: len,
+                            });
+                        }
+                        // the range of the elements is not the one that is written
+                        self.refused_branches.push(branch.name.clone());
+                    }
+                    let named = indices.min(u64::from(len)) as u32;
+                    (msb, super::array_index(msb, lsb, named - 1), named)
+                }
+                None => (0, len as i32 - 1, len),
+            };
+
+            // the terminals that are vectors, as the declaration has them
+            let written = |terminal: &Option<VectorTerminal>| {
+                Some(Name::resolve(terminal.as_ref()?.written()))
+            };
+            let vectors = [written(&hi_vector), written(&lo_vector)];
+            for pos in 0..named {
+                let hi_net = net(hi, hi_vector.as_ref(), pos);
+                let kind = match (hi_net, lo.map(|lo| net(lo, lo_vector.as_ref(), pos))) {
+                    // the port branch of the bit at `pos` of a bus port
+                    (Some(bit), None) if of_port => BranchKind::PortFlow(bit),
                     (Some(hi), None) => BranchKind::NodeGnd(hi),
                     (Some(hi), Some(Some(lo))) => BranchKind::Nodes(hi, lo),
-                    // two buses of different sizes, past the last net of the smaller one
+                    // two vectors of different sizes, past the last net of the smaller one
                     (Some(net), Some(None)) | (None, Some(Some(net))) => BranchKind::NodeGnd(net),
                     (None, _) => BranchKind::Missing,
                 };
                 let elem = Branch {
-                    name: super::bus_bit_name(&branch.name, pos as i32),
+                    name: super::bus_bit_name(&branch.name, super::array_index(msb, lsb, pos)),
                     name_idx: branch.name_idx,
                     kind,
                     ast_id: branch.ast_id,
                     elem: Some(BranchElem {
                         vector: branch.name.clone(),
                         pos,
-                        buses: buses.clone(),
+                        buses: vectors.clone(),
+                        ranged: range.is_some(),
                     }),
                 };
-                // element 0 is the branch that the declaration was lowered to
+                // the first element is the branch that the declaration was lowered to
                 let id = if pos == 0 {
                     self.tree.data.branches[id] = elem;
                     id
@@ -871,13 +1155,24 @@ impl Ctx {
             }
             vector_branches.push(BusDecl {
                 base_name: branch.name.clone(),
-                msb: 0,
-                lsb: len as i32 - 1,
+                msb,
+                lsb,
                 ast_id: branch.ast_id.into(),
             });
         }
         *items = expanded;
         vector_branches
+    }
+
+    /// Reports the range `range` behind the name of `branch`, which has no vector as a
+    /// terminal: a range names the elements of a vector branch.
+    fn scalar_branch_range(&mut self, branch: &Branch, range: (i32, i32)) {
+        self.tree.diagnostics.push(ItemTreeDiagnostic::ScalarBranchRange {
+            ast_id: branch.ast_id.into(),
+            name: branch.name.clone(),
+            range,
+        });
+        self.refused_branches.push(branch.name.clone());
     }
 
     fn lower_module_ports(

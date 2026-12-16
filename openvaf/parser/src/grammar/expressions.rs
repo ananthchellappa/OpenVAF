@@ -117,6 +117,11 @@ fn atom_expr(p: &mut Parser, port_actual: bool) -> Option<CompletedMarker> {
             let m = path(p);
             if p.at(T!('(')) {
                 call(p, m)
+            } else if port_actual && p.at_indexed_part_select() {
+                // `a[0+:2]`, `a[3-:2]`: a part that is not supported, with its own error
+                let m = m.precede(p);
+                p.err_brackets(SyntaxError::IndexedPartSelect);
+                m.complete(p, PART_SELECT_EXPR)
             } else if p.at(T!['[']) {
                 let m = m.precede(p);
                 let range = p.start();

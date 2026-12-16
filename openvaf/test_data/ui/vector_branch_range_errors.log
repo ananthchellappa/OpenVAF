@@ -1,0 +1,144 @@
+error: the range [0:2] of the vector branch 'r1' has 3 indices for 4 elements
+   --> /vector_branch_range_errors.va:19:5
+   |
+19 |     branch (a, b) r1[0:2]; // error: the range [0:2] of the vector branch 'r1' has 3 indices for 4 elements
+   |     ^^^^^^^^^^^^^^^^^^^^^^ 'r1' has 4 elements
+   |
+   = help: the range of a vector branch has one index for each of its elements; a branch without a range is indexed from 0
+
+error: the range [4:0] of the vector branch 'r2' has 5 indices for 4 elements
+   --> /vector_branch_range_errors.va:20:5
+   |
+20 |     branch (a, b) r2[4:0]; // error: the range [4:0] of the vector branch 'r2' has 5 indices for 4 elements
+   |     ^^^^^^^^^^^^^^^^^^^^^^ 'r2' has 4 elements
+   |
+   = help: the range of a vector branch has one index for each of its elements; a branch without a range is indexed from 0
+
+error: the range [1:1] of the vector branch 'r3' has 1 index for 4 elements
+   --> /vector_branch_range_errors.va:21:5
+   |
+21 |     branch (a, c) r3[1:1]; // error: the range [1:1] of the vector branch 'r3' has 1 index for 4 elements
+   |     ^^^^^^^^^^^^^^^^^^^^^^ 'r3' has 4 elements
+   |
+   = help: the range of a vector branch has one index for each of its elements; a branch without a range is indexed from 0
+
+error: the range [0:3] of the vector branch 'r4' has 4 indices for 3 elements
+   --> /vector_branch_range_errors.va:22:5
+   |
+22 |     branch (d) r4[0:3]; // error: the range [0:3] of the vector branch 'r4' has 4 indices for 3 elements
+   |     ^^^^^^^^^^^^^^^^^^^ 'r4' has 3 elements
+   |
+   = help: the range of a vector branch has one index for each of its elements; a branch without a range is indexed from 0
+
+error: the range [0:2] of the vector branch 'r5' has 3 indices for 2 elements
+   --> /vector_branch_range_errors.va:23:5
+   |
+23 |     branch (a[1:2], b[0:1]) r5[0:2]; // error: the range [0:2] of the vector branch 'r5' has 3 indices for 2 elements
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'r5' has 2 elements
+   |
+   = help: the range of a vector branch has one index for each of its elements; a branch without a range is indexed from 0
+
+error: the range [0:4] of the vector branch 'r6' has 5 indices for 4 elements
+   --> /vector_branch_range_errors.va:24:5
+   |
+24 |     branch (a, b) ok1[0:3], r6[0:4]; // error: the range [0:4] of the vector branch 'r6' has 5 indices for 4 elements
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'r6' has 4 elements
+   |
+   = help: the range of a vector branch has one index for each of its elements; a branch without a range is indexed from 0
+
+error: the range [0:1] of the vector branch 'r7' has 2 indices for 1 element
+   --> /vector_branch_range_errors.va:25:5
+   |
+25 |     branch (a[3:3], c) r7[0:1]; // error: the range [0:1] of the vector branch 'r7' has 2 indices for 1 element
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ 'r7' has 1 element
+   |
+   = help: the range of a vector branch has one index for each of its elements; a branch without a range is indexed from 0
+
+error: the branch 's1' has the range [0:0] and no vector terminal
+   --> /vector_branch_range_errors.va:37:5
+   |
+37 |     branch (a[0], c) s1[0:0]; // error: the branch 's1' has the range [0:0] and no vector terminal
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^ 's1' is a scalar branch
+   |
+   = help: only a vector branch has a range (Verilog-AMS 2023, 3.12)
+
+error: the branch 's2' has the range [0:1] and no vector terminal
+   --> /vector_branch_range_errors.va:38:5
+   |
+38 |     branch (c) s2[0:1]; // error: the branch 's2' has the range [0:1] and no vector terminal
+   |     ^^^^^^^^^^^^^^^^^^^ 's2' is a scalar branch
+   |
+   = help: only a vector branch has a range (Verilog-AMS 2023, 3.12)
+
+error: the branch 's3' has the range [1:2] and no vector terminal
+   --> /vector_branch_range_errors.va:39:5
+   |
+39 |     branch (a[1], b[1]) ok, s3[1:2]; // error: the branch 's3' has the range [1:2] and no vector terminal
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 's3' is a scalar branch
+   |
+   = help: only a vector branch has a range (Verilog-AMS 2023, 3.12)
+
+error: the branch 's4' has the range [3:3] and no vector terminal
+   --> /vector_branch_range_errors.va:40:5
+   |
+40 |     branch (a[1+1], b[0]) s4[3:3]; // error: the branch 's4' has the range [3:3] and no vector terminal
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 's4' is a scalar branch
+   |
+   = help: only a vector branch has a range (Verilog-AMS 2023, 3.12)
+
+error: vector branch index out of range
+   --> /vector_branch_range_errors.va:57:15
+   |
+57 |         x = V(up[0]); // error: vector branch index out of range
+   |               ^^^^^ index 0 out of range
+   |
+   = help: this vector branch has the range [1:4]
+
+error: vector branch index out of range
+   --> /vector_branch_range_errors.va:58:15
+   |
+58 |         x = V(up[5]); // error: vector branch index out of range
+   |               ^^^^^ index 5 out of range
+   |
+   = help: this vector branch has the range [1:4]
+
+error: vector branch index out of range
+   --> /vector_branch_range_errors.va:59:15
+   |
+59 |         x = I(dn[4]); // error: vector branch index out of range
+   |               ^^^^^ index 4 out of range
+   |
+   = help: this vector branch has the range [8:5]
+
+error: vector branch index out of range
+   --> /vector_branch_range_errors.va:60:15
+   |
+60 |         x = I(dn[9]); // error: vector branch index out of range
+   |               ^^^^^ index 9 out of range
+   |
+   = help: this vector branch has the range [8:5]
+
+error: vector branch index out of range
+   --> /vector_branch_range_errors.va:61:15
+   |
+61 |         x = V(plain[4]); // error: vector branch index out of range
+   |               ^^^^^^^^ index 4 out of range
+   |
+   = help: this vector branch has the range [0:3]: a branch that is declared without a range is indexed from 0
+
+error: 'up' requires a bit-select [i]
+   --> /vector_branch_range_errors.va:63:15
+   |
+63 |         x = V(up); // error: 'up' requires a bit-select [i]
+   |               ^^ vector branch referenced without a bit-select
+   |
+   = help: use `up[i]` to select a single element
+
+error: vector branch index out of range
+   --> /vector_branch_range_errors.va:67:23
+   |
+67 |             x = x + V(dn[i]); // error: vector branch index out of range
+   |                       ^^^^^ index 9 out of range
+   |
+   = help: this vector branch has the range [8:5]
+

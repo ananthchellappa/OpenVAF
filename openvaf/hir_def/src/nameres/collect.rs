@@ -174,7 +174,7 @@ struct DefCollector<'a> {
     root_file: FileId,
     /// The vector branches that are declared so far (`branch (a, b) br;` with a bus as a
     /// terminal, Verilog-AMS 2023, 3.12), by their scope and their name, each with its
-    /// element 0. A vector branch is declared element by element (`br[0]`, `br[1]`): its
+    /// first element. A vector branch is declared element by element (`br[0]`, `br[1]`): its
     /// name itself is in no scope, and is declared once in its scope all the same.
     vector_branches: HashMap<(LocalScopeId, Name), BranchId>,
 }
@@ -1018,7 +1018,7 @@ impl DefCollector<'_> {
         }
     }
 
-    /// Element 0 of the vector branch `name` of the scope `dst`, for a declaration that
+    /// The first element of the vector branch `name` of the scope `dst`, for a declaration that
     /// takes the name. The vector branch stays one of the scope: what is declared with its
     /// name later has that name twice as well, also a bus and an array of instances, whose
     /// names themselves are in no scope.

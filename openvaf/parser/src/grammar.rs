@@ -19,7 +19,7 @@ mod paths;
 mod stmts;
 
 use attributes::attrs;
-use call::arg_list;
+use call::branch_terminals;
 use expressions::expr;
 use items::{parameter_decl, var_decl};
 use stmts::{stmt, stmt_with_attrs};
@@ -28,7 +28,7 @@ use tokens::T;
 use crate::grammar::items::ITEM_RECOVERY_SET;
 use crate::parser::{CompletedMarker, Marker, Parser};
 use crate::SyntaxKind::{self, *};
-use crate::TokenSet;
+use crate::{SyntaxError, TokenSet};
 
 const TYPE_TS: TokenSet = TokenSet::new(&[REAL_KW, INTEGER_KW, STRING_KW]);
 

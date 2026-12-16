@@ -513,7 +513,7 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                             .to_owned(),
                     ])
             }
-            InferenceDiagnostic::VectorBranchIndexOutOfRange { expr, index, msb, lsb } => {
+            InferenceDiagnostic::VectorBranchIndexOutOfRange { expr, index, msb, lsb, ranged } => {
                 let src = self.parse.to_file_span(
                     self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
                     self.sm,
@@ -527,10 +527,14 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         message: format!("index {index} out of range"),
                     }])
                     .with_message("vector branch index out of range")
-                    .with_notes(vec![format!(
-                        "help: this vector branch has the range [{msb}:{lsb}]: a branch that \
-                         is declared without a range is indexed from 0"
-                    )])
+                    .with_notes(vec![if ranged {
+                        format!("help: this vector branch has the range [{msb}:{lsb}]")
+                    } else {
+                        format!(
+                            "help: this vector branch has the range [{msb}:{lsb}]: a branch \
+                             that is declared without a range is indexed from 0"
+                        )
+                    }])
             }
             InferenceDiagnostic::ArrayIndexCount { expr, ref name, ranges, indices, whole } => {
                 let expr = self.parse.to_file_span(

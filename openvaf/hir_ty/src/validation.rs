@@ -1282,12 +1282,13 @@ impl Diagnostic for TypeValidationDiagnosticWrapped<'_> {
                         "'{param}' is a local parameter and cannot have the alias '{alias}'"
                     ))
             }
-            TypeValidationDiagnostic::ExpectedPort { node, src } => {
+            TypeValidationDiagnostic::ExpectedPort { node, src, ref bus } => {
                 let src = self.parse.to_file_span(self.map.get_syntax(src).range(), self.sm);
                 let decl = node.lookup(self.db.upcast()).ast_id(self.db.upcast());
                 let decl = self.parse.to_file_span(self.map.get_syntax(decl).range(), self.sm);
                 let node = self.db.node_data(node);
-                let name = &node.name;
+                // the branch of a bus (`branch (<w>) pw;`) names the bus
+                let name = bus.as_ref().unwrap_or(&node.name);
 
                 Report::error()
                     .with_labels(vec![
@@ -1309,8 +1310,7 @@ impl Diagnostic for TypeValidationDiagnosticWrapped<'_> {
                             .to_owned(),
                     ])
                     .with_message(format!(
-                        "expected a port reference but no direction was declared for net '{}",
-                        name
+                        "expected a port reference but no direction was declared for net '{name}'"
                     ))
             }
             TypeValidationDiagnostic::NodeWithoutDiscipline { decl, ref name } => {

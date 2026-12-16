@@ -1,0 +1,28 @@
+module test
+
+    node t[0] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node o[1] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node c = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node t[1] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node t[2] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node o[2] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node o[3] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    branch pt[0] = PortFlow(t[0])
+    branch pt[1] = PortFlow(t[1])
+    branch pt[2] = PortFlow(t[2])
+    branch po[0] = PortFlow(o[3])
+    branch po[1] = PortFlow(o[2])
+    branch po[2] = PortFlow(o[1])
+    branch pa[0] = PortFlow(t[0])
+    branch pa[1] = PortFlow(t[1])
+    branch pa[2] = PortFlow(t[2])
+    branch pb[0] = PortFlow(t[0])
+    branch pb[1] = PortFlow(t[1])
+    branch pb[2] = PortFlow(t[2])
+    branch pr[5] = PortFlow(o[3])
+    branch pr[6] = PortFlow(o[2])
+    branch pr[7] = PortFlow(o[1])
+    branch pd[2] = PortFlow(t[0])
+    branch pd[1] = PortFlow(t[1])
+    branch pd[0] = PortFlow(t[2])
+    branch pc = PortFlow(c)

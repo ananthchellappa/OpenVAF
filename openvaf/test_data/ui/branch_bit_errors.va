@@ -1,11 +1,11 @@
 `include "disciplines.vams"
 
 // A bit of a bus as a terminal of a branch ("net_identifier [ constant_expression ]",
-// Verilog-AMS 2023, Syntax 3-9): what is refused. The index is an integer literal. One
-// that is outside the range of the bus is refused with that range. Any other expression is
-// refused as no constant: a constant expression (`2-1`) and a parameter as well.
-// The messages are recorded in the log and not in comments here: a declaration with an
-// index that is out of range gets two of them.
+// Verilog-AMS 2023, Syntax 3-9): what is refused. The index is a constant integer
+// expression. One whose value is outside the range of the bus is refused with that range,
+// and one that has no value when the module is compiled, as a parameter, is refused as no
+// constant. A constant expression (`2-1`) is an index: the branch `expression` is declared.
+// The messages are recorded in the log and not in comments here.
 module branch_bit_errors(a, b);
     inout [0:3] a;
     inout b;

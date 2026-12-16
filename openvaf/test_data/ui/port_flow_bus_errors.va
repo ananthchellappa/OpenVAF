@@ -5,7 +5,7 @@
 // is elsewhere (`V(t[1])`), and what is wrong with it is said in the same words. A branch is
 // declared for a port ("port_branch_declaration ::= branch ( < port_identifier > )
 // list_of_branch_identifiers ;", Syntax 3-9), and "A port branch is a vector branch if the
-// port identifier is a vector port." (3.12.1): the vector branch of a port is not supported.
+// port identifier is a vector port." (3.12.1): `pt[1]` is the branch of the bit `t[1]`.
 `include "disciplines.vams"
 
 module bus(t, b);
@@ -14,7 +14,7 @@ module bus(t, b);
     electrical [0:2] t;
     electrical b;
     electrical [0:1] w;
-    branch (<t>) pt, pu; // error: a branch of the bus port 't' is a vector branch, which is not supported
+    branch (<t>) pt, pu;
     branch (<t[1]>) pt1; // error: a port branch is declared for a port, and 't[1]' is a bit of one
     genvar i;
     integer k;

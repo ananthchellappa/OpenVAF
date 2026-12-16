@@ -36,9 +36,3 @@ error: 'nosuch' was not found in the current scope
 18 |     branch (nosuch, b) s2, s3;
    |             ^^^^^^ not found
 
-error: 'a[7]' was not found in the current scope
-   --> /vector_branch_terminal_errors.va:19:13
-   |
-19 |     branch (a[7], d) o1;
-   |             ^^^^ not found
-

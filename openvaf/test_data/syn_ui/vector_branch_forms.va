@@ -1,0 +1,26 @@
+// The forms of a branch declaration with a vector (Verilog-AMS 2023, Syntax 3-9) that are
+// malformed, in the parser and in the validation of the syntax tree. A part of a bus has
+// two bounds ("msb_constant_expression : lsb_constant_expression"), and so has the range
+// behind the name of a branch ("range ::= [ msb_constant_expression :
+// lsb_constant_expression ]"), which a name has once. An indexed part (`+:`, `-:`) is not
+// supported: it is what the parser says of it at the port of an instance. A branch has one
+// or two terminals, parts of a bus or not.
+module vector_branch_forms (a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    branch (a[1:], b) no_second_bound;
+    branch (a[:2], b) no_first_bound;
+    branch (a[0:1:2], b) three_bounds;
+    branch (a[0+:2], c) plus_colon;
+    branch (a[3-:2], c) minus_colon;
+    branch (a, b) no_second_bound_of_name[0:];
+    branch (a, b) one_index[3];
+    branch (a, b) two_ranges[0:1][0:1];
+    branch (a[0:1], b[0:1], c) three_terminals;
+    // these are refused as before: a range in front of the name, and a port branch of a
+    // part of a port
+    branch (a, b) [0:3] range_in_front;
+    branch (<a[0:1]>) of_a_part;
+endmodule

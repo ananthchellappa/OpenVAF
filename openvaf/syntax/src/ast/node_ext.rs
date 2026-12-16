@@ -324,11 +324,17 @@ impl ArgList {
     }
 }
 
-/// A branch endpoint: either a plain node reference (`gnd`) or a bus bit-select (`bus[2]`).
+/// A branch endpoint: a plain node reference (`gnd`), a bus bit-select (`bus[2]`) or a part
+/// of a bus (`bus[1:2]`): "branch_terminal ::= net_identifier | net_identifier [
+/// constant_expression ] | net_identifier [ constant_range_expression ]" (Verilog-AMS 2023,
+/// Syntax 3-9). A name with more than one index (`bus[0][1]`) is none of them, and is kept
+/// so that it can be reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchEndpoint {
     Plain(Path),
     BitSelect(Path, ast::Expr),
+    PartSelect(ast::PartSelectExpr),
+    Indices(ast::BitSelectExpr),
 }
 
 impl BranchEndpoint {
@@ -337,8 +343,15 @@ impl BranchEndpoint {
             Some(BranchEndpoint::Plain(path))
         } else if let Some((base, index)) = expr.as_bit_select() {
             Some(BranchEndpoint::BitSelect(base, index))
+        } else if let ast::Expr::PartSelectExpr(part) = expr {
+            Some(BranchEndpoint::PartSelect(part.clone()))
         } else {
-            None
+            match expr {
+                ast::Expr::BitSelectExpr(select) if select.indices().count() > 1 => {
+                    Some(BranchEndpoint::Indices(select.clone()))
+                }
+                _ => None,
+            }
         }
     }
 }
@@ -351,6 +364,16 @@ pub enum BranchKind {
 }
 
 impl ast::BranchDecl {
+    /// The names of the declaration, each with the range that is written behind it:
+    /// "branch_identifier [ range ]" (Verilog-AMS 2023, Syntax 3-9). The parser has a
+    /// range right behind its name.
+    pub fn names_with_ranges(&self) -> impl Iterator<Item = (ast::Name, Option<ast::Range>)> {
+        self.names().map(|name| {
+            let range = name.syntax().next_sibling().and_then(ast::Range::cast);
+            (name, range)
+        })
+    }
+
     pub fn branch_kind(&self) -> Option<BranchKind> {
         let nodes = self.arg_list()?;
         let node1 = nodes.args().next()?;

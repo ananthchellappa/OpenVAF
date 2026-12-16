@@ -367,7 +367,7 @@ fn validate_branch_decl(decl: ast::BranchDecl, errors: &mut Vec<SyntaxError>) {
                     ast::Expr::PortFlow(_) => (),
                     ast::Expr::PathExpr(path)
                         if path.path().map_or(true, |path| path.qualifier().is_none()) => {}
-                    ast::Expr::BitSelectExpr(_) => (),
+                    ast::Expr::BitSelectExpr(_) | ast::Expr::PartSelectExpr(_) => (),
                     _ => errors.push(SyntaxError::IllegalBranchNodeExpr {
                         single: true,
                         illegal_nodes: vec![arg.syntax().text_range()],
@@ -381,7 +381,8 @@ fn validate_branch_decl(decl: ast::BranchDecl, errors: &mut Vec<SyntaxError>) {
                 let mut illegal_nodes = Vec::new();
 
                 let is_valid_endpoint = |e: &ast::Expr| {
-                    e.as_path().is_some() || matches!(e, ast::Expr::BitSelectExpr(_))
+                    e.as_path().is_some()
+                        || matches!(e, ast::Expr::BitSelectExpr(_) | ast::Expr::PartSelectExpr(_))
                 };
 
                 if !is_valid_endpoint(&arg1) {

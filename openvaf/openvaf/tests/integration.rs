@@ -3000,6 +3000,14 @@ harness! {
         Test::new("vector_branch_ranges_and_names", &vector_branch::ranges_and_names),
         Test::new("vector_branch_switch_and_noise", &vector_branch::switch_and_noise),
         Test::new("vector_branch_not_supported", &vector_branch::not_supported),
-        Test::new("vector_branch_refused_in_an_instance", &vector_branch::refused_in_an_instance)
+        Test::new("vector_branch_refused_in_an_instance", &vector_branch::refused_in_an_instance),
+        Test::new("vector_branch_part_and_named_range", &vector_branch::part_and_named_range),
+        Test::new("vector_branch_part_bounds_by_operators", &vector_branch::part_bounds_by_operators),
+        Test::new("vector_branch_part_bounds_at_a_port", &vector_branch::part_bounds_at_a_port),
+        Test::new("vector_branch_bit_index_at_a_port", &vector_branch::bit_index_at_a_port),
+        Test::new("vector_branch_bit_index_at_a_port_of_a_loop", &vector_branch::bit_index_at_a_port_of_a_loop),
+        Test::new("vector_branch_replication_constant_by_operators", &vector_branch::replication_constant_by_operators),
+        Test::new("vector_branch_declaration_forms", &vector_branch::declaration_forms),
+        Test::new("vector_branch_port_branch_of_a_bus_port", &vector_branch::port_branch_of_a_bus_port)
     ]
 }

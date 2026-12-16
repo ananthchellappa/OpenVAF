@@ -34,7 +34,7 @@ pub use crate::item_tree::{
     bus_bit_name, AliasParam, ArrayDims, ArrayElem, Branch, BranchElem, BranchKind, BusDecl,
     Discipline, DisciplineAttr, DisciplineSlot, Domain, Function, Genvar, Instantiation, ItemTree,
     ItemTreeId, ItemTreeNode, Module, NamedEvent, Nature, NatureAttr, NatureRef, NatureRefKind,
-    NodeTypeDecl, Param, Var,
+    NodeTypeDecl, Param, Var, VectorTerminal,
 };
 use crate::nameres::ScopeDefItem;
 pub use crate::path::Path;

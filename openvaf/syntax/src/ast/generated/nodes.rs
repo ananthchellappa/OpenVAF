@@ -854,6 +854,9 @@ impl BranchDecl {
     pub fn names(&self) -> AstChildren<Name> {
         support::children(&self.syntax)
     }
+    pub fn ranges(&self) -> AstChildren<Range> {
+        support::children(&self.syntax)
+    }
     pub fn semicolon_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![;])
     }

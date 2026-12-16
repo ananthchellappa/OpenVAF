@@ -9,7 +9,8 @@ use crate::event::Event;
 use crate::token_set::TokenSet;
 use crate::SyntaxError;
 use crate::SyntaxKind::{
-    self, DOT, EOF, ERROR, EVENT_KW, GENVAR_KW, IDENT, L_BRACK, R_BRACK, SEMICOLON, TOMBSTONE,
+    self, ARR_START, COLON, DOT, EOF, ERROR, EVENT_KW, GENVAR_KW, IDENT, L_BRACK, L_CURLY, L_PAREN,
+    MINUS, PLUS, R_BRACK, R_CURLY, R_PAREN, SEMICOLON, TOMBSTONE,
 };
 
 /// `Parser` struct provides the low-level API for
@@ -90,6 +91,30 @@ impl<'t> Parser<'t> {
                 L_BRACK => depth += 1,
                 R_BRACK if depth == 1 => return rest.get(i + 1) == Some(&DOT),
                 R_BRACK => depth -= 1,
+                SEMICOLON => break,
+                _ => (),
+            }
+        }
+        false
+    }
+
+    /// Whether the parser is at the bracket that opens an indexed part select (`[0+:2]`,
+    /// `[3-:2]`): between the brackets, and in no parentheses or brackets of their own, a
+    /// `+` or a `-` stands right in front of a `:`, which it does in no expression. This
+    /// looks as far ahead as the brackets are long, which `nth` does not; the end of a
+    /// statement ends the search.
+    pub(crate) fn at_indexed_part_select(&self) -> bool {
+        let rest = self.tokens.get(self.pos as usize..).unwrap_or_default();
+        if rest.first() != Some(&L_BRACK) {
+            return false;
+        }
+        let mut depth = 0u32;
+        for (i, kind) in rest.iter().enumerate() {
+            match kind {
+                L_BRACK | L_PAREN | L_CURLY | ARR_START => depth += 1,
+                R_BRACK | R_PAREN | R_CURLY if depth == 1 => break,
+                R_BRACK | R_PAREN | R_CURLY => depth -= 1,
+                PLUS | MINUS if depth == 1 && rest.get(i + 1) == Some(&COLON) => return true,
                 SEMICOLON => break,
                 _ => (),
             }
@@ -227,6 +252,60 @@ impl<'t> Parser<'t> {
         self.bump_any();
         m.complete(self, ERROR);
         false
+    }
+
+    /// Create an error node with the brackets that the parser is at and all that is
+    /// between them: the tokens up to the bracket that closes the one the parser is at,
+    /// or up to the end of the statement where none does.
+    pub(crate) fn err_brackets(&mut self, err: SyntaxError) {
+        assert!(self.at(L_BRACK), "expected {} found {}", L_BRACK, self.current());
+        let m = self.start();
+        self.push_event(Event::Error { err });
+        let mut depth = 0u32;
+        loop {
+            match self.current() {
+                L_BRACK => depth += 1,
+                R_BRACK if depth == 1 => {
+                    self.bump_any();
+                    break;
+                }
+                R_BRACK => depth -= 1,
+                SEMICOLON | EOF => break,
+                _ => (),
+            }
+            self.bump_any();
+        }
+        m.complete(self, ERROR);
+    }
+
+    /// Create an error node, without an error of its own, with the tokens up to the
+    /// parenthesis that closes a list which the parser is in: what is left of a list
+    /// behind an element that was reported. The parenthesis itself is left. Nothing is
+    /// created where the parser is at that parenthesis, and where there is none in front
+    /// of the end of the statement or of a token of `recovery`: such a list has no end.
+    pub(crate) fn skip_to_closing_paren(&mut self, recovery: TokenSet) {
+        let rest = self.tokens.get(self.pos as usize..).unwrap_or_default();
+        let mut depth = 0u32;
+        let mut len = None;
+        for (i, kind) in rest.iter().enumerate() {
+            match kind {
+                R_PAREN if depth == 0 => {
+                    len = Some(i);
+                    break;
+                }
+                SEMICOLON => break,
+                kind if depth == 0 && recovery.contains(*kind) => break,
+                L_BRACK | L_PAREN | L_CURLY | ARR_START => depth += 1,
+                R_BRACK | R_PAREN | R_CURLY => depth = depth.saturating_sub(1),
+                _ => (),
+            }
+        }
+        let Some(len) = len.filter(|len| *len != 0) else { return };
+        let m = self.start();
+        for _ in 0..len {
+            self.bump_any();
+        }
+        m.complete(self, ERROR);
     }
 
     fn do_bump(&mut self, kind: SyntaxKind) {

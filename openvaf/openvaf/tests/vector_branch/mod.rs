@@ -27,6 +27,19 @@
 //!   nets ([`ranges_and_names`]). A switch and noise sources on elements
 //!   ([`switch_and_noise`]).
 //!
+//! - The rest of the declaration (Syntax 3-9): a part of a bus as a terminal, a bit that a
+//!   constant expression selects, and a range on the name of the branch, whose leftmost
+//!   index names the leftmost pair of nets ([`part_and_named_range`],
+//!   [`declaration_forms`]). The bounds of a part are constant integer expressions, as a
+//!   terminal of a branch and at the port of an instance ([`part_bounds_by_operators`],
+//!   [`part_bounds_at_a_port`]). The other constants of a port expression have the same
+//!   operators: the index of a bit ([`bit_index_at_a_port`],
+//!   [`bit_index_at_a_port_of_a_loop`]) and the replication constant
+//!   ([`replication_constant_by_operators`]).
+//! - The branch of a bus port (3.12.1) is a vector branch: one port branch for each bit of
+//!   the port, and the flow of an element is the flow into that bit
+//!   ([`port_branch_of_a_bus_port`]).
+//!
 //! What is not supported is refused: [`not_supported`], [`refused_in_an_instance`].
 
 use std::collections::BTreeMap;
@@ -35,7 +48,7 @@ use camino::Utf8PathBuf;
 use mini_harness::Result;
 
 use crate::load::{osdi_str, EvalFlags, OsdiDescriptor};
-use crate::{compile_and_load_modules, compiles, refusal};
+use crate::{compile_and_load_modules, refusal};
 
 /// The modules of `src`, compiled from a file of its own
 fn compile(file: &str, src: &str, compact: bool) -> Result<&'static [OsdiDescriptor]> {
@@ -1006,30 +1019,11 @@ endmodule
     Ok(())
 }
 
-// What is not supported is refused, with `-s` and without: a range on the name of the
-// branch, a part of a bus as a terminal (`a[1:2]`, `a[0+:2]`, `a[3-:2]`), a bit that a
-// constant expression selects, a bus of an instance as a terminal, and the branch of a
-// bus port. This is what the compiler does without vector branches as well: none of these
-// starts to compile with them. What the compiler says of each form, and how many errors
-// that is, is held in `vector_branch_not_supported` of hir/tests/data_tests.rs.
-pub fn not_supported() -> Result<()> {
-    if stdx::IS_CI && cfg!(windows) {
-        return Ok(());
-    }
-
-    let cases = [
-        "branch (a, b) br[0:3];\nanalog I(br[0]) <+ 1m*V(br[0]);",
-        "branch (a[1:2], b[1:2]) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
-        "branch (a[0+:2], b[0+:2]) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
-        "branch (a[3-:2], b[3-:2]) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
-        "branch (a[2-1], b[0]) s;\nanalog I(s) <+ 1m*V(s);",
-        "vb_leaf x1(a[0], b[0]);\nbranch (x1.w, v) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
-        "vb_leaf x1(a[0], b[0]);\nbranch (x1.w, b[1]) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
-        "branch (<a>) pa;\nanalog I(b[0]) <+ 1m*V(b[0]);",
-    ];
-    let src = |items: &str| {
-        format!(
-            r#"`include "disciplines.vams"
+/// `vb_top` with the bus ports `a` and `b` of four nets, the bus `v` of two, and `items`,
+/// behind a module `vb_leaf` with the bus `w` that `items` can have an instance of
+fn top_with(items: &str) -> String {
+    format!(
+        r#"`include "disciplines.vams"
 module vb_leaf(p, q);
     inout p, q;
     electrical p, q;
@@ -1048,24 +1042,55 @@ module vb_top(a, b);
     {items}
 endmodule
 "#
-        )
-    };
+    )
+}
+
+/// Compiles [`top_with`] each of `cases`, with `-s` and without, from files of their own
+/// (`openvaf_vector_branch_<file>_<k>_<compact>.va`), and says which of them do not end as
+/// `compiles` says: `true` for a library, `false` for a refusal.
+fn outcomes(file: &str, cases: &[&str], compiles: bool) -> Result<Vec<String>> {
     let mut wrong = Vec::new();
     for compact in [true, false] {
         for (k, items) in cases.iter().enumerate() {
             let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
-                .join(format!("openvaf_vector_branch_not_supported_{k}_{compact}.va"));
-            std::fs::write(&root_file, src(items))?;
+                .join(format!("openvaf_vector_branch_{file}_{k}_{compact}.va"));
+            std::fs::write(&root_file, top_with(items))?;
             let accepted = std::panic::catch_unwind(|| {
-                refusal(&root_file, compact).is_none() && compiles(&root_file, compact)
+                refusal(&root_file, compact).is_none() && crate::compiles(&root_file, compact)
             });
             match accepted {
-                Ok(false) => (),
+                Ok(accepted) if accepted == compiles => (),
                 Ok(true) => wrong.push(format!("compact={compact} {items:?}: compiles")),
+                Ok(false) => wrong.push(format!("compact={compact} {items:?}: is refused")),
                 Err(_) => wrong.push(format!("compact={compact} {items:?}: the compiler panics")),
             }
         }
     }
+    Ok(wrong)
+}
+
+// What is not supported is refused, with `-s` and without: an indexed part of a bus as a
+// terminal (`a[0+:2]`, `a[3-:2]`) and a bus of an instance as a terminal. This is what the
+// compiler does without vector branches as well: none of these starts to compile with
+// them. What the compiler says of each form, and how many errors that is, is held in
+// `vector_branch_not_supported` and `vector_branch_forms` of hir/tests/data_tests.rs.
+//
+// These forms were refused before the rest of the declaration ([`declaration_forms`]) and
+// the branch of a bus port ([`port_branch_of_a_bus_port`]), and they are refused with
+// them: the test passes before and after.
+pub fn not_supported() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let cases = [
+        "branch (a[0+:2], b[0+:2]) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
+        "branch (a[3-:2], b[3-:2]) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
+        "branch (a[0+:2], b[0]) br;\nanalog I(b[1]) <+ 1m*V(b[1]);",
+        "vb_leaf x1(a[0], b[0]);\nbranch (x1.w, v) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
+        "vb_leaf x1(a[0], b[0]);\nbranch (x1.w, b[1]) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
+    ];
+    let wrong = outcomes("not_supported", &cases, false)?;
     assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), 2 * cases.len(), wrong.join("\n"));
     Ok(())
 }
@@ -1118,4 +1143,1053 @@ endmodule
         assert!(!lib_file.exists(), "{what}");
     }
     Ok(())
+}
+
+/// A module `vb_leaf` with a vector branch `branch` that the module `vb_top` has an
+/// instance of, in `src`: the instance is refused at the instantiation, once, with the
+/// branch and its module, and no library is written, with `-s` and without. (An instance
+/// of a module with a vector branch is not supported: [`refused_in_an_instance`].)
+fn refused_at_the_instantiation(file: &str, src: &str, branch: &str) -> Result<()> {
+    for compact in [true, false] {
+        let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf_vector_branch_{file}_{compact}.va"));
+        std::fs::write(&root_file, src)?;
+        let lib_file = root_file.with_extension("osdi");
+        let _ = std::fs::remove_file(&lib_file);
+        let said = std::panic::catch_unwind(|| refusal(&root_file, compact))
+            .unwrap_or_else(|_| panic!("compact={compact} {file}: the compiler panics"))
+            .unwrap_or_else(|| {
+                panic!("compact={compact}: the instance of vb_leaf is not refused at the instantiation")
+            });
+        let what = format!("compact={compact}: {said}");
+        assert!(said.contains("vector branch"), "{what}");
+        assert!(said.contains(&format!("'{branch}'")) && said.contains("'vb_leaf'"), "{what}");
+        assert!(said.contains("not supported"), "{what}");
+        assert_eq!(said.matches("-->").count(), 1, "{what}");
+        let line = 1 + src.lines().position(|line| line.trim().starts_with("vb_leaf x1(")).unwrap();
+        assert!(said.contains(&format!("--> {root_file}:{line}:")), "{what}");
+        assert!(!lib_file.exists(), "{what}");
+    }
+    Ok(())
+}
+
+// The rest of the declaration (Syntax 3-9): a part of a bus as a terminal
+// ("net_identifier [ constant_range_expression ]") and a range on the name of the branch
+// ("branch_identifier [ range ]"). The standard has the syntax of both and no sentence on
+// either. A part is what it is at the port of an instance: its nets in the order that it
+// is written, whatever the direction of the bus. The range names the elements: its
+// leftmost index is the element of the leftmost nets.
+//
+// `vb_part`: a bank of conductances from the part `a[3:1]` of a bus of five nets to a bus
+// of three whose range falls, under the names `br[7]` to `br[5]`. `br[7]` joins the
+// leftmost nets, `a[3]` and `b[2]`, and `br[5]` joins `a[1]` and `b[0]`; `a[0]` and `a[4]`
+// carry nothing. Element `br[k]` has k mS and a source of k uA, which tells its direction:
+// the residuals and the matrix entries are on the nets of the part.
+// `vb_part_star`: from a scalar net to a part that is written against its bus, with a range
+// that rises from 1: `bs[1]` joins `c` and `a[1]`.
+// `vb_part_bit`: a part of one net to the ground is a vector of one element (`bg[4]`), and
+// a bit that a constant expression selects is a scalar net (`s` joins `a[3]` and `a[0]`).
+pub fn part_and_named_range() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const TWIN: &str = r#"
+module vb_part_ref(a, b);
+    inout [0:4] a;
+    inout [2:0] b;
+    electrical [0:4] a;
+    electrical [2:0] b;
+    parameter real g = 1m;
+    branch (a[3], b[2]) \br[7] ;
+    branch (a[2], b[1]) \br[6] ;
+    branch (a[1], b[0]) \br[5] ;
+    analog begin
+        I(\br[5] ) <+ g*5*V(\br[5] ) + 1u*5;
+        I(\br[6] ) <+ g*6*V(\br[6] ) + 1u*6;
+        I(\br[7] ) <+ g*7*V(\br[7] ) + 1u*7;
+    end
+endmodule
+
+module vb_part_star_ref(a, c);
+    inout [5:0] a;
+    inout c;
+    electrical [5:0] a;
+    electrical c;
+    parameter real g = 1m;
+    branch (c, a[1]) \bs[1] ;
+    branch (c, a[2]) \bs[2] ;
+    branch (c, a[3]) \bs[3] ;
+    analog begin
+        I(\bs[1] ) <+ g*1*V(\bs[1] ) + 1u*1;
+        I(\bs[2] ) <+ g*2*V(\bs[2] ) + 1u*2;
+        I(\bs[3] ) <+ g*3*V(\bs[3] ) + 1u*3;
+    end
+endmodule
+
+module vb_part_bit_ref(a);
+    inout [0:3] a;
+    electrical [0:3] a;
+    branch (a[2]) \bg[4] ;
+    branch (a[3], a[0]) s;
+    analog begin
+        I(\bg[4] ) <+ 3m*V(\bg[4] ) + 3u;
+        I(s) <+ 2m*V(s) + 2u;
+    end
+endmodule
+"#;
+    const SRC: &str = r#"
+module vb_part(a, b);
+    inout [0:4] a;
+    inout [2:0] b;
+    electrical [0:4] a;
+    electrical [2:0] b;
+    parameter real g = 1m;
+    genvar i;
+    branch (a[3:1], b) br[7:5];
+    analog begin
+        for (i = 5; i < 8; i = i + 1)
+            I(br[i]) <+ g*i*V(br[i]) + 1u*i;
+    end
+endmodule
+
+module vb_part_star(a, c);
+    inout [5:0] a;
+    inout c;
+    electrical [5:0] a;
+    electrical c;
+    parameter real g = 1m;
+    genvar i;
+    branch (c, a[1:3]) bs[1:3];
+    analog begin
+        for (i = 1; i < 4; i = i + 1)
+            I(bs[i]) <+ g*i*V(bs[i]) + 1u*i;
+    end
+endmodule
+
+module vb_part_bit(a);
+    inout [0:3] a;
+    electrical [0:3] a;
+    branch (a[2:2]) bg[4:4];
+    branch (a[1+2], a[0]) s;
+    analog begin
+        I(bg[4]) <+ 3m*V(bg[4]) + 3u;
+        I(s) <+ 2m*V(s) + 2u;
+    end
+endmodule
+"#;
+    // an element with `weight` mS and `weight` uA
+    let element = |weight: i32, hi: String, lo: Option<String>| -> Element {
+        (hi, lo, 1e-3 * f64::from(weight), 1e-6 * f64::from(weight))
+    };
+    // br[7] joins a[3] and b[2], br[6] joins a[2] and b[1], br[5] joins a[1] and b[0]
+    let part = (5..8).map(|k| element(k, bit("a", k - 4), Some(bit("b", k - 5)))).collect();
+    // bs[k] joins c and a[k]
+    let star = (1..4).map(|k| element(k, "c".to_owned(), Some(bit("a", k)))).collect();
+    let part_bit = vec![element(3, bit("a", 2), None), element(2, bit("a", 3), Some(bit("a", 0)))];
+    let cases = [("vb_part", part), ("vb_part_star", star), ("vb_part_bit", part_bit)];
+    // `vb_part` by hand: eight terminals in the order of the ports, and 12 matrix entries,
+    // four for each element, none at a[0] and a[4]. The potentials of the unknowns 1 to 8
+    // are 1/16, 1/4, 9/16, 1, 25/16, 9/4, 49/16 and 4. br[7], a[3] to b[2]: 7 mS at 1 - 4 V
+    // and 7 uA; br[6], a[2] to b[1]: 6 mS at 9/16 - 49/16 V and 6 uA; br[5], a[1] to b[0]:
+    // 5 mS at 1/4 - 9/4 V and 5 uA.
+    let check_part = |what: &str, numbers: &Numbers| {
+        let nodes = ["gnd", "a[0]", "a[1]", "a[2]", "a[3]", "a[4]", "b[0]", "b[1]", "b[2]"];
+        assert_eq!(numbers.nodes, nodes, "{what}");
+        assert_eq!(numbers.entries.len(), 12, "{what}");
+        for (hi, lo, flow) in [
+            ("a[3]", "b[2]", 7e-3 * (1.0 - 4.0) + 7e-6),
+            ("a[2]", "b[1]", 6e-3 * (0.5625 - 3.0625) + 6e-6),
+            ("a[1]", "b[0]", 5e-3 * (0.25 - 2.25) + 5e-6),
+        ] {
+            let (at_hi, at_lo) =
+                (numbers.residual(numbers.index(hi)), numbers.residual(numbers.index(lo)));
+            assert!(close(at_hi.0, flow), "{what} at {hi}: {:e}", at_hi.0);
+            assert!(close(at_lo.0, -flow), "{what} at {lo}: {:e}", at_lo.0);
+        }
+        for unused in ["a[0]", "a[4]"] {
+            assert_eq!(numbers.residual(numbers.index(unused)), (0.0, 0.0), "{what} at {unused}");
+        }
+    };
+    // the twin first, which has its branches written out
+    for compact in [false, true] {
+        let twin = module(compile("parts_ref", TWIN, compact)?, "vb_part_ref");
+        check_part(&format!("vb_part_ref compact={compact}"), &Numbers::of(twin)?);
+    }
+    for (what, desc, numbers) in twins("parts", TWIN, SRC, &cases)? {
+        // no unknown but the terminals
+        assert_eq!(desc.num_terminals, desc.num_nodes, "{what}");
+        if what.starts_with("vb_part ") {
+            check_part(&what, &numbers);
+        }
+    }
+    Ok(())
+}
+
+// The bounds of a part of a bus are constant integer expressions, with the operators that
+// the index of a bit has: a shift, a comparison and `?:` beside `+ - * / %`. A part is the
+// same thing as a terminal of a branch and at the port of an instance
+// ([`part_bounds_at_a_port`]), so each operator is in both places. Every module has a twin
+// with the bounds written as integer literals, which is held against what the part says,
+// worked out by hand; the module has the descriptor and the numbers of its twin.
+//
+// From the part of the bus `a` of four nets to the net `c`, element `br[k]` with k + 1 mS
+// and a source of k + 1 uA, which tells its direction:
+// `vb_shift`: `a[1<<1:2>>1]` is `a[2:1]`, so `br[0]` joins `a[2]` and `c`, `br[1]` joins
+// `a[1]` and `c`, and `a[0]` and `a[3]` carry nothing.
+// `vb_compare`: `a[1<0:(2>1)+(3>=3)]` is `a[0:2]`, three elements.
+// `vb_select`: `a[(1>0)?3:0 : (1==0)?0:2]` is `a[3:2]`, behind the net `c`: `br[0]` joins
+// `c` and `a[3]`.
+pub fn part_bounds_by_operators() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const TWIN: &str = r#"
+module vb_shift_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (a[2:1], c) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]) + 1u;
+        I(br[1]) <+ 2m*V(br[1]) + 2u;
+    end
+endmodule
+
+module vb_compare_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (a[0:2], c) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]) + 1u;
+        I(br[1]) <+ 2m*V(br[1]) + 2u;
+        I(br[2]) <+ 3m*V(br[2]) + 3u;
+    end
+endmodule
+
+module vb_select_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (c, a[3:2]) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]) + 1u;
+        I(br[1]) <+ 2m*V(br[1]) + 2u;
+    end
+endmodule
+"#;
+    const SRC: &str = r#"
+module vb_shift(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (a[1<<1:2>>1], c) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]) + 1u;
+        I(br[1]) <+ 2m*V(br[1]) + 2u;
+    end
+endmodule
+
+module vb_compare(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (a[1<0:(2>1)+(3>=3)], c) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]) + 1u;
+        I(br[1]) <+ 2m*V(br[1]) + 2u;
+        I(br[2]) <+ 3m*V(br[2]) + 3u;
+    end
+endmodule
+
+module vb_select(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (c, a[(1>0)?3:0 : (1==0)?0:2]) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]) + 1u;
+        I(br[1]) <+ 2m*V(br[1]) + 2u;
+    end
+endmodule
+"#;
+    // an element with `weight` mS and `weight` uA
+    let element = |weight: i32, hi: String, lo: String| -> Element {
+        (hi, Some(lo), 1e-3 * f64::from(weight), 1e-6 * f64::from(weight))
+    };
+    let c = || "c".to_owned();
+    let cases = [
+        ("vb_shift", vec![element(1, bit("a", 2), c()), element(2, bit("a", 1), c())]),
+        (
+            "vb_compare",
+            vec![
+                element(1, bit("a", 0), c()),
+                element(2, bit("a", 1), c()),
+                element(3, bit("a", 2), c()),
+            ],
+        ),
+        ("vb_select", vec![element(1, c(), bit("a", 3)), element(2, c(), bit("a", 2))]),
+    ];
+    for (what, desc, numbers) in twins("part_bounds", TWIN, SRC, &cases)? {
+        // no unknown but the terminals, in the order of the ports
+        assert_eq!(desc.num_terminals, desc.num_nodes, "{what}");
+        assert_eq!(numbers.nodes, ["gnd", "a[0]", "a[1]", "a[2]", "a[3]", "c"], "{what}");
+    }
+    Ok(())
+}
+
+// The bounds of a part of a bus at the port of an instance, with the operators of
+// [`part_bounds_by_operators`]. Each module has an instance of `vb_pair`, which has 1 mS and
+// 1 uA from the bit `p[0]` of its port to `q` and 2 mS and 2 uA from `p[1]`, and the
+// leftmost net of the part is `p[0]`. Its twin has the bounds written as integer literals
+// and is held against what the part says; the module has the descriptor and the numbers of
+// its twin.
+// `vb_at_shift`: `a[1<<1:2>>1]` is `a[2:1]`, so `a[2]` has the 1 mS and `a[1]` the 2 mS.
+// `vb_at_compare`: `a[1<0:(2>1)+(0>=1)]` is `a[0:1]`.
+// `vb_at_select`: `{a[(1>0)?3:0 : (1==0)?0:2]}`, the part in a concatenation, is `a[3:2]`.
+pub fn part_bounds_at_a_port() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const PAIR: &str = r#"
+module vb_pair(p, q);
+    inout [0:1] p;
+    inout q;
+    electrical [0:1] p;
+    electrical q;
+    analog begin
+        I(p[0], q) <+ 1m*V(p[0], q) + 1u;
+        I(p[1], q) <+ 2m*V(p[1], q) + 2u;
+    end
+endmodule
+"#;
+    const AT_TWIN: &str = r#"
+module vb_at_shift_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_pair x1(a[2:1], c);
+endmodule
+
+module vb_at_compare_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_pair x1(a[0:1], c);
+endmodule
+
+module vb_at_select_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_pair x1({a[3:2]}, c);
+endmodule
+"#;
+    const AT_SRC: &str = r#"
+module vb_at_shift(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_pair x1(a[1<<1:2>>1], c);
+endmodule
+
+module vb_at_compare(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_pair x1(a[1<0:(2>1)+(0>=1)], c);
+endmodule
+
+module vb_at_select(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_pair x1({a[(1>0)?3:0 : (1==0)?0:2]}, c);
+endmodule
+"#;
+    // an element with `weight` mS and `weight` uA from `a[k]` to `c`
+    let element = |weight: i32, k: i32| -> Element {
+        (bit("a", k), Some("c".to_owned()), 1e-3 * f64::from(weight), 1e-6 * f64::from(weight))
+    };
+    // the leftmost net of the part is `p[0]`, with 1 mS and 1 uA to `c`
+    let at_cases = [
+        ("vb_at_shift", [element(1, 2), element(2, 1)]),
+        ("vb_at_compare", [element(1, 0), element(2, 1)]),
+        ("vb_at_select", [element(1, 3), element(2, 2)]),
+    ];
+    for compact in [false, true] {
+        // the twins first: the module of the instance and three modules that have one
+        let twin_libs = compile("part_bounds_at_ref", &format!("{PAIR}{AT_TWIN}"), compact)?;
+        assert_eq!(twin_libs.len(), 4, "compact={compact}");
+        let mut expected = Vec::new();
+        for (name, elements) in &at_cases {
+            let twin = module(twin_libs, &format!("{name}_ref"));
+            let numbers = Numbers::of(twin)?;
+            holds(&format!("{name}_ref compact={compact}"), &numbers, elements);
+            expected.push((twin, numbers));
+        }
+
+        let libs = compile("part_bounds_at", &format!("{PAIR}{AT_SRC}"), compact)?;
+        assert_eq!(libs.len(), 4, "compact={compact}");
+        for ((name, elements), (twin, twin_numbers)) in at_cases.iter().zip(expected) {
+            let what = format!("{name} compact={compact}");
+            let desc = module(libs, name);
+            // nodes, matrix entries and their flags
+            assert_eq!(format!("{desc:?}"), format!("{twin:?}"), "{what}");
+            let numbers = Numbers::of(desc)?;
+            holds(&what, &numbers, elements);
+            assert_eq!(numbers, twin_numbers, "{what}");
+            assert_eq!(numbers.nodes, ["gnd", "a[0]", "a[1]", "a[2]", "a[3]", "c"], "{what}");
+        }
+    }
+    Ok(())
+}
+
+/// Compiles the twins and then the modules of `cases`, with `-s` and without, each time
+/// behind `front`: the `others` modules that they have instances of. Each twin `<name>_ref`
+/// holds against the elements of `<name>`, and `<name>` has the descriptor and the numbers
+/// of its twin. A module has the bus port `a` of four nets and the port `c`, and no unknown
+/// but these.
+fn twins_with_instances(
+    file: &str,
+    front: &str,
+    others: usize,
+    twin_src: &str,
+    src: &str,
+    cases: &[(&str, Vec<Element>)],
+) -> Result<()> {
+    for compact in [false, true] {
+        let twin_libs = compile(&format!("{file}_ref"), &format!("{front}{twin_src}"), compact)?;
+        assert_eq!(twin_libs.len(), others + cases.len(), "compact={compact}");
+        let mut expected = Vec::new();
+        for (name, elements) in cases {
+            let twin = module(twin_libs, &format!("{name}_ref"));
+            let numbers = Numbers::of(twin)?;
+            holds(&format!("{name}_ref compact={compact}"), &numbers, elements);
+            expected.push((twin, numbers));
+        }
+
+        let libs = compile(file, &format!("{front}{src}"), compact)?;
+        assert_eq!(libs.len(), others + cases.len(), "compact={compact}");
+        for ((name, elements), (twin, twin_numbers)) in cases.iter().zip(expected) {
+            let what = format!("{name} compact={compact}");
+            let desc = module(libs, name);
+            // nodes, matrix entries and their flags
+            assert_eq!(format!("{desc:?}"), format!("{twin:?}"), "{what}");
+            let numbers = Numbers::of(desc)?;
+            holds(&what, &numbers, elements);
+            assert_eq!(numbers, twin_numbers, "{what}");
+            assert_eq!(numbers.nodes, ["gnd", "a[0]", "a[1]", "a[2]", "a[3]", "c"], "{what}");
+        }
+    }
+    Ok(())
+}
+
+/// `weight` mS and `weight` uA from `a[k]` to `c`
+fn to_c(weight: i32, k: i32) -> Element {
+    (bit("a", k), Some("c".to_owned()), 1e-3 * f64::from(weight), 1e-6 * f64::from(weight))
+}
+
+// The index of a bit at the port of an instance, with the operators of
+// [`part_bounds_by_operators`]: at a scalar port and in a concatenation. Each module has an
+// instance of `vb_one`, which has 4 mS and 4 uA from `p` to `q`, and one of `vb_pair`, which
+// has 1 mS and 1 uA from the bit `p[0]` of its port to `q` and 2 mS and 2 uA from `p[1]`; the
+// leftmost net of the concatenation is `p[0]`. Its twin has the indices written as integer
+// literals and is held against what they say; the module has the descriptor and the numbers
+// of its twin.
+// `vb_ix_shift`: `a[1<<1]` is `a[2]`, and `{a[6>>1], a[1>>1]}` is `{a[3], a[0]}`.
+// `vb_ix_compare`: `a[1<0]` is `a[0]`, and `{a[(2>1)+(2==2)], a[0!=1]}` is `{a[2], a[1]}`.
+// `vb_ix_select`: `a[(1>0)?3:0]` is `a[3]`, and `{a[(1==0)?0:1], a[1?2:3]}` is `{a[1], a[2]}`.
+// `vb_ix_logic`: `a[1&&1]` is `a[1]`, and `{a[0||0], a[(1&&1)+(0||1)]}` is `{a[0], a[2]}`.
+// `vb_ix_bits`: `a[7&3]` is `a[3]`, and `{a[2|0], a[(-2)~^0]}` is `{a[2], a[1]}`.
+pub fn bit_index_at_a_port() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const FRONT: &str = r#"
+module vb_one(p, q);
+    inout p, q;
+    electrical p, q;
+    analog I(p, q) <+ 4m*V(p, q) + 4u;
+endmodule
+
+module vb_pair(p, q);
+    inout [0:1] p;
+    inout q;
+    electrical [0:1] p;
+    electrical q;
+    analog begin
+        I(p[0], q) <+ 1m*V(p[0], q) + 1u;
+        I(p[1], q) <+ 2m*V(p[1], q) + 2u;
+    end
+endmodule
+"#;
+    const TWIN: &str = r#"
+module vb_ix_shift_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[2], c);
+    vb_pair x2({a[3], a[0]}, c);
+endmodule
+
+module vb_ix_compare_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[0], c);
+    vb_pair x2({a[2], a[1]}, c);
+endmodule
+
+module vb_ix_select_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[3], c);
+    vb_pair x2({a[1], a[2]}, c);
+endmodule
+
+module vb_ix_logic_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[1], c);
+    vb_pair x2({a[0], a[2]}, c);
+endmodule
+
+module vb_ix_bits_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[3], c);
+    vb_pair x2({a[2], a[1]}, c);
+endmodule
+"#;
+    const SRC: &str = r#"
+module vb_ix_shift(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[1<<1], c);
+    vb_pair x2({a[6>>1], a[1>>1]}, c);
+endmodule
+
+module vb_ix_compare(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[1<0], c);
+    vb_pair x2({a[(2>1)+(2==2)], a[0!=1]}, c);
+endmodule
+
+module vb_ix_select(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[(1>0)?3:0], c);
+    vb_pair x2({a[(1==0)?0:1], a[1?2:3]}, c);
+endmodule
+
+module vb_ix_logic(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[1&&1], c);
+    vb_pair x2({a[0||0], a[(1&&1)+(0||1)]}, c);
+endmodule
+
+module vb_ix_bits(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_one x1(a[7&3], c);
+    vb_pair x2({a[2|0], a[(-2)~^0]}, c);
+endmodule
+"#;
+    // `vb_one` at the first net, `p[0]` and `p[1]` of `vb_pair` at the next two
+    let cases = [
+        ("vb_ix_shift", vec![to_c(4, 2), to_c(1, 3), to_c(2, 0)]),
+        ("vb_ix_compare", vec![to_c(4, 0), to_c(1, 2), to_c(2, 1)]),
+        ("vb_ix_select", vec![to_c(4, 3), to_c(1, 1), to_c(2, 2)]),
+        ("vb_ix_logic", vec![to_c(4, 1), to_c(1, 0), to_c(2, 2)]),
+        ("vb_ix_bits", vec![to_c(4, 3), to_c(1, 2), to_c(2, 1)]),
+    ];
+    twins_with_instances("bit_index_at", FRONT, 2, TWIN, SRC, &cases)
+}
+
+// The same where the module of the instance selects the bits of its port by the genvar of a
+// loop: `vb_loop` is `vb_pair` written that way. The bit that such an index selects is one
+// of the bus that the port is connected to, in its order or against it, which is known only
+// where each net of the concatenation is.
+// `vb_lx_shift`: `{a[1<<1], a[2>>1]}` is `{a[2], a[1]}`, against the order of `a`.
+// `vb_lx_compare`: `{a[1<0], a[2>=2]}` is `{a[0], a[1]}`.
+// `vb_lx_select`: `{a[(1>0)?3:0], a[(1==0)?0:2]}` is `{a[3], a[2]}`.
+// `vb_lx_logic`: `{a[1&&1], a[(1&&1)+(0||1)]}` is `{a[1], a[2]}`.
+// `vb_lx_bits`: `{a[3&2], a[(2|1)^0]}` is `{a[2], a[3]}`.
+pub fn bit_index_at_a_port_of_a_loop() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const FRONT: &str = r#"
+module vb_loop(p, q);
+    inout [0:1] p;
+    inout q;
+    electrical [0:1] p;
+    electrical q;
+    genvar i;
+    analog begin
+        for (i = 0; i < 2; i = i + 1)
+            I(p[i], q) <+ (i + 1)*1m*V(p[i], q) + (i + 1)*1u;
+    end
+endmodule
+"#;
+    const TWIN: &str = r#"
+module vb_lx_shift_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[2], a[1]}, c);
+endmodule
+
+module vb_lx_compare_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[0], a[1]}, c);
+endmodule
+
+module vb_lx_select_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[3], a[2]}, c);
+endmodule
+
+module vb_lx_logic_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[1], a[2]}, c);
+endmodule
+
+module vb_lx_bits_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[2], a[3]}, c);
+endmodule
+"#;
+    const SRC: &str = r#"
+module vb_lx_shift(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[1<<1], a[2>>1]}, c);
+endmodule
+
+module vb_lx_compare(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[1<0], a[2>=2]}, c);
+endmodule
+
+module vb_lx_select(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[(1>0)?3:0], a[(1==0)?0:2]}, c);
+endmodule
+
+module vb_lx_logic(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[1&&1], a[(1&&1)+(0||1)]}, c);
+endmodule
+
+module vb_lx_bits(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_loop x1({a[3&2], a[(2|1)^0]}, c);
+endmodule
+"#;
+    // the leftmost net of the concatenation is `p[0]`, with 1 mS and 1 uA to `c`
+    let cases = [
+        ("vb_lx_shift", vec![to_c(1, 2), to_c(2, 1)]),
+        ("vb_lx_compare", vec![to_c(1, 0), to_c(2, 1)]),
+        ("vb_lx_select", vec![to_c(1, 3), to_c(2, 2)]),
+        ("vb_lx_logic", vec![to_c(1, 1), to_c(2, 2)]),
+        ("vb_lx_bits", vec![to_c(1, 2), to_c(2, 3)]),
+    ];
+    twins_with_instances("bit_index_loop", FRONT, 1, TWIN, SRC, &cases)
+}
+
+// The replication constant of a concatenation at the port of an instance, with the same
+// operators: "a joining together of that many copies of the concatenation" (Verilog-AMS
+// 2023, 4.2.13), which is connected to an input port. Each module has an instance of
+// `vb_in`, which has 1 mS and 1 uA from the bit `d[0]` of its input port to `q` and 2 mS and
+// 2 uA from `d[1]`. Its twin has the constants written as integer literals.
+// `vb_rep_shift`: `{1<<1{a[1]}}` is two copies of `a[1]`, which has both bits of the port.
+// `vb_rep_compare`: `{a[0], {1>2{a[2]}}, {2>1{a[3]}}}` is `a[0]`, no copy of `a[2]` ("a
+// replication with a zero replication constant ... is ignored") and one of `a[3]`.
+// `vb_rep_select`: `{(1>0)?2:0{a[3]}}` is two copies of `a[3]`.
+// `vb_rep_logic`: `{(1&&1)+(0||1){a[0]}}` is two copies of `a[0]`.
+// `vb_rep_bits`: `{{3&1{a[2]}}, {1^0{a[1]}}}` is one copy of `a[2]` and one of `a[1]`.
+pub fn replication_constant_by_operators() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const FRONT: &str = r#"
+module vb_in(d, q);
+    input [0:1] d;
+    inout q;
+    electrical [0:1] d;
+    electrical q;
+    analog begin
+        I(d[0], q) <+ 1m*V(d[0], q) + 1u;
+        I(d[1], q) <+ 2m*V(d[1], q) + 2u;
+    end
+endmodule
+"#;
+    const TWIN: &str = r#"
+module vb_rep_shift_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({2{a[1]}}, c);
+endmodule
+
+module vb_rep_compare_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({a[0], {0{a[2]}}, {1{a[3]}}}, c);
+endmodule
+
+module vb_rep_select_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({2{a[3]}}, c);
+endmodule
+
+module vb_rep_logic_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({2{a[0]}}, c);
+endmodule
+
+module vb_rep_bits_ref(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({{1{a[2]}}, {1{a[1]}}}, c);
+endmodule
+"#;
+    const SRC: &str = r#"
+module vb_rep_shift(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({1<<1{a[1]}}, c);
+endmodule
+
+module vb_rep_compare(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({a[0], {1>2{a[2]}}, {2>1{a[3]}}}, c);
+endmodule
+
+module vb_rep_select(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({(1>0)?2:0{a[3]}}, c);
+endmodule
+
+module vb_rep_logic(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({(1&&1)+(0||1){a[0]}}, c);
+endmodule
+
+module vb_rep_bits(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    vb_in x1({{3&1{a[2]}}, {1^0{a[1]}}}, c);
+endmodule
+"#;
+    // the leftmost net of the concatenation is `d[0]`, with 1 mS and 1 uA to `c`
+    let cases = [
+        ("vb_rep_shift", vec![to_c(1, 1), to_c(2, 1)]),
+        ("vb_rep_compare", vec![to_c(1, 0), to_c(2, 3)]),
+        ("vb_rep_select", vec![to_c(1, 3), to_c(2, 3)]),
+        ("vb_rep_logic", vec![to_c(1, 0), to_c(2, 0)]),
+        ("vb_rep_bits", vec![to_c(1, 2), to_c(2, 1)]),
+    ];
+    twins_with_instances("replication_constant", FRONT, 1, TWIN, SRC, &cases)
+}
+
+// The forms of the rest of the declaration compile, with `-s` and without: a range on the
+// name of the branch, a part of a bus as a terminal, a bit that a constant expression
+// selects. (Each was refused before: [`not_supported`] has what still is.)
+//
+// A module with such a vector branch is a module with a vector branch: an instance of it is
+// refused at the instantiation, as that of any module with one is.
+pub fn declaration_forms() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let cases = [
+        "branch (a, b) br[0:3];\nanalog I(br[0]) <+ 1m*V(br[0]);",
+        "branch (a, b) br[4:1];\nanalog I(br[4]) <+ 1m*V(br[1]);",
+        "branch (a[1:2], b[1:2]) br;\nanalog I(br[0]) <+ 1m*V(br[0]);",
+        "branch (a[2:1], v) br;\nanalog V(br[1]) <+ 1k*I(br[1]);",
+        "branch (a[1:2]) br[8:9];\nanalog I(br[9]) <+ 1m*V(br[8]);",
+        "branch (a[2-1], b[0]) s;\nanalog I(s) <+ 1m*V(s);",
+        "branch (a[2-1], v) br;\nanalog I(br[1]) <+ 1m*V(br[0]);",
+    ];
+    let wrong = outcomes("declaration_forms", &cases, true)?;
+    assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), 2 * cases.len(), wrong.join("\n"));
+
+    const IN_AN_INSTANCE: &str = r#"`include "disciplines.vams"
+module vb_leaf(a, b);
+    inout [0:2] a, b;
+    electrical [0:2] a, b;
+    branch (a[0:1], b[2:1]) br[2:1];
+    analog begin
+        I(br[2]) <+ 1m*V(br[2]);
+        I(br[1]) <+ 2m*V(br[1]);
+    end
+endmodule
+
+module vb_top(a, b);
+    inout [0:2] a, b;
+    electrical [0:2] a, b;
+    vb_leaf x1(a, b);
+endmodule
+"#;
+    refused_at_the_instantiation("declaration_forms_instance", IN_AN_INSTANCE, "br")
+}
+
+// The branch of a bus port (3.12.1): "A port branch is a vector branch if the port
+// identifier is a vector port." `branch (<t>) pb;` declares one port branch for each bit
+// of the port, indexed from 0 at the leftmost bit as the port is declared, or by the range
+// on its name. The flow of an element is the flow into its bit: `I(pb[k])` is what
+// `I(<t[i]>)` is for that bit, an unknown of the module with the name `flow(<t[i]>)`.
+//
+// The twins read the flow into the bits with the port access function. `vb_port`: the bits
+// `t[0]` and `t[2]` of a chain of two conductances, the flows with the weights 2 and 8 into
+// `c`. `vb_port_down`: the same on a port whose range falls, with a range on the name of
+// the branch: `pb[5]` is the leftmost bit, `o[3]`, and `pb[7]` is `o[1]`. Each twin holds
+// against what the statements say, worked out by hand: what `c` carries, the matrix entries
+// of `c` at the two flows, and the equation of each flow, which is the flow less what
+// leaves the node of its bit through the module. Then the module with the branch has the
+// descriptor and the numbers of its twin: the value that `I(pb[k])` reads is the value
+// that `I(<t[i]>)` reads.
+//
+// A module that declares the branch and does not use it compiles. A module with the branch
+// of a bus port is a module with a vector branch: an instance of it is refused at the
+// instantiation, as that of any module with one is.
+pub fn port_branch_of_a_bus_port() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const TWIN: &str = r#"
+module vb_port_ref(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    analog begin
+        I(t[0], t[1]) <+ 1m*V(t[0], t[1]);
+        I(t[1], t[2]) <+ 2m*V(t[1], t[2]);
+        I(c) <+ 2.0*I(<t[0]>) + 8.0*I(<t[2]>);
+    end
+endmodule
+
+module vb_port_down_ref(o, c);
+    inout [3:1] o;
+    inout c;
+    electrical [3:1] o;
+    electrical c;
+    analog begin
+        I(o[3], o[2]) <+ 1m*V(o[3], o[2]);
+        I(o[2], o[1]) <+ 2m*V(o[2], o[1]);
+        I(c) <+ 2.0*I(<o[3]>) + 8.0*I(<o[1]>);
+    end
+endmodule
+"#;
+    const SRC: &str = r#"
+module vb_port(t, c);
+    inout [0:2] t;
+    inout c;
+    electrical [0:2] t;
+    electrical c;
+    branch (<t>) pb;
+    analog begin
+        I(t[0], t[1]) <+ 1m*V(t[0], t[1]);
+        I(t[1], t[2]) <+ 2m*V(t[1], t[2]);
+        I(c) <+ 2.0*I(pb[0]) + 8.0*I(pb[2]);
+    end
+endmodule
+
+module vb_port_down(o, c);
+    inout [3:1] o;
+    inout c;
+    electrical [3:1] o;
+    electrical c;
+    branch (<o>) pb[5:7];
+    analog begin
+        I(o[3], o[2]) <+ 1m*V(o[3], o[2]);
+        I(o[2], o[1]) <+ 2m*V(o[2], o[1]);
+        I(c) <+ 2.0*I(pb[5]) + 8.0*I(pb[7]);
+    end
+endmodule
+"#;
+    // the bits of the chain from its 1 mS end: the first, the middle one and the last
+    let cases = [("vb_port", ["t[0]", "t[1]", "t[2]"]), ("vb_port_down", ["o[3]", "o[2]", "o[1]"])];
+    let check = |what: &str, desc: &'static OsdiDescriptor, numbers: &Numbers, bits: [&str; 3]| {
+        // the four terminals and the flows into the first and the last bit
+        assert_eq!((desc.num_terminals, desc.num_nodes), (4, 6), "{what}");
+        let [first, middle, last] = bits.map(|bit| numbers.index(bit));
+        let c = numbers.index("c");
+        let into_first = numbers.index(&format!("flow(<{}>)", bits[0]));
+        let into_last = numbers.index(&format!("flow(<{}>)", bits[2]));
+        // `I(c) <+ 2.0*I(first) + 8.0*I(last)`
+        let at_c = 2.0 * potential(into_first) + 8.0 * potential(into_last);
+        assert!(close(numbers.residual(c).0, at_c), "{what} at c: {:e}", numbers.residual(c).0);
+        let matrix = numbers.matrix();
+        assert_eq!(matrix.get(&(c, into_first)), Some(&(2.0, 0.0)), "{what}: (c, the first flow)");
+        assert_eq!(matrix.get(&(c, into_last)), Some(&(8.0, 0.0)), "{what}: (c, the last flow)");
+        // what leaves the node of the first bit through the module is the 1 mS branch, and
+        // what leaves that of the last bit is the 2 mS branch, against its direction
+        let leaves_first = 1e-3 * (potential(first) - potential(middle));
+        let leaves_last = -2e-3 * (potential(middle) - potential(last));
+        for (flow, leaves, bit) in
+            [(into_first, leaves_first, bits[0]), (into_last, leaves_last, bits[2])]
+        {
+            let (resist, react) = numbers.residual(flow);
+            let equation = potential(flow) - leaves;
+            assert!(
+                close(resist, equation),
+                "{what}: the equation of the flow into {bit}: {resist:e}"
+            );
+            assert_eq!(react, 0.0, "{what}: the equation of the flow into {bit}");
+            assert_eq!(matrix.get(&(flow, flow)), Some(&(1.0, 0.0)), "{what}: the flow into {bit}");
+        }
+    };
+    // the twins first, which read the flow into the bits with the port access function
+    let mut expected = Vec::new();
+    for compact in [false, true] {
+        let twin_libs = compile("port_ref", TWIN, compact)?;
+        assert_eq!(twin_libs.len(), cases.len(), "compact={compact}");
+        for (name, bits) in cases {
+            let twin = module(twin_libs, &format!("{name}_ref"));
+            let numbers = Numbers::of(twin)?;
+            check(&format!("{name}_ref compact={compact}"), twin, &numbers, bits);
+            expected.push((twin, numbers));
+        }
+    }
+    let mut expected = expected.into_iter();
+    for compact in [false, true] {
+        let libs = compile("port", SRC, compact)?;
+        assert_eq!(libs.len(), cases.len(), "compact={compact}");
+        for ((name, bits), (twin, twin_numbers)) in cases.into_iter().zip(&mut expected) {
+            let what = format!("{name} compact={compact}");
+            let desc = module(libs, name);
+            // nodes, matrix entries and their flags
+            assert_eq!(format!("{desc:?}"), format!("{twin:?}"), "{what}");
+            let numbers = Numbers::of(desc)?;
+            check(&what, desc, &numbers, bits);
+            assert_eq!(numbers, twin_numbers, "{what}");
+        }
+    }
+
+    // declared and not used, with a range on the name and with two names
+    let unused = [
+        "branch (<a>) pa;\nanalog I(b[0]) <+ 1m*V(b[0]);",
+        "branch (<a>) pa[4:1], pb;\nanalog I(b[0]) <+ 1m*V(b[0]);",
+    ];
+    let wrong = outcomes("port_branch", &unused, true)?;
+    assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), 2 * unused.len(), wrong.join("\n"));
+
+    const IN_AN_INSTANCE: &str = r#"`include "disciplines.vams"
+module vb_leaf(t, c);
+    inout [0:1] t;
+    inout c;
+    electrical [0:1] t;
+    electrical c;
+    branch (<t>) pb;
+    analog begin
+        I(t[0], t[1]) <+ 1m*V(t[0], t[1]);
+        I(c) <+ 2.0*I(pb[0]);
+    end
+endmodule
+
+module vb_top(a, b);
+    inout [0:1] a;
+    inout b;
+    electrical [0:1] a;
+    electrical b;
+    vb_leaf x1(a, b);
+endmodule
+"#;
+    refused_at_the_instantiation("port_branch_instance", IN_AN_INSTANCE, "pb")
 }

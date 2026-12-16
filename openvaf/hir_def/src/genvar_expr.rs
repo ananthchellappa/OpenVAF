@@ -4,8 +4,9 @@
 //! bit, a division rounds towards zero. An overflow and a division by zero are errors.
 //!
 //! The head of an analog for-loop is made of them and in its body they are replaced by
-//! their value (`body::genvar`). Without genvars they are the range of a bus
-//! (`item_tree::lower`).
+//! their value (`body::genvar`). Without genvars they are the constant integers of a
+//! declaration ([`eval_const`]): the range of a bus, the index of a bit and the bounds of a
+//! part of a bus (`item_tree::lower`, `item_tree::BusPart`).
 
 use syntax::ast::{self, BinaryOp, FunctionRef, LiteralKind, UnaryOp};
 use syntax::AstNode;
@@ -58,6 +59,17 @@ pub fn eval(
     genvar: &mut dyn FnMut(&ast::PathExpr) -> Result<i32, NoValue>,
 ) -> Result<(i32, bool), (ast::Expr, NoValue)> {
     walk(expr, genvar, true)
+}
+
+/// The value of `expr` where no name has a value: a constant integer of a declaration,
+/// which is known when the module is compiled. The range of a bus, of an array and on the
+/// name of a vector branch, the index of a bit of a bus as a terminal of a branch, the
+/// bounds of a part of a bus, as a terminal of a branch and at the port of an instance, and
+/// there the index of a bit and the replication constant of a concatenation. A macro can
+/// set such a constant, a parameter cannot: a parameter, a variable and a genvar are names
+/// without a value here, and so is everything that [`eval`] has no value for.
+pub fn eval_const(expr: &ast::Expr) -> Result<i32, (ast::Expr, NoValue)> {
+    eval(expr, &mut |_| Err(NoValue::Other)).map(|(val, _)| val)
 }
 
 /// Whether `expr` is a genvar expression, without calculating it: `Ok` says whether it names

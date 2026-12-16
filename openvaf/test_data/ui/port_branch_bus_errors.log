@@ -1,0 +1,164 @@
+error: a port branch is declared for a port, and 't[1]' is a bit of one
+   --> /port_branch_bus_errors.va:71:5
+   |
+71 |     branch (<t[1]>) pt1; // error: a port branch is declared for a port, and 't[1]' is a bit of one
+   |     ^^^^^^^^^^^^^^^^^^^^ a branch of a bit of a port
+   |
+   = help: the flow into the bit is read without a branch: I(<t[1]>), with the access function of the flow of its discipline
+
+error: the range [0:1] of the vector branch 'r1' has 2 indices for 3 elements
+   --> /port_branch_bus_errors.va:68:5
+   |
+68 |     branch (<t>) r1[0:1]; // error: the range [0:1] of the vector branch 'r1' has 2 indices for 3 elements
+   |     ^^^^^^^^^^^^^^^^^^^^^ 'r1' has 3 elements
+   |
+   = help: the range of a vector branch has one index for each of its elements; a branch without a range is indexed from 0
+
+error: the branch 'r2' has the range [0:0] and no vector terminal
+   --> /port_branch_bus_errors.va:69:5
+   |
+69 |     branch (<c>) r2[0:0]; // error: the branch 'r2' has the range [0:0] and no vector terminal
+   |     ^^^^^^^^^^^^^^^^^^^^^ 'r2' is a scalar branch
+   |
+   = help: only a vector branch has a range (Verilog-AMS 2023, 3.12)
+
+error: expected a port reference but no direction was declared for net 'w'
+   --> /port_branch_bus_errors.va:70:5
+   |
+67 |     electrical [0:1] w;
+   |     ------------------- info: 'w' was declared here
+   .
+70 |     branch (<w>) pw; // error: expected a port reference but no direction was declared for net 'w'
+   |     ^^^^^^^^^^^^^^^^ 'w' is not a port
+   |
+   = help: prefix one of the declarations with inout, input or output
+
+error: genvar 'i' is read outside a loop on it
+   --> /port_branch_bus_errors.va:45:18
+   |
+45 |         x = I(pt[i]); // error: genvar 'i' is read outside a loop on it
+   |                  ^ 'i' has no value here
+   |
+   = help: a genvar has a value in the statement and in the head of a loop on it: for (i = ...; ...; i = ...)
+
+error: 'pt' requires a bit-select [i]
+   --> /port_branch_bus_errors.va:30:15
+   |
+30 |         x = I(pt); // error: 'pt' requires a bit-select [i]
+   |               ^^ vector branch referenced without a bit-select
+   |
+   = help: use `pt[i]` to select a single element
+
+error: 'pt' requires a bit-select [i]
+   --> /port_branch_bus_errors.va:31:15
+   |
+31 |         x = V(pt); // error: 'pt' requires a bit-select [i]
+   |               ^^ vector branch referenced without a bit-select
+   |
+   = help: use `pt[i]` to select a single element
+
+error: vector branch index out of range
+   --> /port_branch_bus_errors.va:33:15
+   |
+33 |         x = I(pt[3]); // error: vector branch index out of range
+   |               ^^^^^ index 3 out of range
+   |
+   = help: this vector branch has the range [0:2]: a branch that is declared without a range is indexed from 0
+
+error: vector branch index out of range
+   --> /port_branch_bus_errors.va:34:15
+   |
+34 |         x = I(pt[-1]); // error: vector branch index out of range
+   |               ^^^^^^ index -1 out of range
+   |
+   = help: this vector branch has the range [0:2]: a branch that is declared without a range is indexed from 0
+
+error: vector branch index out of range
+   --> /port_branch_bus_errors.va:35:15
+   |
+35 |         x = I(po[0]); // error: vector branch index out of range
+   |               ^^^^^ index 0 out of range
+   |
+   = help: this vector branch has the range [5:7]
+
+error: vector branch index out of range
+   --> /port_branch_bus_errors.va:36:15
+   |
+36 |         x = I(po[8]); // error: vector branch index out of range
+   |               ^^^^^ index 8 out of range
+   |
+   = help: this vector branch has the range [5:7]
+
+error: vector branch index must be a constant
+   --> /port_branch_bus_errors.va:38:15
+   |
+38 |         x = I(pt[k]); // error: vector branch index must be a constant
+   |               ^^^^^ non-constant index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: vector branch index must be a constant
+   --> /port_branch_bus_errors.va:39:15
+   |
+39 |         x = I(pt[p]); // error: vector branch index must be a constant
+   |               ^^^^^ non-constant index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: 'pt' has 1 range and is used with 2 indices
+   --> /port_branch_bus_errors.va:41:15
+   |
+41 |         x = I(pt[0][1]); // error: 'pt' has 1 range and is used with 2 indices
+   |               ^^^^^^^^ expected 1 index
+   |
+   = help: use `pt[i]` to select a single element
+
+error: invalid bus bit-select
+   --> /port_branch_bus_errors.va:43:15
+   |
+43 |         x = I(pc[0]); // error: invalid bus bit-select
+   |               ^^^^^ invalid bus reference
+   |
+   = help: a bit-select base must be a simple bus name, e.g. `bus[2]`
+
+error: the flow into a port is the destination of a contribution
+   --> /port_branch_bus_errors.va:47:9
+   |
+47 |         I(pt[1]) <+ 1.0; // error: the flow into a port is the destination of a contribution
+   |         ^^^^^^^^ the flow into a port
+   |
+   = help: the flow into a port is read (I(<a>)); contribute to a branch of the port: I(a, b) or I(a)
+
+error: the flow into a port is the destination of an indirect branch assignment
+   --> /port_branch_bus_errors.va:48:9
+   |
+48 |         I(pt[1]) : V(t[0], c) == 0.0; // error: the flow into a port is the destination of an indirect branch assignment
+   |         ^^^^^^^^ the flow into a port
+   |
+   = help: the flow into a port is read (I(<a>)); contribute to a branch of the port: I(a, b) or I(a)
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /port_branch_bus_errors.va:50:13
+   |
+50 |         x = I(pt[1], c); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^^^^^ expected 1 arguments
+
+error: vector branch index out of range
+   --> /port_branch_bus_errors.va:52:23
+   |
+52 |             x = x + I(pt[i]); // error: vector branch index out of range
+   |                       ^^^^^ index 3 out of range
+   |
+   = help: this vector branch has the range [0:2]: a branch that is declared without a range is indexed from 0
+
+error: access of port-branch potential
+   --> /port_branch_bus_errors.va:49:13
+   |
+24 |     branch (<t>) pt;
+   |     ---------------- info: 'pt[1]' was declared here
+   .
+49 |         x = V(pt[1]); // error: access of port-branch potential
+   |             ^^^^^^^^ invalid potential access
+   |
+   = help: only the flow of port branches like <foo> can be accessed
+

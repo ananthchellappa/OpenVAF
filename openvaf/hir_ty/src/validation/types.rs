@@ -33,7 +33,11 @@ pub enum TypeValidationDiagnostic {
     MultipleGnds(DuplicateItem<ErasedAstId, NodeId>),
     PortWithoutDirection { decl: ErasedAstId, name: Name },
     NodeWithoutDiscipline { decl: ErasedAstId, name: Name },
-    ExpectedPort { node: NodeId, src: ErasedAstId },
+    // A branch that is declared for a net which is no port (`branch (<n>) pn;`). `bus` is
+    // the bus that `node` is a bit of where the branch is declared for a bus (`branch
+    // (<w>) pw;`), which is a vector branch whose elements have the bits: the declaration
+    // names the bus.
+    ExpectedPort { node: NodeId, src: ErasedAstId, bus: Option<Name> },
     IncompatibleBranch { branch: BranchId, node1: NodeId, node2: NodeId },
     NatureDiscipline { kind: NatureDisciplineError, src: ErasedAstId },
     // `aliasparam alias = param;` for a local parameter. An alias "allows an alternate name
@@ -116,7 +120,14 @@ impl TypeValidationCtx<'_> {
                         self.verify_branch(*branch);
                         continue;
                     }
-                    let vector = (tree_branch.ast_id.into(), tree_branch.name_idx);
+                    // The names of one declaration for a bus (`branch (<w>) p1, p2;`) are
+                    // vector branches of that one bus: what is wrong with it is reported
+                    // once for the declaration.
+                    let name_idx = match tree_branch.kind {
+                        BranchKind::PortFlow(_) => 0,
+                        _ => tree_branch.name_idx,
+                    };
+                    let vector = (tree_branch.ast_id.into(), name_idx);
                     if reported.contains(&vector) {
                         continue;
                     }
@@ -239,7 +250,9 @@ impl TypeValidationCtx<'_> {
                     let node_ = self.db.node_data(node);
                     if !node_.is_input && !node_.is_output {
                         let src = branch.ast_id(self.db.upcast()).into();
-                        self.report(TypeValidationDiagnostic::ExpectedPort { node, src });
+                        // an element of the branch of a bus has a bit of that bus
+                        let bus = branch_data.elem.as_ref().and_then(|elem| elem.buses[0].clone());
+                        self.report(TypeValidationDiagnostic::ExpectedPort { node, src, bus });
                     }
                 }
             }

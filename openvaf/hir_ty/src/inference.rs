@@ -7,7 +7,7 @@ use arena::ArenaMap;
 use hir_def::body::Body;
 use hir_def::db::HirDefDB;
 use hir_def::expr::{CaseCond, Event, Literal};
-use hir_def::item_tree::MAX_ARRAY_INDEX_LEN;
+use hir_def::item_tree::{ModuleItem, MAX_ARRAY_INDEX_LEN};
 use hir_def::nameres::diagnostics::PathResolveError;
 use hir_def::nameres::{
     ArrayDecl, ArrayElemId, ArrayElems, NatureAccess, ResolvedPath, ScopeDefItem, ScopeDefItemKind,
@@ -321,6 +321,7 @@ impl InferenceResult {
             body: &body,
             db,
             whole_array_params: AHashSet::new(),
+            refused_uses: AHashSet::new(),
             expr_stmt_ty: None,
             owner: id,
         };
@@ -352,6 +353,9 @@ struct Ctx<'a> {
     /// whole: the argument of `$param_given`. Everywhere else the name of an array needs
     /// an index.
     whole_array_params: AHashSet<ExprId>,
+    /// The expressions that name a branch whose declaration was refused
+    /// ([`Ctx::refused_branch`]): they have no type and no error.
+    refused_uses: AHashSet<ExprId>,
     /// A Body that only represent expressions have expr stmts as entry_stmts.
     /// These need to be type checked properly.
     /// For behavioural (anlog body and function) and untype (nature attr)
@@ -816,11 +820,17 @@ impl Ctx<'_> {
                 (dst, Type::Real)
             }
             _ => {
-                self.result.diagnostics.push(InferenceDiagnostic::InvalidAssignDst {
-                    e: expr,
-                    maybe_different_operand: None,
-                    assignment_kind,
-                });
+                // the access of a branch whose declaration was refused: that is the error
+                let mut refused = false;
+                self.body.exprs[expr]
+                    .walk_child_exprs(|arg| refused |= self.refused_uses.contains(&arg));
+                if !refused {
+                    self.result.diagnostics.push(InferenceDiagnostic::InvalidAssignDst {
+                        e: expr,
+                        maybe_different_operand: None,
+                        assignment_kind,
+                    });
+                }
                 return None;
             }
         };
@@ -881,6 +891,10 @@ impl Ctx<'_> {
             }
 
             Expr::Path { ref path, port: false } => {
+                if self.refused_branch(stmt, path) {
+                    self.refused_uses.insert(expr);
+                    return None;
+                }
                 if let Some(name) = path.as_ident() {
                     let array = self.find_array(stmt, &name);
                     if let Some(ArrayDecl { first: ArrayElemId::Param(first), .. }) = array {
@@ -2604,6 +2618,57 @@ impl Ctx<'_> {
         tree[loc.id].vector_branches.iter().rfind(|vector| &vector.base_name == name).cloned()
     }
 
+    /// Whether the vector branch `vector` of the module that owns the current body has a
+    /// range on its name in its declaration (`branch (a, b) br[4:1];`): its elements are
+    /// indexed by that range, and from 0 without one. As [`Self::find_vector_branch`] has
+    /// it, a name that is declared twice is that of its last declaration.
+    fn has_declared_range(&self, vector: &BusDecl) -> bool {
+        let DefWithBodyId::ModuleId { module, .. } = self.owner else { return false };
+        let loc = module.lookup(self.db.upcast());
+        let tree = loc.item_tree(self.db.upcast());
+        let elem = tree[loc.id].items.iter().rev().find_map(|item| match *item {
+            ModuleItem::Branch(branch) => {
+                tree[branch].elem.as_ref().filter(|elem| elem.vector == vector.base_name)
+            }
+            _ => None,
+        });
+        elem.map_or(false, |elem| elem.ranged)
+    }
+
+    /// Whether `path` is the name of a branch of the module that owns the current body
+    /// whose declaration was refused (`Module::refused_branches`). The declaration is the
+    /// error: a use of the name, with an index or without one, is no error of its own.
+    /// What a block around the statement declares with the name is that, and not the
+    /// branch.
+    fn refused_branch(&self, stmt: StmtId, path: &Path) -> bool {
+        let Some(name) = path.as_ident() else { return false };
+        if !self.is_refused_branch(&name) {
+            return false;
+        }
+        match self.body.stmt_scopes[stmt].resolve_path(self.db.upcast(), path) {
+            Ok(declared) => {
+                matches!(declared, ResolvedPath::ScopeDefItem(ScopeDefItem::BranchId(_)))
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// Whether `name` is one of the `Module::refused_branches` of the module that owns
+    /// the current body.
+    fn is_refused_branch(&self, name: &Name) -> bool {
+        let DefWithBodyId::ModuleId { module, .. } = self.owner else { return false };
+        let loc = module.lookup(self.db.upcast());
+        let tree = loc.item_tree(self.db.upcast());
+        tree[loc.id].refused_branches.contains(name)
+    }
+
+    /// Whether `path` leads to the module that owns the current body (`top` in `top`).
+    fn is_own_module(&self, stmt: StmtId, path: &Path) -> bool {
+        let DefWithBodyId::ModuleId { module: own, .. } = self.owner else { return false };
+        let found = self.body.stmt_scopes[stmt].resolve_path(self.db.upcast(), path);
+        matches!(found, Ok(ResolvedPath::ScopeDefItem(ScopeDefItem::ModuleId(it))) if it == own)
+    }
+
     /// The name of the vector branch that `path` names without an index. A vector branch
     /// is declared element by element, as a bus is bit by bit: its name alone is no item
     /// and resolves to nothing. A name that does resolve is what was declared with it (in
@@ -2663,6 +2728,7 @@ impl Ctx<'_> {
                 index: idx,
                 msb: vector.msb,
                 lsb: vector.lsb,
+                ranged: self.has_declared_range(vector),
             });
             return None;
         }
@@ -2686,6 +2752,14 @@ impl Ctx<'_> {
         let Some(base_name) = base.as_ident() else {
             return self.infere_bit_select_of_path(stmt, expr, base, indices);
         };
+        if self.refused_branch(stmt, base) {
+            // an index is an expression like any other
+            for &index in indices {
+                self.infere_expr(stmt, index);
+            }
+            self.refused_uses.insert(expr);
+            return None;
+        }
 
         // a bus (the bits are nodes) or an array (the elements are variables or parameters)
         let bus = self.find_bus(&base_name);
@@ -2872,6 +2946,33 @@ impl Ctx<'_> {
             consts.push(idx);
         }
         let (name, front) = base.segments.split_last()?;
+        // A vector branch of this module by its path (`top.br[0]` in `top`) is what it is
+        // by its name: a use of one whose declaration was refused is no error of its own,
+        // and an index outside the range on its name is reported with that range. (Without
+        // a range on the name, the path to an element that is not there says what the path
+        // to a bit of a bus that is not there says: `br[4]` was not found in `top`.)
+        let front_path = Path { is_root_path: base.is_root_path, segments: front.to_vec() };
+        if self.is_own_module(stmt, &front_path) {
+            if self.is_refused_branch(name) {
+                self.refused_uses.insert(expr);
+                return None;
+            }
+            let vector = self.find_vector_branch(name).filter(|it| self.has_declared_range(it));
+            if let (Some(vector), &[idx]) = (vector, &consts[..]) {
+                if !vector.contains_bit(idx) {
+                    self.result.diagnostics.push(
+                        InferenceDiagnostic::VectorBranchIndexOutOfRange {
+                            expr,
+                            index: idx,
+                            msb: vector.msb,
+                            lsb: vector.lsb,
+                            ranged: true,
+                        },
+                    );
+                    return None;
+                }
+            }
+        }
         let mut segments = front.to_vec();
         segments.push(hir_def::ArrayDims::elem_name(name, &consts));
         let path = Path { is_root_path: base.is_root_path, segments };
@@ -2995,12 +3096,14 @@ pub enum InferenceDiagnostic {
     },
 
     /// The index of an element of a vector branch is outside the range `[msb:lsb]` of
-    /// its elements (`Module::vector_branches`).
+    /// its elements (`Module::vector_branches`). `ranged`: the range is that on the name
+    /// of the branch in its declaration; without one a vector branch is indexed from 0.
     VectorBranchIndexOutOfRange {
         expr: ExprId,
         index: i32,
         msb: i32,
         lsb: i32,
+        ranged: bool,
     },
 
     /// `expr` is an element that its indices select when the module runs among `len`

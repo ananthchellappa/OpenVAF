@@ -83,10 +83,17 @@ impl<'a> SyntaxTreeBuilder<'a> {
         }
         if self.err_depth == 0 {
             if let Some(mut err) = self.last_error.take() {
-                if let SyntaxError::UnexpectedToken { span, panic_end, .. } = &mut err {
-                    if span.end() < self.text_pos {
-                        *panic_end = Some(self.text_pos);
+                match &mut err {
+                    SyntaxError::UnexpectedToken { span, panic_end, .. } => {
+                        if span.end() < self.text_pos {
+                            *panic_end = Some(self.text_pos);
+                        }
                     }
+                    // the node of the error holds the brackets and what is between them
+                    SyntaxError::IndexedPartSelect { range } => {
+                        *range = TextRange::new(range.start(), self.text_pos)
+                    }
+                    _ => (),
                 }
 
                 self.errors.push(err)
@@ -103,7 +110,18 @@ impl<'a> SyntaxTreeBuilder<'a> {
         let leading_trivia = &self.tokens[self.token_pos..self.token_pos + n_trivia];
         let pos =
             self.text_pos + leading_trivia.iter().map(|it| it.span.range.len()).sum::<TextSize>();
-        let parser::SyntaxError::UnexpectedToken { expected, found }: parser::SyntaxError = error;
+        let (expected, found) = match error {
+            parser::SyntaxError::UnexpectedToken { expected, found } => (expected, found),
+            parser::SyntaxError::IndexedPartSelect => {
+                // one error for a statement, as for an unexpected token: the first one
+                let panic = mem::replace(&mut self.panic, true);
+                if !panic && self.last_error.is_none() {
+                    let range = TextRange::at(pos, 0.into());
+                    self.last_error = Some(SyntaxError::IndexedPartSelect { range });
+                }
+                return;
+            }
+        };
         let missing_delimiter = found == T![end];
         if self.token_pos + n_trivia == self.tokens.len() {
             let expected_at = expected

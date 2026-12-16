@@ -328,8 +328,14 @@ FunctionArg =
 
 
 
+// A branch between nets, `branch (a, b) br;`, or of a port, `branch (<p>) pb;` (Verilog-AMS
+// 2023, Syntax 3-9). A terminal of the ArgList is a net (PathExpr), a bit of a bus
+// (BitSelectExpr) or a part of a bus (`a[1:2]`, a PartSelectExpr). A range behind a name
+// ("branch_identifier [ range ]") names the elements of a vector branch: it is a `ranges`
+// child that follows its Name, and `ast::BranchDecl::names_with_ranges` (node_ext.rs) has
+// each name with its own.
 BranchDecl =
-  AttrList* 'branch' ArgList (Name (',' Name)*)';'
+  AttrList* 'branch' ArgList (Name (',' Name)*) ranges: Range* ';'
 
 // Sub-module instantiation, e.g. `resistor #(.r(1e3)) r1(in, out);`
 // or an instance array `resistor #(.r(1e3)) r[0:3](p, gnd);`.

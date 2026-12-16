@@ -1,0 +1,41 @@
+// Vector branches (Verilog-AMS 2023, 3.12): a part of a bus as a terminal of a branch
+// ("net_identifier [ constant_range_expression ]", Syntax 3-9), and a bit of a bus that a
+// constant expression selects ("net_identifier [ constant_expression ]").
+//
+// A part is a vector terminal: the branch is declared element by element, indexed from 0.
+// The nets of a part are taken in the order of the part as it is written, from its left,
+// whatever the direction of the bus is, as a part is at the port of an instance: `a[2:1]`
+// is `a[2]`, `a[1]`. Element 0 joins the leftmost nets of the two terminals (`pp`, `pr`).
+// A part goes with a bus of its size (`pb`, `bp`), with a scalar net (`ps`, `sp`), with a
+// bit of a bus (`pk`) and alone, to the ground (`pg`). A part of one net is a vector of one
+// element, as a bus of one net is (`p1`). The bounds of a part are constant expressions
+// (`pe`). Each name of a declaration is a vector branch (`x`, `y`).
+//
+// A bit that a constant expression selects is a scalar net: `s1` and `s2` are branches
+// between scalar nets, and `bk` is a vector branch whose elements start at that bit.
+// `expression` is the line of ui/branch_bit_errors.va that was refused before a constant
+// expression was an index: the branch between `a[1]` and `c`.
+module test(a, b, c);
+    inout [0:3] a;
+    inout [5:2] b;
+    inout c;
+    electrical [0:3] a;
+    electrical [5:2] b;
+    electrical c;
+    electrical [2:0] d;
+    branch (a[1:2], b[4:3]) pp;
+    branch (a[2:1], b[3:4]) pr;
+    branch (a[1:3], d) pb;
+    branch (d, a[3:1]) bp;
+    branch (a[0:1], c) ps;
+    branch (c, b[2:3]) sp;
+    branch (b[5:4], a[0]) pk;
+    branch (d[1:0]) pg;
+    branch (a[3:3], c) p1;
+    branch (a[2-1:1+1], b[(4):6/2]) pe;
+    branch (a[0:1], b[5:4]) x, y;
+    branch (a[1+1], b[6-1]) s1;
+    branch (a[(3)]) s2;
+    branch (a[4/2], d) bk;
+    branch (a[2-1], c) expression;
+endmodule

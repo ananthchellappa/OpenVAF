@@ -84,8 +84,10 @@ use basedb::diagnostics::{
 use basedb::lints::{self, Lint, LintSrc};
 use basedb::{AstId, AstIdMap, BaseDB, FileId, VfsStorage};
 use hir_def::db::HirDefDB;
-use hir_def::item_tree::{bus_bit_name, BusDecl, ItemTree, Module as TreeModule, ModuleItem, Node};
-use hir_def::{DisciplineId, ItemTreeId, NatureId};
+use hir_def::item_tree::{
+    bus_bit_name, not_one_index, BusDecl, BusPart, ItemTree, Module as TreeModule, ModuleItem, Node,
+};
+use hir_def::{genvar_expr, DisciplineId, ItemTreeId, NatureId};
 use hir_ty::db::HirTyDB;
 use hir_ty::lower::NatureKey;
 use hir_ty::DisciplineTy;
@@ -1329,40 +1331,6 @@ fn find_matching_caller_bus<'a>(
     })
 }
 
-/// Evaluate integer-only slice bounds without invoking model-body lowering.
-/// Named parameter bounds are not yet resolved by this text-level elaborator.
-fn fold_slice_bound(expr: &ast::Expr) -> Option<i32> {
-    use ast::{BinaryOp, UnaryOp};
-    if let Some(ConstExprValue::Int(value)) = expr.as_constexprval() {
-        return Some(value);
-    }
-    match expr {
-        ast::Expr::ParenExpr(expr) => fold_slice_bound(&expr.expr()?),
-        ast::Expr::PrefixExpr(expr) => {
-            let value = fold_slice_bound(&expr.expr()?)?;
-            match expr.op_kind()? {
-                UnaryOp::Neg => value.checked_neg(),
-                UnaryOp::Identity => Some(value),
-                UnaryOp::BitNegate => Some(!value),
-                UnaryOp::Not => Some(i32::from(value == 0)),
-            }
-        }
-        ast::Expr::BinExpr(expr) => {
-            let lhs = fold_slice_bound(&expr.lhs()?)?;
-            let rhs = fold_slice_bound(&expr.rhs()?)?;
-            match expr.op_kind()? {
-                BinaryOp::Addition => lhs.checked_add(rhs),
-                BinaryOp::Subtraction => lhs.checked_sub(rhs),
-                BinaryOp::Multiplication => lhs.checked_mul(rhs),
-                BinaryOp::Division => lhs.checked_div(rhs),
-                BinaryOp::Remainder => lhs.checked_rem(rhs),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
 /// Enumerate a range in its declared order, including descending ranges.
 fn ordered_bits(first: i32, last: i32) -> impl Iterator<Item = i32> {
     let step = if first <= last { 1 } else { -1 };
@@ -1371,30 +1339,16 @@ fn ordered_bits(first: i32, last: i32) -> impl Iterator<Item = i32> {
 }
 
 /// The bits that a part-select of a port connection names: its bus, and the first and
-/// the last bit in the order that they are written
+/// the last bit in the order that they are written. What a part of a bus is, and what is
+/// said of one that is none, is the rule of [`BusPart`], which a terminal of a branch
+/// follows as well.
 fn part_select_bits(
     caller: &TreeModule,
     slice: &ast::PartSelectExpr,
 ) -> anyhow::Result<(String, i32, i32)> {
-    let text = slice.syntax().text().to_string();
-    let text = text.trim();
-    let base = slice
-        .base()
-        .map(|p| p.syntax().text().to_string().trim().to_owned())
-        .ok_or_else(|| anyhow::anyhow!("invalid bus slice '{text}'"))?;
-    let range = slice
-        .range()
-        .and_then(|r| Some((fold_slice_bound(&r.start()?)?, fold_slice_bound(&r.end()?)?)))
-        .ok_or_else(|| anyhow::anyhow!("bus slice '{text}' requires constant integer bounds"))?;
-    let bus = caller
-        .buses
-        .iter()
-        .find(|b| b.base_name == Name::resolve(&base))
-        .ok_or_else(|| anyhow::anyhow!("bus slice '{text}' does not name a bus"))?;
-    if !bus.contains_bit(range.0) || !bus.contains_bit(range.1) {
-        anyhow::bail!("bus slice '{text}' is outside the declared range of '{base}'");
-    }
-    Ok((ended(&base), range.0, range.1))
+    let part = BusPart::new(slice).map_err(|why| anyhow::anyhow!("{why}"))?;
+    part.bus(&caller.buses).map_err(|why| anyhow::anyhow!("{why}"))?;
+    Ok((ended(&part.base), part.left, part.right))
 }
 
 /// What `name` is in `module`: `Some(None)` for a net and for a bus, `Some(Some(what))` for
@@ -1698,8 +1652,8 @@ fn discipline_natures(
         .collect()
 }
 
-/// The bus of a bit-select whose index is no integer literal: `bit_select_net` leaves such
-/// a net as it was written
+/// The bus of a bit-select whose index has no value as a constant integer: `bit_select_net`
+/// leaves such a net as it was written
 fn selected_bus(net: &str) -> Option<&str> {
     let mut tokens = token_spans(net).into_iter().filter(|(.., kind)| !is_trivia(*kind));
     let (start, end, TokenKind::SimpleIdent | TokenKind::EscapedIdent) = tokens.next()? else {
@@ -1709,9 +1663,11 @@ fn selected_bus(net: &str) -> Option<&str> {
 }
 
 /// The net that a bit-select of a port connection names: "a scalar member of a vector net
-/// or port declared within the module" (Verilog-AMS 2023, 6.5.5). It is written as
-/// `bus[bit]` where the index is known here, and as it stands where the index is made of
-/// operators that only the lowering of the body knows.
+/// or port declared within the module" (Verilog-AMS 2023, 6.5.5). The index is a constant
+/// integer of a declaration ([`genvar_expr::eval_const`]), as the bounds of a part of a bus
+/// are ([`BusPart`]), and the net is written as `bus[bit]`. An index that reads no name and
+/// has no value (a real, `**`, a division by zero) is left as it stands: what is wrong with
+/// it is said where the body is lowered.
 fn bit_select_net(caller: &TreeModule, select: &ast::BitSelectExpr) -> anyhow::Result<String> {
     let text = select.syntax().text().to_string();
     let text = text.trim();
@@ -1719,12 +1675,12 @@ fn bit_select_net(caller: &TreeModule, select: &ast::BitSelectExpr) -> anyhow::R
     let base = base.as_deref().unwrap_or_default().trim();
     let mut indices = select.indices();
     let (Some(index), None) = (indices.next(), indices.next()) else {
-        anyhow::bail!("'{text}' is not a net: a bit of a bus has one index");
+        anyhow::bail!(not_one_index(text));
     };
     let Some(bus) = caller.buses.iter().find(|bus| bus.base_name == Name::resolve(base)) else {
         anyhow::bail!("'{text}' does not name a bit of a bus");
     };
-    match fold_slice_bound(&index) {
+    match genvar_expr::eval_const(&index).ok() {
         Some(bit) if bus.contains_bit(bit) => Ok(format!("{}[{bit}]", ended(base))),
         Some(_) => anyhow::bail!("'{text}' is outside the declared range of '{base}'"),
         None => {
@@ -1800,7 +1756,7 @@ fn concatenated_nets(
             let constant = replication.count();
             let count = constant
                 .as_ref()
-                .and_then(fold_slice_bound)
+                .and_then(|constant| genvar_expr::eval_const(constant).ok())
                 .and_then(|count| usize::try_from(count).ok())
                 .ok_or_else(|| {
                     if constant.as_ref().map_or(false, has_a_name) {
@@ -2206,7 +2162,7 @@ impl ElabCtx<'_> {
                 continue;
             }
             // a bus at the scalar port of an array of instances: its bits have one discipline
-            // and a bit that an index selects which is no integer literal
+            // and a bit whose index has no value as a constant integer
             let of_net = discipline_of(caller, node_name(net)).or_else(|| {
                 let bus = Name::resolve(selected_bus(net).unwrap_or(net));
                 let bus = caller.buses.iter().find(|it| it.base_name == bus)?;
@@ -4539,13 +4495,12 @@ endmodule
              w[0]) <+ 0;",
             "{out}"
         );
-        // a concatenation with a net that has a flow, and a bit that an operator selects
-        // which this pass does not compute
+        // a concatenation with a net that has a flow, and a bit that an operator selects:
+        // the tie is to the bit that the index says
         let out = flattened(&source("", "voltage [0:1] w;\n    bus2 x1({w[1 << 0], a}, b);"));
         assert_eq!(
             tail(&out, 3),
-            "electrical [1:0] x1__d;\nanalog V(x1__d[0], a) <+ 0;\nanalog V(x1__d[1], w[1 << \
-             0]) <+ 0;",
+            "electrical [1:0] x1__d;\nanalog V(x1__d[0], a) <+ 0;\nanalog V(x1__d[1], w[1]) <+ 0;",
             "{out}"
         );
         // the scalar port of an array of instances
