@@ -1,0 +1,132 @@
+error: 't1' was already declared in this scope
+   --> /vector_branch_third_name.va:24:10
+   |
+23 |     branch (a, b) t1;
+   |                   -- help 't1' was first declared here
+24 |     real t1; // error: 't1' was already declared in this scope
+   |          ^^ already declared in this scope
+
+error: 't1' was already declared in this scope
+   --> /vector_branch_third_name.va:25:5
+   |
+23 |     branch (a, b) t1;
+   |                   -- help 't1' was first declared here
+24 |     real t1; // error: 't1' was already declared in this scope
+25 |     electrical [0:3] t1; // error: 't1' was already declared in this scope
+   |     ^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 't2' was already declared in this scope
+   --> /vector_branch_third_name.va:28:10
+   |
+27 |     branch (a, b) t2;
+   |                   -- help 't2' was first declared here
+28 |     real t2; // error: 't2' was already declared in this scope
+   |          ^^ already declared in this scope
+
+error: 't2' was already declared in this scope
+   --> /vector_branch_third_name.va:29:13
+   |
+27 |     branch (a, b) t2;
+   |                   -- help 't2' was first declared here
+28 |     real t2; // error: 't2' was already declared in this scope
+29 |     vb_cell t2[0:3](p, q); // error: 't2' was already declared in this scope
+   |             ^^ already declared in this scope
+
+error: 't3' was already declared in this scope
+   --> /vector_branch_third_name.va:32:10
+   |
+31 |     branch (a, b) t3;
+   |                   -- help 't3' was first declared here
+32 |     real t3; // error: 't3' was already declared in this scope
+   |          ^^ already declared in this scope
+
+error: 't3' was already declared in this scope
+   --> /vector_branch_third_name.va:33:10
+   |
+32 |     real t3; // error: 't3' was already declared in this scope
+   |          -- help 't3' was first declared here
+33 |     real t3[0:3]; // error: 't3' was already declared in this scope
+   |          ^^^^^^^ already declared in this scope
+
+error: 't4' was already declared in this scope
+   --> /vector_branch_third_name.va:36:10
+   |
+35 |     branch (a, b) t4;
+   |                   -- help 't4' was first declared here
+36 |     real t4; // error: 't4' was already declared in this scope
+   |          ^^ already declared in this scope
+
+error: 't4' was already declared in this scope
+   --> /vector_branch_third_name.va:37:19
+   |
+36 |     real t4; // error: 't4' was already declared in this scope
+   |          -- help 't4' was first declared here
+37 |     branch (a, p) t4; // error: 't4' was already declared in this scope
+   |                   ^^ already declared in this scope
+
+error: 't5' was already declared in this scope
+   --> /vector_branch_third_name.va:40:10
+   |
+39 |     branch (a, b) t5;
+   |                   -- help 't5' was first declared here
+40 |     real t5; // error: 't5' was already declared in this scope
+   |          ^^ already declared in this scope
+
+error: 't5' was already declared in this scope
+   --> /vector_branch_third_name.va:41:13
+   |
+40 |     real t5; // error: 't5' was already declared in this scope
+   |          -- help 't5' was first declared here
+41 |     integer t5; // error: 't5' was already declared in this scope
+   |             ^^ already declared in this scope
+
+error: 't6' was already declared in this scope
+   --> /vector_branch_third_name.va:44:5
+   |
+43 |     branch (a, b) t6;
+   |                   -- help 't6' was first declared here
+44 |     electrical [0:3] t6; // error: 't6' was already declared in this scope
+   |     ^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 't6' was already declared in this scope
+   --> /vector_branch_third_name.va:45:10
+   |
+43 |     branch (a, b) t6;
+   |                   -- help 't6' was first declared here
+44 |     electrical [0:3] t6; // error: 't6' was already declared in this scope
+45 |     real t6; // error: 't6' was already declared in this scope
+   |          ^^ already declared in this scope
+
+error: 't7' was already declared in this scope
+   --> /vector_branch_third_name.va:48:19
+   |
+47 |     real t7;
+   |          -- help 't7' was first declared here
+48 |     branch (a, b) t7; // error: 't7' was already declared in this scope
+   |                   ^^ already declared in this scope
+
+error: 't7' was already declared in this scope
+   --> /vector_branch_third_name.va:49:5
+   |
+48 |     branch (a, b) t7; // error: 't7' was already declared in this scope
+   |                   -- help 't7' was first declared here
+49 |     electrical [0:3] t7; // error: 't7' was already declared in this scope
+   |     ^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 't8' was already declared in this scope
+   --> /vector_branch_third_name.va:52:19
+   |
+51 |     real t8;
+   |          -- help 't8' was first declared here
+52 |     branch (a, b) t8; // error: 't8' was already declared in this scope
+   |                   ^^ already declared in this scope
+
+error: 't8' was already declared in this scope
+   --> /vector_branch_third_name.va:53:10
+   |
+51 |     real t8;
+   |          -- help 't8' was first declared here
+52 |     branch (a, b) t8; // error: 't8' was already declared in this scope
+53 |     real t8; // error: 't8' was already declared in this scope
+   |          ^^ already declared in this scope
+

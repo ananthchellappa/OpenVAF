@@ -5,7 +5,7 @@
 // is elsewhere (`V(t[1])`), and what is wrong with it is said in the same words. A branch is
 // declared for a port ("port_branch_declaration ::= branch ( < port_identifier > )
 // list_of_branch_identifiers ;", Syntax 3-9), and "A port branch is a vector branch if the
-// port identifier is a vector port." (3.12.1): vector branches are not supported.
+// port identifier is a vector port." (3.12.1): the vector branch of a port is not supported.
 `include "disciplines.vams"
 
 module bus(t, b);

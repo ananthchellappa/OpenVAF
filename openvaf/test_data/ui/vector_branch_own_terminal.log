@@ -1,0 +1,52 @@
+error: 'a' was already declared in this scope
+   --> /vector_branch_own_terminal.va:17:19
+   |
+12 | module vb_own_first(a, b, c);
+   |                     - help 'a' was first declared here
+   .
+17 |     branch (a, b) a; // error: 'a' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'b' was already declared in this scope
+   --> /vector_branch_own_terminal.va:27:19
+   |
+22 | module vb_own_second(a, b, c);
+   |                         - help 'b' was first declared here
+   .
+27 |     branch (a, b) b; // error: 'b' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'w' was already declared in this scope
+   --> /vector_branch_own_terminal.va:36:16
+   |
+35 |     electrical [0:3] w;
+   |     ------------------- help 'w' was first declared here
+36 |     branch (w) w; // error: 'w' was already declared in this scope
+   |                ^ already declared in this scope
+
+error: 'a' was already declared in this scope
+   --> /vector_branch_own_terminal.va:42:19
+   |
+41 | module vb_own_early(a, b, c);
+   |                     - help 'a' was first declared here
+42 |     branch (a, b) a; // error: 'a' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'b' was already declared in this scope
+   --> /vector_branch_own_terminal.va:56:19
+   |
+51 | module vb_own_bit(a, b, c);
+   |                      - help 'b' was first declared here
+   .
+56 |     branch (a, b) b; // error: 'b' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'c' was already declared in this scope
+   --> /vector_branch_own_terminal.va:67:19
+   |
+62 | module vb_own_scalar(a, b, c);
+   |                            - help 'c' was first declared here
+   .
+67 |     branch (a, c) c; // error: 'c' was already declared in this scope
+   |                   ^ already declared in this scope
+

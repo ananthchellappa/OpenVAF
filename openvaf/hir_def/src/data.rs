@@ -7,7 +7,7 @@ use typed_index_collections::TiSlice;
 
 use crate::db::HirDefDB;
 use crate::item_tree::{
-    self, ArrayElem, BranchKind, DisciplineAttrKind, DisciplineSlot, Domain, NatureRef,
+    self, ArrayElem, BranchElem, BranchKind, DisciplineAttrKind, DisciplineSlot, Domain, NatureRef,
 };
 use crate::nameres::{ArrayDecl, DefMapSource};
 use crate::{
@@ -249,13 +249,25 @@ impl NodeData {
 pub struct BranchData {
     pub name: Name,
     pub kind: BranchKind,
+    /// `Some` for an element of a vector branch (`item_tree::Branch::elem`).
+    pub elem: Option<BranchElem>,
 }
 
 impl BranchData {
     pub fn branch_data_query(db: &dyn HirDefDB, id: BranchId) -> Arc<BranchData> {
         let loc = id.lookup(db);
         let branch = &loc.item_tree(db)[loc.id];
-        Arc::new(BranchData { name: branch.name.clone(), kind: branch.kind.clone() })
+        Arc::new(BranchData {
+            name: branch.name.clone(),
+            kind: branch.kind.clone(),
+            elem: branch.elem.clone(),
+        })
+    }
+
+    /// The name that the declaration has: that of the vector branch for one of its
+    /// elements (`br` for `br[2]`).
+    pub fn declared_name(&self) -> &Name {
+        self.elem.as_ref().map_or(&self.name, |elem| &elem.vector)
     }
 }
 

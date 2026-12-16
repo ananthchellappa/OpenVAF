@@ -258,6 +258,72 @@ fn contribution_discarded_nested_loops() -> Result {
     Ok(())
 }
 
+/// The forms of a vector branch that are not supported (Verilog-AMS 2023, 3.12), each
+/// declared in a module that does not use it: a range on the name of the branch, a part of
+/// a bus as a terminal (`a[1:2]`, `a[0+:2]`, `a[3-:2]`), a bit of a bus that a constant
+/// expression selects, the branch of a bus port, and a bus of an instance as a terminal.
+/// Each is refused with the errors that are listed here, in this order, and with no other
+/// diagnostic. A message is listed by how it starts: the parser lists every token that it
+/// expects. These are the messages that the forms had before a branch could have a bus as
+/// a terminal; `openvaf/tests/vector_branch` has that none of them compiles where an
+/// element is used.
+fn vector_branch_not_supported() -> Result {
+    const NOT_CONSTANT: &str = "bit-select index is not a constant expression";
+    const NOT_FOUND: &str = "'w' was not found in 'x1'";
+    let cases: [(&str, &[&str]); 10] = [
+        ("branch (a, b) br[0:3];", &["unexpected token '['; expected ',' or ';'"]),
+        ("branch (a[1:2], b[1:2]) br;", &["unexpected token ':'; expected ']'"]),
+        ("branch (a[0+:2], b[0+:2]) br;", &["unexpected token ':'; expected '('", NOT_CONSTANT]),
+        ("branch (a[3-:2], b[3-:2]) br;", &["unexpected token ':'; expected '('", NOT_CONSTANT]),
+        ("branch (a[2-1], b[0]) s;", &[NOT_CONSTANT]),
+        ("branch (a[2-1], b) br;", &[NOT_CONSTANT]),
+        (
+            "branch (<a>) pa;",
+            &["a branch of the bus port 'a' is a vector branch, which is not supported"],
+        ),
+        ("vb_leaf x1(a[0], b[0]);\n    branch (x1.w, b) br;", &[NOT_FOUND]),
+        ("vb_leaf x1(a[0], b[0]);\n    branch (a, x1.w) br;", &[NOT_FOUND]),
+        // a net of an instance alone is no terminal of a branch, a bus or not
+        (
+            "vb_leaf x1(a[0], b[0]);\n    branch (x1.w) br;",
+            &["illegal expr was used to declare a branch node!", NOT_FOUND],
+        ),
+    ];
+    for (items, expected) in cases {
+        let src = format!(
+            r#"`include "disciplines.vams"
+module vb_leaf(p, q);
+    inout p, q;
+    electrical p, q;
+    electrical [0:1] w;
+    analog begin
+        I(p, w[0]) <+ 1m*V(p, w[0]);
+        I(w[0], w[1]) <+ 1m*V(w[0], w[1]);
+        I(w[1], q) <+ 1m*V(w[1], q);
+    end
+endmodule
+
+module vb_top(a, b);
+    inout [0:3] a, b;
+    electrical [0:3] a, b;
+    {items}
+    analog I(a[0], b[0]) <+ 1m*V(a[0], b[0]);
+endmodule
+"#
+        );
+        let db = CompilationDB::new_virtual(&src).unwrap();
+        let actual = db.compilation_unit().test_diagnostics(&db);
+        let found: Vec<&str> =
+            actual.lines().filter_map(|line| line.strip_prefix("error: ")).collect();
+        assert_eq!(found.len(), expected.len(), "{items}: {actual}");
+        for (found, expected) in found.iter().zip(expected) {
+            assert!(found.starts_with(expected), "{items}: '{found}' is not '{expected}'");
+        }
+        assert_eq!(actual.matches("warning").count(), 0, "{items}: {actual}");
+    }
+    Ok(())
+}
+
 fn is_event_value_test(file: &Path) -> bool {
     is_va_file(file)
         && file
@@ -290,5 +356,6 @@ harness! {
     Test::from_dir_filtered("contribution_discarded", &contribution_discarded_test, &is_contribution_discarded_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("flow_probe", &flow_probe_test, &is_flow_probe_test, &ignore_never, &openvaf_test_data("ui")),
     Test::new("event_value_nested_loops", &event_value_nested_loops),
-    Test::new("contribution_discarded_nested_loops", &contribution_discarded_nested_loops)
+    Test::new("contribution_discarded_nested_loops", &contribution_discarded_nested_loops),
+    Test::new("vector_branch_not_supported", &vector_branch_not_supported)
 }

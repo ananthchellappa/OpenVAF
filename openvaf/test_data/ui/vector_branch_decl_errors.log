@@ -1,0 +1,147 @@
+error: the terminals 'a' and 'b' of a branch are vectors of different sizes: 4 and 3
+   --> /vector_branch_decl_errors.va:18:5
+   |
+18 |     branch (a, b) br; // error: the terminals 'a' and 'b' of a branch are vectors of different sizes: 4 and 3
+   |     ^^^^^^^^^^^^^^^^^ 'a[0:3]' has 4 nets and 'b[0:2]' has 3
+   |
+   = help: a vector terminal goes with a scalar net or with a vector net of the same size (Verilog-AMS 2023, 3.12)
+
+error: the terminals 'b' and 'd' of a branch are vectors of different sizes: 3 and 5
+   --> /vector_branch_decl_errors.va:19:5
+   |
+19 |     branch (b, d) b1, b2; // error: the terminals 'b' and 'd' of a branch are vectors of different sizes: 3 and 5
+   |     ^^^^^^^^^^^^^^^^^^^^^ 'b[0:2]' has 3 nets and 'd[5:1]' has 5
+   |
+   = help: a vector terminal goes with a scalar net or with a vector net of the same size (Verilog-AMS 2023, 3.12)
+
+error: nodes 'a' and 't' of branch 'bt' have incompatible disciplines!
+   --> /vector_branch_decl_errors.va:73:5
+   |
+70 |     electrical [0:1] a;
+   |     ------------------- help: 'a' declared with discipline 'electrical'
+71 |     thermal [0:1] t;
+   |     ---------------- help: 't' declared with discipline 'thermal'
+72 |     thermal c;
+73 |     branch (a, t) bt; // error: nodes 'a' and 't' of branch 'bt' have incompatible disciplines!
+   |     ^^^^^^^^^^^^^^^^^ 'bt' has mismatched disciplines
+   |
+   = help: disciplines are compatible if they have the same domain and their potential and flow natures have the same 'units' attribute
+
+error: nodes 'a' and 'c' of branch 'bc' have incompatible disciplines!
+   --> /vector_branch_decl_errors.va:74:5
+   |
+70 |     electrical [0:1] a;
+   |     ------------------- help: 'a' declared with discipline 'electrical'
+71 |     thermal [0:1] t;
+72 |     thermal c;
+   |     ---------- help: 'c' declared with discipline 'thermal'
+73 |     branch (a, t) bt; // error: nodes 'a' and 't' of branch 'bt' have incompatible disciplines!
+74 |     branch (a, c) bc; // error: nodes 'a' and 'c' of branch 'bc' have incompatible disciplines!
+   |     ^^^^^^^^^^^^^^^^^ 'bc' has mismatched disciplines
+   |
+   = help: disciplines are compatible if they have the same domain and their potential and flow natures have the same 'units' attribute
+
+error: 'n' was already declared in this scope
+   --> /vector_branch_decl_errors.va:38:19
+   |
+37 |     electrical n;
+   |     ------------- help 'n' was first declared here
+38 |     branch (a, b) n; // error: 'n' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'p' was already declared in this scope
+   --> /vector_branch_decl_errors.va:40:19
+   |
+39 |     parameter real p = 1.0;
+   |                    ------- help 'p' was first declared here
+40 |     branch (a, b) p; // error: 'p' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'x' was already declared in this scope
+   --> /vector_branch_decl_errors.va:42:19
+   |
+41 |     real x;
+   |          - help 'x' was first declared here
+42 |     branch (a, b) x; // error: 'x' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'g' was already declared in this scope
+   --> /vector_branch_decl_errors.va:44:19
+   |
+43 |     genvar g;
+   |            - help 'g' was first declared here
+44 |     branch (a, b) g; // error: 'g' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 's' was already declared in this scope
+   --> /vector_branch_decl_errors.va:46:19
+   |
+45 |     branch (a[0], b[0]) s;
+   |                         - help 's' was first declared here
+46 |     branch (a, b) s; // error: 's' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'w' was already declared in this scope
+   --> /vector_branch_decl_errors.va:48:19
+   |
+47 |     electrical [0:1] w;
+   |     ------------------- help 'w' was first declared here
+48 |     branch (a, b) w; // error: 'w' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'y' was already declared in this scope
+   --> /vector_branch_decl_errors.va:50:19
+   |
+49 |     real [0:1] y;
+   |                - help 'y' was first declared here
+50 |     branch (a, b) y; // error: 'y' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 'v' was already declared in this scope
+   --> /vector_branch_decl_errors.va:52:19
+   |
+51 |     branch (a, b) v;
+   |                   - help 'v' was first declared here
+52 |     branch (a, b) v; // error: 'v' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: 't' was already declared in this scope
+   --> /vector_branch_decl_errors.va:53:19
+   |
+53 |     branch (a) t, t; // error: 't' was already declared in this scope
+   |                -  ^ already declared in this scope
+   |                |   
+   |                help 't' was first declared here
+
+error: 'e1' was already declared in this scope
+   --> /vector_branch_decl_errors.va:55:10
+   |
+54 |     branch (a, b) e1;
+   |                   -- help 'e1' was first declared here
+55 |     real e1; // error: 'e1' was already declared in this scope
+   |          ^^ already declared in this scope
+
+error: 'e2' was already declared in this scope
+   --> /vector_branch_decl_errors.va:57:12
+   |
+56 |     branch (a, b) e2;
+   |                   -- help 'e2' was first declared here
+57 |     genvar e2; // error: 'e2' was already declared in this scope
+   |            ^^ already declared in this scope
+
+error: 'e3' was already declared in this scope
+   --> /vector_branch_decl_errors.va:59:25
+   |
+58 |     branch (a, b) e3;
+   |                   -- help 'e3' was first declared here
+59 |     branch (a[1], b[1]) e3; // error: 'e3' was already declared in this scope
+   |                         ^^ already declared in this scope
+
+error: 'e4' was already declared in this scope
+   --> /vector_branch_decl_errors.va:61:5
+   |
+60 |     branch (a, b) e4;
+   |                   -- help 'e4' was first declared here
+61 |     electrical [0:1] e4; // error: 'e4' was already declared in this scope
+   |     ^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+

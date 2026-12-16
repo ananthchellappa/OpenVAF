@@ -478,6 +478,60 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     .with_message(message)
                     .with_notes(vec![help])
             }
+            InferenceDiagnostic::BareVectorBranchReference { expr, ref name } => {
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: "vector branch referenced without a bit-select".to_owned(),
+                    }])
+                    .with_message(format!("'{name}' requires a bit-select [i]"))
+                    .with_notes(vec![format!("help: use `{name}[i]` to select a single element")])
+            }
+            InferenceDiagnostic::NonConstantVectorBranchIndex { expr } => {
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: "non-constant index".to_owned(),
+                    }])
+                    .with_message("vector branch index must be a constant")
+                    .with_notes(vec![
+                        "help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled"
+                            .to_owned(),
+                    ])
+            }
+            InferenceDiagnostic::VectorBranchIndexOutOfRange { expr, index, msb, lsb } => {
+                let src = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: format!("index {index} out of range"),
+                    }])
+                    .with_message("vector branch index out of range")
+                    .with_notes(vec![format!(
+                        "help: this vector branch has the range [{msb}:{lsb}]: a branch that \
+                         is declared without a range is indexed from 0"
+                    )])
+            }
             InferenceDiagnostic::ArrayIndexCount { expr, ref name, ranges, indices, whole } => {
                 let expr = self.parse.to_file_span(
                     self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),

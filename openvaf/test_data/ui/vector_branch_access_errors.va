@@ -1,0 +1,48 @@
+`include "disciplines.vams"
+`define TOP 3
+
+// An element of a vector branch (Verilog-AMS 2023, 3.12 and 5.5.2): the accesses that are
+// refused. "The index must be a constant expression, though it may include genvar variables."
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+module vb_access(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    parameter integer p = 1;
+    integer k;
+    real x;
+    genvar i;
+    branch (a, b) br;
+    branch (a[0], c) s;
+    analog begin
+        k = 1;
+        // an access function takes one element of a vector, not the vector
+        x = V(br); // error: 'br' requires a bit-select [i]
+        x = I(br); // error: 'br' requires a bit-select [i]
+        // the branch is declared without a range and is indexed from 0: 0 to 3
+        x = V(br[4]); // error: vector branch index out of range
+        x = I(br[-1]); // error: vector branch index out of range
+        // the index is known when the module is compiled: no variable, no parameter, no real
+        x = V(br[k]); // error: vector branch index must be a constant
+        x = V(br[p]); // error: vector branch index must be a constant
+        x = V(br[1.5]); // error: vector branch index must be a constant
+        // one index
+        x = V(br[0][1]); // error: 'br' has 1 range and is used with 2 indices
+        // a branch between two scalar nets has no elements
+        x = V(s[0]); // error: invalid bus bit-select
+        // a genvar has a value in a loop on it
+        x = V(br[i]); // error: genvar 'i' is read outside a loop on it
+        // an index that a loop takes out of range is reported like one that is written out,
+        // with its value; there is none in a statement that an `if` on the genvar rules out
+        for (i = 0; i < 5; i = i + 1)
+            x = x + V(br[i]); // error: vector branch index out of range
+        for (i = 0; i < 5; i = i + 1)
+            if (i < 4)
+                I(br[i]) <+ 1m*(i + 1)*V(br[i]);
+        // what is accepted: integer literals, integer operators, a macro, genvars (above)
+        x = V(br[0]) + V(br[3]) + V(br[2-1]) + V(br[`TOP]);
+        I(c) <+ x + V(s);
+    end
+endmodule

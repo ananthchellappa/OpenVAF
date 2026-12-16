@@ -1,0 +1,181 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12): more twins that compile without a diagnostic
+// and have the same MIR (test `vector_branch_twins` of hir_lower), as those of
+// vector_branch_twins.va. `<name>` has a vector branch, `<name>_ref` has its elements
+// written out by hand as branches between the nets that they join.
+// The MIR does not name the nodes: which nets an element joins is checked on the item tree
+// (item_tree/vector_branch_ranges.va) and on the compiled modules (`vector_branch` in
+// openvaf/tests). (An element with a flow and a potential contribution, a switch, is no
+// part of these twins: the MIR names the nets that it collapses with their numbers,
+// `collapse_node14`, which are other ones in every module. It is held against its twin
+// there.)
+
+// An element by a path from its module (`vb_path.br[1]`), as a net, a bit of a bus and a
+// branch between two nets are named by one: with a genvar in the index and with a number.
+module vb_path(a, b, out);
+    inout [0:2] a, b;
+    inout out;
+    electrical [0:2] a, b;
+    electrical out;
+    parameter real g = 1m;
+    genvar i;
+    branch (a, b) br;
+    analog begin
+        for (i = 0; i < 3; i = i + 1)
+            I(vb_path.br[i]) <+ g*(i + 1)*V(vb_path.br[i]);
+        I(out) <+ 1u*V(vb_path.br[2]) + 2*I(vb_path.br[0]);
+    end
+endmodule
+
+module vb_path_ref(a, b, out);
+    inout [0:2] a, b;
+    inout out;
+    electrical [0:2] a, b;
+    electrical out;
+    parameter real g = 1m;
+    branch (a[0], b[0]) br0;
+    branch (a[1], b[1]) br1;
+    branch (a[2], b[2]) br2;
+    analog begin
+        I(vb_path_ref.br0) <+ g*1*V(vb_path_ref.br0);
+        I(vb_path_ref.br1) <+ g*2*V(vb_path_ref.br1);
+        I(vb_path_ref.br2) <+ g*3*V(vb_path_ref.br2);
+        I(out) <+ 1u*V(vb_path_ref.br2) + 2*I(vb_path_ref.br0);
+    end
+endmodule
+
+// Noise sources on elements.
+module vb_noise(a, b);
+    inout [0:1] a, b;
+    electrical [0:1] a, b;
+    branch (a, b) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]) + white_noise(4e-21, "thermal0");
+        I(br[1]) <+ 2m*V(br[1]) + flicker_noise(1e-12, 1.0, "fl1");
+    end
+endmodule
+
+module vb_noise_ref(a, b);
+    inout [0:1] a, b;
+    electrical [0:1] a, b;
+    branch (a[0], b[0]) br0;
+    branch (a[1], b[1]) br1;
+    analog begin
+        I(br0) <+ 1m*V(br0) + white_noise(4e-21, "thermal0");
+        I(br1) <+ 2m*V(br1) + flicker_noise(1e-12, 1.0, "fl1");
+    end
+endmodule
+
+// The unnamed branch between the nets of an element (`I(a[1], b[1])`) beside the element:
+// another branch between the same two nets, as it is beside a branch that is declared
+// between them.
+module vb_unnamed(a, b);
+    inout [0:2] a, b;
+    electrical [0:2] a, b;
+    branch (a, b) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]);
+        I(br[1]) <+ 2m*V(br[1]);
+        I(br[2]) <+ 3m*V(br[2]);
+        I(a[1], b[1]) <+ 5m*V(a[1], b[1]);
+        I(a[2], b[2]) <+ 7m*V(br[2]) + 1u*I(br[0]);
+    end
+endmodule
+
+module vb_unnamed_ref(a, b);
+    inout [0:2] a, b;
+    electrical [0:2] a, b;
+    branch (a[0], b[0]) br0;
+    branch (a[1], b[1]) br1;
+    branch (a[2], b[2]) br2;
+    analog begin
+        I(br0) <+ 1m*V(br0);
+        I(br1) <+ 2m*V(br1);
+        I(br2) <+ 3m*V(br2);
+        I(a[1], b[1]) <+ 5m*V(a[1], b[1]);
+        I(a[2], b[2]) <+ 7m*V(br2) + 1u*I(br0);
+    end
+endmodule
+
+// Vector branches that are declared before their nets, with attributes: two names of one
+// declaration, a bus that runs the other way with a scalar net, and a bus alone.
+module vb_early(a, b, c);
+    (* desc = "bank", units = "A" *) branch (a, b) br, bq;
+    branch (n, c) bn;
+    (* info = "x" *) branch (n) bg;
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    electrical [3:0] n;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]);
+        I(bq[3]) <+ 4m*V(bq[3]);
+        I(bn[0]) <+ 2m*V(bn[0]);
+        I(bn[3]) <+ 2m*V(bn[3]);
+        V(bg[1]) <+ 3k*I(bg[1]);
+    end
+endmodule
+
+module vb_early_ref(a, b, c);
+    (* desc = "bank", units = "A" *) branch (a[0], b[0]) br0, bq0;
+    (* desc = "bank", units = "A" *) branch (a[3], b[3]) br3, bq3;
+    branch (n[3], c) bn0;
+    branch (n[0], c) bn3;
+    (* info = "x" *) branch (n[2]) bg1;
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    electrical [3:0] n;
+    analog begin
+        I(br0) <+ 1m*V(br0);
+        I(bq3) <+ 4m*V(bq3);
+        I(bn0) <+ 2m*V(bn0);
+        I(bn3) <+ 2m*V(bn3);
+        V(bg1) <+ 3k*I(bg1);
+    end
+endmodule
+
+// Eight elements between buses with negative bounds that run in opposite directions, in a
+// loop on a genvar.
+module vb_wide(a, b);
+    inout [-3:4] a;
+    inout [4:-3] b;
+    electrical [-3:4] a;
+    electrical [4:-3] b;
+    parameter real c = 1p;
+    genvar i;
+    branch (a, b) br;
+    analog begin
+        for (i = 0; i < 8; i = i + 1)
+            I(br[i]) <+ 1m*(i + 1)*V(br[i]) + ddt(c*V(br[i]));
+    end
+endmodule
+
+module vb_wide_ref(a, b);
+    inout [-3:4] a;
+    inout [4:-3] b;
+    electrical [-3:4] a;
+    electrical [4:-3] b;
+    parameter real c = 1p;
+    branch (a[-3], b[4]) br0;
+    branch (a[-2], b[3]) br1;
+    branch (a[-1], b[2]) br2;
+    branch (a[0], b[1]) br3;
+    branch (a[1], b[0]) br4;
+    branch (a[2], b[-1]) br5;
+    branch (a[3], b[-2]) br6;
+    branch (a[4], b[-3]) br7;
+    analog begin
+        I(br0) <+ 1m*1*V(br0) + ddt(c*V(br0));
+        I(br1) <+ 1m*2*V(br1) + ddt(c*V(br1));
+        I(br2) <+ 1m*3*V(br2) + ddt(c*V(br2));
+        I(br3) <+ 1m*4*V(br3) + ddt(c*V(br3));
+        I(br4) <+ 1m*5*V(br4) + ddt(c*V(br4));
+        I(br5) <+ 1m*6*V(br5) + ddt(c*V(br5));
+        I(br6) <+ 1m*7*V(br6) + ddt(c*V(br6));
+        I(br7) <+ 1m*8*V(br7) + ddt(c*V(br7));
+    end
+endmodule

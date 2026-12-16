@@ -60,6 +60,7 @@ mod strings;
 mod switch;
 mod table_model;
 mod tie_flow;
+mod vector_branch;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
     const SRC: &str = r#"`include "constants.vams"
@@ -2990,6 +2991,15 @@ harness! {
         Test::new("noise_table_not_compiled", &noise_table::not_compiled),
         Test::new("noise_table_other_analyses", &noise_table::other_analyses),
         Test::new("noise_table_descriptor", &noise_table::descriptor),
-        Test::new("noise_table_sizes", &noise_table::sizes)
+        Test::new("noise_table_sizes", &noise_table::sizes),
+        Test::new("vector_branch_flow_contributions", &vector_branch::flow_contributions),
+        Test::new("vector_branch_standard_example", &vector_branch::standard_example),
+        Test::new("vector_branch_scalar_and_ground", &vector_branch::scalar_and_ground),
+        Test::new("vector_branch_potential_contributions", &vector_branch::potential_contributions),
+        Test::new("vector_branch_beside_an_instance", &vector_branch::beside_an_instance),
+        Test::new("vector_branch_ranges_and_names", &vector_branch::ranges_and_names),
+        Test::new("vector_branch_switch_and_noise", &vector_branch::switch_and_noise),
+        Test::new("vector_branch_not_supported", &vector_branch::not_supported),
+        Test::new("vector_branch_refused_in_an_instance", &vector_branch::refused_in_an_instance)
     ]
 }

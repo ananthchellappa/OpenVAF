@@ -1,0 +1,55 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12): a name with three declarations, one of them a
+// vector branch. Every declaration of the name after the first one gets one error with the
+// name, whatever it declares and whatever was declared before it. A bus and an array of
+// instances are declared piece by piece (`t1[0]`, `t1[1]`), as the vector branch is, and
+// get no error for their pieces.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+module vb_cell(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ 1m*V(p, n);
+endmodule
+
+module vb_third(a, b, p, q);
+    inout [0:3] a, b;
+    inout p, q;
+    electrical [0:3] a, b;
+    electrical p, q;
+    // a variable, then a bus
+    branch (a, b) t1;
+    real t1; // error: 't1' was already declared in this scope
+    electrical [0:3] t1; // error: 't1' was already declared in this scope
+    // a variable, then an array of instances
+    branch (a, b) t2;
+    real t2; // error: 't2' was already declared in this scope
+    vb_cell t2[0:3](p, q); // error: 't2' was already declared in this scope
+    // a variable, then an array variable
+    branch (a, b) t3;
+    real t3; // error: 't3' was already declared in this scope
+    real t3[0:3]; // error: 't3' was already declared in this scope
+    // a variable, then a vector branch
+    branch (a, b) t4;
+    real t4; // error: 't4' was already declared in this scope
+    branch (a, p) t4; // error: 't4' was already declared in this scope
+    // two variables
+    branch (a, b) t5;
+    real t5; // error: 't5' was already declared in this scope
+    integer t5; // error: 't5' was already declared in this scope
+    // a bus, then a variable
+    branch (a, b) t6;
+    electrical [0:3] t6; // error: 't6' was already declared in this scope
+    real t6; // error: 't6' was already declared in this scope
+    // the vector branch is the second declaration: a variable before it and a bus behind it
+    real t7;
+    branch (a, b) t7; // error: 't7' was already declared in this scope
+    electrical [0:3] t7; // error: 't7' was already declared in this scope
+    // a variable before it and a variable behind it
+    real t8;
+    branch (a, b) t8; // error: 't8' was already declared in this scope
+    real t8; // error: 't8' was already declared in this scope
+    analog I(p, q) <+ 1m*V(p, q);
+endmodule

@@ -55,12 +55,28 @@ pub enum ItemTreeDiagnostic {
     /// instead. The range of a bus (a net or a port), of an array variable and of
     /// an array parameter is made of integer literals and integer operators.
     NonConstantBusWidth { ast_id: ErasedAstId, owner: RangeOwner },
-    /// A `branch` declaration referenced a bus by its bare base name with no
-    /// bit-select (e.g. `branch (bus, gnd) br;`).
-    BareBusReferenceInBranch { ast_id: ErasedAstId, bus_name: Name },
+    /// A branch with two buses of different sizes as its terminals (`branch (a, b) br;`).
+    /// A vector terminal goes with a scalar net or with a vector net of the same size
+    /// (Verilog-AMS 2023, 3.12). `hi` and `lo` are the buses as they are declared: the
+    /// name, `msb` and `lsb`. Once for a declaration, whatever the number of its names.
+    VectorBranchSizes { ast_id: ErasedAstId, hi: (Name, i32, i32), lo: (Name, i32, i32) },
+    /// A bus that is declared twice with two ranges (`inout [0:3] a; electrical [3:0] a;`):
+    /// "the range specification between the two declarations of a port shall be identical"
+    /// (Verilog-AMS 2023, 6.5.2). The range is the same if its bounds have the same values.
+    /// `first` is the declaration that comes first and its range (`msb`, `lsb`), `ast_id`
+    /// and `range` are those of the declaration that is reported. The bits of a bus are
+    /// counted from the left of its range (the ports of an instance, the elements of a
+    /// vector branch): with two ranges that would follow the order of the declarations.
+    BusRanges {
+        ast_id: ErasedAstId,
+        name: Name,
+        range: (i32, i32),
+        first: ErasedAstId,
+        first_range: (i32, i32),
+    },
     /// A branch that is declared for a bus port (`branch (<bus>) pb;`). "A port branch is
     /// a vector branch if the port identifier is a vector port." (Verilog-AMS 2023,
-    /// 3.12.1) Vector branches are not supported; the flow into a bit of the port is
+    /// 3.12.1) The vector branch of a port is not supported; the flow into a bit of the port is
     /// `I(<bus[1]>)`.
     PortBranchOfBus { ast_id: ErasedAstId, bus_name: Name },
     /// A branch that is declared for a bit of a bus port (`branch (<bus[1]>) pb;`). A
@@ -353,6 +369,13 @@ pub struct Module {
     /// distinguishable in diagnostics/debugging, even though `BusDecl`
     /// itself is reused verbatim — see `Enhancement-4.md` §3.
     pub var_arrays: Vec<BusDecl>,
+    /// The vector branches of the module (`branch (a, b) br;` with a bus as a terminal,
+    /// Verilog-AMS 2023, 3.12), each with the range of its elements: "If the range of the
+    /// vector branch is not specified then the indexing of the vector branch shall start
+    /// at 0.", so `msb` is 0 and `lsb` is the number of elements less one. Like a bus, a
+    /// vector branch is declared element by element ([`Branch::elem`]) and its name
+    /// itself is in no scope; this list is what an index is held against.
+    pub vector_branches: Vec<BusDecl>,
 }
 
 /// A vectored net/port declaration (e.g. `electrical [3:0] bus;`), or an
@@ -373,6 +396,18 @@ pub fn bus_bit_name(base_name: &Name, bit: i32) -> Name {
     Name::resolve(&format!("{}[{}]", base_name, bit))
 }
 
+/// Parses a synthesized bus-bit name like `"bus[3]"` back into `("bus", 3)`.
+pub(crate) fn parse_bus_bit_name(name: &Name) -> Option<(Name, i32)> {
+    let s: &str = name;
+    let open = s.rfind('[')?;
+    if !s.ends_with(']') {
+        return None;
+    }
+    let idx_str = &s[open + 1..s.len() - 1];
+    let idx: i32 = idx_str.parse().ok()?;
+    Some((Name::resolve(&s[..open]), idx))
+}
+
 impl BusDecl {
     /// Returns the (inclusive) range bound order-independent: min..=max.
     pub fn min_max(&self) -> (i32, i32) {
@@ -390,6 +425,15 @@ impl BusDecl {
 
     pub fn bit_name(&self, bit: i32) -> Name {
         Name::resolve(&format!("{}[{}]", self.base_name, bit))
+    }
+
+    /// The number of bits.
+    pub fn len(&self) -> u32 {
+        self.msb.abs_diff(self.lsb) + 1
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
     }
 }
 
@@ -776,6 +820,34 @@ pub struct Branch {
     pub name_idx: usize,
     pub kind: BranchKind,
     pub ast_id: AstId<ast::BranchDecl>,
+    /// `Some` for an element of a vector branch (`branch (a, b) br;` with a bus as a
+    /// terminal, Verilog-AMS 2023, 3.12). A vector branch is taken apart here as a bus is:
+    /// every element is a branch of its own between two nets (or from one net to the
+    /// ground) with the name `bus_bit_name(vector, pos)`, and nothing behind the item tree
+    /// sees a vector branch. The elements of one vector branch share `name_idx` and
+    /// `ast_id` and follow each other in the items of the module, element 0 first.
+    pub elem: Option<BranchElem>,
+}
+
+/// What an element of a vector branch knows of its vector branch.
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub struct BranchElem {
+    /// The name of the vector branch: `br` for the element `br[2]`.
+    pub vector: Name,
+    /// The index of the element. A vector branch is indexed from 0 ("If the range of the
+    /// vector branch is not specified then the indexing of the vector branch shall start
+    /// at 0.", Verilog-AMS 2023, 3.12).
+    ///
+    /// Two buses are paired by position, from left to right of each range as it is
+    /// declared: element `pos` joins the nets at position `pos` of both, so element 0
+    /// joins the leftmost nets. (The standard has the elements join the nets of the two
+    /// buses that correspond, and does not say which ones do when the two ranges run in
+    /// opposite directions: this is a choice.) A terminal that is a scalar net is that of
+    /// every element.
+    pub pos: u32,
+    /// The terminals of the vector branch that are buses, the first and the second, each
+    /// by the name of the bus: what the declaration says where the element has a bit.
+    pub buses: [Option<Name>; 2],
 }
 
 #[derive(Debug, Eq, PartialEq, Clone)]

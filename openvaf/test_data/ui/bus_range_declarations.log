@@ -1,0 +1,55 @@
+error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   --> /bus_range_declarations.va:18:5
+   |
+16 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+17 |     inout [0:3] b;
+18 |     electrical [3:0] a; // error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [3:0]
+   |
+   = help: a bus has the same range in all of its declarations: a port in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [3:0] and [0:3]
+   --> /bus_range_declarations.va:27:5
+   |
+25 |     electrical [3:0] a;
+   |     ------------------- help: 'a' was first declared with the range [3:0]
+26 |     electrical [0:3] b;
+27 |     inout [0:3] a; // error: the declarations of 'a' have different ranges: [3:0] and [0:3]
+   |     ^^^^^^^^^^^^^ 'a' is declared with the range [0:3]
+   |
+   = help: a bus has the same range in all of its declarations: a port in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:1] and [0:3]
+   --> /bus_range_declarations.va:45:5
+   |
+43 |     inout [0:1] a;
+   |     ------------- help: 'a' was first declared with the range [0:1]
+44 |     inout c;
+45 |     electrical [0:3] a; // error: the declarations of 'a' have different ranges: [0:1] and [0:3]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [0:3]
+   |
+   = help: a bus has the same range in all of its declarations: a port in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'b' have different ranges: [0:3] and [3:0]
+   --> /bus_range_declarations.va:54:5
+   |
+52 |     inout [0:3] a, b;
+   |     ---------------- help: 'b' was first declared with the range [0:3]
+53 |     electrical [0:3] a;
+54 |     electrical [3:0] b; // error: the declarations of 'b' have different ranges: [0:3] and [3:0]
+   |     ^^^^^^^^^^^^^^^^^^^ 'b' is declared with the range [3:0]
+   |
+   = help: a bus has the same range in all of its declarations: a port in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+
+error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   --> /bus_range_declarations.va:62:5
+   |
+60 |     inout [0:3] a;
+   |     ------------- help: 'a' was first declared with the range [0:3]
+61 |     inout [0:3] b;
+62 |     electrical [3:0] a; // error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+   |     ^^^^^^^^^^^^^^^^^^^ 'a' is declared with the range [3:0]
+   |
+   = help: a bus has the same range in all of its declarations: a port in its port direction declaration and in its port type declaration (Verilog-AMS 2023, 6.5.2)
+

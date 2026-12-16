@@ -1,0 +1,34 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12): an element by a path from its module
+// (`vb_paths.br[1]`) is the element. What is wrong with such a path is said as it is for a
+// bit of a bus by a path, which each line here has beside it: the name without an index and
+// an index outside the range name nothing in the module, and the index is an integer that
+// is known when the module is compiled.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+module vb_paths(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    integer k;
+    real x;
+    branch (a, b) br;
+    branch (a[0], c) s;
+    analog begin
+        k = 1;
+        // what is accepted
+        x = V(vb_paths.br[1]) + I(vb_paths.br[3]) + V(vb_paths.a[1]) + V(vb_paths.s);
+        x = V(vb_paths.br); // error: 'br' was not found in 'vb_paths'
+        x = V(vb_paths.a); // error: 'a' was not found in 'vb_paths'
+        x = V(vb_paths.br[4]); // error: 'br[4]' was not found in 'vb_paths'
+        x = V(vb_paths.a[4]); // error: 'a[4]' was not found in 'vb_paths'
+        x = V(vb_paths.br[k]); // error: bus bit-select index must be a constant
+        x = V(vb_paths.a[k]); // error: bus bit-select index must be a constant
+        x = V(vb_paths.s[0]); // error: 's[0]' was not found in 'vb_paths'
+        I(vb_paths.br[0]) <+ 1m*V(vb_paths.br[0]);
+        I(c) <+ x;
+    end
+endmodule

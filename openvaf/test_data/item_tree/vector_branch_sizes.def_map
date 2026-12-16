@@ -1,0 +1,27 @@
+test = module;
+
+    $angle = hierarchical parameter system function;
+    $hflip = hierarchical parameter system function;
+    $mfactor = hierarchical parameter system function;
+    $vflip = hierarchical parameter system function;
+    $xposition = hierarchical parameter system function;
+    $yposition = hierarchical parameter system function;
+    a[0] = node;
+    a[1] = node;
+    a[2] = node;
+    a[3] = node;
+    b[0] = node;
+    b[1] = node;
+    b[2] = node;
+    both[0] = branch;
+    both[1] = branch;
+    both[2] = branch;
+    both[3] = branch;
+    less[0] = branch;
+    less[1] = branch;
+    less[2] = branch;
+    less[3] = branch;
+    more[0] = branch;
+    more[1] = branch;
+    more[2] = branch;
+    more[3] = branch;

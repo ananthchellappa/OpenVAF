@@ -1,0 +1,50 @@
+`include "disciplines.vams"
+
+// An element of a vector branch (Verilog-AMS 2023, 3.12) is a branch like one between two
+// scalar nets: what is no use of a branch is refused for the element as it is for the
+// branch `s`, with the name of the element.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+module vb_use(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    real x;
+    branch (a[0], c) s;
+    branch (a, b) br;
+    analog begin
+        // a branch is no value
+        x = s; // error: type mismatch: expected real value but found branch reference
+        x = br[1]; // error: type mismatch: expected real value but found branch reference
+        // the flow into a port is that of a net
+        x = I(<s>); // error: expected node but found branch 's'
+        x = I(<br[1]>); // error: expected node but found branch 'br[1]'
+        x = I(<br>); // error: 'br' requires a bit-select [i]
+        // an access function takes one branch
+        x = V(s, s); // error: invalid argument count: expected 1 arguments but found 2
+        x = V(br[0], br[1]); // error: invalid argument count: expected 1 arguments but found 2
+        // The name of a vector branch is no item of the module, its elements are. A block
+        // that declares the name has what it declares, and the elements all the same.
+        begin : blk
+            real br;
+            br = 2.0;
+            x = x + br + V(br[2]);
+        end
+        I(c) <+ x + V(br[0]);
+    end
+endmodule
+
+// A name that is declared twice is what its last declaration says: the vector branch `v`
+// has the four elements of that one, and a use of one of them gets no error of its own.
+module vb_twice(a, b, c);
+    inout [0:3] a;
+    inout [0:1] b;
+    inout c;
+    electrical [0:3] a;
+    electrical [0:1] b;
+    electrical c;
+    branch (b, c) v;
+    branch (a, c) v; // error: 'v' was already declared in this scope
+    analog I(c) <+ 1m*V(v[0]) + 1m*V(v[3]);
+endmodule

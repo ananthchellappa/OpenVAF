@@ -2,7 +2,7 @@ use std::iter::once;
 
 use basedb::{AstId, ErasedAstId, FileId};
 use hir_def::nameres::diagnostics::PathResolveError;
-use hir_def::nameres::{DefMap, ScopeDefItem};
+use hir_def::nameres::{DefMap, ResolvedPath, ScopeDefItem};
 use hir_def::{
     AliasParamId, Branch, BranchId, BranchKind, DisciplineAttr, DisciplineId, DisciplineSlot,
     Domain, ItemLoc, ItemTree, ItemTreeId, LocalDisciplineAttrId, LocalNatureAttrId, Lookup,
@@ -100,10 +100,32 @@ impl TypeValidationCtx<'_> {
     fn verify_module(&mut self, module: ModuleId) {
         let loc = module.lookup(self.db.upcast());
         let scope = loc.scope.local_scope;
+        // The elements of a vector branch (`branch (a, b) br;` with a bus as a terminal)
+        // are branches of one declaration: what is wrong with its terminals is wrong for
+        // every element and is reported once, for the first element that has it. These
+        // are the vector branches that were reported, each by its declaration and the
+        // place of its name there.
+        let mut reported: Vec<(ErasedAstId, usize)> = Vec::new();
         for item in self.def_map[scope].declarations.values() {
             match item {
                 ScopeDefItem::NodeId(node) => self.verify_node(*node, loc),
-                ScopeDefItem::BranchId(branch) => self.verify_branch(*branch),
+                ScopeDefItem::BranchId(branch) => {
+                    let branch_loc = branch.lookup(self.db.upcast());
+                    let tree_branch = &self.tree[branch_loc.id];
+                    if tree_branch.elem.is_none() {
+                        self.verify_branch(*branch);
+                        continue;
+                    }
+                    let vector = (tree_branch.ast_id.into(), tree_branch.name_idx);
+                    if reported.contains(&vector) {
+                        continue;
+                    }
+                    let errors = self.dst.len();
+                    self.verify_branch(*branch);
+                    if self.dst.len() != errors {
+                        reported.push(vector);
+                    }
+                }
                 ScopeDefItem::AliasParamId(alias) => self.verify_alias(*alias),
                 _ => (),
             }
@@ -119,6 +141,8 @@ impl TypeValidationCtx<'_> {
         let node = scope.resolve_item_path::<NodeId>(self.db.upcast(), node);
         match node {
             Ok(node) => Some(node),
+            // the name of a bus and of a vector branch, which is reported as that
+            Err(err) if self.is_element_with_the_name_of_a_bit(&err, scope) => None,
             Err(err) => {
                 let src = SyntaxNodePtr::new(
                     branch
@@ -134,6 +158,28 @@ impl TypeValidationCtx<'_> {
                 None
             }
         }
+    }
+
+    /// Whether `err` is that of a terminal which names a bit of a bus and resolves to an
+    /// element of a vector branch (`branch (a, b) a;` with a bus `a`: the bit `a[0]` and the
+    /// element `a[0]`). The bus and the vector branch of `scope` have one name then, which
+    /// is declared twice and reported as that, once: the terminal is no second error. An
+    /// element of a vector branch that has the name of no bus is no net, and is reported
+    /// (`branch (br[1], c) s;`).
+    fn is_element_with_the_name_of_a_bit(&self, err: &PathResolveError, scope: ScopeId) -> bool {
+        let PathResolveError::ExpectedItemKind {
+            found: ResolvedPath::ScopeDefItem(ScopeDefItem::BranchId(found)),
+            ..
+        } = err
+        else {
+            return false;
+        };
+        let found = self.db.branch_data(*found);
+        let (Some(elem), Some(module)) = (&found.elem, scope.module(self.db.upcast())) else {
+            return false;
+        };
+        let module = module.lookup(self.db.upcast());
+        self.tree[module.id].buses.iter().any(|bus| bus.base_name == elem.vector)
     }
 
     fn verify_alias(&mut self, alias: AliasParamId) {

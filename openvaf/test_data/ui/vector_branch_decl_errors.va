@@ -1,0 +1,77 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12): the declarations that are refused.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+// Two buses as the terminals of a branch have the same size. A declaration gets one error,
+// whatever the number of its names. Its branches are declared all the same: a statement
+// that uses an element gets no error of its own.
+module vb_sizes(a, b, c);
+    inout [0:3] a;
+    inout [0:2] b;
+    inout c;
+    electrical [0:3] a;
+    electrical [0:2] b;
+    electrical c;
+    electrical [5:1] d;
+    branch (a, b) br; // error: the terminals 'a' and 'b' of a branch are vectors of different sizes: 4 and 3
+    branch (b, d) b1, b2; // error: the terminals 'b' and 'd' of a branch are vectors of different sizes: 3 and 5
+    branch (d) to_gnd;
+    branch (a, c) to_c;
+    branch (b[1], d) from_bit;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]);
+        I(b1[0]) <+ 1m*V(b2[0]);
+        I(to_gnd[4]) <+ 1m*V(to_c[3]);
+        I(from_bit[4]) <+ 1m*V(from_bit[0]);
+    end
+endmodule
+
+// The name of a vector branch is declared once in its scope, like any other name. The
+// declaration that comes second gets one error with the name: none for `n[0]` and `n[1]`.
+// A bus and an array of that name count as well.
+module vb_names(a, b);
+    inout [0:1] a, b;
+    electrical [0:1] a, b;
+    electrical n;
+    branch (a, b) n; // error: 'n' was already declared in this scope
+    parameter real p = 1.0;
+    branch (a, b) p; // error: 'p' was already declared in this scope
+    real x;
+    branch (a, b) x; // error: 'x' was already declared in this scope
+    genvar g;
+    branch (a, b) g; // error: 'g' was already declared in this scope
+    branch (a[0], b[0]) s;
+    branch (a, b) s; // error: 's' was already declared in this scope
+    electrical [0:1] w;
+    branch (a, b) w; // error: 'w' was already declared in this scope
+    real [0:1] y;
+    branch (a, b) y; // error: 'y' was already declared in this scope
+    branch (a, b) v;
+    branch (a, b) v; // error: 'v' was already declared in this scope
+    branch (a) t, t; // error: 't' was already declared in this scope
+    branch (a, b) e1;
+    real e1; // error: 'e1' was already declared in this scope
+    branch (a, b) e2;
+    genvar e2; // error: 'e2' was already declared in this scope
+    branch (a, b) e3;
+    branch (a[1], b[1]) e3; // error: 'e3' was already declared in this scope
+    branch (a, b) e4;
+    electrical [0:1] e4; // error: 'e4' was already declared in this scope
+    analog I(a[0], b[0]) <+ 1m*V(a[0], b[0]);
+endmodule
+
+// The nets of the two terminals have compatible disciplines (3.12, 3.11). A vector branch
+// gets one error, with the terminals as they are written.
+module vb_disciplines(a, t, c);
+    inout [0:1] a, t;
+    inout c;
+    electrical [0:1] a;
+    thermal [0:1] t;
+    thermal c;
+    branch (a, t) bt; // error: nodes 'a' and 't' of branch 'bt' have incompatible disciplines!
+    branch (a, c) bc; // error: nodes 'a' and 'c' of branch 'bc' have incompatible disciplines!
+    branch (t, c) ok;
+    analog Pwr(ok[1]) <+ 1m*Temp(ok[1]);
+endmodule

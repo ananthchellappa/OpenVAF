@@ -1,0 +1,21 @@
+module test
+
+    node a[0] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node b[0] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node a[1] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node a[2] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node a[3] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node b[1] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    node b[2] = {is_input: true, is_output:true, gnd: false , discipline Some(Name("electrical"))}
+    branch more[0] = Nodes(a[0], b[2])
+    branch more[1] = Nodes(a[1], b[1])
+    branch more[2] = Nodes(a[2], b[0])
+    branch more[3] = NodeGnd(a[3])
+    branch less[0] = Nodes(b[2], a[0])
+    branch less[1] = Nodes(b[1], a[1])
+    branch less[2] = Nodes(b[0], a[2])
+    branch less[3] = NodeGnd(a[3])
+    branch both[0] = Nodes(b[2], a[0])
+    branch both[1] = Nodes(b[1], a[1])
+    branch both[2] = Nodes(b[0], a[2])
+    branch both[3] = NodeGnd(a[3])

@@ -1,0 +1,69 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12): a vector branch with the name of a bus that is
+// one of its terminals. The name is declared twice, which is one error with the name. The
+// elements of the vector branch have the names of the bits of the bus (`a[0]`), so a
+// terminal that is a bit of that bus names an element: that is the same error, and is not
+// said once more as a terminal that is no net, with the name of an element.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+// the first terminal
+module vb_own_first(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    branch (a, b) a; // error: 'a' was already declared in this scope
+    analog I(c) <+ 1m*V(c);
+endmodule
+
+// the second terminal
+module vb_own_second(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    branch (a, b) b; // error: 'b' was already declared in this scope
+    analog I(c) <+ 1m*V(c);
+endmodule
+
+// a bus that is no port, and a branch to the ground
+module vb_own_net(c);
+    inout c;
+    electrical c;
+    electrical [0:3] w;
+    branch (w) w; // error: 'w' was already declared in this scope
+    analog I(c) <+ 1m*V(c);
+endmodule
+
+// declared before its bus
+module vb_own_early(a, b, c);
+    branch (a, b) a; // error: 'a' was already declared in this scope
+    inout [0:1] a, b;
+    inout c;
+    electrical [0:1] a, b;
+    electrical c;
+    analog I(c) <+ 1m*V(c);
+endmodule
+
+// a branch from a bit of that bus, which is declared later: the same error
+module vb_own_bit(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    branch (a, b) b; // error: 'b' was already declared in this scope
+    branch (b[1], c) s;
+    analog I(c) <+ 1m*V(c);
+endmodule
+
+// the name of the scalar terminal: the bits of no bus have the names of the elements
+module vb_own_scalar(a, b, c);
+    inout [0:3] a, b;
+    inout c;
+    electrical [0:3] a, b;
+    electrical c;
+    branch (a, c) c; // error: 'c' was already declared in this scope
+    analog I(a[0], b[0]) <+ 1m*V(a[0], b[0]);
+endmodule

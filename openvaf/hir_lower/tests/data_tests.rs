@@ -75,7 +75,53 @@ fn genvar_twins_test() -> Result {
     Ok(())
 }
 
+/// The modules of ui/vector_branch_twins.va come in pairs as well: `<name>` has a vector
+/// branch (Verilog-AMS 2023, 3.12), `<name>_ref` has its elements written out by hand as
+/// branches between the nets that they join. A vector branch is declared element by
+/// element before anything is lowered, so the two have the same MIR. Which nets an element
+/// joins is checked on the item tree (item_tree/vector_branches.va) and on the compiled
+/// modules (`vector_branch` in openvaf/tests).
+///
+/// The same MIR but for the tags of the instructions, which are compared by their order
+/// ([`expr_tags_in_order`]).
+fn vector_branch_twins_test() -> Result {
+    twins(&openvaf_test_data("ui").join("vector_branch_twins.va"), 6, expr_tags_in_order);
+    // an element by a path from its module, noise, the unnamed branch beside an element,
+    // branches that are declared before their nets, eight elements
+    twins(&openvaf_test_data("ui").join("vector_branch_more_twins.va"), 5, expr_tags_in_order);
+    Ok(())
+}
+
+/// The MIR text with the tags of its instructions counted anew. The tag of an instruction
+/// is the number of the expression that it is lowered from (`@0005`), and `br[2]` is one
+/// expression more than `br2`: its index. So the tags of a module with a vector branch are
+/// not the tags of its twin, and they are in the same order: the smallest tag of the text
+/// becomes `@#0`, the next one `@#1`, and so on.
+fn expr_tags_in_order(mir: String) -> String {
+    let tag = |line: &str| {
+        let (tag, _) = line.strip_prefix('@')?.split_once(' ')?;
+        u32::from_str_radix(tag, 16).ok()
+    };
+    let mut tags: Vec<u32> = mir.lines().filter_map(tag).collect();
+    tags.sort_unstable();
+    tags.dedup();
+    let mut text = String::with_capacity(mir.len());
+    for line in mir.lines() {
+        let tagged = tag(line).and_then(|tag| tags.binary_search(&tag).ok());
+        match (tagged, line.split_once(' ')) {
+            (Some(pos), Some((_, inst))) => text.push_str(&format!("@#{pos} {inst}\n")),
+            _ => text.push_str(&format!("{line}\n")),
+        }
+    }
+    text
+}
+
 fn genvar_twins(file: &Path, expected_pairs: usize) {
+    twins(file, expected_pairs, |mir| mir)
+}
+
+/// The modules `<name>` and `<name>_ref` of `file` have the same MIR: the same `text` of it.
+fn twins(file: &Path, expected_pairs: usize, text: fn(String) -> String) {
     // The modules are lowered without hidden state, and some of them (the DAC and the
     // counters of events) keep a value of an event statement only with it: the two lints
     // that say so are true for them, and turned off as `--allow` does. Every other
@@ -118,7 +164,7 @@ fn genvar_twins(file: &Path, expected_pairs: usize) {
     for module in &modules {
         let twin = module.name(&db);
         let Some(loops) = twin.strip_suffix("_ref") else { continue };
-        assert_eq!(mir(loops), mir(&twin), "the MIR of `{loops}` is that of `{twin}`");
+        assert_eq!(text(mir(loops)), text(mir(&twin)), "the MIR of `{loops}` is that of `{twin}`");
         pairs += 1;
     }
     assert_eq!(pairs, expected_pairs, "pairs of {}", file.display());
@@ -183,5 +229,6 @@ harness! {
     Test::from_dir_filtered("integration", &integration_test, &Path::is_dir, &ignore_dev_tests, &project_root().join("integration_tests")),
     Test::from_dir_filtered("mir", &mir_test, &is_va_file, &ignore_never, &openvaf_test_data("mir")),
     Test::new("genvar_twins", &genvar_twins_test),
+    Test::new("vector_branch_twins", &vector_branch_twins_test),
     Test::new("repeat_count_once", &repeat_count_once_test)
 }

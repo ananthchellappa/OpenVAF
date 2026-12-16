@@ -1,0 +1,22 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12): what is wrong with a terminal of a vector
+// branch is said once for the vector branch, not once for each of its elements: a net that
+// is not declared, and a bit outside the range of its bus. A declaration with two names
+// declares two vector branches, and each of them has its error, as two branches between
+// scalar nets have.
+// The messages are recorded in the log and not in comments here: a declaration with an
+// index that is out of range gets two of them.
+module vb_terminals(a, b);
+    inout [0:3] a;
+    inout b;
+    electrical [0:3] a;
+    electrical b;
+    electrical [0:3] d;
+    branch (nosuch, a) n1;
+    branch (nosuch, d) n2, n3;
+    branch (nosuch, b) s2, s3;
+    branch (a[7], d) o1;
+    branch (d) ok;
+    analog I(a[0], b) <+ 1m*V(a[0], b);
+endmodule

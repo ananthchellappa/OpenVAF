@@ -1,0 +1,185 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12): twins that compile without a diagnostic and
+// have the same MIR (test `vector_branch_twins` of hir_lower). `<name>` has a vector
+// branch, `<name>_ref` has its elements written out by hand as branches between the nets
+// that they join. A vector branch is declared element by element before anything is
+// lowered, so the two have the same MIR.
+// The MIR does not name the nodes: which nets an element joins is checked on the item tree
+// (item_tree/vector_branches.va) and on the compiled modules (`vector_branch` in
+// openvaf/tests).
+
+// Flow contributions in a loop on a genvar: a bank of conductances between two buses.
+module vb_flow(a, b);
+    inout [0:3] a, b;
+    electrical [0:3] a, b;
+    parameter real g = 1m;
+    genvar i;
+    branch (a, b) br;
+    analog begin
+        for (i = 0; i < 4; i = i + 1)
+            I(br[i]) <+ g*(i + 1)*V(br[i]);
+    end
+endmodule
+
+module vb_flow_ref(a, b);
+    inout [0:3] a, b;
+    electrical [0:3] a, b;
+    parameter real g = 1m;
+    branch (a[0], b[0]) br0;
+    branch (a[1], b[1]) br1;
+    branch (a[2], b[2]) br2;
+    branch (a[3], b[3]) br3;
+    analog begin
+        I(br0) <+ g*1*V(br0);
+        I(br1) <+ g*2*V(br1);
+        I(br2) <+ g*3*V(br2);
+        I(br3) <+ g*4*V(br3);
+    end
+endmodule
+
+// Potential contributions in a loop: the flow of every element is an unknown. The second
+// bus runs the other way: element 0 joins the leftmost nets, `a[0]` and `b[2]`.
+module vb_potential(a, b);
+    inout [0:2] a;
+    inout [2:0] b;
+    electrical [0:2] a;
+    electrical [2:0] b;
+    parameter real r = 1k;
+    genvar i;
+    branch (a, b) br;
+    analog begin
+        for (i = 0; i < 3; i = i + 1)
+            V(br[i]) <+ r*(i + 1)*I(br[i]) + 0.5*i;
+    end
+endmodule
+
+module vb_potential_ref(a, b);
+    inout [0:2] a;
+    inout [2:0] b;
+    electrical [0:2] a;
+    electrical [2:0] b;
+    parameter real r = 1k;
+    branch (a[0], b[2]) br0;
+    branch (a[1], b[1]) br1;
+    branch (a[2], b[0]) br2;
+    analog begin
+        V(br0) <+ r*1*I(br0) + 0.5*0;
+        V(br1) <+ r*2*I(br1) + 0.5*1;
+        V(br2) <+ r*3*I(br2) + 0.5*2;
+    end
+endmodule
+
+// Probes: the potentials and a flow of elements of a branch from a bus to a scalar net.
+module vb_probe(a, c, out);
+    inout [0:2] a;
+    inout c, out;
+    electrical [0:2] a;
+    electrical c, out;
+    branch (a, c) br;
+    analog begin
+        I(br[1]) <+ 1m*V(br[1]);
+        I(out) <+ 1u*V(br[0]) + 2u*V(br[2]) + 3*I(br[1]);
+    end
+endmodule
+
+module vb_probe_ref(a, c, out);
+    inout [0:2] a;
+    inout c, out;
+    electrical [0:2] a;
+    electrical c, out;
+    branch (a[0], c) br0;
+    branch (a[1], c) br1;
+    branch (a[2], c) br2;
+    analog begin
+        I(br1) <+ 1m*V(br1);
+        I(out) <+ 1u*V(br0) + 2u*V(br2) + 3*I(br1);
+    end
+endmodule
+
+// An analog operator in a loop: a bank of capacitors from a bus to ground.
+module vb_ddt(a);
+    inout [0:2] a;
+    electrical [0:2] a;
+    parameter real c = 1p;
+    genvar i;
+    branch (a) br;
+    analog begin
+        for (i = 0; i < 3; i = i + 1)
+            I(br[i]) <+ ddt(c*(i + 1)*V(br[i]));
+    end
+endmodule
+
+module vb_ddt_ref(a);
+    inout [0:2] a;
+    electrical [0:2] a;
+    parameter real c = 1p;
+    branch (a[0]) br0;
+    branch (a[1]) br1;
+    branch (a[2]) br2;
+    analog begin
+        I(br0) <+ ddt(c*1*V(br0));
+        I(br1) <+ ddt(c*2*V(br1));
+        I(br2) <+ ddt(c*3*V(br2));
+    end
+endmodule
+
+// Indirect assignments: two followers. The destination is an element of the branch from
+// the outputs to ground, the equation has an element of the branch between the buses.
+module vb_indirect(in, out);
+    inout [0:1] in, out;
+    electrical [0:1] in, out;
+    branch (in, out) d;
+    branch (out) o;
+    analog begin
+        V(o[0]) : V(d[0]) == 0;
+        V(o[1]) : V(d[1]) == 0;
+    end
+endmodule
+
+module vb_indirect_ref(in, out);
+    inout [0:1] in, out;
+    electrical [0:1] in, out;
+    branch (in[0], out[0]) d0;
+    branch (in[1], out[1]) d1;
+    branch (out[0]) o0;
+    branch (out[1]) o1;
+    analog begin
+        V(o0) : V(d0) == 0;
+        V(o1) : V(d1) == 0;
+    end
+endmodule
+
+// A derivative by the flow of an element, which is an unknown. (A derivative by the
+// potential of a net is no part of these twins: the MIR names it with the number of the
+// net, `ddx_node_node55`, which is another one in every module.)
+module vb_ddx(a, b, out);
+    inout [0:3] a, b;
+    inout out;
+    electrical [0:3] a, b;
+    electrical out;
+    real x;
+    branch (a, b) br;
+    analog begin
+        V(br[2]) <+ 2.0*I(br[2]);
+        x = I(br[2])*I(br[2])*V(br[1]);
+        I(out) <+ ddx(x, I(br[2]));
+    end
+endmodule
+
+module vb_ddx_ref(a, b, out);
+    inout [0:3] a, b;
+    inout out;
+    electrical [0:3] a, b;
+    electrical out;
+    real x;
+    branch (a[0], b[0]) br0;
+    branch (a[1], b[1]) br1;
+    branch (a[2], b[2]) br2;
+    branch (a[3], b[3]) br3;
+    analog begin
+        V(br2) <+ 2.0*I(br2);
+        x = I(br2)*I(br2)*V(br1);
+        I(out) <+ ddx(x, I(br2));
+    end
+endmodule

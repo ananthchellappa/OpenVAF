@@ -1,0 +1,63 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12): the name of a vector branch and the other
+// names that are declared piece by piece. A vector branch is declared element by element
+// (`br[0]`, `br[1]`), as an array of instances, an array variable, an array parameter and
+// a bus are. A name that is a vector branch and one of these is declared twice, whichever
+// comes first, and gets one error with the name: none for the pieces. The ranges do not
+// matter: `i3[5:6]` has no instance with the name of an element of the vector branch `i3`.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+module vb_cell(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ 1m*V(p, n);
+endmodule
+
+module vb_pieces(a, b, p, q);
+    inout [0:1] a, b;
+    inout p, q;
+    electrical [0:1] a, b;
+    electrical p, q;
+    vb_cell i1[0:1](p, q);
+    branch (a, b) i1; // error: 'i1' was already declared in this scope
+    branch (a, b) i2;
+    vb_cell i2[0:1](p, q); // error: 'i2' was already declared in this scope
+    branch (a, b) i3;
+    vb_cell i3[5:6](p, q); // error: 'i3' was already declared in this scope
+    branch (a, b) v1;
+    real v1[0:1]; // error: 'v1' was already declared in this scope
+    parameter real p1[0:1] = '{1.0, 2.0};
+    branch (a, b) p1; // error: 'p1' was already declared in this scope
+    branch (a, b) p2;
+    parameter real p2[5:6] = '{1.0, 2.0}; // error: 'p2' was already declared in this scope
+    electrical [5:6] w1;
+    branch (a, b) w1; // error: 'w1' was already declared in this scope
+    branch (a, b) w2;
+    electrical [5:6] w2; // error: 'w2' was already declared in this scope
+    analog I(p, q) <+ 1m*V(p, q);
+endmodule
+
+// A name that an element of a vector branch has and its vector branch has not: that of an
+// escaped identifier. The vector branch gets one error, with the name of the first such
+// element, and what is declared with the name of an element later gets its own.
+module vb_escaped(a, b);
+    inout [0:1] a, b;
+    electrical [0:1] a, b;
+    electrical \k1[0] , \k1[1] ;
+    branch (a, b) k1; // error: 'k1[0]' was already declared in this scope
+    branch (a, b) k2;
+    electrical \k2[1] ; // error: 'k2[1]' was already declared in this scope
+    analog I(a[0], b[0]) <+ 1m*V(a[0], b[0]);
+endmodule
+
+// A bus port has its first bit where the head of the module names it, and its other bits
+// where its range is declared. A vector branch with its name between the two gets one
+// error, not one for the head and one for the range.
+module vb_head(a, b, z);
+    branch (a, b) z; // error: 'z' was already declared in this scope
+    inout [0:1] a, b, z;
+    electrical [0:1] a, b, z;
+    analog I(a[0], b[0]) <+ 1m*V(a[0], b[0]);
+endmodule

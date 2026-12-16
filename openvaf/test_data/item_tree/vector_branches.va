@@ -1,0 +1,33 @@
+// Vector branches (Verilog-AMS 2023, 3.12): a branch with a bus as a terminal. It is
+// declared element by element, as a bus is declared bit by bit: `br1[0]`, `br1[1]`, ...
+// are ordinary branches, and the name `br1` itself is in no scope. "If the range of the
+// vector branch is not specified then the indexing of the vector branch shall start at 0."
+//
+// `br1` is the example of 3.12: `br1[0]` joins `a[3]` and `b[1]`, `br1[2]` joins `a[5]`
+// and `b[3]`. The nets of two buses are paired by position, from left to right of each
+// range as it is declared: element 0 joins the leftmost nets. The standard does not say
+// which nets correspond when the ranges run in opposite directions; `bd`, `bc`, `bm`,
+// `dg`, `bx` and `by` pin this choice with the descending bus `d`.
+//
+// With a scalar net (`c`, or a bit of a bus: `a[3]`) every element ends at that net, on
+// the side where it is written (`bs`, `bc`, `bm`). With one bus alone every element goes
+// to ground (`bg`, `dg`). Each name of a declaration is a vector branch (`bx`, `by`).
+// A branch between scalar nets is what it was (`sc`).
+module test(a, b, c);
+    inout [3:5] a;
+    inout [1:3] b;
+    inout c;
+    electrical [3:5] a;
+    electrical [1:3] b;
+    electrical c;
+    electrical [2:0] d;
+    branch (a, b) br1;
+    branch (a, d) bd;
+    branch (a, c) bs;
+    branch (c, d) bc;
+    branch (a[3], d) bm;
+    branch (a) bg;
+    branch (d) dg;
+    branch (b, d) bx, by;
+    branch (a[4], c) sc;
+endmodule

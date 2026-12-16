@@ -1,0 +1,46 @@
+error: 'br' was not found in 'vb_paths'
+   --> /vector_branch_path_errors.va:24:15
+   |
+24 |         x = V(vb_paths.br); // error: 'br' was not found in 'vb_paths'
+   |               ^^^^^^^^^^^ not found
+
+error: 'a' was not found in 'vb_paths'
+   --> /vector_branch_path_errors.va:25:15
+   |
+25 |         x = V(vb_paths.a); // error: 'a' was not found in 'vb_paths'
+   |               ^^^^^^^^^^ not found
+
+error: 'br[4]' was not found in 'vb_paths'
+   --> /vector_branch_path_errors.va:26:15
+   |
+26 |         x = V(vb_paths.br[4]); // error: 'br[4]' was not found in 'vb_paths'
+   |               ^^^^^^^^^^^^^^ not found
+
+error: 'a[4]' was not found in 'vb_paths'
+   --> /vector_branch_path_errors.va:27:15
+   |
+27 |         x = V(vb_paths.a[4]); // error: 'a[4]' was not found in 'vb_paths'
+   |               ^^^^^^^^^^^^^ not found
+
+error: bus bit-select index must be a constant
+   --> /vector_branch_path_errors.va:28:15
+   |
+28 |         x = V(vb_paths.br[k]); // error: bus bit-select index must be a constant
+   |               ^^^^^^^^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: bus bit-select index must be a constant
+   --> /vector_branch_path_errors.va:29:15
+   |
+29 |         x = V(vb_paths.a[k]); // error: bus bit-select index must be a constant
+   |               ^^^^^^^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: 's[0]' was not found in 'vb_paths'
+   --> /vector_branch_path_errors.va:30:15
+   |
+30 |         x = V(vb_paths.s[0]); // error: 's[0]' was not found in 'vb_paths'
+   |               ^^^^^^^^^^^^^ not found
+

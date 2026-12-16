@@ -1,0 +1,88 @@
+error: 'i1' was already declared in this scope
+   --> /vector_branch_name_errors.va:24:19
+   |
+23 |     vb_cell i1[0:1](p, q);
+   |             -- help 'i1' was first declared here
+24 |     branch (a, b) i1; // error: 'i1' was already declared in this scope
+   |                   ^^ already declared in this scope
+
+error: 'i2' was already declared in this scope
+   --> /vector_branch_name_errors.va:26:13
+   |
+25 |     branch (a, b) i2;
+   |                   -- help 'i2' was first declared here
+26 |     vb_cell i2[0:1](p, q); // error: 'i2' was already declared in this scope
+   |             ^^ already declared in this scope
+
+error: 'i3' was already declared in this scope
+   --> /vector_branch_name_errors.va:28:13
+   |
+27 |     branch (a, b) i3;
+   |                   -- help 'i3' was first declared here
+28 |     vb_cell i3[5:6](p, q); // error: 'i3' was already declared in this scope
+   |             ^^ already declared in this scope
+
+error: 'v1' was already declared in this scope
+   --> /vector_branch_name_errors.va:30:10
+   |
+29 |     branch (a, b) v1;
+   |                   -- help 'v1' was first declared here
+30 |     real v1[0:1]; // error: 'v1' was already declared in this scope
+   |          ^^^^^^^ already declared in this scope
+
+error: 'p1' was already declared in this scope
+   --> /vector_branch_name_errors.va:32:19
+   |
+31 |     parameter real p1[0:1] = '{1.0, 2.0};
+   |                    --------------------- help 'p1' was first declared here
+32 |     branch (a, b) p1; // error: 'p1' was already declared in this scope
+   |                   ^^ already declared in this scope
+
+error: 'p2' was already declared in this scope
+   --> /vector_branch_name_errors.va:34:20
+   |
+33 |     branch (a, b) p2;
+   |                   -- help 'p2' was first declared here
+34 |     parameter real p2[5:6] = '{1.0, 2.0}; // error: 'p2' was already declared in this scope
+   |                    ^^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'w1' was already declared in this scope
+   --> /vector_branch_name_errors.va:36:19
+   |
+35 |     electrical [5:6] w1;
+   |     -------------------- help 'w1' was first declared here
+36 |     branch (a, b) w1; // error: 'w1' was already declared in this scope
+   |                   ^^ already declared in this scope
+
+error: 'w2' was already declared in this scope
+   --> /vector_branch_name_errors.va:38:5
+   |
+37 |     branch (a, b) w2;
+   |                   -- help 'w2' was first declared here
+38 |     electrical [5:6] w2; // error: 'w2' was already declared in this scope
+   |     ^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'k1[0]' was already declared in this scope
+   --> /vector_branch_name_errors.va:49:19
+   |
+48 |     electrical \k1[0] , \k1[1] ;
+   |     ---------------------------- help 'k1[0]' was first declared here
+49 |     branch (a, b) k1; // error: 'k1[0]' was already declared in this scope
+   |                   ^^ already declared in this scope
+
+error: 'k2[1]' was already declared in this scope
+   --> /vector_branch_name_errors.va:51:5
+   |
+50 |     branch (a, b) k2;
+   |                   -- help 'k2[1]' was first declared here
+51 |     electrical \k2[1] ; // error: 'k2[1]' was already declared in this scope
+   |     ^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'z' was already declared in this scope
+   --> /vector_branch_name_errors.va:59:19
+   |
+58 | module vb_head(a, b, z);
+   |                      - help 'z' was first declared here
+59 |     branch (a, b) z; // error: 'z' was already declared in this scope
+   |                   ^ already declared in this scope
+

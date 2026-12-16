@@ -1,0 +1,25 @@
+// Vector branches (Verilog-AMS 2023, 3.12): the ranges of the buses that are terminals.
+// An element joins the nets at its position in both ranges, counted from the left of each
+// range as it is declared, whatever the bounds are: negative ones (`bn`: `a[-2]` is the
+// leftmost net of `a`, `b[1]` that of `b`), a bus of one net (`b1`), buses of more than
+// four nets (`b8`). A bus can be both terminals: every element joins a net to itself
+// (`bb`). A bit of a bus with the bus: every element starts at that bit (`bk`). A branch
+// can be declared before its nets (`be`), and with attributes (`ba`).
+module test(a, b, c);
+    branch (c, p) be;
+    inout [-2:1] a;
+    inout [1:-2] b;
+    inout c;
+    electrical [-2:1] a;
+    electrical [1:-2] b;
+    electrical c;
+    electrical [5:5] p, q;
+    electrical [7:0] w;
+    electrical [10:17] x;
+    branch (a, b) bn;
+    branch (p, q) b1;
+    branch (w, x) b8;
+    branch (a, a) bb;
+    branch (a[0], a) bk;
+    (* desc = "bank" *) branch (p) ba;
+endmodule

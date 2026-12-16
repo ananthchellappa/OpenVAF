@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use arena::Arena;
@@ -14,12 +14,13 @@ use super::{
 use crate::builtin::insert_module_builtin_scope;
 use crate::db::HirDefDB;
 use crate::item_tree::{
-    ArrayElem, BlockScopeItem, Function, FunctionItem, Instantiation, ItemTree, ItemTreeId,
-    ItemTreeNode, Module, ModuleItem, Param, RootItem, Var,
+    parse_bus_bit_name, ArrayElem, BlockScopeItem, Function, FunctionItem, Instantiation, ItemTree,
+    ItemTreeId, ItemTreeNode, Module, ModuleItem, Param, RootItem, Var,
 };
 use crate::{
-    BlockId, BlockLoc, DisciplineLoc, FunctionArgLoc, FunctionId, FunctionLoc, Intern, ItemLoc,
-    Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc, NodeLoc, ParamLoc, ScopeId, VarLoc,
+    BlockId, BlockLoc, BranchId, DisciplineLoc, FunctionArgLoc, FunctionId, FunctionLoc,
+    InstantiationId, Intern, ItemLoc, Lookup, ModuleId, ModuleLoc, NatureAttrLoc, NatureLoc,
+    NodeLoc, ParamLoc, ScopeId, VarLoc,
 };
 
 /// The public `.name` every built-in ngspice device (`SPICEdev::DEVpublic`)
@@ -107,6 +108,7 @@ pub fn collect_root_def_map(db: &dyn HirDefDB, root_file: FileId) -> Arc<DefMap>
         tree,
         db,
         root_file,
+        vector_branches: HashMap::new(),
     };
 
     collector.collect_root_map();
@@ -129,6 +131,7 @@ pub fn collect_function_map(db: &dyn HirDefDB, function: FunctionId) -> Arc<DefM
         tree,
         db,
         root_file,
+        vector_branches: HashMap::new(),
     };
 
     collector.collect_function_map(id, local_scope, function);
@@ -156,6 +159,7 @@ pub fn collect_block_map(db: &dyn HirDefDB, block: BlockId) -> Option<Arc<DefMap
         tree,
         db,
         root_file: parent.root_file,
+        vector_branches: HashMap::new(),
     };
 
     collector.collect_block_map(block, items);
@@ -168,6 +172,11 @@ struct DefCollector<'a> {
     tree: &'a ItemTree,
     db: &'a dyn HirDefDB,
     root_file: FileId,
+    /// The vector branches that are declared so far (`branch (a, b) br;` with a bus as a
+    /// terminal, Verilog-AMS 2023, 3.12), by their scope and their name, each with its
+    /// element 0. A vector branch is declared element by element (`br[0]`, `br[1]`): its
+    /// name itself is in no scope, and is declared once in its scope all the same.
+    vector_branches: HashMap<(LocalScopeId, Name), BranchId>,
 }
 
 impl DefCollector<'_> {
@@ -452,18 +461,110 @@ impl DefCollector<'_> {
         let module = &self.tree[item_tree];
         let mut seen_instantiations = HashSet::new();
 
+        // The name of a vector branch is declared once in its scope, like any other name,
+        // and what is declared twice is reported once, with that name: not once for each
+        // element `br[0]`, `br[1]` that has the name of a bit of a bus, of an element of an
+        // array or of another vector branch. For that the buses and the arrays of
+        // instances that are declared so far are kept here by their names, each with its
+        // first bit or instance: they are declared piece by piece as well, and their names
+        // themselves are in no scope. (Only a module with a vector branch needs them.)
+        let has_vector_branches = !module.vector_branches.is_empty();
+        let mut pieces: HashMap<Name, ScopeDefItem> = HashMap::new();
+        // the buses that have the name of a vector branch and were reported
+        let mut reported_buses = HashSet::new();
+        // the vector branch whose elements are being declared has its error
+        let mut vector_reported = false;
+
         for item in &module.items {
             match *item {
                 ModuleItem::Scope(ast) => self.collect_block_scope(scope, ast),
 
-                ModuleItem::Node(id) => self.insert_decl(
-                    scope,
-                    module.nodes[id].name.clone(),
-                    NodeLoc { module: module_id, id }.intern(self.db),
-                ),
-                ModuleItem::Branch(id) => {
-                    self.insert_item_decl(scope, self.tree[id].name.clone(), id)
+                ModuleItem::Node(id) => {
+                    let name = module.nodes[id].name.clone();
+                    let node = NodeLoc { module: module_id, id }.intern(self.db);
+                    // the bus that the node is a bit of
+                    let bus = parse_bus_bit_name(&name)
+                        .filter(|_| has_vector_branches)
+                        .filter(|(base, bit)| {
+                            module
+                                .buses
+                                .iter()
+                                .any(|bus| bus.base_name == *base && bus.contains_bit(*bit))
+                        })
+                        .map(|(base, _)| base);
+                    let Some(bus) = bus else {
+                        self.insert_decl(scope, name, node);
+                        continue;
+                    };
+                    match self.vector_branches.get(&(scope, bus.clone())) {
+                        // A bus with the name of a vector branch: reported once for the
+                        // bus. Its bits are declared without a word: that some of them
+                        // have the names of elements of the vector branch is the same
+                        // error.
+                        Some(&vector) => {
+                            if reported_buses.insert(bus.clone()) {
+                                self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                                    old: vector.into(),
+                                    new: node.into(),
+                                    name: bus.clone(),
+                                });
+                            }
+                            self.map.scopes[scope].declarations.insert(name, node.into());
+                        }
+                        None => self.insert_decl(scope, name, node),
+                    }
+                    pieces.entry(bus).or_insert_with(|| node.into());
                 }
+                ModuleItem::Branch(id) => match &self.tree[id].elem {
+                    None => self.insert_item_decl(scope, self.tree[id].name.clone(), id),
+                    // an element of a vector branch
+                    Some(elem) => {
+                        let branch: BranchId = self.item_id(scope, id);
+                        if elem.pos == 0 {
+                            let declared = &self.map.scopes[scope];
+                            let old = (declared.declarations.get(&elem.vector).copied())
+                                .or_else(|| {
+                                    declared.arrays.get(&elem.vector).map(|it| it.first.into())
+                                })
+                                .or_else(|| {
+                                    let vector = (scope, elem.vector.clone());
+                                    self.vector_branches.get(&vector).map(|&first| first.into())
+                                });
+                            // a bus or an array of instances
+                            let piece = pieces.get(&elem.vector).filter(|_| old.is_none());
+                            // A bus port has its first bit where the head of the module
+                            // names it and its other bits where its range is declared:
+                            // those that follow are of the bus that is reported here.
+                            if let Some(ScopeDefItem::NodeId(_)) = piece {
+                                reported_buses.insert(elem.vector.clone());
+                            }
+                            let old = old.or(piece.copied());
+                            vector_reported = old.is_some();
+                            if let Some(old) = old {
+                                self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                                    old,
+                                    new: branch.into(),
+                                    name: elem.vector.clone(),
+                                });
+                            }
+                            self.vector_branches.insert((scope, elem.vector.clone()), branch);
+                        }
+                        let name = self.tree[id].name.clone();
+                        let declarations = &mut self.map.scopes[scope].declarations;
+                        let old = declarations.insert(name.clone(), branch.into());
+                        // An element with a name that is declared where the name of the
+                        // vector branch is not: that of an escaped identifier (`\br[0] `).
+                        // Once for the vector branch as well.
+                        if let (Some(old), false) = (old, vector_reported) {
+                            vector_reported = true;
+                            self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                                old,
+                                new: branch.into(),
+                                name,
+                            });
+                        }
+                    }
+                },
                 ModuleItem::Parameter(id) => self.insert_param_decl(scope, id),
                 ModuleItem::Variable(id) => self.insert_var_decl(scope, id),
                 ModuleItem::Function(id) => {
@@ -478,7 +579,34 @@ impl DefCollector<'_> {
                     // one AST node; only cross-check it against the target
                     // module once (still declare each element's name).
                     let first_for_unit = seen_instantiations.insert((inst.ast_id, inst.unit_idx));
-                    self.collect_instantiation(id, scope, root_scope, first_for_unit);
+                    // the array of instances that the instance is one of
+                    let array = inst
+                        .array_index
+                        .filter(|_| has_vector_branches)
+                        .and_then(|index| inst.name.strip_suffix(&format!("[{index}]")))
+                        .map(Name::resolve);
+                    let Some(array) = array else {
+                        self.collect_instantiation(id, scope, root_scope, first_for_unit, true);
+                        continue;
+                    };
+                    let instance: InstantiationId = self.item_id(scope, id);
+                    let vector = self.vector_branches.get(&(scope, array.clone())).copied();
+                    // An array of instances with the name of a vector branch: reported once
+                    // for the array, as for a bus.
+                    if let Some(vector) = vector {
+                        if first_for_unit {
+                            self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                                old: vector.into(),
+                                new: instance.into(),
+                                name: array.clone(),
+                            });
+                        }
+                        let declarations = &mut self.map.scopes[scope].declarations;
+                        declarations.insert(inst.name.clone(), instance.into());
+                    }
+                    let declare = vector.is_none();
+                    self.collect_instantiation(id, scope, root_scope, first_for_unit, declare);
+                    pieces.entry(array).or_insert_with(|| instance.into());
                 }
                 ModuleItem::NamedEvent(id) => {
                     self.insert_item_decl(scope, self.tree[id].name.clone(), id)
@@ -525,6 +653,7 @@ impl DefCollector<'_> {
         scope: LocalScopeId,
         root_scope: LocalScopeId,
         check_against_target: bool,
+        declare: bool,
     ) {
         let inst = self.tree[id].clone();
         let ast_id: ErasedAstId = inst.ast_id.into();
@@ -532,8 +661,12 @@ impl DefCollector<'_> {
         // Insert the instance name into the module's own scope so
         // "duplicate declaration" diagnostics fire consistently with other
         // item kinds; hierarchical dot-access into an instance is not
-        // supported.
-        self.insert_item_decl(scope, inst.name.clone(), id);
+        // supported. (`declare` is false for one of an array of instances with the name
+        // of a vector branch, which is declared and reported where the items of the
+        // module are collected.)
+        if declare {
+            self.insert_item_decl(scope, inst.name.clone(), id);
+        }
 
         let target = match self.map.scopes[root_scope].declarations.get(&inst.module) {
             Some(ScopeDefItem::ModuleId(target)) => *target,
@@ -803,12 +936,21 @@ impl DefCollector<'_> {
         ItemLoc<N>: Intern,
         <ItemLoc<N> as Intern>::ID: Into<ScopeDefItem>,
     {
-        let decl = ItemLoc {
+        let decl = self.item_id(dst, item_tree);
+        self.insert_decl(dst, name, decl)
+    }
+
+    /// The id of the item `item_tree` as it is declared in the scope `dst`.
+    fn item_id<N>(&self, dst: LocalScopeId, item_tree: ItemTreeId<N>) -> <ItemLoc<N> as Intern>::ID
+    where
+        N: ItemTreeNode,
+        ItemLoc<N>: Intern,
+    {
+        ItemLoc {
             scope: ScopeId { root_file: self.root_file, local_scope: dst, src: self.map.src },
             id: item_tree,
         }
-        .intern(self.db);
-        self.insert_decl(dst, name, decl)
+        .intern(self.db)
     }
 
     /// Declares a variable. The element at the left bound of an array (`real x[0:3];`)
@@ -865,7 +1007,9 @@ impl DefCollector<'_> {
         let scope = &mut self.map.scopes[dst];
         let other = scope.declarations.get(&array).copied();
         let old_array = scope.arrays.insert(array.clone(), ArrayDecl { dims, first });
-        if let Some(old) = other.or(old_array.map(|old| old.first.into())) {
+        // or a vector branch of this scope, which is declared element by element as well
+        let vector = self.vector_branch_named(dst, &array);
+        if let Some(old) = other.or(old_array.map(|old| old.first.into())).or(vector) {
             self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
                 new: first.into(),
                 old,
@@ -874,8 +1018,32 @@ impl DefCollector<'_> {
         }
     }
 
+    /// Element 0 of the vector branch `name` of the scope `dst`, for a declaration that
+    /// takes the name. The vector branch stays one of the scope: what is declared with its
+    /// name later has that name twice as well, also a bus and an array of instances, whose
+    /// names themselves are in no scope.
+    fn vector_branch_named(&self, dst: LocalScopeId, name: &Name) -> Option<ScopeDefItem> {
+        if self.vector_branches.is_empty() {
+            return None;
+        }
+        self.vector_branches.get(&(dst, name.clone())).map(|&first| first.into())
+    }
+
     fn insert_decl(&mut self, dst: LocalScopeId, name: Name, decl: impl Into<ScopeDefItem>) {
         let decl = decl.into();
+        // The name of a vector branch of this scope: declared twice. The elements of the
+        // vector branch keep their names. A declaration that has taken the name since (a
+        // third one of the name) is what is reported below, once.
+        if let Some(vector) = self.vector_branch_named(dst, &name) {
+            let scope = &self.map.scopes[dst];
+            if !scope.declarations.contains_key(&name) && !scope.arrays.contains_key(&name) {
+                self.map.diagnostics.push(DefDiagnostic::AlreadyDeclared {
+                    new: decl,
+                    old: vector,
+                    name: name.clone(),
+                });
+            }
+        }
         // the name of an array of this scope: declared twice. Without an index the name
         // is what is declared here.
         if let Some(array) = self.map.scopes[dst].arrays.get(&name) {

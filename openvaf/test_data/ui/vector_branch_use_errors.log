@@ -1,0 +1,52 @@
+error: 'v' was already declared in this scope
+   --> /vector_branch_use_errors.va:48:19
+   |
+47 |     branch (b, c) v;
+   |                   - help 'v' was first declared here
+48 |     branch (a, c) v; // error: 'v' was already declared in this scope
+   |                   ^ already declared in this scope
+
+error: type mismatch: expected real value but found branch reference
+   --> /vector_branch_use_errors.va:18:13
+   |
+18 |         x = s; // error: type mismatch: expected real value but found branch reference
+   |             ^ expected real value
+
+error: type mismatch: expected real value but found branch reference
+   --> /vector_branch_use_errors.va:19:13
+   |
+19 |         x = br[1]; // error: type mismatch: expected real value but found branch reference
+   |             ^^^^^ expected real value
+
+error: expected node but found branch 's'
+   --> /vector_branch_use_errors.va:21:15
+   |
+21 |         x = I(<s>); // error: expected node but found branch 's'
+   |               ^^^ expected node
+
+error: expected node but found branch 'br[1]'
+   --> /vector_branch_use_errors.va:22:15
+   |
+22 |         x = I(<br[1]>); // error: expected node but found branch 'br[1]'
+   |               ^^^^^^^ expected node
+
+error: 'br' requires a bit-select [i]
+   --> /vector_branch_use_errors.va:23:15
+   |
+23 |         x = I(<br>); // error: 'br' requires a bit-select [i]
+   |               ^^^^ vector branch referenced without a bit-select
+   |
+   = help: use `br[i]` to select a single element
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /vector_branch_use_errors.va:25:13
+   |
+25 |         x = V(s, s); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /vector_branch_use_errors.va:26:13
+   |
+26 |         x = V(br[0], br[1]); // error: invalid argument count: expected 1 arguments but found 2
+   |             ^^^^^^^^^^^^^^^ expected 1 arguments
+

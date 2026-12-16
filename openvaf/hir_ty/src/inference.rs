@@ -870,6 +870,12 @@ impl Ctx<'_> {
                     });
                     return None;
                 }
+                if let Some(name) = self.bare_vector_branch(stmt, path) {
+                    self.result
+                        .diagnostics
+                        .push(InferenceDiagnostic::BareVectorBranchReference { expr, name });
+                    return None;
+                }
                 let port = self.resolve_item_path(stmt, expr, path)?;
                 Ty::PortFlow(port)
             }
@@ -895,6 +901,12 @@ impl Ctx<'_> {
                         });
                         return None;
                     }
+                }
+                if let Some(name) = self.bare_vector_branch(stmt, path) {
+                    self.result
+                        .diagnostics
+                        .push(InferenceDiagnostic::BareVectorBranchReference { expr, name });
+                    return None;
                 }
                 match self.resolve_path(stmt, expr, path)? {
                     ScopeDefItem::BlockId(_)
@@ -982,6 +994,18 @@ impl Ctx<'_> {
                 }
                 match self.infere_bit_select(stmt, expr, base, indices)? {
                     Ty::Node(node) => Ty::PortFlow(node),
+                    // an element of a vector branch is a branch, and no net as any other one
+                    Ty::Branch(branch) => {
+                        let err = PathResolveError::ExpectedItemKind {
+                            name: self.db.branch_data(branch).name.clone(),
+                            expected: <NodeId as ScopeDefItemKind>::NAME,
+                            found: ResolvedPath::ScopeDefItem(branch.into()),
+                        };
+                        self.result
+                            .diagnostics
+                            .push(InferenceDiagnostic::PathResolveError { err, expr });
+                        return None;
+                    }
                     _ => {
                         self.result
                             .diagnostics
@@ -2568,6 +2592,90 @@ impl Ctx<'_> {
         self.body.stmt_scopes[stmt].resolve_array(self.db.upcast(), name)
     }
 
+    /// The vector branch `name` (`branch (a, b) name;` with a bus as a terminal, Verilog-AMS
+    /// 2023, 3.12) of the module that owns the current body, with the range of its
+    /// elements (`Module::vector_branches`). `None` outside the body of a module. A name
+    /// that is declared twice, which is reported there, is that of its last declaration, as
+    /// the names of its elements are in the scope of the module.
+    fn find_vector_branch(&self, name: &Name) -> Option<BusDecl> {
+        let DefWithBodyId::ModuleId { module, .. } = self.owner else { return None };
+        let loc = module.lookup(self.db.upcast());
+        let tree = loc.item_tree(self.db.upcast());
+        tree[loc.id].vector_branches.iter().rfind(|vector| &vector.base_name == name).cloned()
+    }
+
+    /// The name of the vector branch that `path` names without an index. A vector branch
+    /// is declared element by element, as a bus is bit by bit: its name alone is no item
+    /// and resolves to nothing. A name that does resolve is what was declared with it (in
+    /// a block of the module), and no vector branch.
+    fn bare_vector_branch(&self, stmt: StmtId, path: &Path) -> Option<Name> {
+        let name = path.as_ident()?;
+        self.find_vector_branch(&name)?;
+        let declared = self.body.stmt_scopes[stmt].resolve_path(self.db.upcast(), path).is_ok();
+        (!declared).then_some(name)
+    }
+
+    /// An element of the vector branch `vector`: `br[2]`. An access function takes one
+    /// element of a vector, which one index selects. "The index must be a constant
+    /// expression, though it may include genvar variables." (Verilog-AMS 2023, 5.5.2) The
+    /// index is what that of a bit of a bus is: an integer that is known when the module
+    /// is compiled, which is a literal here (`collect_bus_index` lowers a genvar
+    /// expression to its value). The element is the branch that the module declares with
+    /// the name of the vector branch and the index (`item_tree::Branch::elem`).
+    fn infere_vector_branch_elem(
+        &mut self,
+        stmt: StmtId,
+        expr: ExprId,
+        vector: &BusDecl,
+        indices: &[ExprId],
+    ) -> Option<Ty> {
+        for &index in indices {
+            self.infere_expr(stmt, index);
+        }
+        // a vector branch has one range
+        let &[index] = indices else {
+            self.result.diagnostics.push(InferenceDiagnostic::ArrayIndexCount {
+                expr,
+                name: vector.base_name.clone(),
+                ranges: 1,
+                indices: indices.len(),
+                whole: None,
+            });
+            return None;
+        };
+        let idx = match self.body.exprs[index] {
+            Expr::Literal(Literal::Int(i)) => Some(i),
+            Expr::UnaryOp { expr: inner, op: UnaryOp::Neg } => match self.body.exprs[inner] {
+                Expr::Literal(Literal::Int(i)) => Some(-i),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(idx) = idx else {
+            self.result
+                .diagnostics
+                .push(InferenceDiagnostic::NonConstantVectorBranchIndex { expr });
+            return None;
+        };
+        if !vector.contains_bit(idx) {
+            self.result.diagnostics.push(InferenceDiagnostic::VectorBranchIndexOutOfRange {
+                expr,
+                index: idx,
+                msb: vector.msb,
+                lsb: vector.lsb,
+            });
+            return None;
+        }
+        // The element is an item of the module, whatever a block around the statement
+        // declares. Anything but a branch is another declaration with the name of the
+        // element, which was reported where it is.
+        let DefWithBodyId::ModuleId { module, .. } = self.owner else { return None };
+        let scope = module.lookup(self.db.upcast()).scope;
+        let elem = Path::new_ident(vector.bit_name(idx));
+        let branch: BranchId = scope.resolve_item_path(self.db.upcast(), &elem).ok()?;
+        Some(Ty::Branch(branch))
+    }
+
     fn infere_bit_select(
         &mut self,
         stmt: StmtId,
@@ -2586,6 +2694,10 @@ impl Ctx<'_> {
             None => self.find_array(stmt, &base_name),
         };
         if bus.is_none() && array.is_none() {
+            // or a vector branch (the elements are branches)
+            if let Some(vector) = self.find_vector_branch(&base_name) {
+                return self.infere_vector_branch_elem(stmt, expr, &vector, indices);
+            }
             // Not a known bus/array: resolve normally so an ordinary "unresolved identifier"
             // diagnostic is produced (e.g. for a genuine typo), rather than a bus-specific one.
             self.resolve_path(stmt, expr, base)?;
@@ -2727,11 +2839,12 @@ impl Ctx<'_> {
         }
     }
 
-    /// A bit of a bus, or an element of an array, by a path: `x1.w[1]` is the bit 1 of the
-    /// bus `w` of the instance `x1`, and `top.w[1]` in `top` the bit of its own bus. The
-    /// bits of a bus and the elements of an array are items of their scope, each with the
-    /// name of the bus or the array and its index: the path leads to that one. The index
-    /// is an integer literal, as that of a bus is.
+    /// A bit of a bus, an element of an array or an element of a vector branch, by a path:
+    /// `x1.w[1]` is the bit 1 of the bus `w` of the instance `x1`, and `top.w[1]` in `top`
+    /// the bit of its own bus. The bits of a bus, the elements of an array and the elements
+    /// of a vector branch are items of their scope, each with the name of the bus, the
+    /// array or the vector branch and its index: the path leads to that one. The index is
+    /// an integer literal, as that of a bus is.
     fn infere_bit_select_of_path(
         &mut self,
         stmt: StmtId,
@@ -2766,6 +2879,11 @@ impl Ctx<'_> {
             ScopeDefItem::NodeId(node) => Some(Ty::Node(node)),
             ScopeDefItem::VarId(var) => Some(Ty::Var(self.db.var_data(var).ty.clone(), var)),
             ScopeDefItem::ParamId(param) => Some(Ty::Param(self.db.param_ty(param), param)),
+            // an element of a vector branch (`top.br[1]`): "hierarchical_branch_identifier [
+            // constant_expression ]" (Verilog-AMS 2023, Syntax 5-3)
+            ScopeDefItem::BranchId(branch) if self.db.branch_data(branch).elem.is_some() => {
+                Some(Ty::Branch(branch))
+            }
             _ => {
                 self.result.diagnostics.push(InferenceDiagnostic::InvalidBusReference { expr });
                 None
@@ -2861,6 +2979,28 @@ pub enum InferenceDiagnostic {
         expr: ExprId,
         name: Name,
         ranges: usize,
+    },
+
+    /// A vector branch (`branch (a, b) br;` with a bus as a terminal) was referenced by
+    /// its name without an index: an access function takes one element of it.
+    BareVectorBranchReference {
+        expr: ExprId,
+        name: Name,
+    },
+
+    /// The index of an element of a vector branch is no integer that is known when the
+    /// module is compiled.
+    NonConstantVectorBranchIndex {
+        expr: ExprId,
+    },
+
+    /// The index of an element of a vector branch is outside the range `[msb:lsb]` of
+    /// its elements (`Module::vector_branches`).
+    VectorBranchIndexOutOfRange {
+        expr: ExprId,
+        index: i32,
+        msb: i32,
+        lsb: i32,
     },
 
     /// `expr` is an element that its indices select when the module runs among `len`

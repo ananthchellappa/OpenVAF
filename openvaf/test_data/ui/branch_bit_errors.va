@@ -1,0 +1,23 @@
+`include "disciplines.vams"
+
+// A bit of a bus as a terminal of a branch ("net_identifier [ constant_expression ]",
+// Verilog-AMS 2023, Syntax 3-9): what is refused. The index is an integer literal. One
+// that is outside the range of the bus is refused with that range. Any other expression is
+// refused as no constant: a constant expression (`2-1`) and a parameter as well.
+// The messages are recorded in the log and not in comments here: a declaration with an
+// index that is out of range gets two of them.
+module branch_bit_errors(a, b);
+    inout [0:3] a;
+    inout b;
+    electrical [0:3] a;
+    electrical b;
+    electrical [2:-1] d;
+    parameter integer p = 1;
+    branch (a[7], b) high;
+    branch (d[-2], b) low;
+    branch (a[4]) to_gnd;
+    branch (a[2-1], b) expression;
+    branch (a[p], b) parameter_index;
+    branch (a[3], d[-1]) ok;
+    analog I(ok) <+ 1m*V(ok);
+endmodule

@@ -1,0 +1,88 @@
+error: genvar 'i' is read outside a loop on it
+   --> /vector_branch_access_errors.va:36:18
+   |
+36 |         x = V(br[i]); // error: genvar 'i' is read outside a loop on it
+   |                  ^ 'i' has no value here
+   |
+   = help: a genvar has a value in the statement and in the head of a loop on it: for (i = ...; ...; i = ...)
+
+error: 'br' requires a bit-select [i]
+   --> /vector_branch_access_errors.va:22:15
+   |
+22 |         x = V(br); // error: 'br' requires a bit-select [i]
+   |               ^^ vector branch referenced without a bit-select
+   |
+   = help: use `br[i]` to select a single element
+
+error: 'br' requires a bit-select [i]
+   --> /vector_branch_access_errors.va:23:15
+   |
+23 |         x = I(br); // error: 'br' requires a bit-select [i]
+   |               ^^ vector branch referenced without a bit-select
+   |
+   = help: use `br[i]` to select a single element
+
+error: vector branch index out of range
+   --> /vector_branch_access_errors.va:25:15
+   |
+25 |         x = V(br[4]); // error: vector branch index out of range
+   |               ^^^^^ index 4 out of range
+   |
+   = help: this vector branch has the range [0:3]: a branch that is declared without a range is indexed from 0
+
+error: vector branch index out of range
+   --> /vector_branch_access_errors.va:26:15
+   |
+26 |         x = I(br[-1]); // error: vector branch index out of range
+   |               ^^^^^^ index -1 out of range
+   |
+   = help: this vector branch has the range [0:3]: a branch that is declared without a range is indexed from 0
+
+error: vector branch index must be a constant
+   --> /vector_branch_access_errors.va:28:15
+   |
+28 |         x = V(br[k]); // error: vector branch index must be a constant
+   |               ^^^^^ non-constant index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: vector branch index must be a constant
+   --> /vector_branch_access_errors.va:29:15
+   |
+29 |         x = V(br[p]); // error: vector branch index must be a constant
+   |               ^^^^^ non-constant index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: vector branch index must be a constant
+   --> /vector_branch_access_errors.va:30:15
+   |
+30 |         x = V(br[1.5]); // error: vector branch index must be a constant
+   |               ^^^^^^^ non-constant index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: 'br' has 1 range and is used with 2 indices
+   --> /vector_branch_access_errors.va:32:15
+   |
+32 |         x = V(br[0][1]); // error: 'br' has 1 range and is used with 2 indices
+   |               ^^^^^^^^ expected 1 index
+   |
+   = help: use `br[i]` to select a single element
+
+error: invalid bus bit-select
+   --> /vector_branch_access_errors.va:34:15
+   |
+34 |         x = V(s[0]); // error: invalid bus bit-select
+   |               ^^^^ invalid bus reference
+   |
+   = help: a bit-select base must be a simple bus name, e.g. `bus[2]`
+
+error: vector branch index out of range
+   --> /vector_branch_access_errors.va:40:23
+   |
+40 |             x = x + V(br[i]); // error: vector branch index out of range
+   |                       ^^^^^ index 4 out of range
+   |
+   = help: this vector branch has the range [0:3]: a branch that is declared without a range is indexed from 0
+

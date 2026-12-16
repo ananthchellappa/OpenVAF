@@ -1,0 +1,66 @@
+`include "disciplines.vams"
+
+// A bus that is declared twice has one range: "the range specification between the two
+// declarations of a port shall be identical" (Verilog-AMS 2023, 6.5.2). The range is the
+// same if its bounds have the same values, however they are written. The declaration that
+// comes second gets the error, once.
+//
+// Without it the bits of such a bus were counted from the left of the range that is written
+// first: which nets an instance connects to a bus port, and which nets the elements of a
+// vector branch join, followed the order of two declarations.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+// the direction first, then the discipline with the range the other way
+module range_opposite(a, b);
+    inout [0:3] a;
+    inout [0:3] b;
+    electrical [3:0] a; // error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+    electrical [0:3] b;
+    analog I(a[0], b[0]) <+ 1m*V(a[0], b[0]);
+endmodule
+
+// the same two declarations in the other order
+module range_opposite_discipline_first(a, b);
+    electrical [3:0] a;
+    electrical [0:3] b;
+    inout [0:3] a; // error: the declarations of 'a' have different ranges: [3:0] and [0:3]
+    inout [0:3] b;
+    analog I(a[0], b[0]) <+ 1m*V(a[0], b[0]);
+endmodule
+
+// the bounds have the same values: no error
+module range_same_values(in, out);
+    input [0:3] in;
+    output [0:3] out;
+    electrical [0:4-1] in;
+    electrical [0:3] out;
+    analog V(out[0]) <+ V(in[0]);
+endmodule
+
+// more bits in the second declaration
+module range_longer(a, c);
+    inout [0:1] a;
+    inout c;
+    electrical [0:3] a; // error: the declarations of 'a' have different ranges: [0:1] and [0:3]
+    electrical c;
+    analog I(a[0], c) <+ 1m*V(a[0], c);
+endmodule
+
+// one of the two names of a declaration
+module range_one_of_two(a, b);
+    inout [0:3] a, b;
+    electrical [0:3] a;
+    electrical [3:0] b; // error: the declarations of 'b' have different ranges: [0:3] and [3:0]
+    analog I(a[0], b[0]) <+ 1m*V(a[0], b[0]);
+endmodule
+
+// with a vector branch between the buses: one error, at the declaration of the bus
+module range_vector_branch(a, b);
+    inout [0:3] a;
+    inout [0:3] b;
+    electrical [3:0] a; // error: the declarations of 'a' have different ranges: [0:3] and [3:0]
+    electrical [0:3] b;
+    branch (a, b) br;
+    analog I(br[0]) <+ 1m*V(br[0]);
+endmodule

@@ -1,0 +1,14 @@
+// Vector branches (Verilog-AMS 2023, 3.12) between two buses of different sizes. The
+// declaration is an error (ui/vector_branch_decl_errors.va). Its elements are declared all
+// the same, as many as the larger bus has nets, so that a statement that uses one gets no
+// error of its own: an element that only the larger bus has a net for is a branch from
+// that net to the ground. The others join the nets by position, as those of buses of one
+// size.
+module test(a, b);
+    inout [0:3] a;
+    inout [2:0] b;
+    electrical [0:3] a;
+    electrical [2:0] b;
+    branch (a, b) more;
+    branch (b, a) less, both;
+endmodule

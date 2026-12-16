@@ -53,6 +53,9 @@ struct IncompatibleBranchDiagnostic {
     branch_name: String,
     node1: NodeId,
     node2: NodeId,
+    /// The terminals of a vector branch that are buses, by the names of the buses: the
+    /// declaration names the bus where the element has a bit of it (`branch (a, t) bt;`).
+    buses: [Option<Name>; 2],
 }
 
 impl IncompatibleBranchDiagnostic {
@@ -63,21 +66,23 @@ impl IncompatibleBranchDiagnostic {
         map: &AstIdMap,
         sm: &SourceMap,
     ) -> Report {
-        let Self { branch_span, branch_name, node1, node2 } = self;
+        let Self { branch_span, branch_name, node1, node2, buses: [bus1, bus2] } = self;
 
         let node1_ = node1.lookup(db.upcast());
         let node1_range = map.get_syntax(node1_.discipline_ast_id(db.upcast()).unwrap()).range();
         let node1_span = parse.to_file_span(node1_range, sm);
         let node1 = db.node_data(node1);
+        let node1_name = bus1.unwrap_or_else(|| node1.name.clone());
 
         let node2_ = node2.lookup(db.upcast());
         let node2_range = map.get_syntax(node2_.discipline_ast_id(db.upcast()).unwrap()).range();
         let node2_span = parse.to_file_span(node2_range, sm);
         let node2 = db.node_data(node2);
+        let node2_name = bus2.unwrap_or_else(|| node2.name.clone());
 
         let msg = format!(
             "nodes '{}' and '{}' of branch '{}' have incompatible disciplines!",
-            node1.name, node2.name, branch_name
+            node1_name, node2_name, branch_name
         );
 
         Report::error()
@@ -91,13 +96,13 @@ impl IncompatibleBranchDiagnostic {
                         style: LabelStyle::Secondary,
                         file_id: node1_span.file,
                         range: node1_span.range.into(),
-                        message: format!("help: '{}' declared with discipline '{}'", node1.name, node1.discipline.as_ref().unwrap()),
+                        message: format!("help: '{}' declared with discipline '{}'", node1_name, node1.discipline.as_ref().unwrap()),
                     }])
                     .with_labels(vec![Label {
                         style: LabelStyle::Secondary,
                         file_id: node2_span.file,
                         range: node2_span.range.into(),
-                        message: format!("help: '{}' declared with discipline '{}'", node2.name, node2.discipline.as_ref().unwrap()),
+                        message: format!("help: '{}' declared with discipline '{}'", node2_name, node2.discipline.as_ref().unwrap()),
                     }])
                     .with_message(msg)
                     .with_notes(vec![
@@ -917,6 +922,7 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     branch_name: format!("({},{})", node1_.name, node2_.name),
                     node1,
                     node2,
+                    buses: [None, None],
                 }
                 .into_report(self.db, self.parse, self.map, self.sm)
             }
@@ -1324,14 +1330,19 @@ impl Diagnostic for TypeValidationDiagnosticWrapped<'_> {
                     ])
             }
             TypeValidationDiagnostic::IncompatibleBranch { branch, node1, node2 } => {
+                // an element of a vector branch has the names of its declaration: that
+                // of the vector branch, and those of the buses that are its terminals
+                let data = self.db.branch_data(branch);
+                let buses = data.elem.as_ref().map_or([None, None], |elem| elem.buses.clone());
                 let branch = branch.lookup(self.db.upcast());
                 let branch_range = branch.ast_ptr(self.db.upcast()).range();
-                let branch_name = branch.name(self.db.upcast()).to_string();
+                let branch_name = data.declared_name().to_string();
                 IncompatibleBranchDiagnostic {
                     branch_span: self.parse.to_file_span(branch_range, self.sm),
                     branch_name,
                     node1,
                     node2,
+                    buses,
                 }
                 .into_report(self.db, self.parse, self.map, self.sm)
             }

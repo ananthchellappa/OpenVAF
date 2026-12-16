@@ -62,22 +62,69 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
                     }])
                     .with_notes(vec![help.to_owned()])
             }
-            ItemTreeDiagnostic::BareBusReferenceInBranch { ast_id, bus_name } => {
+            ItemTreeDiagnostic::VectorBranchSizes { ast_id, hi, lo } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();
                 let span = self.parse.to_file_span(range, self.sm);
+                let size = |msb: i32, lsb: i32| u64::from(msb.abs_diff(lsb)) + 1;
+                let (hi_name, hi_msb, hi_lsb) = hi;
+                let (lo_name, lo_msb, lo_lsb) = lo;
+                let (hi_size, lo_size) = (size(*hi_msb, *hi_lsb), size(*lo_msb, *lo_lsb));
+                let nets = if hi_size == 1 { "net" } else { "nets" };
                 Report::error()
-                    .with_message(format!("bus '{bus_name}' requires a bit-select [i]"))
+                    .with_message(format!(
+                        "the terminals '{hi_name}' and '{lo_name}' of a branch are vectors of \
+                         different sizes: {hi_size} and {lo_size}"
+                    ))
                     .with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: span.file,
                         range: span.range.into(),
                         message: format!(
-                            "'{bus_name}' is a vectored net; a single bit must be selected"
+                            "'{hi_name}[{hi_msb}:{hi_lsb}]' has {hi_size} {nets} and \
+                             '{lo_name}[{lo_msb}:{lo_lsb}]' has {lo_size}"
                         ),
                     }])
-                    .with_notes(vec![format!(
-                        "help: use '{bus_name}[i]' to select a single bit of the bus"
-                    )])
+                    .with_notes(vec![
+                        "help: a vector terminal goes with a scalar net or with a vector net of \
+                         the same size (Verilog-AMS 2023, 3.12)"
+                            .to_owned(),
+                    ])
+            }
+            ItemTreeDiagnostic::BusRanges { ast_id, name, range, first, first_range } => {
+                let span = |ast_id| {
+                    let range = self.ast_id_map.get_syntax(ast_id).range();
+                    self.parse.to_file_span(range, self.sm)
+                };
+                let (span, first_span) = (span(*ast_id), span(*first));
+                let ((msb, lsb), (first_msb, first_lsb)) = (range, first_range);
+                Report::error()
+                    .with_message(format!(
+                        "the declarations of '{name}' have different ranges: \
+                         [{first_msb}:{first_lsb}] and [{msb}:{lsb}]"
+                    ))
+                    .with_labels(vec![
+                        Label {
+                            style: LabelStyle::Primary,
+                            file_id: span.file,
+                            range: span.range.into(),
+                            message: format!("'{name}' is declared with the range [{msb}:{lsb}]"),
+                        },
+                        Label {
+                            style: LabelStyle::Secondary,
+                            file_id: first_span.file,
+                            range: first_span.range.into(),
+                            message: format!(
+                                "help: '{name}' was first declared with the range \
+                                 [{first_msb}:{first_lsb}]"
+                            ),
+                        },
+                    ])
+                    .with_notes(vec![
+                        "help: a bus has the same range in all of its declarations: a port in \
+                         its port direction declaration and in its port type declaration \
+                         (Verilog-AMS 2023, 6.5.2)"
+                            .to_owned(),
+                    ])
             }
             ItemTreeDiagnostic::PortBranchOfBus { ast_id, bus_name } => {
                 let range = self.ast_id_map.get_syntax(*ast_id).range();

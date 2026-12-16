@@ -1,0 +1,18 @@
+`include "disciplines.vams"
+
+// An element of a vector branch (Verilog-AMS 2023, 3.12) as the destination of a
+// contribution: an access that is refused is reported, and then the statement, which has
+// no destination. This is what a bit of a bus gets there (bus_out_of_range.va,
+// bus_bare_reference.va, bus_nonconstant_index.va).
+module vb_dst(a, b);
+    inout [0:3] a, b;
+    electrical [0:3] a, b;
+    integer k;
+    branch (a, b) br;
+    analog begin
+        k = 1;
+        I(br[4]) <+ 1m*V(br[0]);
+        V(br) <+ 1.0;
+        I(br[k]) <+ 1m*V(br[1]);
+    end
+endmodule

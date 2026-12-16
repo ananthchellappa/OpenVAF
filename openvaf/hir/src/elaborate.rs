@@ -1409,6 +1409,10 @@ fn declared(tree: &ItemTree, module: &TreeModule, name: &Name) -> Option<Option<
     if module.var_arrays.iter().any(|array| is(&array.base_name)) {
         return Some(Some("an array variable"));
     }
+    // the items of a vector branch are its elements (`br[0]`): the name is in this list
+    if module.vector_branches.iter().any(|vector| is(&vector.base_name)) {
+        return Some(Some("a vector branch"));
+    }
     module
         .items
         .iter()
@@ -1439,13 +1443,14 @@ fn declared(tree: &ItemTree, module: &TreeModule, name: &Name) -> Option<Option<
 }
 
 /// The names that `module` declares for itself, each with the kind of the item that has
-/// it. A bit of a bus has no name of its own, and an instance is none: nothing has its name
-/// where the instances are flattened.
+/// it. A bit of a bus has no name of its own, nor has an element of a vector branch, and an
+/// instance is none: nothing has its name where the instances are flattened.
 fn declared_names(tree: &ItemTree, module: &TreeModule) -> Vec<(String, &'static str)> {
     let bits: HashSet<Name> = module
         .buses
         .iter()
         .chain(&module.var_arrays)
+        .chain(&module.vector_branches)
         .flat_map(|bus| {
             let (lo, hi) = bus.min_max();
             (lo..=hi).map(move |bit| bus.bit_name(bit))
@@ -1458,6 +1463,9 @@ fn declared_names(tree: &ItemTree, module: &TreeModule) -> Vec<(String, &'static
     names.extend(module.buses.iter().map(|bus| (bus.base_name.to_string(), "bus")));
     names.extend(
         module.var_arrays.iter().map(|array| (array.base_name.to_string(), "array variable")),
+    );
+    names.extend(
+        module.vector_branches.iter().map(|vector| (vector.base_name.to_string(), "vector branch")),
     );
     for item in &module.items {
         let (name, kind) = match *item {
@@ -2455,6 +2463,7 @@ impl ElabCtx<'_> {
         let parent = self.tree[parent_id].clone();
         self.check_transition_time(target_id, &target_ast);
         self.check_port_flows_of_instance(&target, &target_ast, &parent, inst);
+        self.check_vector_branches_of_instance(&target, &parent, inst);
 
         let param_raw = self.resolve_param_bindings(&target, inst.param_overrides());
         let param_binding: HashMap<Name, String> =
@@ -2580,6 +2589,37 @@ impl ElabCtx<'_> {
             if !self.errors.iter().any(|(_, said)| *said == error) {
                 self.errors.push((Some(inst.syntax().text_range()), error));
             }
+        }
+    }
+
+    /// A module with a vector branch (`branch (a, b) br;` with a bus as a terminal,
+    /// Verilog-AMS 2023, 3.12) is refused as the module of an instance. A vector branch is
+    /// declared element by element where the module is lowered, between the bits of the
+    /// buses that are its terminals. As the module of an instance its terminals are bus
+    /// ports, which stand for the nets that the instance connects them to (a bus, a part
+    /// of one, a concatenation): the text of the declaration names the buses, and nothing
+    /// puts those nets in their place. Once for a module, whatever the number of its
+    /// instances.
+    fn check_vector_branches_of_instance(
+        &mut self,
+        target: &TreeModule,
+        parent: &TreeModule,
+        inst: &ast::Instantiation,
+    ) {
+        let names: Vec<String> =
+            target.vector_branches.iter().map(|branch| format!("'{}'", branch.base_name)).collect();
+        let branches = match &names[..] {
+            [] => return,
+            [name] => format!("the vector branch {name}"),
+            [names @ .., last] => format!("the vector branches {} and {last}", names.join(", ")),
+        };
+        let error = format!(
+            "module '{}' has {branches}, and module '{}' has an instance of it: a vector \
+             branch is not supported in an instance",
+            target.name, parent.name,
+        );
+        if !self.errors.iter().any(|(_, said)| *said == error) {
+            self.errors.push((Some(inst.syntax().text_range()), error));
         }
     }
 
@@ -6324,5 +6364,152 @@ module top(";
                      c);\n    end";
         let out = flattened(&PATHS.replace("ITEMS", items));
         assert!(out.contains("I(a, c) <+ outer.x1.g * V(a, c);"), "{out}");
+    }
+
+    // A module with a vector branch (`branch (a, b) br;` with a bus as a terminal,
+    // Verilog-AMS 2023, 3.12) that another module has an instance of: not supported. The
+    // terminals of the branch are bus ports, which the instance connects to nets of the
+    // other module, and the flattened text has no vector branch between those nets. It is
+    // refused at the instantiation, once for the module whatever the number of its
+    // instances, with the names of its vector branches. It is not flattened with the buses
+    // of the other module in the place of the ports: here the port `a` is connected to
+    // `a[1:0]`, so `br[0]` of the instance joins `a[1]` and `b[0]`, and the module `top`
+    // has a bus `a` of its own.
+    #[test]
+    fn vector_branch_in_an_instance() {
+        let leaf = |branches: &str| {
+            format!(
+                "`include \"disciplines.vams\"\nmodule leaf(a, b);\n    inout [0:1] a, b;\n    \
+                 electrical [0:1] a, b;\n    {branches}\n    \
+                 analog I(a[0], b[0]) <+ V(a[0], b[0]);\nendmodule\n"
+            )
+        };
+        let top = |items: &str| {
+            format!(
+                "module top(a, b);\n    inout [0:1] a, b;\n    electrical [0:1] a, b;\n    \
+                 {items}\nendmodule\n"
+            )
+        };
+        let refused = |source: String| match CompilationDB::new_virtual(&source) {
+            Ok(_) => panic!("accepted {source}"),
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(
+            refused(leaf("branch (a, b) br;") + &top("leaf x1(a[1:0], b);")),
+            "module 'leaf' has the vector branch 'br', and module 'top' has an instance of \
+             it: a vector branch is not supported in an instance\n   --> /root.va:11:5\n   \
+             |\n11 |     leaf x1(a[1:0], b);\n   |     ^^^^^^^^^^^^^^^^^^^"
+        );
+        // two vector branches and two instances: once, at the first instantiation
+        assert_eq!(
+            refused(
+                leaf("branch (a, b) br, bt;\n    branch (a) bg;")
+                    + &top("leaf x1(a, b);\n    leaf x2(b, a);")
+            ),
+            "module 'leaf' has the vector branches 'br', 'bt' and 'bg', and module 'top' has \
+             an instance of it: a vector branch is not supported in an instance\n   --> \
+             /root.va:12:5\n   |\n12 |     leaf x1(a, b);\n   |     ^^^^^^^^^^^^^^"
+        );
+        // an instance in an instance: at the instantiation in the module that has it
+        let mid = "module mid(a, b);\n    inout [0:1] a, b;\n    electrical [0:1] a, b;\n    \
+                   leaf x(a, b);\nendmodule\n";
+        let error = refused(leaf("branch (a, b) br;") + mid + &top("mid y1(a, b);"));
+        let said = "module 'leaf' has the vector branch 'br', and module 'mid' has an instance \
+                    of it: a vector branch is not supported in an instance\n   --> \
+                    /root.va:11:5\n   |\n11 |     leaf x(a, b);\n";
+        assert!(error.starts_with(said), "{error}");
+
+        // A module with a vector branch of its own and an instance of a module without
+        // one is flattened: the vector branch is declared as it is written.
+        let source = leaf("") + &top("branch (a, b) br;\n    leaf x1(a, b);");
+        let out = flattened(&source);
+        assert_eq!(out.matches("branch (a, b) br;").count(), 1, "{out}");
+        // and the module with the vector branch is compiled on its own
+        let db = CompilationDB::new_virtual(&leaf("branch (a, b) br;")).unwrap();
+        assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
+    }
+
+    // The name of a vector branch is a name of its module, as that of a bus is: the module
+    // declares the elements `br[0]` and `br[1]`, and `br` itself is in no scope. A port
+    // that is connected to it is refused at the connection, as one that is connected to a
+    // branch between two nets is. (It was taken for a net that the module does not declare:
+    // a warning said so, the declaration of that net was written into the flattened text,
+    // and the error was one of that text.) An item of an instance that gets the name of a
+    // vector branch where the instances are flattened is refused at the instantiation.
+    #[test]
+    fn the_name_of_a_vector_branch_is_a_name_of_its_module() {
+        let source = |items: &str| {
+            format!(
+                "`include \"disciplines.vams\"\nmodule leaf(p, n);\n    inout p, n;\n    \
+                 electrical p, n;\n    electrical mid;\n    analog begin\n        I(p, mid) <+ \
+                 V(p, mid);\n        I(mid, n) <+ V(mid, n);\n    end\nendmodule\nmodule \
+                 top(a, b, c);\n    inout [0:1] a, b;\n    inout c;\n    electrical [0:1] a, \
+                 b;\n    electrical c;\n    {items}\nendmodule\n"
+            )
+        };
+        let refused = |items: &str| match CompilationDB::new_virtual(&source(items)) {
+            Ok(db) => panic!("accepted {items}: {}", db.compilation_unit().test_diagnostics(&db)),
+            Err(error) => error.to_string(),
+        };
+        let use_of = "analog I(br[0]) <+ V(br[0]);";
+        // the connection is in line 17: what is connected, the message, and where it is
+        // underlined
+        for (conn, message, column, width) in [
+            ("leaf x1(br, c);", "'br' is a vector branch of module 'top', not a net", 13, 2),
+            ("leaf x1(c, br);", "'br' is a vector branch of module 'top', not a net", 16, 2),
+            ("leaf x1(br[1], c);", "'br[1]' does not name a bit of a bus", 13, 5),
+        ] {
+            let error = refused(&format!("branch (a, b) br;\n    {conn}\n    {use_of}"));
+            // once, at the connection in the file as it was written
+            let place = format!("   --> /root.va:17:{column}\n   |\n17 |     {conn}\n   | ");
+            let underlined = " ".repeat(column - 1) + &"^".repeat(width);
+            assert_eq!(error, format!("{message}\n{place}{underlined}"), "{conn}");
+        }
+
+        // the net `mid` of the instance `x1` is `x1__mid` where the instance is flattened
+        let error = refused(
+            "branch (a, b) x1__mid;\n    leaf x1(a[0], c);\n    analog I(x1__mid[0]) <+ \
+             V(x1__mid[0]);",
+        );
+        let message = "net 'mid' of instance 'x1' (module 'leaf') and vector branch 'x1__mid' \
+                       of module 'top' both have the name 'x1__mid' where the instances are \
+                       flattened: rename the instance or that item of the module";
+        assert!(error.starts_with(message), "{error}");
+        assert_eq!(error.matches("-->").count(), 1, "{error}");
+        assert!(error.contains("--> /root.va:17:"), "{error}");
+    }
+
+    // An element of a vector branch of an instance by a path (`I(x1.br[1])`): the path
+    // leads to the element, as `V(x1.s)` leads to a branch between two nets, and the module
+    // of the instance is refused for its vector branch at the instantiation. (The path
+    // was refused as no bit of a bus, and the file was not flattened for that error: what
+    // is not supported was not said.)
+    #[test]
+    fn an_element_of_a_vector_branch_of_an_instance_by_a_path() {
+        let source = |probe: &str| {
+            format!(
+                "`include \"disciplines.vams\"\nmodule leaf(a, b);\n    inout [0:1] a, b;\n    \
+                 electrical [0:1] a, b;\n    branch (a, b) br;\n    analog begin\n        \
+                 I(br[0]) <+ 1m*V(br[0]);\n        I(br[1]) <+ 2m*V(br[1]);\n    \
+                 end\nendmodule\nmodule top(a, b);\n    inout [0:1] a, b;\n    electrical \
+                 [0:1] a, b;\n    leaf x1(a, b);\n    analog I(a[0], b[1]) <+ 1u*V(a[0], \
+                 b[1]) + {probe};\nendmodule\n"
+            )
+        };
+        for probe in ["1u*I(x1.br[1])", "1u*V(x1.br[0])", "1u*V(top.x1.br[0])"] {
+            let error = match CompilationDB::new_virtual(&source(probe)) {
+                Ok(db) => {
+                    panic!("accepted {probe}: {}", db.compilation_unit().test_diagnostics(&db))
+                }
+                Err(error) => error.to_string(),
+            };
+            assert_eq!(
+                error,
+                "module 'leaf' has the vector branch 'br', and module 'top' has an instance of \
+                 it: a vector branch is not supported in an instance\n   --> /root.va:14:5\n   \
+                 |\n14 |     leaf x1(a, b);\n   |     ^^^^^^^^^^^^^^",
+                "{probe}"
+            );
+        }
     }
 }
