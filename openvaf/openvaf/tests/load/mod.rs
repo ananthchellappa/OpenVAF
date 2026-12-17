@@ -2,7 +2,7 @@ use std::alloc::{alloc_zeroed, handle_alloc_error, Layout};
 use std::cell::Cell;
 use std::ffi::{c_char, CStr};
 use std::fmt::Debug;
-use std::mem::{align_of, swap};
+use std::mem::{align_of, size_of, swap};
 use std::panic::catch_unwind;
 use std::process::exit;
 use std::sync::Mutex;
@@ -280,6 +280,37 @@ impl OsdiModel {
         unsafe { slice::from_raw_parts(ptr as *const f64, len) }.to_vec()
     }
 
+    /// Where the model holds the parameter `param` (`access` without a flag): inside of
+    /// its data, a value of the type `T` that `ty` (`PARA_TY_*`) stands for
+    fn param_slot<T>(&self, param: u32, ty: u32) -> *const T {
+        let info = &self.descriptor.params()[param as usize];
+        assert_eq!(info.flags & PARA_TY_MASK, ty, "the type of parameter {param}");
+        let ptr = self.descriptor.access(ptr::null_mut(), self.data, param, ACCESS_FLAG_READ);
+        assert!(self.holds(ptr), "parameter {param}: {ptr:?} is not in the data of the model");
+        ptr as *const T
+    }
+
+    /// Whether `ptr` points into the data of this model
+    pub fn holds(&self, ptr: *mut c_void) -> bool {
+        let start = self.data as usize;
+        (start..start + self.descriptor.model_size as usize).contains(&(ptr as usize))
+    }
+
+    /// The value of the real parameter `param` as the model holds it
+    pub fn real_param(&self, param: u32) -> f64 {
+        unsafe { self.param_slot::<f64>(param, PARA_TY_REAL).read() }
+    }
+
+    /// The value of the integer parameter `param` as the model holds it
+    pub fn int_param(&self, param: u32) -> i32 {
+        unsafe { self.param_slot::<i32>(param, PARA_TY_INT).read() }
+    }
+
+    /// The value of the string parameter `param` as the model holds it
+    pub fn str_param(&self, param: u32) -> &'static str {
+        unsafe { osdi_str(self.param_slot::<*mut c_char>(param, PARA_TY_STR).read()) }
+    }
+
     /// Whether the simulator has set the parameter `param` of the model
     pub fn param_given(&self, param: u32) -> bool {
         self.descriptor.given_flag_model(self.data, param) != 0
@@ -495,9 +526,97 @@ impl OsdiInstance {
         unsafe { ptr.write(val) };
     }
 
+    /// Sets the integer parameter `param` of the instance
+    pub fn set_int_param(&self, param: u32, val: i32) {
+        let flags = ACCESS_FLAG_SET | ACCESS_FLAG_INSTANCE;
+        let ptr = self.descriptor.access(self.data, ptr::null_mut(), param, flags);
+        let ptr = ptr as *mut i32;
+        if ptr.is_null() {
+            unreachable!("invalid parameter access")
+        }
+        unsafe { ptr.write(val) };
+    }
+
+    /// Sets the string parameter `param` of the instance
+    pub fn set_str_param(&self, param: u32, val: &'static CStr) {
+        let flags = ACCESS_FLAG_SET | ACCESS_FLAG_INSTANCE;
+        let ptr = self.descriptor.access(self.data, ptr::null_mut(), param, flags);
+        let ptr = ptr as *mut *const c_char;
+        if ptr.is_null() {
+            unreachable!("invalid parameter access")
+        }
+        unsafe { ptr.write(val.as_ptr()) };
+    }
+
     /// Whether the simulator has set the parameter `param` of the instance
     pub fn param_given(&self, param: u32) -> bool {
         self.descriptor.given_flag_instance(self.data, param) != 0
+    }
+
+    /// Whether `ptr` points into the data of this instance
+    pub fn holds(&self, ptr: *mut c_void) -> bool {
+        let start = self.data as usize;
+        (start..start + self.descriptor.instance_size as usize).contains(&(ptr as usize))
+    }
+
+    /// The values of the parameter `param` that this instance works with, as `access`
+    /// gives them with `ACCESS_FLAG_INSTANCE` and without `ACCESS_FLAG_SET`: those of a
+    /// parameter of the instance, or of a parameter of the model that is kept for each
+    /// instance (its default value or its range reads a parameter of the instance). They
+    /// are valid after the set-up of the instance. `None` where `access` returns NULL: a
+    /// parameter of the model that has one value, that of the model.
+    ///
+    /// The values lie in the data of the instance, as many as the descriptor says (`len`,
+    /// one if the parameter is no array), each of the type `T` that `ty` (`PARA_TY_*`)
+    /// stands for.
+    fn param_values<T: Copy>(&self, model: &OsdiModel, param: u32, ty: u32) -> Option<Vec<T>> {
+        let info = &self.descriptor.params()[param as usize];
+        assert_eq!(info.flags & PARA_TY_MASK, ty, "the type of parameter {param}");
+        let ptr = self.descriptor.access(self.data, model.data, param, ACCESS_FLAG_INSTANCE);
+        if ptr.is_null() {
+            return None;
+        }
+        let len = info.len.max(1) as usize;
+        let last = (ptr as *mut u8).wrapping_add(len * size_of::<T>() - 1) as *mut c_void;
+        assert!(
+            self.holds(ptr) && self.holds(last),
+            "parameter {param}: {ptr:?} is not in the data of the instance"
+        );
+        assert_eq!(ptr as usize % align_of::<T>(), 0, "parameter {param}: {ptr:?}");
+        Some(unsafe { slice::from_raw_parts(ptr as *const T, len) }.to_vec())
+    }
+
+    /// The value of the real parameter `param` that this instance works with, `None` if
+    /// it has none of its own (see [`OsdiInstance::param_values`])
+    pub fn real_param(&self, model: &OsdiModel, param: u32) -> Option<f64> {
+        self.real_array_param(model, param).map(|vals| vals[0])
+    }
+
+    /// As [`OsdiInstance::real_param`], for an integer
+    pub fn int_param(&self, model: &OsdiModel, param: u32) -> Option<i32> {
+        self.int_array_param(model, param).map(|vals| vals[0])
+    }
+
+    /// As [`OsdiInstance::real_param`], for a string
+    pub fn str_param(&self, model: &OsdiModel, param: u32) -> Option<&'static str> {
+        self.str_array_param(model, param).map(|vals| vals[0])
+    }
+
+    /// As [`OsdiInstance::real_param`], for an array of reals: its elements from the left
+    /// bound of its range to the right one
+    pub fn real_array_param(&self, model: &OsdiModel, param: u32) -> Option<Vec<f64>> {
+        self.param_values(model, param, PARA_TY_REAL)
+    }
+
+    /// As [`OsdiInstance::real_array_param`], for an array of integers
+    pub fn int_array_param(&self, model: &OsdiModel, param: u32) -> Option<Vec<i32>> {
+        self.param_values(model, param, PARA_TY_INT)
+    }
+
+    /// As [`OsdiInstance::real_array_param`], for an array of strings
+    pub fn str_array_param(&self, model: &OsdiModel, param: u32) -> Option<Vec<&'static str>> {
+        let vals: Vec<*mut c_char> = self.param_values(model, param, PARA_TY_STR)?;
+        Some(vals.into_iter().map(|val| unsafe { osdi_str(val) }).collect())
     }
 
     /// The value of the real output variable `opvar` (see `OsdiDescriptor::opvar_id`), as the
@@ -517,6 +636,15 @@ impl OsdiInstance {
             unreachable!("invalid access to an output variable")
         }
         unsafe { (ptr as *mut i32).read() }
+    }
+
+    /// The value of the string output variable `opvar`
+    pub fn str_opvar(&self, model: &OsdiModel, opvar: u32) -> &'static str {
+        let ptr = self.descriptor.access(self.data, model.data, opvar, ACCESS_FLAG_INSTANCE);
+        if ptr.is_null() {
+            unreachable!("invalid access to an output variable")
+        }
+        unsafe { osdi_str((ptr as *mut *mut c_char).read()) }
     }
 
     // pub fn set_real_param(&mut self, param: u32, val: f64) {

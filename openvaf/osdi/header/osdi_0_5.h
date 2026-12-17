@@ -471,6 +471,36 @@ typedef struct OsdiEvent {
  * the residuals are: it is aligned as they are and the double lies inside
  * the instance data (instance_size).
  */
+
+/*
+ * access(inst, model, id, flags) for a parameter of the model
+ * (PARA_KIND_MODEL).
+ *
+ * A parameter of the model whose default value or range reads a parameter
+ * of the instance or a hierarchical system parameter ($mfactor, $xposition
+ * and the like), directly or through other parameters, has a value for
+ * each instance: where it is not given for the model, setup_instance()
+ * works it out with the parameters as the instance has them. The value is
+ * kept for each instance. The descriptor does not say which parameters
+ * these are: the simulator asks, as below.
+ *
+ * - flags without ACCESS_FLAG_INSTANCE: the pointer is to the value of the
+ *   model, for every parameter of the model, and with ACCESS_FLAG_SET the
+ *   parameter is given for the model (given_flag_model).
+ * - ACCESS_FLAG_INSTANCE without ACCESS_FLAG_SET: NULL, unless the value is
+ *   kept for each instance. Then the pointer is to the value that this
+ *   instance works with: the value given for the model, if one is given,
+ *   and what setup_instance() worked out otherwise. It has the
+ *   representation of the value of the model: a double, an int32_t or a
+ *   char *, and for an array the first of its len elements, which follow
+ *   each other. The value is valid after setup_instance() of the instance,
+ *   until a parameter changes: the next setup_instance() stores it again.
+ *   It is for reading only: the simulator never writes through this
+ *   pointer. With inst NULL the answer is NULL for every parameter of the
+ *   model: there is no instance to have a value.
+ * - ACCESS_FLAG_SET | ACCESS_FLAG_INSTANCE: NULL, and nothing is given. A
+ *   parameter of the model is set for the model.
+ */
 typedef struct OsdiDescriptor {
   char *name;
 

@@ -2,8 +2,8 @@ use core::ptr::NonNull;
 
 use llvm_sys::core::{
     LLVMAddCase, LLVMAppendBasicBlockInContext, LLVMBuildAnd, LLVMBuildBr, LLVMBuildCondBr,
-    LLVMBuildICmp, LLVMBuildRet, LLVMBuildSelect, LLVMBuildSwitch, LLVMCreateBuilderInContext,
-    LLVMDisposeBuilder, LLVMGetParam, LLVMPositionBuilderAtEnd,
+    LLVMBuildICmp, LLVMBuildIsNull, LLVMBuildOr, LLVMBuildRet, LLVMBuildSelect, LLVMBuildSwitch,
+    LLVMCreateBuilderInContext, LLVMDisposeBuilder, LLVMGetParam, LLVMPositionBuilderAtEnd,
 };
 use llvm_sys::LLVMIntPredicate::LLVMIntNE;
 use mir_llvm::UNNAMED;
@@ -91,9 +91,19 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             LLVMPositionBuilderAtEnd(llbuilder, inst_bb);
 
             // create switch statement, based on param_id, default block is opvar_bb
-            // number of cases obtained from inst_data
-            let switch_inst =
-                LLVMBuildSwitch(llbuilder, param_id, opvar_bb, param_ids.num_instance_params());
+            // number of cases: the instance parameters and the model parameters that
+            // follow the instance
+            let num_followers = param_ids
+                .model
+                .iter()
+                .filter(|param| matches!(param, OsdiModelParam::Instance(_)))
+                .count() as u32;
+            let switch_inst = LLVMBuildSwitch(
+                llbuilder,
+                param_id,
+                opvar_bb,
+                param_ids.num_instance_params() + num_followers,
+            );
 
             // build cases, one for each instance parameter of the descriptor: the osdi id
             // of an instance parameter is its position among them. An array parameter is
@@ -146,6 +156,39 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 // return the pointer
                 LLVMPositionBuilderAtEnd(llbuilder, ret);
                 LLVMBuildRet(llbuilder, NonNull::from(ptr).as_ptr());
+            }
+
+            // build cases, one for each model parameter that follows the instance: its
+            // osdi id is among those of the model parameters, the simulator sets it for
+            // the model, and the set-up of the instance stores the value that the instance
+            // works with in the instance structure. The pointer is that to this value (to
+            // the first element of an array), for reading only: NULL with the write flag.
+            // NULL also without an instance: there is none to work with a value.
+            for (param_id, model_param) in param_ids.model.iter().enumerate() {
+                let OsdiModelParam::Instance(group) = model_param else { continue };
+                // create building block bb
+                let bb = LLVMAppendBasicBlockInContext(
+                    NonNull::from(cx.llcx).as_ptr(),
+                    NonNull::from(llfunc).as_ptr(),
+                    UNNAMED,
+                );
+                LLVMPositionBuilderAtEnd(llbuilder, bb);
+                // construct case constant, add case with building block bb
+                let case = cx.const_unsigned_int(param_ids.num_instance_params() + param_id as u32);
+                LLVMAddCase(switch_inst, NonNull::from(case).as_ptr(), bb);
+
+                // build code for retrieving pointer to the value in instance structure
+                let (ptr, _) = inst_data.nth_param_ptr(group.start, &*inst, &*llbuilder);
+                let no_instance = LLVMBuildIsNull(llbuilder, inst, UNNAMED);
+                let no_value = LLVMBuildOr(llbuilder, write_flag_set, no_instance, UNNAMED);
+                let ptr = LLVMBuildSelect(
+                    llbuilder,
+                    no_value,
+                    NonNull::from(cx.const_null_ptr()).as_ptr(),
+                    NonNull::from(ptr).as_ptr(),
+                    UNNAMED,
+                );
+                LLVMBuildRet(llbuilder, ptr);
             }
 
             //
