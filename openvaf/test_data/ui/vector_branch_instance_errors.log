@@ -1,0 +1,125 @@
+error: genvar 'g' is read outside a loop on it
+   --> /vector_branch_instance_errors.va:69:21
+   |
+69 |         x = V(x1.br[g]); // error: genvar 'g' is read outside a loop on it
+   |                     ^ 'g' has no value here
+   |
+   = help: a genvar has a value in the statement and in the head of a loop on it: for (g = ...; ...; g = ...)
+
+error: 'br' was not found in 'x1'
+   --> /vector_branch_instance_errors.va:55:15
+   |
+55 |         x = V(x1.br); // error: 'br' was not found in 'x1'
+   |               ^^^^^ not found
+
+error: 'br[2]' was not found in 'x1'
+   --> /vector_branch_instance_errors.va:56:15
+   |
+56 |         x = V(x1.br[2]); // error: 'br[2]' was not found in 'x1'
+   |               ^^^^^^^^ not found
+
+error: 'w[4]' was not found in 'x1'
+   --> /vector_branch_instance_errors.va:57:15
+   |
+57 |         x = V(x1.w[4]); // error: 'w[4]' was not found in 'x1'
+   |               ^^^^^^^ not found
+
+error: 'bn[0]' was not found in 'x1'
+   --> /vector_branch_instance_errors.va:58:15
+   |
+58 |         x = V(x1.bn[0]); // error: 'bn[0]' was not found in 'x1'
+   |               ^^^^^^^^ not found
+
+error: 'br[0][1]' was not found in 'x1'
+   --> /vector_branch_instance_errors.va:59:15
+   |
+59 |         x = V(x1.br[0][1]); // error: 'br[0][1]' was not found in 'x1'
+   |               ^^^^^^^^^^^ not found
+
+error: bus bit-select index must be a constant
+   --> /vector_branch_instance_errors.va:60:15
+   |
+60 |         x = V(x1.br[n]); // error: bus bit-select index must be a constant
+   |               ^^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: bus bit-select index must be a constant
+   --> /vector_branch_instance_errors.va:61:15
+   |
+61 |         x = V(x1.br[m]); // error: bus bit-select index must be a constant
+   |               ^^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: bus bit-select index must be a constant
+   --> /vector_branch_instance_errors.va:62:15
+   |
+62 |         x = V(x1.br[k]); // error: bus bit-select index must be a constant
+   |               ^^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: bus bit-select index must be a constant
+   --> /vector_branch_instance_errors.va:63:15
+   |
+63 |         x = V(x1.w[k]); // error: bus bit-select index must be a constant
+   |               ^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: bus bit-select index must be a constant
+   --> /vector_branch_instance_errors.va:64:15
+   |
+64 |         x = V(x1.br[1.0]); // error: bus bit-select index must be a constant
+   |               ^^^^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: 'po' was not found in 'x1'
+   --> /vector_branch_instance_errors.va:65:15
+   |
+65 |         x = I(x1.po); // error: 'po' was not found in 'x1'
+   |               ^^^^^ not found
+
+error: 'po[3]' was not found in 'x1'
+   --> /vector_branch_instance_errors.va:66:15
+   |
+66 |         x = I(x1.po[3]); // error: 'po[3]' was not found in 'x1'
+   |               ^^^^^^^^ not found
+
+error: bus bit-select index must be a constant
+   --> /vector_branch_instance_errors.va:67:15
+   |
+67 |         x = I(x1.po[n]); // error: bus bit-select index must be a constant
+   |               ^^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: bus bit-select index must be a constant
+   --> /vector_branch_instance_errors.va:68:15
+   |
+68 |         x = I(x1.po[k]); // error: bus bit-select index must be a constant
+   |               ^^^^^^^^ non-constant bit-select index
+   |
+   = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: the flow into a port is the destination of a contribution
+   --> /vector_branch_instance_errors.va:71:9
+   |
+71 |         I(x1.po[1]) <+ x; // error: the flow into a port is the destination of a contribution
+   |         ^^^^^^^^^^^ the flow into a port
+   |
+   = help: the flow into a port is read (I(<a>)); contribute to a branch of the port: I(a, b) or I(a)
+
+error: access of port-branch potential
+   --> /vector_branch_instance_errors.va:70:13
+   |
+24 |     branch (<o>) po;
+   |     ---------------- info: 'po[1]' was declared here
+   .
+70 |         x = V(x1.po[1]); // error: access of port-branch potential
+   |             ^^^^^^^^^^^ invalid potential access
+   |
+   = help: only the flow of port branches like <foo> can be accessed
+

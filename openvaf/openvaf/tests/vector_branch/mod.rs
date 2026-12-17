@@ -38,9 +38,20 @@
 //!   ([`replication_constant_by_operators`]).
 //! - The branch of a bus port (3.12.1) is a vector branch: one port branch for each bit of
 //!   the port, and the flow of an element is the flow into that bit
-//!   ([`port_branch_of_a_bus_port`]).
+//!   ([`port_branch_of_a_bus_port`]). An element of such a branch of an instance that only
+//!   a path reads ([`port_branch_element_by_a_path`]).
 //!
-//! What is not supported is refused: [`not_supported`], [`refused_in_an_instance`].
+//! - A module with a vector branch as the module of an instance: the instance is what its
+//!   declarations and statements are in the module that has it, on the nets that its ports
+//!   are connected to. A terminal that is a bus port is a part of the bus that the port is
+//!   connected to ([`in_an_instance`], [`in_an_instance_sizes`], [`potential_in_an_instance`]),
+//!   or, where the nets are not a part of one bus, a bus of the instance whose bits are tied
+//!   to the nets ([`in_an_instance_tied`]). A bus port without a potential cannot be tied
+//!   ([`refused_in_an_instance`]). A net of any name is such a net ([`net_named_refused`]).
+//!   An element across the two nets of a tie has the library of the tied text by hand, and
+//!   a flow that is lost in both: [`in_an_instance_across_a_tie`] holds the first only.
+//!
+//! What is not supported is refused: [`not_supported`].
 
 use std::collections::BTreeMap;
 
@@ -70,6 +81,16 @@ fn potential(k: usize) -> f64 {
     0.0625 * (k * k) as f64
 }
 
+/// The same at the operating point `point` of the checks: point 0 is [`potential`], point 1
+/// has other binary fractions, which fall from one unknown to the next
+fn potential_at(k: usize, point: usize) -> f64 {
+    match (k, point) {
+        (0, _) => 0.0,
+        (_, 0) => potential(k),
+        _ => 1.5 - 0.3125 * k as f64 + 0.015625 * ((k * k) % 7) as f64,
+    }
+}
+
 fn close(val: f64, expected: f64) -> bool {
     (val - expected).abs() <= 1e-12 * expected.abs() + 1e-18
 }
@@ -86,13 +107,18 @@ struct Numbers {
 
 impl Numbers {
     fn of(desc: &'static OsdiDescriptor) -> Result<Numbers> {
+        Numbers::at(desc, 0)
+    }
+
+    /// The numbers at the operating point `point` (see [`potential_at`])
+    fn at(desc: &'static OsdiDescriptor, point: usize) -> Result<Numbers> {
         let model = desc.new_model();
         model.process_params()?;
         let mut instance = model.new_instance();
         let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
         let nodes: Vec<&str> = sim.nodes.iter().copied().collect();
         for (k, node) in nodes.iter().enumerate().skip(1) {
-            sim.set_voltage(node, potential(k));
+            sim.set_voltage(node, potential_at(k, point));
         }
         instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_TRAN);
         instance.load_dae(&model, &mut sim);
@@ -165,12 +191,17 @@ type Element = (String, Option<String>, f64, f64);
 /// Holds the numbers of a module against its elements: the residual of every node is what
 /// the elements at it carry, and the matrix entries are those of the elements and no other
 fn holds(what: &str, numbers: &Numbers, elements: &[Element]) {
+    holds_at(what, numbers, elements, 0)
+}
+
+/// The same for numbers of the operating point `point` (see [`Numbers::at`])
+fn holds_at(what: &str, numbers: &Numbers, elements: &[Element], point: usize) {
     let mut residual = vec![0.0; numbers.nodes.len()];
     let mut matrix: BTreeMap<(usize, usize), f64> = BTreeMap::new();
     for (hi, lo, g, j) in elements {
         let hi = numbers.index(hi);
         let lo = lo.as_ref().map_or(0, |lo| numbers.index(lo));
-        let flow = g * (potential(hi) - potential(lo)) + j;
+        let flow = g * (potential_at(hi, point) - potential_at(lo, point)) + j;
         residual[hi] += flow;
         residual[lo] -= flow;
         for (row, column, sign) in [(hi, hi, 1.0), (hi, lo, -1.0), (lo, hi, -1.0), (lo, lo, 1.0)] {
@@ -1095,82 +1126,983 @@ pub fn not_supported() -> Result<()> {
     Ok(())
 }
 
-// A module with a vector branch that another module has an instance of: the terminals of
-// the branch are bus ports, which the instance connects to nets of the other module. Such
-// an instance is not supported. It is refused at the instantiation, once, with the branch
-// and its module, and no library is written. It is not compiled with the nets of the wrong
-// bits: here the port `a` is connected to `a[1:0]`, so `br[0]` of the instance would join
-// `a[1]` and `b[0]`, and the module has a bus `a` of its own.
+/// A file whose modules have an instance is flattened before it is compiled, and the
+/// functions of its library have other names than those of a file that is not flattened
+/// (`access_2`, `access_3`, ... for `access_0`, `access_1`, ...). Every file of the tests of
+/// instances ends with these two modules, so that the file of the modules that are written
+/// by hand without an instance is flattened as well: a module and the module written by
+/// hand can then have the same library, byte for byte.
+const KEEPER: &str = r#"
+module vb_cell(p, n);
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ 1m*V(p, n);
+endmodule
+
+module vb_keeper(a, b);
+    inout a, b;
+    electrical a, b;
+    vb_cell x1(a, b);
+endmodule
+"#;
+
+/// The bytes of the library of `src`, or what the compiler says where it writes none. The
+/// file is `vb.va` in a folder of its own, which is removed again: a library has the name
+/// of its file, so a module and the module written by hand are compiled from two files of
+/// one name.
+fn library(folder: &str, src: &str, compact: bool) -> Result<std::result::Result<Vec<u8>, String>> {
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?
+        .join(format!("openvaf_vector_branch_{folder}_{compact}"));
+    std::fs::create_dir_all(&dir)?;
+    let root_file = dir.join("vb.va");
+    std::fs::write(&root_file, format!("`include \"disciplines.vams\"\n{src}"))?;
+    let outcome = match openvaf::compile(&crate::compile_opts(&root_file, compact)) {
+        Ok(openvaf::CompilationTermination::Compiled { lib_file }) => Ok(std::fs::read(lib_file)?),
+        Ok(openvaf::CompilationTermination::FatalDiagnostic) => Err("does not compile".to_owned()),
+        Err(error) => Err(format!("{error:#}")),
+    };
+    std::fs::remove_dir_all(&dir)?;
+    Ok(outcome)
+}
+
+/// Modules with instances of modules that have vector branches (`src`), beside the same
+/// modules written by hand without those instances (`twin_src`): what E2 of the batch says
+/// that the instance is. Both stand behind their `front` (the modules that they have
+/// instances of, for `src` and for `twin_src`) and in front of [`KEEPER`], with `-s` and
+/// without.
+///
+/// `check` holds the numbers of a module of `names` at an operating point against what is
+/// worked out by hand. First the modules written by hand are checked, at two operating
+/// points. With `direct_src`, the same modules with their elements on the nets themselves,
+/// they are checked too, and have the unknowns of the modules written by hand: a net of an
+/// instance that is tied to its net is one node with it. Then the file with the instances
+/// compiles to the library of the file written by hand, byte for byte, and each of its
+/// modules has the descriptor and the numbers of the module written by hand.
+fn instance_twins(
+    file: &str,
+    front: [&str; 2],
+    src: &str,
+    twin_src: &str,
+    direct_src: Option<&str>,
+    names: &[&str],
+    check: &dyn Fn(&str, &str, &Numbers, usize),
+) -> Result<Vec<Checked>> {
+    let mut checked = Vec::new();
+    for compact in [false, true] {
+        let twin_text = format!("{}{twin_src}{KEEPER}", front[1]);
+        let twin_libs = compile(&format!("{file}_ref"), &twin_text, compact)?;
+        let mut expected = Vec::new();
+        for name in names {
+            let twin = module(twin_libs, name);
+            let numbers = [Numbers::at(twin, 0)?, Numbers::at(twin, 1)?];
+            for (point, numbers) in numbers.iter().enumerate() {
+                let what = format!("{name} by hand compact={compact} point {point}");
+                check(name, &what, numbers, point);
+            }
+            expected.push((twin, numbers));
+        }
+        if let Some(direct_src) = direct_src {
+            let direct_text = format!("{}{direct_src}{KEEPER}", front[1]);
+            let direct_libs = compile(&format!("{file}_direct"), &direct_text, compact)?;
+            for (name, (_, by_hand)) in names.iter().zip(&expected) {
+                let direct = module(direct_libs, name);
+                for (point, by_hand) in by_hand.iter().enumerate() {
+                    let what = format!("{name} on the nets compact={compact} point {point}");
+                    let numbers = Numbers::at(direct, point)?;
+                    check(name, &what, &numbers, point);
+                    assert_eq!(numbers.nodes, by_hand.nodes, "{what}: the unknowns");
+                }
+            }
+        }
+
+        // the same library, byte for byte
+        let twin_lib = library(&format!("{file}_ref"), &twin_text, compact)?
+            .unwrap_or_else(|said| panic!("compact={compact} {file}, written by hand: {said}"));
+        let text = format!("{}{src}{KEEPER}", front[0]);
+        let lib = library(file, &text, compact)?
+            .unwrap_or_else(|said| panic!("compact={compact} {file}: {said}"));
+        assert!(
+            lib == twin_lib,
+            "compact={compact} {file}: the library ({} bytes) is not that of the modules written \
+             by hand ({} bytes)",
+            lib.len(),
+            twin_lib.len()
+        );
+
+        let libs = compile(file, &text, compact)?;
+        assert_eq!(libs.len(), twin_libs.len(), "compact={compact} {file}");
+        for (name, (twin, twin_numbers)) in names.iter().zip(expected) {
+            let desc = module(libs, name);
+            // nodes, matrix entries and their flags
+            assert_eq!(format!("{desc:?}"), format!("{twin:?}"), "{name} compact={compact}");
+            for (point, twin_numbers) in twin_numbers.into_iter().enumerate() {
+                let what = format!("{name} compact={compact} point {point}");
+                let numbers = Numbers::at(desc, point)?;
+                check(name, &what, &numbers, point);
+                assert_eq!(numbers, twin_numbers, "{what}");
+                if point == 0 {
+                    checked.push((format!("{name} compact={compact}"), desc, numbers));
+                }
+            }
+        }
+    }
+    Ok(checked)
+}
+
+/// [`instance_twins`] for modules that are held against their elements
+fn instance_twins_of_elements(
+    file: &str,
+    front: [&str; 2],
+    src: &str,
+    twin_src: &str,
+    direct_src: Option<&str>,
+    cases: &[(&str, Vec<Element>)],
+) -> Result<Vec<Checked>> {
+    let names: Vec<&str> = cases.iter().map(|(name, _)| *name).collect();
+    let check = |name: &str, what: &str, numbers: &Numbers, point: usize| {
+        let (_, elements) = cases.iter().find(|(case, _)| *case == name).unwrap();
+        holds_at(what, numbers, elements, point);
+    };
+    instance_twins(file, front, src, twin_src, direct_src, &names, &check)
+}
+
+/// The modules with vector branches that the tests of instances have instances of.
+/// `vb_bank`: three conductances over six decades between two buses, each with a source.
+/// `vb_star`: a bus port whose range falls, to a scalar port on either side of the branch
+/// and to the ground, in a loop, with a range on one name.
+/// `vb_part`: parts of the bus port as terminals, one against the other, a range on the
+/// name, and a bit of the port in the body.
+const LEAVES: &str = r#"
+module vb_bank(a, b);
+    inout [0:2] a, b;
+    electrical [0:2] a, b;
+    branch (a, b) br;
+    analog begin
+        I(br[0]) <+ 1u*V(br[0]) + 1n;
+        I(br[1]) <+ 1m*V(br[1]) + 2u;
+        I(br[2]) <+ 1.0*V(br[2]) + 3m;
+    end
+endmodule
+
+module vb_star(a, c);
+    inout [2:0] a;
+    inout c;
+    electrical [2:0] a;
+    electrical c;
+    branch (a, c) bs;
+    branch (c, a) bt[1:3];
+    branch (a) bg;
+    genvar i;
+    analog begin
+        for (i = 0; i < 3; i = i + 1) begin
+            I(bs[i]) <+ 1m*(i + 1)*V(bs[i]) + 1u*(i + 1);
+            I(bt[i + 1]) <+ 10m*(i + 1)*V(bt[i + 1]) + 10u*(i + 1);
+            I(bg[i]) <+ 100m*(i + 1)*V(bg[i]) + 100u*(i + 1);
+        end
+    end
+endmodule
+
+module vb_part(a, c);
+    inout [0:3] a;
+    inout c;
+    electrical [0:3] a;
+    electrical c;
+    branch (a[1:2], c) bp;
+    branch (a[3:2], a[0:1]) bq[7:6];
+    analog begin
+        I(bp[0]) <+ 1m*V(bp[0]) + 1u;
+        I(bp[1]) <+ 2m*V(bp[1]) + 2u;
+        I(bq[7]) <+ 4m*V(bq[7]) + 4u;
+        I(bq[6]) <+ 8m*V(bq[6]) + 8u;
+        I(a[0], c) <+ 16m*V(a[0], c) + 16u;
+    end
+endmodule
+"#;
+
+/// A module with an instance of `vb_bank`, for an instance in an instance: the bus `f` is
+/// connected against its range
+const MID: &str = r#"
+module vb_mid(e, f);
+    inout [0:2] e, f;
+    electrical [0:2] e, f;
+    vb_bank x(f[2:0], e);
+endmodule
+"#;
+
+/// A module `name` with the bus ports `p` and `q` (`[0:2]`), `r` (`[2:0]`) and `s`
+/// (`[0:5]`), the ports `c` and `d`, and `items`
+fn host(name: &str, items: &str) -> String {
+    format!(
+        "\nmodule {name}(p, q, r, s, c, d);\n    inout [0:2] p, q;\n    inout [2:0] r;\n    \
+         inout [0:5] s;\n    inout c, d;\n    electrical [0:2] p, q;\n    electrical [2:0] r;\n    \
+         electrical [0:5] s;\n    electrical c, d;\n{items}endmodule\n"
+    )
+}
+
+/// What an instance `x` of `vb_bank` is in the module that has it, written by hand: the
+/// branch between the terminals `a` and `b`, and its statements
+fn bank_flat(x: &str, a: &str, b: &str) -> String {
+    format!(
+        "    branch ({a}, {b}) {x}__br;\n    analog begin\n        I({x}__br[0]) <+ \
+         1u*V({x}__br[0]) + 1n;\n        I({x}__br[1]) <+ 1m*V({x}__br[1]) + 2u;\n        \
+         I({x}__br[2]) <+ 1.0*V({x}__br[2]) + 3m;\n    end\n"
+    )
+}
+
+/// The elements of an instance of `vb_bank`: element k from the net `a[k]` to the net `b[k]`
+fn bank(a: [&str; 3], b: [&str; 3]) -> Vec<Element> {
+    let (g, j) = ([1e-6, 1e-3, 1.0], [1e-9, 2e-6, 3e-3]);
+    (0..3).map(|k| (a[k].to_owned(), Some(b[k].to_owned()), g[k], j[k])).collect()
+}
+
+/// The same elements as statements on the nets themselves
+fn bank_direct(a: [&str; 3], b: [&str; 3]) -> String {
+    let (g, j) = (["1u", "1m", "1.0"], ["1n", "2u", "3m"]);
+    let stmts: String = (0..3)
+        .map(|k| format!("        I({0}, {1}) <+ {2}*V({0}, {1}) + {3};\n", a[k], b[k], g[k], j[k]))
+        .collect();
+    format!("    analog begin\n{stmts}    end\n")
+}
+
+/// What an instance `x` of `vb_star` is in the module that has it, written by hand: the
+/// branches with the terminal `a` for the bus port and the net `c`, and the loop
+fn star_flat(x: &str, a: &str, c: &str) -> String {
+    format!(
+        "    branch ({a}, {c}) {x}__bs;\n    branch ({c}, {a}) {x}__bt[1:3];\n    branch ({a}) \
+         {x}__bg;\n    genvar {x}__i;\n    analog begin\n        for ({x}__i = 0; {x}__i < 3; \
+         {x}__i = {x}__i + 1) begin\n            I({x}__bs[{x}__i]) <+ 1m*({x}__i + \
+         1)*V({x}__bs[{x}__i]) + 1u*({x}__i + 1);\n            I({x}__bt[{x}__i + 1]) <+ \
+         10m*({x}__i + 1)*V({x}__bt[{x}__i + 1]) + 10u*({x}__i + 1);\n            \
+         I({x}__bg[{x}__i]) <+ 100m*({x}__i + 1)*V({x}__bg[{x}__i]) + 100u*({x}__i + 1);\n        \
+         end\n    end\n"
+    )
+}
+
+/// The elements of an instance of `vb_star`, whose bus port has the nets `a` from its left:
+/// `bs[i]` from `a[i]` to `c`, `bt[i + 1]` from `c` to `a[i]`, `bg[i]` from `a[i]` to the
+/// ground, with (i + 1) times 1 mS and 1 uA, 10 mS and 10 uA, 100 mS and 100 uA
+fn star(a: [&str; 3], c: &str) -> Vec<Element> {
+    let mut elements = Vec::new();
+    for (i, net) in a.iter().enumerate() {
+        let weight = (i + 1) as f64;
+        let (net, c) = (net.to_string(), c.to_owned());
+        elements.push((net.clone(), Some(c.clone()), 1e-3 * weight, 1e-6 * weight));
+        elements.push((c, Some(net.clone()), 10e-3 * weight, 10e-6 * weight));
+        elements.push((net, None, 100e-3 * weight, 100e-6 * weight));
+    }
+    elements
+}
+
+/// The same elements as statements on the nets themselves
+fn star_direct(a: [&str; 3], c: &str) -> String {
+    let mut stmts = String::new();
+    for (i, net) in a.iter().enumerate() {
+        let k = i + 1;
+        stmts += &format!("        I({net}, {c}) <+ 1m*{k}*V({net}, {c}) + 1u*{k};\n");
+        stmts += &format!("        I({c}, {net}) <+ 10m*{k}*V({c}, {net}) + 10u*{k};\n");
+        stmts += &format!("        I({net}) <+ 100m*{k}*V({net}) + 100u*{k};\n");
+    }
+    format!("    analog begin\n{stmts}    end\n")
+}
+
+/// What an instance `x` of `vb_part` is in the module that has it, written by hand: `bp`
+/// from the terminal `bp` to the net `c`, `bq` between the terminals `bq`, and the bit 0 of
+/// the port as `a0`
+fn part_flat(x: &str, bp: &str, bq: [&str; 2], a0: &str, c: &str) -> String {
+    format!(
+        "    branch ({bp}, {c}) {x}__bp;\n    branch ({}, {}) {x}__bq[7:6];\n    analog begin\n        \
+         I({x}__bp[0]) <+ 1m*V({x}__bp[0]) + 1u;\n        I({x}__bp[1]) <+ 2m*V({x}__bp[1]) + \
+         2u;\n        I({x}__bq[7]) <+ 4m*V({x}__bq[7]) + 4u;\n        I({x}__bq[6]) <+ \
+         8m*V({x}__bq[6]) + 8u;\n        I({a0}, {c}) <+ 16m*V({a0}, {c}) + 16u;\n    end\n",
+        bq[0], bq[1]
+    )
+}
+
+/// The elements of an instance of `vb_part`, whose bus port has the nets `a` at its bits 0
+/// to 3: `bp[0]` from `a[1]` and `bp[1]` from `a[2]` to `c`, `bq[7]` from `a[3]` to `a[0]`,
+/// `bq[6]` from `a[2]` to `a[1]`, and the branch from `a[0]` to `c`
+fn part(a: [&str; 4], c: &str) -> Vec<Element> {
+    [(1, None, 1.0), (2, None, 2.0), (3, Some(0), 4.0), (2, Some(1), 8.0), (0, None, 16.0)]
+        .into_iter()
+        .map(|(hi, lo, weight): (usize, Option<usize>, f64)| {
+            let lo = lo.map_or(c, |lo| a[lo]);
+            (a[hi].to_owned(), Some(lo.to_owned()), 1e-3 * weight, 1e-6 * weight)
+        })
+        .collect()
+}
+
+/// The same elements as statements on the nets themselves
+fn part_direct(a: [&str; 4], c: &str) -> String {
+    let stmts: String =
+        [(a[1], c, 1), (a[2], c, 2), (a[3], a[0], 4), (a[2], a[1], 8), (a[0], c, 16)]
+            .into_iter()
+            .map(|(hi, lo, k)| format!("        I({hi}, {lo}) <+ {k}m*V({hi}, {lo}) + {k}u;\n"))
+            .collect();
+    format!("    analog begin\n{stmts}    end\n")
+}
+
+/// The bus `bus` of an instance with the range `range`, and the ties of its bits, from the
+/// bit `first` up, to `nets`: what is written behind the items of a module for a bus port
+/// that is tied
+fn ties(bus: &str, range: &str, first: i32, nets: &[String]) -> String {
+    let mut text = format!("    electrical {range} {bus};\n");
+    for (k, net) in nets.iter().enumerate() {
+        text += &format!("    analog V({bus}[{}], {net}) <+ 0;\n", first + k as i32);
+    }
+    text
+}
+
+fn nets(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
+// A module with a vector branch as the module of an instance, where the bus ports under
+// its branches are connected to the bits of one bus, in their order or against it: a bus,
+// a bus that runs the other way, a part, a part against its bus, such bits in a
+// concatenation. The instance is what its declarations and statements are in the module
+// that has it, with that part of the bus as the terminal of the branch: element k joins
+// the k-th nets from the left of the two terminals as the module of the instance declares
+// them. (Before, the instantiation was refused: "a vector branch is not supported in an
+// instance".)
+//
+// Each module is held beside the module that is written by hand without the instance, with
+// the vector branch on those parts (`branch (r[2:0], q[0:2]) x1__br;`): the same library,
+// byte for byte, and the residual of every node and every matrix entry at two operating
+// points, worked out by hand from the elements, of which there is none at a net that no
+// element joins.
+// `vb_at_bus`, `vb_at_other_way`, `vb_at_parts`, `vb_at_concat`: `vb_bank` between two
+// buses, at a bus whose range falls (`br[0]` joins `r[2]` and `q[0]`), between two parts of
+// one bus, and at the bits of buses in concatenations against their ranges.
+// `vb_at_star`: two instances of `vb_star`, whose port has a range that falls, at a bus and
+// at a part: a bus and a scalar net on either side, a bus alone, a range on the name.
+// `vb_at_part`: parts of the bus port as terminals.
+// `vb_at_two`: two instances, and an array of two, with their elements side by side.
+// `vb_at_mid` and `vb_mid`: an instance in an instance, and the module in between.
+pub fn in_an_instance() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let src = [
+        host("vb_at_bus", "    vb_bank x1(p, q);\n"),
+        host("vb_at_other_way", "    vb_bank x1(r, q);\n"),
+        host("vb_at_parts", "    vb_bank x1(s[0:2], s[5:3]);\n"),
+        host("vb_at_concat", "    vb_bank x1({r[0], r[1], r[2]}, {q[2], q[1], q[0]});\n"),
+        host("vb_at_star", "    vb_star x1(p, c);\n    vb_star x2(s[4:2], d);\n"),
+        host("vb_at_part", "    vb_part x1({s[5], s[4], s[3], s[2]}, c);\n"),
+        host(
+            "vb_at_two",
+            "    vb_bank x1(p, q);\n    vb_bank x2(q, r);\n    vb_bank y[0:1](p, r);\n",
+        ),
+        host("vb_at_mid", "    vb_mid y1(q, r);\n"),
+    ]
+    .concat();
+    let two = [
+        bank_flat("x1", "p[0:2]", "q[0:2]"),
+        bank_flat("x2", "q[0:2]", "r[2:0]"),
+        bank_flat("y_0", "p[0:2]", "r[2:0]"),
+        bank_flat("y_1", "p[0:2]", "r[2:0]"),
+    ]
+    .concat();
+    let twin = [
+        host("vb_at_bus", &bank_flat("x1", "p[0:2]", "q[0:2]")),
+        host("vb_at_other_way", &bank_flat("x1", "r[2:0]", "q[0:2]")),
+        host("vb_at_parts", &bank_flat("x1", "s[0:2]", "s[5:3]")),
+        host("vb_at_concat", &bank_flat("x1", "r[0:2]", "q[2:0]")),
+        host("vb_at_star", &(star_flat("x1", "p[0:2]", "c") + &star_flat("x2", "s[4:2]", "d"))),
+        host("vb_at_part", &part_flat("x1", "s[4:3]", ["s[2:3]", "s[5:4]"], "s[5]", "c")),
+        host("vb_at_two", &two),
+        host("vb_at_mid", &bank_flat("y1__x", "r[0:2]", "q[0:2]")),
+    ]
+    .concat();
+    // the module in between, written by hand
+    let mid = MID.replace("    vb_bank x(f[2:0], e);\n", &bank_flat("x", "f[2:0]", "e[0:2]"));
+    assert_ne!(mid, MID);
+
+    let (p, q) = (["p[0]", "p[1]", "p[2]"], ["q[0]", "q[1]", "q[2]"]);
+    let r = ["r[0]", "r[1]", "r[2]"];
+    let r_down = ["r[2]", "r[1]", "r[0]"];
+    let mut two = bank(p, q);
+    two.extend(bank(q, r_down));
+    two.extend(bank(p, r_down));
+    two.extend(bank(p, r_down));
+    let mut stars = star(p, "c");
+    stars.extend(star(["s[4]", "s[3]", "s[2]"], "d"));
+    let cases = [
+        ("vb_at_bus", bank(p, q)),
+        ("vb_at_other_way", bank(r_down, q)),
+        ("vb_at_parts", bank(["s[0]", "s[1]", "s[2]"], ["s[5]", "s[4]", "s[3]"])),
+        ("vb_at_concat", bank(r, ["q[2]", "q[1]", "q[0]"])),
+        ("vb_at_star", stars),
+        ("vb_at_part", part(["s[5]", "s[4]", "s[3]", "s[2]"], "c")),
+        ("vb_at_two", two),
+        ("vb_at_mid", bank(r, q)),
+        ("vb_mid", bank(["f[2]", "f[1]", "f[0]"], ["e[0]", "e[1]", "e[2]"])),
+    ];
+    let front = [format!("{LEAVES}{MID}"), format!("{LEAVES}{mid}")];
+    let front = [front[0].as_str(), front[1].as_str()];
+    for (what, desc, numbers) in
+        instance_twins_of_elements("inst_at", front, &src, &twin, None, &cases)?
+    {
+        // no unknown but the terminals, in the order of the ports: an instance in place
+        // adds no node
+        assert_eq!(desc.num_terminals, desc.num_nodes, "{what}");
+        assert_eq!(numbers.nodes.len(), 1 + desc.num_terminals as usize, "{what}");
+    }
+    Ok(())
+}
+
+// The same where the nets of a bus port are not a part of one bus: a concatenation of
+// other nets, bits of two buses, the bits of one bus in another order, one net at every
+// bit. The port is then a bus of the instance (`electrical [0:2] x1__a;`), each bit tied to
+// its net by a potential of zero (`analog V(x1__a[0], d) <+ 0;`), and the terminal of the
+// branch is that bus: the text that an open bus port whose flow is read has already. A
+// port that is left open is the bus of the instance without a tie.
+//
+// Each module is held beside the module that is written by hand in that tied form: the
+// same library, byte for byte. A net of an instance that is tied to its net is one node
+// with it, so the numbers of the tied module are those of the module that is written by
+// hand with the elements on the nets themselves, which is the third of each kind here:
+// the same unknowns, and at two operating points the residuals and the matrix entries
+// that the elements give.
+// `vb_tied_concat`: `vb_bank` at `{d, p[0], s[5]}`. `vb_tied_two_buses`: both ports tied.
+// `vb_tied_one_net`: `vb_star` with the net `d` at every bit: nine elements at one net.
+// `vb_tied_part`: parts of the tied port as terminals. `vb_tied_levels`: an instance in an
+// instance. `vb_tied_open`: the port `a` is left open, and its three nets are unknowns.
+pub fn in_an_instance_tied() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let src = [
+        host("vb_tied_concat", "    vb_bank x1({d, p[0], s[5]}, q);\n"),
+        host("vb_tied_two_buses", "    vb_bank x1({p[0], q[1], p[2]}, {r[2], r[0], r[1]});\n"),
+        host("vb_tied_one_net", "    vb_star x1({d, d, d}, c);\n"),
+        host("vb_tied_part", "    vb_part x1({d, p[0], s[5], p[1]}, c);\n"),
+        host("vb_tied_levels", "    vb_mid y1(q, {d, p[0], s[5]});\n"),
+        host("vb_tied_open", "    vb_bank x1(.b(q));\n"),
+    ]
+    .concat();
+    // by hand: the items of the instance, and behind them the bus of the port and its ties
+    let two_buses = bank_flat("x1", "x1__a", "x1__b")
+        + &ties("x1__a", "[0:2]", 0, &nets(&["p[0]", "q[1]", "p[2]"]))
+        + &ties("x1__b", "[0:2]", 0, &nets(&["r[2]", "r[0]", "r[1]"]));
+    let part_tied = part_flat("x1", "x1__a[1:2]", ["x1__a[3:2]", "x1__a[0:1]"], "x1__a[0]", "c")
+        + &ties("x1__a", "[0:3]", 0, &nets(&["d", "p[0]", "s[5]", "p[1]"]));
+    let concat = nets(&["d", "p[0]", "s[5]"]);
+    let twin = [
+        host(
+            "vb_tied_concat",
+            &(bank_flat("x1", "x1__a", "q[0:2]") + &ties("x1__a", "[0:2]", 0, &concat)),
+        ),
+        host("vb_tied_two_buses", &two_buses),
+        host(
+            "vb_tied_one_net",
+            &(star_flat("x1", "x1__a", "c") + &ties("x1__a", "[2:0]", 0, &nets(&["d", "d", "d"]))),
+        ),
+        host("vb_tied_part", &part_tied),
+        host(
+            "vb_tied_levels",
+            &(bank_flat("y1__x", "y1__x__a", "q[0:2]")
+                + &ties("y1__x__a", "[0:2]", 0, &nets(&["s[5]", "p[0]", "d"]))),
+        ),
+        host(
+            "vb_tied_open",
+            &(bank_flat("x1", "x1__a", "q[0:2]") + &ties("x1__a", "[0:2]", 0, &[])),
+        ),
+    ]
+    .concat();
+    // by hand: the elements on the nets themselves
+    let q = ["q[0]", "q[1]", "q[2]"];
+    let open = ["x1__a[0]", "x1__a[1]", "x1__a[2]"];
+    let direct = [
+        host("vb_tied_concat", &bank_direct(["d", "p[0]", "s[5]"], q)),
+        host("vb_tied_two_buses", &bank_direct(["p[0]", "q[1]", "p[2]"], ["r[2]", "r[0]", "r[1]"])),
+        host("vb_tied_one_net", &star_direct(["d", "d", "d"], "c")),
+        host("vb_tied_part", &part_direct(["d", "p[0]", "s[5]", "p[1]"], "c")),
+        host("vb_tied_levels", &bank_direct(["s[5]", "p[0]", "d"], q)),
+        host("vb_tied_open", &(ties("x1__a", "[0:2]", 0, &[]) + &bank_direct(open, q))),
+    ]
+    .concat();
+    let mid = MID.replace("    vb_bank x(f[2:0], e);\n", &bank_flat("x", "f[2:0]", "e[0:2]"));
+    assert_ne!(mid, MID);
+
+    let cases = [
+        ("vb_tied_concat", bank(["d", "p[0]", "s[5]"], q)),
+        ("vb_tied_two_buses", bank(["p[0]", "q[1]", "p[2]"], ["r[2]", "r[0]", "r[1]"])),
+        ("vb_tied_one_net", star(["d", "d", "d"], "c")),
+        ("vb_tied_part", part(["d", "p[0]", "s[5]", "p[1]"], "c")),
+        ("vb_tied_levels", bank(["s[5]", "p[0]", "d"], q)),
+        ("vb_tied_open", bank(open, q)),
+    ];
+    let front = [format!("{LEAVES}{MID}"), format!("{LEAVES}{mid}")];
+    let front = [front[0].as_str(), front[1].as_str()];
+    for (what, desc, numbers) in
+        instance_twins_of_elements("inst_tied", front, &src, &twin, Some(&direct), &cases)?
+    {
+        // The unknowns of the simulator are the terminals: every net of the instance that
+        // is tied is one node with its net. The three nets of the open port are unknowns.
+        let own = if what.contains("vb_tied_open") { 3 } else { 0 };
+        assert_eq!(numbers.nodes.len(), 1 + desc.num_terminals as usize + own, "{what}");
+        if own == 3 {
+            assert_eq!(numbers.nodes[numbers.nodes.len() - 3..], open, "{what}");
+        }
+    }
+    Ok(())
+}
+
+// Buses of 1, 2, 3, 8 and 64 nets, in a port whose range rises (`vb_w8u`) and in one whose
+// range falls (`vb_w8d`): a bank of conductances from the bus port to a scalar port, in a
+// loop. Element i, counted from the left of the port, has 10^((i % 7) - 6) S, six decades
+// from 1 uS to 1 S, and a source of (i + 1) nA.
+// In place (`vb_at_w8u`, `vb_at_w8d`): the port with the rising range at a part that is
+// written against its bus (`p[7:0]`), the one with the falling range at the bus.
+// Tied (`vb_tied_w8u`, `vb_tied_w8d`): at a concatenation of the bits of the bus but the
+// last one and the net `d` (for one net: at `d`).
+// Each beside the module written by hand, as in [`in_an_instance`] and
+// [`in_an_instance_tied`]: the same library, and the numbers worked out by hand.
+pub fn in_an_instance_sizes() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let host = |name: &str, n: usize, items: &str| {
+        format!(
+            "\nmodule {name}(p, c, d);\n    inout [0:{0}] p;\n    inout c, d;\n    \
+             electrical [0:{0}] p;\n    electrical c, d;\n{items}endmodule\n",
+            n - 1
+        )
+    };
+    // what an instance `x1` of a bank is in the module that has it, by hand
+    let flat = |n: usize, terminal: &str| {
+        format!(
+            "    branch ({terminal}, c) x1__bs;\n    genvar x1__i;\n    analog for (x1__i = 0; \
+             x1__i < {n}; x1__i = x1__i + 1)\n        I(x1__bs[x1__i]) <+ pow(10.0, (x1__i % 7) - \
+             6)*V(x1__bs[x1__i]) + 1n*(x1__i + 1);\n"
+        )
+    };
+    // element i from the net `nets[i]` to `c`
+    let elements = |nets: &[String]| -> Vec<Element> {
+        nets.iter()
+            .enumerate()
+            .map(|(i, net)| {
+                let g = 10f64.powi((i % 7) as i32 - 6);
+                (net.clone(), Some("c".to_owned()), g, 1e-9 * (i + 1) as f64)
+            })
+            .collect()
+    };
+    let on_the_nets = |nets: &[String]| {
+        let stmts: String = nets
+            .iter()
+            .enumerate()
+            .map(|(i, net)| {
+                format!(
+                    "        I({net}, c) <+ pow(10.0, ({i} % 7) - 6)*V({net}, c) + 1n*({i} + 1);\n"
+                )
+            })
+            .collect();
+        format!("    analog begin\n{stmts}    end\n")
+    };
+
+    let mut leaves = String::new();
+    let (mut src, mut twin) = (String::new(), String::new());
+    let (mut tied_src, mut tied_twin, mut direct) = (String::new(), String::new(), String::new());
+    let (mut cases, mut tied_cases) = (Vec::new(), Vec::new());
+    let mut names = Vec::new();
+    for n in [1usize, 2, 3, 8, 64] {
+        for down in [false, true] {
+            let leaf = format!("vb_w{n}{}", if down { 'd' } else { 'u' });
+            let range = if down { format!("[{}:0]", n - 1) } else { format!("[0:{}]", n - 1) };
+            leaves += &format!(
+                "\nmodule {leaf}(a, c);\n    inout {range} a;\n    inout c;\n    \
+                 electrical {range} a;\n    electrical c;\n    branch (a, c) bs;\n    genvar i;\n    \
+                 analog for (i = 0; i < {n}; i = i + 1)\n        I(bs[i]) <+ pow(10.0, (i % 7) - \
+                 6)*V(bs[i]) + 1n*(i + 1);\nendmodule\n"
+            );
+            let bits: Vec<String> = (0..n).map(|k| format!("p[{k}]")).collect();
+            let against: Vec<String> = bits.iter().rev().cloned().collect();
+
+            // in place: the nets from the left of the port, and the part that they are
+            let (conn, part, at) = match down {
+                false => (format!("p[{}:0]", n - 1), format!("p[{}:0]", n - 1), against),
+                true => ("p".to_owned(), format!("p[0:{}]", n - 1), bits.clone()),
+            };
+            let name = format!("vb_at_{}", &leaf[3..]);
+            src += &host(&name, n, &format!("    {leaf} x1({conn}, c);\n"));
+            twin += &host(&name, n, &flat(n, &part));
+            cases.push((name, elements(&at)));
+
+            // tied: the bits of the bus but the last one, and the net `d`
+            let mut at = bits[..n - 1].to_vec();
+            at.push("d".to_owned());
+            // the net of the bit k of the port, from its lowest bit up
+            let by_bit: Vec<String> = match down {
+                false => at.clone(),
+                true => at.iter().rev().cloned().collect(),
+            };
+            let name = format!("vb_tied_{}", &leaf[3..]);
+            let conn = format!("{{{}}}", at.join(", "));
+            tied_src += &host(&name, n, &format!("    {leaf} x1({conn}, c);\n"));
+            let by_hand = flat(n, "x1__a") + &ties("x1__a", &range, 0, &by_bit);
+            tied_twin += &host(&name, n, &by_hand);
+            direct += &host(&name, n, &on_the_nets(&at));
+            tied_cases.push((name, elements(&at)));
+            names.push(leaf);
+        }
+    }
+    assert_eq!(names.len(), 10);
+
+    let cases: Vec<(&str, Vec<Element>)> =
+        cases.iter().map(|(name, elements)| (name.as_str(), elements.clone())).collect();
+    let front = [leaves.as_str(), leaves.as_str()];
+    for (what, desc, numbers) in
+        instance_twins_of_elements("inst_at_sizes", front, &src, &twin, None, &cases)?
+    {
+        // the bits of the bus, `c` and `d`, and no other unknown
+        assert_eq!(desc.num_terminals, desc.num_nodes, "{what}");
+        assert_eq!(numbers.nodes.len(), 1 + desc.num_terminals as usize, "{what}");
+    }
+    let tied_cases: Vec<(&str, Vec<Element>)> =
+        tied_cases.iter().map(|(name, elements)| (name.as_str(), elements.clone())).collect();
+    for (what, desc, numbers) in instance_twins_of_elements(
+        "inst_tied_sizes",
+        front,
+        &tied_src,
+        &tied_twin,
+        Some(&direct),
+        &tied_cases,
+    )? {
+        // every net of the instance is one node with the net that it is tied to
+        assert_eq!(numbers.nodes.len(), 1 + desc.num_terminals as usize, "{what}");
+    }
+    Ok(())
+}
+
+// A potential contribution to the elements of a vector branch of an instance: the flow of
+// an element is an unknown of the module that has the instance, with the name of the
+// element of the instance: `flow(x1__bv[0])`.
+// `vb_at_vsrc`: the bus port at a part of a bus, in place. `vb_tied_vsrc`: at a
+// concatenation of two nets, tied. Each beside the module written by hand: the same
+// library, and by hand the flow of element k, which leaves its net of the bus port and
+// enters `d`, and its equation, 0.25*(k + 1) V + (k + 1) kOhm * I(bv[k]) - V(bv[k]).
+pub fn potential_in_an_instance() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const LEAF: &str = r#"
+module vb_vsrc(a, c);
+    inout [0:1] a;
+    inout c;
+    electrical [0:1] a;
+    electrical c;
+    branch (a, c) bv;
+    analog begin
+        V(bv[0]) <+ 0.25 + 1k*I(bv[0]);
+        V(bv[1]) <+ 0.5 + 2k*I(bv[1]);
+    end
+endmodule
+"#;
+    let flat = |terminal: &str| {
+        format!(
+            "    branch ({terminal}, d) x1__bv;\n    analog begin\n        V(x1__bv[0]) <+ 0.25 + \
+             1k*I(x1__bv[0]);\n        V(x1__bv[1]) <+ 0.5 + 2k*I(x1__bv[1]);\n    end\n"
+        )
+    };
+    let src = host("vb_at_vsrc", "    vb_vsrc x1(s[4:5], d);\n")
+        + &host("vb_tied_vsrc", "    vb_vsrc x1({c, p[1]}, d);\n");
+    let twin = host("vb_at_vsrc", &flat("s[4:5]"))
+        + &host(
+            "vb_tied_vsrc",
+            &(flat("x1__a") + &ties("x1__a", "[0:1]", 0, &nets(&["c", "p[1]"]))),
+        );
+    let check = |name: &str, what: &str, numbers: &Numbers, point: usize| {
+        let at = if name == "vb_at_vsrc" { ["s[4]", "s[5]"] } else { ["c", "p[1]"] };
+        let d = numbers.index("d");
+        let mut into_d = 0.0;
+        let mut matrix = numbers.matrix();
+        for (k, net) in at.into_iter().enumerate() {
+            let (net, flow) = (numbers.index(net), numbers.index(&format!("flow(x1__bv[{k}])")));
+            let current = potential_at(flow, point);
+            // the flow of the element leaves its net of the bus port
+            assert_eq!(numbers.residual(net), (current, 0.0), "{what}: at the net of bv[{k}]");
+            into_d += current;
+            let (volts, ohms) = (0.25 * (k + 1) as f64, 1e3 * (k + 1) as f64);
+            let across = potential_at(net, point) - potential_at(d, point);
+            let (resist, react) = numbers.residual(flow);
+            let equation = volts + ohms * current - across;
+            assert!(close(resist, equation), "{what}: the equation of bv[{k}] is {resist:e}");
+            assert_eq!(react, 0.0, "{what}: the equation of bv[{k}]");
+            for (row, column, expected) in [
+                (net, flow, 1.0),
+                (d, flow, -1.0),
+                (flow, net, -1.0),
+                (flow, d, 1.0),
+                (flow, flow, ohms),
+            ] {
+                let entry = matrix.remove(&(row, column));
+                assert_eq!(entry, Some((expected, 0.0)), "{what}: an entry of bv[{k}]");
+            }
+        }
+        assert_eq!(numbers.residual(d), (-into_d, 0.0), "{what}: at d");
+        assert!(matrix.is_empty(), "{what}: more matrix entries than those of the elements");
+    };
+    let names = ["vb_at_vsrc", "vb_tied_vsrc"];
+    for (what, desc, numbers) in
+        instance_twins("inst_vsrc", [LEAF, LEAF], &src, &twin, None, &names, &check)?
+    {
+        // the terminals, and behind them the flows of the two elements: the unknowns of the
+        // simulator. The descriptor of the tied module has the two nets of the bus of the
+        // instance as well, each of which is one node with the net that it is tied to.
+        let tied = if what.contains("vb_tied_vsrc") { 2 } else { 0 };
+        assert_eq!(desc.num_nodes, desc.num_terminals + 2 + tied, "{what}");
+        assert_eq!(numbers.nodes.len(), 1 + desc.num_terminals as usize + 2, "{what}");
+        let flows = &numbers.nodes[numbers.nodes.len() - 2..];
+        assert_eq!(flows, ["flow(x1__bv[0])", "flow(x1__bv[1])"], "{what}");
+    }
+    Ok(())
+}
+
+// A bus port whose discipline has no potential cannot be tied to its nets: the tie is a
+// potential of zero. A module with a vector branch at such a port is the module of an
+// instance where the port is connected to a part of one bus (`vb_at_current`, beside the
+// module written by hand: `I(bg[0]) <+ V(c)` enters the leftmost net of the port, `p[1]`).
+// Where the connection needs the tie (two nets in a concatenation) the instance is refused
+// at the instantiation, once, with the branch, its module and the port, and no library is
+// written, with `-s` and without. (Before, every instance of a module with a vector branch
+// was refused there: "a vector branch is not supported in an instance".)
 pub fn refused_in_an_instance() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
     }
 
-    const SRC: &str = r#"`include "disciplines.vams"
-module vb_leaf(a, b);
-    inout [0:1] a, b;
-    electrical [0:1] a, b;
-    branch (a, b) br;
+    const LEAF: &str = r#"
+module vb_leaf(a, c);
+    inout [0:1] a;
+    inout c;
+    current [0:1] a;
+    electrical c;
+    branch (a) bg;
     analog begin
-        I(br[0]) <+ 1m*V(br[0]);
-        I(br[1]) <+ 2m*V(br[1]);
+        I(bg[0]) <+ 1m*V(c);
+        I(bg[1]) <+ 2m*V(c);
     end
 endmodule
-
-module vb_top(a, b);
-    inout [0:1] a, b;
-    electrical [0:1] a, b;
-    vb_leaf x1(a[1:0], b);
-endmodule
 "#;
-    for compact in [true, false] {
-        let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
-            .join(format!("openvaf_vector_branch_instance_{compact}.va"));
-        std::fs::write(&root_file, SRC)?;
-        let lib_file = root_file.with_extension("osdi");
-        let _ = std::fs::remove_file(&lib_file);
-        let said = refusal(&root_file, compact).unwrap_or_else(|| {
-            panic!("compact={compact}: the instance of vb_leaf is not refused at the instantiation")
-        });
-        let what = format!("compact={compact}: {said}");
-        assert!(said.contains("vector branch"), "{what}");
-        assert!(said.contains("'br'") && said.contains("'vb_leaf'"), "{what}");
-        assert!(said.contains("not supported"), "{what}");
-        assert_eq!(said.matches("-->").count(), 1, "{what}");
-        let line =
-            1 + SRC.lines().position(|line| line.trim() == "vb_leaf x1(a[1:0], b);").unwrap();
-        assert!(said.contains(&format!("--> {root_file}:{line}:")), "{what}");
-        assert!(!lib_file.exists(), "{what}");
-    }
-    Ok(())
+    let top = |name: &str, items: &str| {
+        format!(
+            "\nmodule {name}(p, c, d, e);\n    inout [0:1] p;\n    inout c, d, e;\n    \
+             current [0:1] p;\n    current d, e;\n    electrical c;\n{items}endmodule\n"
+        )
+    };
+    let by_hand = "    branch (p[1:0]) x1__bg;\n    analog begin\n        I(x1__bg[0]) <+ \
+                   1m*V(c);\n        I(x1__bg[1]) <+ 2m*V(c);\n    end\n";
+    let check = |_: &str, what: &str, numbers: &Numbers, point: usize| {
+        let [p0, p1, c] = ["p[0]", "p[1]", "c"].map(|node| numbers.index(node));
+        // 1 mS times V(c) leaves `p[1]` for the ground, 2 mS times V(c) leaves `p[0]`
+        for (node, g) in [(p1, 1e-3), (p0, 2e-3)] {
+            let (resist, react) = numbers.residual(node);
+            let by_hand = g * potential_at(c, point);
+            assert!(close(resist, by_hand), "{what}: at {} {resist:e}", numbers.nodes[node]);
+            assert_eq!(react, 0.0, "{what}: at {}", numbers.nodes[node]);
+        }
+        let matrix = numbers.matrix();
+        assert_eq!(matrix.keys().copied().collect::<Vec<_>>(), [(p0, c), (p1, c)], "{what}");
+        assert!(close(matrix[&(p0, c)].0, 2e-3) && close(matrix[&(p1, c)].0, 1e-3), "{what}");
+        for node in ["c", "d", "e"] {
+            assert_eq!(numbers.residual(numbers.index(node)), (0.0, 0.0), "{what}: at {node}");
+        }
+    };
+    instance_twins(
+        "inst_at_current",
+        [LEAF, LEAF],
+        &top("vb_at_current", "    vb_leaf x1(p[1:0], c);\n"),
+        &top("vb_at_current", by_hand),
+        None,
+        &["vb_at_current"],
+        &check,
+    )?;
+
+    let src = format!(
+        "`include \"disciplines.vams\"{LEAF}{}",
+        top("vb_top", "    vb_leaf x1({d, e}, c);\n")
+    );
+    let said = ["vector branch 'bg'", "'vb_leaf'", "port 'a'", "no potential", "'x1'"];
+    refused_at_the_instantiation("inst_refused", &src, &said)
 }
 
-/// A module `vb_leaf` with a vector branch `branch` that the module `vb_top` has an
-/// instance of, in `src`: the instance is refused at the instantiation, once, with the
-/// branch and its module, and no library is written, with `-s` and without. (An instance
-/// of a module with a vector branch is not supported: [`refused_in_an_instance`].)
-fn refused_at_the_instantiation(file: &str, src: &str, branch: &str) -> Result<()> {
+/// A module `vb_leaf` that the module `vb_top` has an instance `x1` of, in `src`: the
+/// instance is refused at the instantiation, once, with every part of `said`, and no
+/// library is written, with `-s` and without. It is not said that a vector branch is not
+/// supported in an instance.
+fn refused_at_the_instantiation(file: &str, src: &str, said: &[&str]) -> Result<()> {
     for compact in [true, false] {
         let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
             .join(format!("openvaf_vector_branch_{file}_{compact}.va"));
         std::fs::write(&root_file, src)?;
         let lib_file = root_file.with_extension("osdi");
         let _ = std::fs::remove_file(&lib_file);
-        let said = std::panic::catch_unwind(|| refusal(&root_file, compact))
+        let error = std::panic::catch_unwind(|| refusal(&root_file, compact))
             .unwrap_or_else(|_| panic!("compact={compact} {file}: the compiler panics"))
             .unwrap_or_else(|| {
                 panic!("compact={compact}: the instance of vb_leaf is not refused at the instantiation")
             });
-        let what = format!("compact={compact}: {said}");
-        assert!(said.contains("vector branch"), "{what}");
-        assert!(said.contains(&format!("'{branch}'")) && said.contains("'vb_leaf'"), "{what}");
-        assert!(said.contains("not supported"), "{what}");
-        assert_eq!(said.matches("-->").count(), 1, "{what}");
+        let what = format!("compact={compact}: {error}");
+        for part in said {
+            assert!(error.contains(part), "{part}: {what}");
+        }
+        assert!(!error.contains("not supported in an instance"), "{what}");
+        assert_eq!(error.matches("-->").count(), 1, "{what}");
         let line = 1 + src.lines().position(|line| line.trim().starts_with("vb_leaf x1(")).unwrap();
-        assert!(said.contains(&format!("--> {root_file}:{line}:")), "{what}");
+        assert!(error.contains(&format!("--> {root_file}:{line}:")), "{what}");
         assert!(!lib_file.exists(), "{what}");
     }
     Ok(())
+}
+
+// An element of a vector branch of an instance whose two ends are the two nets of one tie.
+// The port `a` of `vb_loop` at `{q[0], d}` is a bus of the instance, whose bit `x1__a[0]` is
+// tied to `q[0]`, and the port `b` at `q` is in place: `br[0]` joins `x1__a[0]` and `q[0]`.
+//
+// This test holds one thing: the module with the instance has the library of the tied text
+// written by hand, byte for byte, with `-s` and without. It holds no number of that module.
+// The flow of such an element, where it has a potential contribution, is lost behind the
+// flattening today, for the text written by hand as for the instance: the two nets of a
+// tie are one node, and the flow of a branch across them is no unknown (`I(br[0])` reads
+// zero, where the same elements on the nets themselves have the unknown `flow(br[0])`).
+// That is a limit of the back end that is known and not pinned here, neither as the number
+// that is read today nor as the one that is right.
+pub fn in_an_instance_across_a_tie() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const LEAF: &str = r#"
+module vb_loop(a, b, c);
+    inout [0:1] a, b;
+    inout c;
+    electrical [0:1] a, b;
+    electrical c;
+    branch (a, b) br;
+    analog begin
+        V(br[0]) <+ 2k*I(br[0]) + 2m;
+        I(br[1]) <+ 1m*V(br[1]);
+        I(c) <+ 3*I(br[0]);
+    end
+endmodule
+"#;
+    let top = |items: &str| {
+        format!(
+            "\nmodule vb_across(q, c, d);\n    inout [0:1] q;\n    inout c, d;\n    \
+             electrical [0:1] q;\n    electrical c, d;\n{items}endmodule\n"
+        )
+    };
+    let by_hand = "    branch (x1__a, q[0:1]) x1__br;\n    analog begin\n        V(x1__br[0]) <+ \
+                   2k*I(x1__br[0]) + 2m;\n        I(x1__br[1]) <+ 1m*V(x1__br[1]);\n        I(c) \
+                   <+ 3*I(x1__br[0]);\n    end\n"
+        .to_owned()
+        + &ties("x1__a", "[0:1]", 0, &nets(&["q[0]", "d"]));
+    let src = format!("{LEAF}{}{KEEPER}", top("    vb_loop x1({q[0], d}, q, c);\n"));
+    let twin = format!("{LEAF}{}{KEEPER}", top(&by_hand));
+    for compact in [false, true] {
+        let lib = library("inst_across", &src, compact)?
+            .unwrap_or_else(|said| panic!("compact={compact} with the instance: {said}"));
+        let twin_lib = library("inst_across_ref", &twin, compact)?
+            .unwrap_or_else(|said| panic!("compact={compact} written by hand: {said}"));
+        assert!(
+            lib == twin_lib,
+            "compact={compact}: the library ({} bytes) is not that of the module written by hand \
+             ({} bytes)",
+            lib.len(),
+            twin_lib.len()
+        );
+    }
+    Ok(())
+}
+
+// A net of the module that has the instance with the name `refused`, which is the word that
+// the flattening writes for the net of a connection that it has refused: a net as any other.
+// `vb_refused_tied`: `vb_bank` at `{refused, p[0], refused}`, tied. `vb_refused_at`: at a
+// part of a bus of that name, against its range, in place. `vb_refused_open`: the port `a`
+// left open beside that bus. Each beside the module written by hand, as in
+// [`in_an_instance`] and [`in_an_instance_tied`]: the same library, and the numbers worked
+// out by hand.
+// Then a bus port without a potential at `{refused, e}`: refused at the instantiation,
+// once, as it is at `{d, e}` ([`refused_in_an_instance`]). (Before, that error was not said
+// for a net of this name, and the errors were those of the flattened text.)
+pub fn net_named_refused() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // `refused` is a net, or a bus of the range `range`
+    let host = |name: &str, range: &str, items: &str| {
+        format!(
+            "\nmodule {name}(p, q, refused);\n    inout [0:2] p, q;\n    inout {range}refused;\n    \
+             electrical [0:2] p, q;\n    electrical {range}refused;\n{items}endmodule\n"
+        )
+    };
+    let src = [
+        host("vb_refused_tied", "", "    vb_bank x1({refused, p[0], refused}, q);\n"),
+        host("vb_refused_at", "[0:2] ", "    vb_bank x1(refused[2:0], q);\n"),
+        host("vb_refused_open", "[0:2] ", "    vb_bank x1(.b(refused));\n"),
+    ]
+    .concat();
+    let tied = nets(&["refused", "p[0]", "refused"]);
+    let twin = [
+        host(
+            "vb_refused_tied",
+            "",
+            &(bank_flat("x1", "x1__a", "q[0:2]") + &ties("x1__a", "[0:2]", 0, &tied)),
+        ),
+        host("vb_refused_at", "[0:2] ", &bank_flat("x1", "refused[2:0]", "q[0:2]")),
+        host(
+            "vb_refused_open",
+            "[0:2] ",
+            &(bank_flat("x1", "x1__a", "refused[0:2]") + &ties("x1__a", "[0:2]", 0, &[])),
+        ),
+    ]
+    .concat();
+    let q = ["q[0]", "q[1]", "q[2]"];
+    let bits = ["refused[0]", "refused[1]", "refused[2]"];
+    let against = ["refused[2]", "refused[1]", "refused[0]"];
+    let open = ["x1__a[0]", "x1__a[1]", "x1__a[2]"];
+    let direct = [
+        host("vb_refused_tied", "", &bank_direct(["refused", "p[0]", "refused"], q)),
+        host("vb_refused_at", "[0:2] ", &bank_direct(against, q)),
+        host(
+            "vb_refused_open",
+            "[0:2] ",
+            &(ties("x1__a", "[0:2]", 0, &[]) + &bank_direct(open, bits)),
+        ),
+    ]
+    .concat();
+    let cases = [
+        ("vb_refused_tied", bank(["refused", "p[0]", "refused"], q)),
+        ("vb_refused_at", bank(against, q)),
+        ("vb_refused_open", bank(open, bits)),
+    ];
+    for (what, desc, numbers) in instance_twins_of_elements(
+        "inst_refused_net",
+        [LEAVES, LEAVES],
+        &src,
+        &twin,
+        Some(&direct),
+        &cases,
+    )? {
+        // the terminals, and the three nets of the port that is left open
+        let own = if what.contains("vb_refused_open") { 3 } else { 0 };
+        assert_eq!(numbers.nodes.len(), 1 + desc.num_terminals as usize + own, "{what}");
+    }
+
+    let src = "`include \"disciplines.vams\"\nmodule vb_leaf(a, c);\n    inout [0:1] a;\n    \
+               inout c;\n    current [0:1] a;\n    electrical c;\n    branch (a) bg;\n    analog \
+               begin\n        I(bg[0]) <+ 1m*V(c);\n        I(bg[1]) <+ 2m*V(c);\n    end\n\
+               endmodule\n\nmodule vb_top(p, c, e, refused);\n    inout [0:1] p;\n    inout c, e, \
+               refused;\n    current [0:1] p;\n    current e, refused;\n    electrical c;\n    \
+               vb_leaf x1({refused, e}, c);\nendmodule\n";
+    let said = ["vector branch 'bg'", "'vb_leaf'", "port 'a'", "no potential", "'x1'"];
+    refused_at_the_instantiation("inst_refused_net_e7", src, &said)
 }
 
 // The rest of the declaration (Syntax 3-9): a part of a bus as a terminal
@@ -1988,8 +2920,8 @@ endmodule
 // name of the branch, a part of a bus as a terminal, a bit that a constant expression
 // selects. (Each was refused before: [`not_supported`] has what still is.)
 //
-// A module with such a vector branch is a module with a vector branch: an instance of it is
-// refused at the instantiation, as that of any module with one is.
+// A module with such a vector branch is the module of an instance as any module with a
+// vector branch is: the instance is the branch on the nets of the module that has it.
 pub fn declaration_forms() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -2007,24 +2939,44 @@ pub fn declaration_forms() -> Result<()> {
     let wrong = outcomes("declaration_forms", &cases, true)?;
     assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), 2 * cases.len(), wrong.join("\n"));
 
-    const IN_AN_INSTANCE: &str = r#"`include "disciplines.vams"
+    // An instance of a module with such a branch is that branch on the nets of the module
+    // that has the instance, with its range: `br[2]` joins the leftmost nets of the two
+    // parts, `a[0]` and `b[2]`, and `br[1]` joins `a[1]` and `b[1]`. The module is held
+    // beside the module that is written by hand, as in [`in_an_instance`]: the same library,
+    // byte for byte, and the numbers of the two elements at two operating points.
+    const LEAF: &str = r#"
 module vb_leaf(a, b);
     inout [0:2] a, b;
     electrical [0:2] a, b;
     branch (a[0:1], b[2:1]) br[2:1];
     analog begin
-        I(br[2]) <+ 1m*V(br[2]);
-        I(br[1]) <+ 2m*V(br[1]);
+        I(br[2]) <+ 1m*V(br[2]) + 1u;
+        I(br[1]) <+ 2m*V(br[1]) + 2u;
     end
 endmodule
-
-module vb_top(a, b);
-    inout [0:2] a, b;
-    electrical [0:2] a, b;
-    vb_leaf x1(a, b);
-endmodule
 "#;
-    refused_at_the_instantiation("declaration_forms_instance", IN_AN_INSTANCE, "br")
+    let top = |items: &str| {
+        format!(
+            "\nmodule vb_top(a, b);\n    inout [0:2] a, b;\n    electrical [0:2] a, \
+             b;\n{items}endmodule\n"
+        )
+    };
+    let by_hand = "    branch (a[0:1], b[2:1]) x1__br[2:1];\n    analog begin\n        \
+                   I(x1__br[2]) <+ 1m*V(x1__br[2]) + 1u;\n        I(x1__br[1]) <+ \
+                   2m*V(x1__br[1]) + 2u;\n    end\n";
+    let elements: Vec<Element> = vec![
+        (bit("a", 0), Some(bit("b", 2)), 1e-3, 1e-6),
+        (bit("a", 1), Some(bit("b", 1)), 2e-3, 2e-6),
+    ];
+    instance_twins_of_elements(
+        "declaration_forms_instance",
+        [LEAF, LEAF],
+        &top("    vb_leaf x1(a, b);\n"),
+        &top(by_hand),
+        None,
+        &[("vb_top", elements)],
+    )?;
+    Ok(())
 }
 
 // The branch of a bus port (3.12.1): "A port branch is a vector branch if the port
@@ -2043,9 +2995,9 @@ endmodule
 // descriptor and the numbers of its twin: the value that `I(pb[k])` reads is the value
 // that `I(<t[i]>)` reads.
 //
-// A module that declares the branch and does not use it compiles. A module with the branch
-// of a bus port is a module with a vector branch: an instance of it is refused at the
-// instantiation, as that of any module with one is.
+// A module that declares the branch and does not use it compiles. In an instance, the flow
+// of an element is the flow into that bit of the port of the instance: what `I(<t[i]>)`
+// reads there.
 pub fn port_branch_of_a_bus_port() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -2170,19 +3122,22 @@ endmodule
     let wrong = outcomes("port_branch", &unused, true)?;
     assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), 2 * unused.len(), wrong.join("\n"));
 
-    const IN_AN_INSTANCE: &str = r#"`include "disciplines.vams"
-module vb_leaf(t, c);
-    inout [0:1] t;
-    inout c;
-    electrical [0:1] t;
-    electrical c;
-    branch (<t>) pb;
-    analog begin
-        I(t[0], t[1]) <+ 1m*V(t[0], t[1]);
-        I(c) <+ 2.0*I(pb[0]);
-    end
-endmodule
-
+    // An instance of a module with the branch of a bus port is the instance of the module
+    // that reads the flow into the bit with the port access function: the file compiles to
+    // the library of the file whose `vb_leaf` reads `I(<t[0]>)`, byte for byte, with `-s`
+    // and without. That flow is the flow of the tie of the bit to its net: an unknown of
+    // `vb_top` with the name `flow(x1__flow__t__0)`. By hand, at two operating points: the
+    // flow leaves `a[0]` and enters the bit `x1__t[0]`, from where 1 mS leads to `a[1]`,
+    // twice the flow leaves `b`, and the equation of the flow is the potential of zero of
+    // the tie.
+    let leaf = |branch: &str, reads: &str| {
+        format!(
+            "\nmodule vb_leaf(t, c);\n    inout [0:1] t;\n    inout c;\n    electrical [0:1] \
+             t;\n    electrical c;\n{branch}    analog begin\n        I(t[0], t[1]) <+ 1m*V(t[0], \
+             t[1]);\n        I(c) <+ 2.0*I({reads});\n    end\nendmodule\n"
+        )
+    };
+    const TOP: &str = r#"
 module vb_top(a, b);
     inout [0:1] a;
     inout b;
@@ -2191,5 +3146,272 @@ module vb_top(a, b);
     vb_leaf x1(a, b);
 endmodule
 "#;
-    refused_at_the_instantiation("port_branch_instance", IN_AN_INSTANCE, "pb")
+    let check = |_: &str, what: &str, numbers: &Numbers, point: usize| {
+        let at = |k: usize| potential_at(k, point);
+        let unknowns = ["a[0]", "a[1]", "b", "x1__t[0]", "flow(x1__flow__t__0)"];
+        assert_eq!(numbers.nodes.len(), 1 + unknowns.len(), "{what}: {:?}", numbers.nodes);
+        let [a0, a1, b, t0, flow] = unknowns.map(|node| numbers.index(node));
+        let through = 1e-3 * (at(t0) - at(a1));
+        let by_hand = [
+            (a0, at(flow)),
+            (t0, through - at(flow)),
+            (a1, -through),
+            (b, 2.0 * at(flow)),
+            (flow, at(t0) - at(a0)),
+        ];
+        for (node, value) in by_hand {
+            let (resist, react) = numbers.residual(node);
+            let node = &numbers.nodes[node];
+            assert!(close(resist, value), "{what}: at {node} {resist:e}, by hand {value:e}");
+            assert_eq!(react, 0.0, "{what}: at {node}");
+        }
+        let mut matrix = numbers.matrix();
+        for (row, column, value) in [
+            (a0, flow, 1.0),
+            (t0, flow, -1.0),
+            (t0, t0, 1e-3),
+            (t0, a1, -1e-3),
+            (a1, t0, -1e-3),
+            (a1, a1, 1e-3),
+            (b, flow, 2.0),
+            (flow, a0, -1.0),
+            (flow, t0, 1.0),
+        ] {
+            let entry = matrix.remove(&(row, column));
+            let (row, column) = (&numbers.nodes[row], &numbers.nodes[column]);
+            assert!(
+                matches!(entry, Some((found, react)) if close(found, value) && react == 0.0),
+                "{what}: ({row}, {column}) is {entry:?}, by hand {value:e}"
+            );
+        }
+        assert!(matrix.is_empty(), "{what}: more matrix entries than by hand: {matrix:?}");
+    };
+    let front = [leaf("    branch (<t>) pb;\n", "pb[0]"), leaf("", "<t[0]>")];
+    let front = [front[0].as_str(), front[1].as_str()];
+    instance_twins("port_branch_instance", front, TOP, TOP, None, &["vb_top"], &check)?;
+    Ok(())
+}
+
+/// Holds the numbers of a module at the operating point `point` against what is worked out
+/// by hand from its conductances (`g` from the net `hi` to the net `lo`) and from one flow
+/// that is an unknown: the flow `flow` of a branch with a potential of zero that leaves the
+/// net `from` and enters the net `into`, and `weight` times that flow, which leaves the net
+/// `at`. The residual of every unknown, and the matrix entries, of which there is no other.
+fn holds_with_a_flow(
+    what: &str,
+    numbers: &Numbers,
+    point: usize,
+    conductances: &[(String, String, f64)],
+    [flow, from, into]: [&str; 3],
+    (weight, at): (f64, &str),
+) {
+    let value = |k: usize| potential_at(k, point);
+    let mut residual = vec![0.0; numbers.nodes.len()];
+    let mut matrix: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    for (hi, lo, g) in conductances {
+        let (hi, lo) = (numbers.index(hi), numbers.index(lo));
+        let current = g * (value(hi) - value(lo));
+        residual[hi] += current;
+        residual[lo] -= current;
+        for (row, column, sign) in [(hi, hi, 1.0), (hi, lo, -1.0), (lo, hi, -1.0), (lo, lo, 1.0)] {
+            *matrix.entry((row, column)).or_insert(0.0) += sign * g;
+        }
+    }
+    let [flow, from, into, at] = [flow, from, into, at].map(|node| numbers.index(node));
+    for (node, times) in [(from, 1.0), (into, -1.0), (at, weight)] {
+        residual[node] += times * value(flow);
+        *matrix.entry((node, flow)).or_insert(0.0) += times;
+    }
+    // the equation of the flow is the potential of zero of its branch
+    residual[flow] = value(into) - value(from);
+    matrix.insert((flow, into), 1.0);
+    matrix.insert((flow, from), -1.0);
+
+    for (k, node) in numbers.nodes.iter().enumerate().skip(1) {
+        let (resist, react) = numbers.residual(k);
+        assert!(
+            close(resist, residual[k]),
+            "{what}: the residual of {node} is {resist:e}, by hand {:e}",
+            residual[k]
+        );
+        assert_eq!(react, 0.0, "{what}: the reactive residual of {node}");
+    }
+    let found = numbers.matrix();
+    let name = |&(row, column): &(usize, usize)| {
+        format!("({}, {})", numbers.nodes[row], numbers.nodes[column])
+    };
+    assert_eq!(
+        found.keys().map(name).collect::<Vec<_>>(),
+        matrix.keys().map(name).collect::<Vec<_>>(),
+        "{what}: the matrix entries are those that are worked out by hand"
+    );
+    for (entry, by_hand) in &matrix {
+        let (resist, react) = found[entry];
+        assert!(
+            close(resist, *by_hand),
+            "{what}: {} is {resist:e}, by hand {by_hand:e}",
+            name(entry)
+        );
+        assert_eq!(react, 0.0, "{what}: the reactive part of {}", name(entry));
+    }
+}
+
+// An element of the branch of a bus port of an instance that a path reads and the module of
+// the instance does not (`I(x1.po[1])`, where `vb_sense3` declares `branch (<o>) po;` and
+// reads nothing). The path counts as a read of that element: its bit of the port is behind
+// a branch with a potential of zero, as it is where the module of the instance reads the
+// element itself, and the path is the flow of that branch. (Before, such a path was
+// refused: "the module of that instance does not read its flow".)
+//
+// Each module is held beside the module that is written by hand without the instance, with
+// the bus of the instance, the branch into the bit and the ties of the other bits written
+// out: the same library, byte for byte, with `-s` and without, and the residual of every
+// unknown and every matrix entry at two operating points, worked out by hand. The unknowns
+// are the terminals, the net of the bit behind the branch, and the flow of that branch.
+// `vb_sense3`: a chain of 1 mS, 2 mS and 4 mS from the leftmost bit `o[3]` to `c`; `po[1]`
+// is the flow into `o[2]`, and five times that flow leaves `d`.
+// `vb_path_bus`, `vb_path_other_way`, `vb_path_part`, `vb_path_part_against`,
+// `vb_path_concat`, `vb_path_two_buses`, `vb_path_one_net`: the port at a bus, at a bus
+// that runs the other way, at a part, at a part against its bus, at a concatenation of
+// other nets, at bits of two buses, at one net.
+// `vb_path_levels`: the instance in an instance of `vb_pmid` (`I(y1.x.po[1])`); the module
+// in between, for itself, has no bit behind a branch.
+// `vb_path_first`: `vb_sense2`, a port whose range rises, with a range on the name of the
+// branch: `pb[7]` is the flow into the leftmost bit, `t[0]`, and twice that flow leaves `d`.
+pub fn port_branch_element_by_a_path() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const LEAVES: &str = r#"
+module vb_sense3(o, c);
+    inout [3:1] o;
+    inout c;
+    electrical [3:1] o;
+    electrical c;
+    branch (<o>) po;
+    analog begin
+        I(o[3], o[2]) <+ 1m*V(o[3], o[2]);
+        I(o[2], o[1]) <+ 2m*V(o[2], o[1]);
+        I(o[1], c) <+ 4m*V(o[1], c);
+    end
+endmodule
+
+module vb_sense2(t, c);
+    inout [0:1] t;
+    inout c;
+    electrical [0:1] t;
+    electrical c;
+    branch (<t>) pb[7:8];
+    analog begin
+        I(t[0], t[1]) <+ 1m*V(t[0], t[1]);
+        I(t[1], c) <+ 2m*V(t[1], c);
+    end
+endmodule
+"#;
+    const MID: &str = r#"
+module vb_pmid(f, c);
+    inout [0:2] f;
+    inout c;
+    electrical [0:2] f;
+    electrical c;
+    vb_sense3 x(f[2:0], c);
+endmodule
+"#;
+    // the module in between by hand: nothing reads a flow there, and the port is its nets
+    const MID_BY_HAND: &str = r#"
+module vb_pmid(f, c);
+    inout [0:2] f;
+    inout c;
+    electrical [0:2] f;
+    electrical c;
+    analog begin
+        I(f[2], f[1]) <+ 1m*V(f[2], f[1]);
+        I(f[1], f[0]) <+ 2m*V(f[1], f[0]);
+        I(f[0], c) <+ 4m*V(f[0], c);
+    end
+endmodule
+"#;
+    // An instance `x` of `vb_sense3` whose bits `o[3]`, `o[2]` and `o[1]` are at `nets`,
+    // with the path that reads `po[1]`, written by hand: the statements on the bus of the
+    // instance, the path as the flow of the branch into the bit 2, and behind them the bus,
+    // the tie of the bit 1, the branch into the bit 2 and the tie of the bit 3
+    let flat3 = |x: &str, [n3, n2, n1]: [&str; 3]| {
+        format!(
+            "    analog begin\n        I({x}__o[3], {x}__o[2]) <+ 1m*V({x}__o[3], {x}__o[2]);\n        \
+             I({x}__o[2], {x}__o[1]) <+ 2m*V({x}__o[2], {x}__o[1]);\n        I({x}__o[1], c) <+ \
+             4m*V({x}__o[1], c);\n    end\n    analog I(d) <+ 5.0*I({x}__flow__o__2);\n    \
+             electrical [3:1] {x}__o;\n    analog V({x}__o[1], {n1}) <+ 0;\n    branch ({n2}, \
+             {x}__o[2]) {x}__flow__o__2;\n    analog V({x}__flow__o__2) <+ 0;\n    analog \
+             V({x}__o[3], {n3}) <+ 0;\n"
+        )
+    };
+    // the same for `vb_sense2` at the nets `n0` and `n1`, with the path that reads `pb[7]`
+    let flat2 = |[n0, n1]: [&str; 2]| {
+        format!(
+            "    analog begin\n        I(x1__t[0], x1__t[1]) <+ 1m*V(x1__t[0], x1__t[1]);\n        \
+             I(x1__t[1], c) <+ 2m*V(x1__t[1], c);\n    end\n    analog I(d) <+ \
+             2.0*I(x1__flow__t__0);\n    electrical [0:1] x1__t;\n    branch ({n0}, x1__t[0]) \
+             x1__flow__t__0;\n    analog V(x1__flow__t__0) <+ 0;\n    analog V(x1__t[1], {n1}) <+ \
+             0;\n"
+        )
+    };
+    let kinds = [
+        ("vb_path_bus", "p", ["p[0]", "p[1]", "p[2]"]),
+        ("vb_path_other_way", "r", ["r[2]", "r[1]", "r[0]"]),
+        ("vb_path_part", "s[1:3]", ["s[1]", "s[2]", "s[3]"]),
+        ("vb_path_part_against", "s[4:2]", ["s[4]", "s[3]", "s[2]"]),
+        ("vb_path_concat", "{d, p[0], s[5]}", ["d", "p[0]", "s[5]"]),
+        ("vb_path_two_buses", "{p[0], q[1], p[2]}", ["p[0]", "q[1]", "p[2]"]),
+        ("vb_path_one_net", "{d, d, d}", ["d", "d", "d"]),
+    ];
+    let levels = ["q[2]", "q[1]", "q[0]"];
+    let first = ["q[1]", "q[2]"];
+    let mut src: String = kinds
+        .iter()
+        .map(|(name, conn, _)| {
+            let items =
+                format!("    vb_sense3 x1({conn}, c);\n    analog I(d) <+ 5.0*I(x1.po[1]);\n");
+            host(name, &items)
+        })
+        .collect();
+    src +=
+        &host("vb_path_levels", "    vb_pmid y1(q, c);\n    analog I(d) <+ 5.0*I(y1.x.po[1]);\n");
+    src += &host(
+        "vb_path_first",
+        "    vb_sense2 x1(q[1:2], c);\n    analog I(d) <+ 2.0*I(x1.pb[7]);\n",
+    );
+    let mut twin: String =
+        kinds.iter().map(|(name, _, nets)| host(name, &flat3("x1", *nets))).collect();
+    twin += &host("vb_path_levels", &flat3("y1__x", levels));
+    twin += &host("vb_path_first", &flat2(first));
+
+    let check = |name: &str, what: &str, numbers: &Numbers, point: usize| {
+        let owned = |hi: &str, lo: &str, g: f64| (hi.to_owned(), lo.to_owned(), g);
+        if name == "vb_path_first" {
+            let [n0, n1] = first;
+            let conductances = [owned("x1__t[0]", n1, 1e-3), owned(n1, "c", 2e-3)];
+            let flow = ["flow(x1__flow__t__0)", n0, "x1__t[0]"];
+            return holds_with_a_flow(what, numbers, point, &conductances, flow, (2.0, "d"));
+        }
+        let (x, [n3, n2, n1]) = match kinds.iter().find(|(kind, ..)| *kind == name) {
+            Some((_, _, nets)) => ("x1", *nets),
+            None => ("y1__x", levels),
+        };
+        let bit = format!("{x}__o[2]");
+        let conductances = [owned(n3, &bit, 1e-3), owned(&bit, n1, 2e-3), owned(n1, "c", 4e-3)];
+        let flow = format!("flow({x}__flow__o__2)");
+        holds_with_a_flow(what, numbers, point, &conductances, [&flow, n2, &bit], (5.0, "d"));
+    };
+    let mut names: Vec<&str> = kinds.iter().map(|(name, ..)| *name).collect();
+    names.extend(["vb_path_levels", "vb_path_first"]);
+    let front = [format!("{LEAVES}{MID}"), format!("{LEAVES}{MID_BY_HAND}")];
+    let front = [front[0].as_str(), front[1].as_str()];
+    for (what, desc, numbers) in
+        instance_twins("port_branch_path", front, &src, &twin, None, &names, &check)?
+    {
+        // the terminals, the net of the bit behind the branch, and the flow of that branch
+        assert_eq!(numbers.nodes.len(), 1 + desc.num_terminals as usize + 2, "{what}");
+    }
+    Ok(())
 }

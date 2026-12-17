@@ -33,6 +33,9 @@
 //! `adder1[5].sum`. Before, the period behind the index was a syntax error. [`arrays`],
 //! [`refused_arrays`] and [`generated_arrays`] are the same tests with arrays of instances
 //! and paths into their elements (`x[0].mid`).
+//!
+//! An element of a vector branch of an instance (`x1.br[1]`, 3.12): [`vector_branches`] and
+//! [`vector_branches_refused`].
 
 use std::collections::HashMap;
 
@@ -1550,5 +1553,299 @@ pub fn long_and_wide_arrays() -> Result<()> {
             "wide, compact={compact}: {i:e} A leaves p, expected {expected:e}"
         );
     }
+    Ok(())
+}
+
+/// A module with vector branches, and a module with an instance of it, for the paths to the
+/// elements of a vector branch of an instance: `br[k]` has k + 1 mS between `a[k]` and
+/// `b[k]`, `bn[5]` has 4 mS between `a[0]` and `b[2]`, `bn[4]` has 5 mS between `a[1]` and
+/// `b[1]`, and `bg[0]` has 6 mS from `b[0]` to the ground
+const VECTOR_MODULES: &str = r#"`include "disciplines.vams"
+module vleaf(a, b);
+    inout [0:2] a, b;
+    electrical [0:2] a, b;
+    branch (a, b) br;
+    branch (a[0:1], b[2:1]) bn[5:4];
+    branch (b) bg;
+    analog begin
+        I(br[0]) <+ 1m * V(br[0]);
+        I(br[1]) <+ 2m * V(br[1]);
+        I(br[2]) <+ 3m * V(br[2]);
+        I(bn[5]) <+ 4m * V(bn[5]);
+        I(bn[4]) <+ 5m * V(bn[4]);
+        I(bg[0]) <+ 6m * V(bg[0]);
+    end
+endmodule
+
+module vmid(e, f);
+    inout [0:2] e, f;
+    electrical [0:2] e, f;
+    vleaf x(f[2:0], e);
+endmodule
+"#;
+
+/// What an instance of `vleaf` is, written by hand without a vector branch: its elements
+/// on the nets `a` and `b` of its two bus ports, from the left of each port
+fn vleaf_twin(a: [&str; 3], b: [&str; 3]) -> String {
+    let element = |g: u32, hi: &str, lo: &str| format!("I({hi}, {lo}) <+ {g}m * V({hi}, {lo});\n");
+    format!(
+        "analog begin\n{}{}{}{}{}I({b0}) <+ 6m * V({b0});\nend\n",
+        element(1, a[0], b[0]),
+        element(2, a[1], b[1]),
+        element(3, a[2], b[2]),
+        element(4, a[0], b[2]),
+        element(5, a[1], b[1]),
+        b0 = b[0],
+    )
+}
+
+/// What an instance `x` of `vleaf` at the buses `p` and `q` is, written by hand with its
+/// vector branches on those buses: for a case that reads the flow of an element, which is
+/// an unknown with the name of the element (`flow(x1__br[2])`), as the flow of a branch
+/// between two nets of an instance is that is read by a path (`flow(x1__br)`)
+fn vleaf_flat(x: &str) -> String {
+    format!(
+        "branch (p[0:2], q[0:2]) {x}__br;\nbranch (p[0:1], q[2:1]) {x}__bn[5:4];\n\
+         branch (q[0:2]) {x}__bg;\nanalog begin\nI({x}__br[0]) <+ 1m * V({x}__br[0]);\n\
+         I({x}__br[1]) <+ 2m * V({x}__br[1]);\nI({x}__br[2]) <+ 3m * V({x}__br[2]);\n\
+         I({x}__bn[5]) <+ 4m * V({x}__bn[5]);\nI({x}__bn[4]) <+ 5m * V({x}__bn[4]);\n\
+         I({x}__bg[0]) <+ 6m * V({x}__bg[0]);\nend\n"
+    )
+}
+
+/// The file of a case: the modules, `top(p, q, c, d)` with `top` and `twin(p, q, c, d)` with
+/// `twin`, which have the buses `p` and `q` of three nets
+fn vector_src(top: &str, twin: &str) -> String {
+    format!("{VECTOR_MODULES}{}{}", vector_module("top", top), vector_module("twin", twin))
+}
+
+/// The module `name(p, q, c, d)` of [`vector_src`] with `items`
+fn vector_module(name: &str, items: &str) -> String {
+    format!(
+        "module {name}(p, q, c, d);\n    inout [0:2] p, q;\n    inout c, d;\n    \
+         electrical [0:2] p, q;\n    electrical c, d;\n{items}\n    \
+         analog I(c, d) <+ 1u * V(c, d);\nendmodule\n"
+    )
+}
+
+/// The items of `top` with paths to elements of vector branches of its instances, and the
+/// items of `twin` that they are: the elements of the instances and the statements on the
+/// nets that the elements join, written by hand
+fn vector_cases() -> Vec<(String, String)> {
+    let (p, q) = (["p[0]", "p[1]", "p[2]"], ["q[0]", "q[1]", "q[2]"]);
+    let x1 = "vleaf x1(p, q);\n";
+    let x1_flat = vleaf_twin(p, q);
+    let one = |stmt: &str, twin: &str| (format!("{x1}{stmt}"), format!("{x1_flat}{twin}"));
+    vec![
+        // the potential of an element, and its flow
+        one("analog I(c, d) <+ 1m * V(x1.br[1]);", "analog I(c, d) <+ 1m * V(p[1], q[1]);"),
+        (
+            format!("{x1}analog I(c, d) <+ 2.0 * I(x1.br[2]);"),
+            format!("{}analog I(c, d) <+ 2.0 * I(x1__br[2]);", vleaf_flat("x1")),
+        ),
+        // a range on the name of the branch, with parts of the buses as terminals
+        one(
+            "analog I(c, d) <+ 1m * V(x1.bn[5]) + 2m * V(x1.bn[4]);",
+            "analog I(c, d) <+ 1m * V(p[0], q[2]) + 2m * V(p[1], q[1]);",
+        ),
+        // a bus alone: to the ground
+        (
+            format!("{x1}analog I(c, d) <+ 1m * V(x1.bg[2]) + 2.0 * I(x1.bg[0]);"),
+            format!(
+                "{}analog I(c, d) <+ 1m * V(x1__bg[2]) + 2.0 * I(x1__bg[0]);",
+                vleaf_flat("x1")
+            ),
+        ),
+        // "Potential and flow contributions to named and unnamed branches can be done
+        // hierarchically." (6.7.1)
+        one("analog I(x1.br[2]) <+ 7m * V(c, d);", "analog I(p[2], q[2]) <+ 7m * V(c, d);"),
+        one(
+            "analog I(x1.bn[4]) <+ 7m * V(x1.bn[4]);",
+            "analog I(p[1], q[1]) <+ 7m * V(p[1], q[1]);",
+        ),
+        // the flow of an element with a potential contribution is an unknown with the name
+        // of the element of the instance
+        (
+            format!("{x1}analog V(x1.bg[1]) <+ 0.5 + 1k * I(x1.bg[1]);"),
+            format!(
+                "{x1_flat}branch (q[0:2]) x1__bg;\nanalog V(x1__bg[1]) <+ 0.5 + 1k * I(x1__bg[1]);"
+            ),
+        ),
+        // the index is a genvar, in a loop on it
+        one(
+            "genvar k;\nanalog for (k = 0; k < 3; k = k + 1) I(c, d) <+ (k + 1) * 1m * V(x1.br[k]);",
+            "analog begin\nI(c, d) <+ 1 * 1m * V(p[0], q[0]);\nI(c, d) <+ 2 * 1m * V(p[1], q[1]);\n\
+             I(c, d) <+ 3 * 1m * V(p[2], q[2]);\nend",
+        ),
+        // an expression of a genvar, in what is read and in the destination
+        one(
+            "genvar k;\nanalog for (k = 0; k < 2; k = k + 1) I(x1.bn[5 - k]) <+ (k + 1) * 1m * \
+             V(x1.br[2 - k]);",
+            "analog begin\nI(p[0], q[2]) <+ 1 * 1m * V(p[2], q[2]);\n\
+             I(p[1], q[1]) <+ 2 * 1m * V(p[1], q[1]);\nend",
+        ),
+        // integer literals and operators
+        one(
+            "analog I(c, d) <+ 1m * V(x1.br[1 + 1]) + 2m * V(x1.br[(4 >> 1) - 2]);",
+            "analog I(c, d) <+ 1m * V(p[2], q[2]) + 2m * V(p[0], q[0]);",
+        ),
+        // the path starts at the module, or at the root
+        one(
+            "analog I(c, d) <+ 1m * V(top.x1.br[0]) + 2m * V($root.top.x1.bn[4]);",
+            "analog I(c, d) <+ 1m * V(p[0], q[0]) + 2m * V(p[1], q[1]);",
+        ),
+        // the bus port at a part that is written against its bus
+        (
+            "vleaf x1(p[2:0], q);\nanalog I(c, d) <+ 1m * V(x1.br[0]) + 2m * V(x1.bn[5]);".to_owned(),
+            format!(
+                "{}analog I(c, d) <+ 1m * V(p[2], q[0]) + 2m * V(p[2], q[2]);",
+                vleaf_twin(["p[2]", "p[1]", "p[0]"], q)
+            ),
+        ),
+        // the bus port at nets that are no part of one bus
+        (
+            "vleaf x1({c, p[0], d}, q);\nanalog I(p[1], p[2]) <+ 1m * V(x1.br[0]) + 2m * \
+             V(x1.bn[4]);\nanalog I(x1.br[2]) <+ 7m * V(p[1], p[2]);"
+                .to_owned(),
+            format!(
+                "{}analog I(p[1], p[2]) <+ 1m * V(c, q[0]) + 2m * V(p[0], q[1]);\n\
+                 analog I(d, q[2]) <+ 7m * V(p[1], p[2]);",
+                vleaf_twin(["c", "p[0]", "d"], q)
+            ),
+        ),
+        // the bus port is left open: its nets are those of the instance
+        (
+            "vleaf x1(.b(q));\nanalog I(c, d) <+ 1m * V(x1.br[0]) + 2m * V(x1.bn[4]);".to_owned(),
+            format!(
+                "electrical [0:2] x1__a;\n{}analog I(c, d) <+ 1m * V(x1__a[0], q[0]) + 2m * \
+                 V(x1__a[1], q[1]);",
+                vleaf_twin(["x1__a[0]", "x1__a[1]", "x1__a[2]"], q)
+            ),
+        ),
+        // two instances
+        (
+            format!(
+                "{x1}vleaf x2(q, p);\nanalog I(c, d) <+ 1m * V(x1.br[0]) + 2m * V(x2.bn[5]);"
+            ),
+            format!(
+                "{x1_flat}{}analog I(c, d) <+ 1m * V(p[0], q[0]) + 2m * V(q[0], p[2]);",
+                vleaf_twin(q, p)
+            ),
+        ),
+        // an element of an array of instances
+        (
+            "vleaf x[0:1](p, q);\nanalog I(c, d) <+ 1m * V(x[1].br[2]) + 2.0 * I(x[0].bn[5]);\n\
+             analog I(x[0].br[1]) <+ 7m * V(c, d);"
+                .to_owned(),
+            format!(
+                "{}{}analog I(c, d) <+ 1m * V(x_1__br[2]) + 2.0 * I(x_0__bn[5]);\n\
+                 analog I(x_0__br[1]) <+ 7m * V(c, d);",
+                vleaf_flat("x_0"),
+                vleaf_flat("x_1")
+            ),
+        ),
+        // an instance in an instance: the port `a` of `y1.x` is `q` against its range
+        (
+            "vmid y1(p, q);\nanalog I(c, d) <+ 1m * V(y1.x.br[0]) + 2m * V(y1.x.bn[5]);\n\
+             analog I(y1.x.br[2]) <+ 7m * V(c, d);"
+                .to_owned(),
+            format!(
+                "{}analog I(c, d) <+ 1m * V(q[2], p[0]) + 2m * V(q[2], p[2]);\n\
+                 analog I(q[0], p[2]) <+ 7m * V(c, d);",
+                vleaf_twin(["q[2]", "q[1]", "q[0]"], p)
+            ),
+        ),
+    ]
+}
+
+/// An element of a vector branch of an instance, by a path from the module that has the
+/// instance (`x1.br[1]`): its potential and its flow are read, and it is the destination of
+/// a contribution. The index is made of integer literals, integer operators and genvars, as
+/// that of a bit of a bus of an instance is. Each module is the module that is written by
+/// hand without the instance and without a vector branch, with the statements on the nets
+/// that the element joins. (Before, the instantiation was refused: "a vector branch is not
+/// supported in an instance".)
+pub fn vector_branches() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let cases = vector_cases();
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        for (k, (top, twin)) in cases.iter().enumerate() {
+            // the twin has no instance and no path: it compiles in a file of its own
+            let alone = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_hier_paths_vector_branches_twin_{k}_{compact}.va"));
+            let twin_alone = vector_module("twin", twin);
+            std::fs::write(&alone, format!("`include \"disciplines.vams\"\n{twin_alone}"))?;
+            if refusal(&alone, compact).is_some() || !compiles(&alone, compact) {
+                wrong.push(format!("compact={compact} {twin:?}: the twin does not compile"));
+                continue;
+            }
+            let src = vector_src(top, twin);
+            if let Some(what) = difference(&format!("vector_branches_{k}"), &src, compact)? {
+                wrong.push(format!("compact={compact} {top:?}: {what}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), 2 * cases.len(), wrong.join("\n"));
+    Ok(())
+}
+
+/// What is no path to an element of a vector branch of an instance: the items of `top` of
+/// each file are refused. The messages are in
+/// `test_data/ui/vector_branch_instance_errors.va`.
+///
+/// This test passed before an instance of a module with a vector branch was supported,
+/// when every file here was refused at the instantiation, and it passes with it: none of
+/// these starts to compile.
+pub fn vector_branches_refused() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let x1 = "vleaf x1(p, q);\n";
+    let cases = [
+        // the vector branch has no element of that number
+        "analog I(c, d) <+ V(x1.br[3]);",
+        "analog I(c, d) <+ V(x1.br[-1]);",
+        "analog I(c, d) <+ V(x1.bn[3]);",
+        "analog I(c, d) <+ V(x1.bn[6]);",
+        "analog I(x1.br[3]) <+ V(c, d);",
+        "genvar k;\nanalog for (k = 0; k < 4; k = k + 1) I(c, d) <+ V(x1.br[k]);",
+        // the vector branch itself is no branch
+        "analog I(c, d) <+ V(x1.br);",
+        "analog I(x1.br) <+ V(c, d);",
+        // two indices, and an element is no scope
+        "analog I(c, d) <+ V(x1.br[0][1]);",
+        "analog I(c, d) <+ V(x1.br[0].x);",
+        // an index that is not known where the path is resolved
+        "parameter integer k = 1;\nanalog I(c, d) <+ V(x1.br[k]);",
+        "localparam integer k = 1;\nanalog I(c, d) <+ V(x1.br[k]);",
+        "integer i;\nanalog begin\ni = 1;\nI(c, d) <+ V(x1.br[i]);\nend",
+        "analog I(c, d) <+ V(x1.br[1.0]);",
+        // a genvar has no value outside a loop on it
+        "genvar k;\nanalog I(c, d) <+ V(x1.br[k]);",
+        // what the instance does not have
+        "analog I(c, d) <+ V(x1.nothing[0]);",
+    ];
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        for (k, items) in cases.iter().enumerate() {
+            let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+                .join(format!("openvaf_hier_paths_vector_refused_{k}_{compact}.va"));
+            std::fs::write(&root_file, vector_src(&format!("{x1}{items}"), ""))?;
+            let accepted = std::panic::catch_unwind(|| {
+                refusal(&root_file, compact).is_none() && compiles(&root_file, compact)
+            });
+            match accepted {
+                Ok(false) => (),
+                Ok(true) => wrong.push(format!("compact={compact} {items:?}: compiles")),
+                Err(_) => wrong.push(format!("compact={compact} {items:?}: the compiler panics")),
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), 2 * cases.len(), wrong.join("\n"));
     Ok(())
 }

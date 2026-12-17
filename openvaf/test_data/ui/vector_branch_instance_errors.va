@@ -1,0 +1,74 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12) of an instance: an element by a path from the
+// module that has the instance (`x1.br[1]`), and an element of the branch of a bus port of
+// an instance (`x1.po[1]`, 3.12.1). What is wrong with such a path is said where the path is
+// written, as it is for a bit of a bus of an instance (`x1.w[4]`), which some lines here
+// have beside them: the name without an index and an index outside the range name nothing
+// in the instance, and the index is an integer that is known when the module is compiled.
+// The flow of an element of the branch of a port is read: it has no potential, and it is no
+// destination of a contribution.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+// A file with such an error is not flattened: what is refused where the instances are
+// flattened is in the tests of hir/src/elaborate.rs.
+
+module vb_leaf(a, b, o);
+    inout [0:1] a, b;
+    inout [3:1] o;
+    electrical [0:1] a, b;
+    electrical [3:1] o;
+    electrical [0:3] w;
+    branch (a, b) br;
+    branch (a, b) bn[5:4];
+    branch (<o>) po;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]);
+        I(br[1]) <+ 2m*V(br[1]);
+        I(bn[5]) <+ 1m*V(bn[5]);
+        I(o[3], o[1]) <+ 1m*V(o[3], o[1]);
+        I(w[0], w[3]) <+ 1m*V(w[0], w[3]);
+        I(a[0]) <+ I(po[0]);
+    end
+endmodule
+
+module vb_top(p, q, r, c);
+    inout [0:1] p, q;
+    inout [3:1] r;
+    inout c;
+    electrical [0:1] p, q;
+    electrical [3:1] r;
+    electrical c;
+    parameter integer n = 1;
+    localparam integer m = 1;
+    integer k;
+    real x;
+    genvar g;
+    vb_leaf x1(p, q, r);
+    analog begin
+        k = 1;
+        // what is accepted
+        x = V(x1.br[1]) + V(x1.bn[5]) + V(x1.br[2 - 1]) + V(x1.w[3]) + I(x1.po[1]);
+        for (g = 0; g < 2; g = g + 1)
+            x = x + V(x1.br[g]) + V(x1.bn[5 - g]);
+        I(x1.br[1]) <+ 1m*V(x1.br[1]);
+        x = V(x1.br); // error: 'br' was not found in 'x1'
+        x = V(x1.br[2]); // error: 'br[2]' was not found in 'x1'
+        x = V(x1.w[4]); // error: 'w[4]' was not found in 'x1'
+        x = V(x1.bn[0]); // error: 'bn[0]' was not found in 'x1'
+        x = V(x1.br[0][1]); // error: 'br[0][1]' was not found in 'x1'
+        x = V(x1.br[n]); // error: bus bit-select index must be a constant
+        x = V(x1.br[m]); // error: bus bit-select index must be a constant
+        x = V(x1.br[k]); // error: bus bit-select index must be a constant
+        x = V(x1.w[k]); // error: bus bit-select index must be a constant
+        x = V(x1.br[1.0]); // error: bus bit-select index must be a constant
+        x = I(x1.po); // error: 'po' was not found in 'x1'
+        x = I(x1.po[3]); // error: 'po[3]' was not found in 'x1'
+        x = I(x1.po[n]); // error: bus bit-select index must be a constant
+        x = I(x1.po[k]); // error: bus bit-select index must be a constant
+        x = V(x1.br[g]); // error: genvar 'g' is read outside a loop on it
+        x = V(x1.po[1]); // error: access of port-branch potential
+        I(x1.po[1]) <+ x; // error: the flow into a port is the destination of a contribution
+        I(c) <+ x;
+    end
+endmodule

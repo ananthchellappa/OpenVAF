@@ -1,0 +1,180 @@
+`include "disciplines.vams"
+
+// Vector branches (Verilog-AMS 2023, 3.12) in a module that another module has an instance
+// of. Twins that compile without a diagnostic and have the same MIR (test
+// `vector_branch_instance_twins` of hir_lower). `<name>` has an instance of a module with
+// vector branches, `<name>_ref` is that module written by hand without the instance: the
+// declarations and the statements of the instance, under its name, on the nets that its
+// ports are connected to. Where the nets of a bus port are a part of one bus, in its order
+// or against it, a terminal that is the port is that part. Where they are not, the port is
+// a bus of the instance whose bits are tied to the nets by a potential of zero.
+// What the comparison of the MIR does not hold: which nets an element joins, and which net
+// a bit of a bus of an instance is tied to. The MIR names no nets of a branch, and the test
+// numbers the nodes of the ties anew: a module whose ties are exchanged, or lead to other
+// nets, has the same MIR there. Both are held by the tests of the flattened text
+// (`vector_branch_in_an_instance` in hir/src/elaborate.rs) and by the bytes of the library
+// and the numbers of the compiled modules (`vector_branch` in openvaf/tests).
+
+// Two bus ports, of which `b` has a range that falls, a part of a bus port and a scalar
+// port, a range on the name, a bus port alone; a loop on a genvar, a flow and a potential
+// contribution.
+module vbi_leaf(a, b, c);
+    inout [0:2] a;
+    inout [2:0] b;
+    inout c;
+    electrical [0:2] a;
+    electrical [2:0] b;
+    electrical c;
+    branch (a, b) br;
+    branch (a[1:2], c) bs[4:5];
+    branch (b) bg;
+    genvar i;
+    analog begin
+        for (i = 0; i < 3; i = i + 1)
+            I(br[i]) <+ (i + 1)*V(br[i])/1k;
+        I(bs[4]) <+ V(bs[4])/2k;
+        V(bs[5]) <+ 3k*I(bs[5]);
+        I(bg[2]) <+ V(bg[2])/5k;
+    end
+endmodule
+
+// The ports at two buses: the leftmost bit of `b`, `b[2]`, is at `q[0]`.
+module vbi_at(p, q, c);
+    inout [0:2] p, q;
+    inout c;
+    electrical [0:2] p, q;
+    electrical c;
+    vbi_leaf x1(p, q, c);
+endmodule
+
+module vbi_at_ref(p, q, c);
+    inout [0:2] p, q;
+    inout c;
+    electrical [0:2] p, q;
+    electrical c;
+    branch (p[0:2], q[0:2]) x1__br;
+    branch (p[1:2], c) x1__bs[4:5];
+    branch (q[0:2]) x1__bg;
+    genvar x1__i;
+    analog begin
+        for (x1__i = 0; x1__i < 3; x1__i = x1__i + 1)
+            I(x1__br[x1__i]) <+ (x1__i + 1)*V(x1__br[x1__i])/1k;
+        I(x1__bs[4]) <+ V(x1__bs[4])/2k;
+        V(x1__bs[5]) <+ 3k*I(x1__bs[5]);
+        I(x1__bg[2]) <+ V(x1__bg[2])/5k;
+    end
+endmodule
+
+// The port `a` at nets that are no part of one bus: it is a bus of the instance, each bit
+// tied to its net. The port `b` at a part that is written against its bus.
+module vbi_tied(p, q, c, d);
+    inout [0:2] p, q;
+    inout c, d;
+    electrical [0:2] p, q;
+    electrical c, d;
+    vbi_leaf x1({c, p[0], d}, q[2:0], c);
+endmodule
+
+module vbi_tied_ref(p, q, c, d);
+    inout [0:2] p, q;
+    inout c, d;
+    electrical [0:2] p, q;
+    electrical c, d;
+    branch (x1__a, q[2:0]) x1__br;
+    branch (x1__a[1:2], c) x1__bs[4:5];
+    branch (q[2:0]) x1__bg;
+    genvar x1__i;
+    analog begin
+        for (x1__i = 0; x1__i < 3; x1__i = x1__i + 1)
+            I(x1__br[x1__i]) <+ (x1__i + 1)*V(x1__br[x1__i])/1k;
+        I(x1__bs[4]) <+ V(x1__bs[4])/2k;
+        V(x1__bs[5]) <+ 3k*I(x1__bs[5]);
+        I(x1__bg[2]) <+ V(x1__bg[2])/5k;
+    end
+    electrical [0:2] x1__a;
+    analog V(x1__a[0], c) <+ 0;
+    analog V(x1__a[1], p[0]) <+ 0;
+    analog V(x1__a[2], d) <+ 0;
+endmodule
+
+// An element of a vector branch of the instance by a path: read in a loop on a genvar, and
+// as the destination of a contribution.
+module vbi_path(p, q, c);
+    inout [0:2] p, q;
+    inout c;
+    electrical [0:2] p, q;
+    electrical c;
+    genvar k;
+    vbi_leaf x1(p, q, c);
+    analog begin
+        for (k = 0; k < 2; k = k + 1)
+            I(c) <+ (k + 1)*V(x1.br[k])/7k;
+        I(x1.br[2]) <+ V(x1.bs[4])/9k;
+    end
+endmodule
+
+module vbi_path_ref(p, q, c);
+    inout [0:2] p, q;
+    inout c;
+    electrical [0:2] p, q;
+    electrical c;
+    genvar k;
+    branch (p[0:2], q[0:2]) x1__br;
+    branch (p[1:2], c) x1__bs[4:5];
+    branch (q[0:2]) x1__bg;
+    genvar x1__i;
+    analog begin
+        for (x1__i = 0; x1__i < 3; x1__i = x1__i + 1)
+            I(x1__br[x1__i]) <+ (x1__i + 1)*V(x1__br[x1__i])/1k;
+        I(x1__bs[4]) <+ V(x1__bs[4])/2k;
+        V(x1__bs[5]) <+ 3k*I(x1__bs[5]);
+        I(x1__bg[2]) <+ V(x1__bg[2])/5k;
+    end
+    analog begin
+        for (k = 0; k < 2; k = k + 1)
+            I(c) <+ (k + 1)*V(x1__br[k])/7k;
+        I(x1__br[2]) <+ V(x1__bs[4])/9k;
+    end
+endmodule
+
+// The branch of a bus port (3.12.1) in an instance: the flow of an element is the flow into
+// that bit of the port of the instance. `vbi_port_ref` has an instance of the module that
+// reads the flow into the bits with the port access function.
+module vbi_sense(t, o);
+    inout [0:1] t;
+    inout o;
+    electrical [0:1] t;
+    electrical o;
+    branch (<t>) pb;
+    analog begin
+        I(t[0], t[1]) <+ V(t[0], t[1])/1k;
+        I(o) <+ 2.0*I(pb[0]) + 3.0*I(pb[1]);
+    end
+endmodule
+
+module vbi_sense_access(t, o);
+    inout [0:1] t;
+    inout o;
+    electrical [0:1] t;
+    electrical o;
+    analog begin
+        I(t[0], t[1]) <+ V(t[0], t[1])/1k;
+        I(o) <+ 2.0*I(<t[0]>) + 3.0*I(<t[1]>);
+    end
+endmodule
+
+module vbi_port(p, c);
+    inout [0:1] p;
+    inout c;
+    electrical [0:1] p;
+    electrical c;
+    vbi_sense x1(p, c);
+endmodule
+
+module vbi_port_ref(p, c);
+    inout [0:1] p;
+    inout c;
+    electrical [0:1] p;
+    electrical c;
+    vbi_sense_access x1(p, c);
+endmodule

@@ -72,6 +72,16 @@
 //! for-loop (`p[i+1]`), a constant expression (``p[`W-1]``). A literal
 //! names the net the bit is bound to. Any other index stays an index, of
 //! the bus that the port is connected to (see [`ByIndex`]).
+//!
+//! A vector branch of the module of an instance (`branch (a, b) br;` with a bus as a
+//! terminal, Verilog-AMS 2023, 3.12) is a vector branch of the module that has the
+//! instance, with the name of the instance in front of its own (`x1__br`, and its
+//! elements `x1__br[1]`). A terminal that is a bus port is the part of the bus that its
+//! nets are, or the port is a bus of the instance whose bits are tied to their nets (see
+//! [`vector_terminals`]). The branch of a bus port (`branch (<a>) pa;`, 3.12.1) is not
+//! declared there: the flow of an element of it is the flow into a bit of the port of the
+//! instance (see [`port_element_flows`]), also where a path reads it from a module around
+//! the instance (`I(x1.pa[1])`, see [`ElabCtx::note_path_elements`]).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -91,6 +101,7 @@ use hir_def::{genvar_expr, DisciplineId, ItemTreeId, NatureId};
 use hir_ty::db::HirTyDB;
 use hir_ty::lower::NatureKey;
 use hir_ty::DisciplineTy;
+use syntax::ast::ArgListOwner;
 use syntax::name::{AsName, Name};
 use syntax::sourcemap::SourceMap;
 use syntax::{ast, AstNode, ConstExprValue, Parse, SourceFile, SyntaxKind, TextRange, TextSize};
@@ -207,8 +218,11 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         names: HashMap::new(),
         path: Vec::new(),
         at: None,
+        at_instantiation: None,
         reported: HashSet::new(),
+        untied: HashSet::new(),
         scopes: HashMap::new(),
+        path_elements: HashMap::new(),
     };
 
     let mut out = String::new();
@@ -333,12 +347,24 @@ struct ElabCtx<'a> {
     path: Vec<String>,
     /// The place of the first of them in the file
     at: Option<TextRange>,
+    /// The place of the instantiation that the first of them is written in
+    at_instantiation: Option<TextRange>,
     /// What has a name that an item of that instance gets, once a message has said so
     reported: HashSet<String>,
+    /// The bus ports that cannot be tied to their nets (see
+    /// [`ElabCtx::render_instance_content`]), once a message has said so: by the place of
+    /// the first instance and by the beginning of the message, which is that of every
+    /// element of an array of instances
+    untied: HashSet<(Option<TextRange>, String)>,
     /// The names of the instances whose items are written into the module that is being
     /// flattened, each by its place in it (see [`ElabCtx::path`]): what a path into an
     /// instance leads to (see [`ElabCtx::write_paths`])
     scopes: HashMap<Vec<String>, Scope>,
+    /// What the paths of the module that is being flattened, and of the modules of its
+    /// instances, select with an integer as its index (`x1.po[1]`): by the instance that
+    /// the path leads into, as [`ElabCtx::path`] names it, the name of the item and the
+    /// index (see [`ElabCtx::note_path_elements`])
+    path_elements: HashMap<Vec<String>, BTreeSet<(String, i32)>>,
 }
 
 /// What has a name of the module that is being flattened
@@ -381,10 +407,11 @@ struct BusPort {
     by_index: Option<ByIndex>,
     /// A bit has a net that was made for a port that is left open, here or further up
     open: bool,
-    /// The bits whose flow the module of the instance reads (`I(<d[1]>)`), where its
-    /// items are written as those of an instance: each with the branch whose flow is the
-    /// flow into the bit, or `None` for a bit that nothing is connected to, where no flow
-    /// enters. See [`find_port_flow_holes`].
+    /// The bits whose flow the module of the instance reads (`I(<d[1]>)`, or `I(pd[1])`
+    /// with a branch that it declares for the port) or a path into the instance reads
+    /// (`I(x1.pd[1])`), where its items are written as those of an instance: each with
+    /// the branch whose flow is the flow into the bit, or `None` for a bit that nothing
+    /// is connected to, where no flow enters. See [`find_port_flow_holes`].
     flows: BTreeMap<i32, Option<String>>,
     /// The net that such a bit is connected to: what a path to the bit is, which is
     /// written outside of the instance (see [`ElabCtx::flat_bus_port_bit`])
@@ -441,6 +468,22 @@ impl ByIndex {
             ByIndex::Net(net) => net.clone(),
         }
     }
+
+    /// The part of the bus that the bits of the port from `left` to `right` are, from the
+    /// net of the bit `left` to that of the bit `right` (`p[0:2]`, `r[2:0]`). `None` for a
+    /// port whose bits are all one net: that is no part of a bus.
+    fn part(&self, left: i32, right: i32) -> Option<String> {
+        let (left, right) = (i64::from(left), i64::from(right));
+        match self {
+            ByIndex::Up { base, offset } => {
+                Some(format!("{base}[{}:{}]", left + offset, right + offset))
+            }
+            ByIndex::Down { base, offset } => {
+                Some(format!("{base}[{}:{}]", offset - left, offset - right))
+            }
+            ByIndex::Net(_) => None,
+        }
+    }
 }
 
 /// The identifier with the name `name` in the text of the flattened file. "Escaped
@@ -486,6 +529,22 @@ fn node_name(net: &str) -> Name {
         }
         _ => Name::resolve(net.trim()),
     }
+}
+
+/// The index that `text` starts with, if it is an integer literal with or without a minus
+/// (`[1]`, `[ -1 ]`): its value, and its length in `text`
+fn literal_index(text: &str) -> Option<(i32, usize)> {
+    let spans = token_spans(text);
+    let mut tokens = spans.iter().filter(|span| !is_trivia(span.2));
+    tokens.next().filter(|span| span.2 == TokenKind::OpenBracket)?;
+    let mut literal = tokens.next()?;
+    let negative = literal.2 == TokenKind::Minus;
+    if negative {
+        literal = tokens.next()?;
+    }
+    let close = tokens.next().filter(|span| span.2 == TokenKind::CloseBracket)?;
+    let index: i32 = text[literal.0..literal.1].parse().ok()?;
+    Some((if negative { -index } else { index }, close.1))
 }
 
 /// Reads `base[bit]`, the net of a bit of a bus as `bind_port` writes it
@@ -546,9 +605,18 @@ struct Scope {
     /// The branches that the module declares for such a port (`branch (<p>) pb;`), each
     /// with its port and with the access function of the flow of that port
     port_branches: HashMap<String, (String, Option<String>)>,
+    /// Those among `port_branches` that are declared for a bus port (`branch (<d>) pd;`):
+    /// "A port branch is a vector branch if the port identifier is a vector port."
+    /// (Verilog-AMS 2023, 3.12.1) Each with the bit of the port that an element is the
+    /// branch of, by the index of the element. See [`port_element_flows`].
+    port_elements: HashMap<Name, BTreeMap<i32, i32>>,
     /// The net that such a port is connected to: what a path to the port is, which is
     /// written outside of the instance (see [`ElabCtx::flat_path`])
     port_outside: HashMap<String, String>,
+    /// The terminals of the vector branches of the module that are a bus port of it
+    /// (`None`) or a part of one (its bounds), where its items are written as those of an
+    /// instance: each with what is written in its place. See [`vector_terminals`].
+    vector_terminals: HashMap<(Name, Option<(i32, i32)>), String>,
 }
 
 /// A path into an instance in the text that [`render_with_holes`] writes: this character,
@@ -877,6 +945,87 @@ fn find_detection_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
     holes
 }
 
+/// The flow that the index `index` selects, which is no integer literal and has its value
+/// where the body is lowered: `flows` are the values of the index that select a flow, each
+/// with the branch whose flow it is, or `None` where no flow enters. The flow of a branch
+/// is read with the access function `access`.
+fn flow_by_index<'a>(
+    index: &str,
+    access: &str,
+    flows: impl DoubleEndedIterator<Item = (i32, &'a Option<String>)>,
+) -> String {
+    let mut flow = "0.0".to_owned();
+    for (value, tie) in flows.rev() {
+        let of_value = match tie {
+            Some(tie) => format!("{access}({tie})"),
+            None => "0.0".to_owned(),
+        };
+        let value = if value < 0 { format!("({value})") } else { value.to_string() };
+        flow = format!("(({index}) == {value} ? {of_value} : {flow})");
+    }
+    flow
+}
+
+/// The flow of an element of the branch of a bus port (`I(pd[1])` with `branch (<d>) pd;`)
+/// in a piece of text
+struct ElementFlow {
+    /// The element: the name of the branch (as the `port` of the bit-select), and its
+    /// index
+    select: BitSelect,
+    /// The place of the access function
+    access: Range<usize>,
+    /// The place of the whole call
+    call: Range<usize>,
+}
+
+/// Scans `text` for the flows of the elements of the branches that the module `module`
+/// declares for its bus ports (`scope.port_elements`): `access ( branch [ index ] )`, with
+/// the access function of the flow of the port, as the flow of the branch of a port that
+/// is one net is found (see [`find_port_flow_holes`]). The name of the module can stand
+/// in front of that of the branch (`I(leaf.pd[1])`).
+///
+/// "A port branch is a vector branch if the port identifier is a vector port." (Verilog-AMS
+/// 2023, 3.12.1) As the item tree declares its elements, element 0 is the branch of the
+/// leftmost bit of the port as it is declared, and a range on the name of the branch names
+/// the elements from there. In the module of an instance the flow of an element is the
+/// flow into its bit: `I(pd[1])` is what `I(<d[bit]>)` is for the bit of the element 1,
+/// and the bits that are behind a branch for it are those that `I(<d[bit]>)` would have
+/// there (see [`ElabCtx::render_instance_content`]).
+fn port_element_flows(text: &str, module: &str, scope: &Scope) -> Vec<ElementFlow> {
+    if scope.port_elements.is_empty() {
+        return Vec::new();
+    }
+    let is_branch = |name: &Name| scope.port_elements.contains_key(name);
+    let selects = bus_port_selects(text, module, is_branch);
+    if selects.is_empty() {
+        return Vec::new();
+    }
+    let tokens: Vec<_> =
+        token_spans(text).into_iter().filter(|&(_, _, kind)| !is_trivia(kind)).collect();
+    let kind = |i: usize| tokens.get(i).map(|token| token.2);
+    let flow_of = |select: BitSelect| {
+        let first = tokens.iter().position(|token| token.0 == select.range.start)?;
+        let last = tokens.iter().position(|token| token.1 == select.range.end)?;
+        // the name of the module and its period in front of the branch
+        let open = match kind(first.checked_sub(1)?) {
+            Some(TokenKind::Dot) => first.checked_sub(3)?,
+            _ => first - 1,
+        };
+        let &(start, end, access_kind) = tokens.get(open.checked_sub(1)?)?;
+        let access = match access_kind {
+            TokenKind::SimpleIdent => &text[start..end],
+            TokenKind::EscapedIdent => &text[start + 1..end],
+            _ => return None,
+        };
+        let (_, flow_access) = scope.port_branches.get(&*select.port)?;
+        let is_call = kind(open) == Some(TokenKind::OpenParen)
+            && kind(last + 1) == Some(TokenKind::CloseParen)
+            && flow_access.as_deref() == Some(access);
+        is_call.then(|| ElementFlow { select, access: start..end, call: start..tokens[last + 1].1 })
+    };
+    selects.into_iter().filter_map(flow_of).collect()
+}
+
 /// The flow into a port of an instance, in the text of the module of that instance.
 ///
 /// "The port access function accesses the flow into a port of a module." (Verilog-AMS 2023,
@@ -896,10 +1045,39 @@ fn find_detection_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
 /// selects a bit: `((i) == 0 ? I(tie0) : ((i) == 1 ? I(tie1) : 0.0))`. An index that
 /// selects no bit of the bus is an error of the module on its own, with its place in the
 /// source.
+///
+/// The flow of an element of the branch that the module declares for a bus port (`branch
+/// (<d>) pd;`, `I(pd[1])`) is the flow into the bit of that element, and is written as
+/// that one is: see [`port_element_flows`].
 fn find_port_flow_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)> {
     let bus_flows = scope.bus_ports.values().any(|port| !port.flows.is_empty());
     if scope.port_flows.is_empty() && !bus_flows {
         return Vec::new();
+    }
+    let mut holes = Vec::new();
+    for flow in port_element_flows(text, &scope.module, scope) {
+        let branch = &flow.select.port;
+        let port = scope.port_branches.get(&**branch).map(|(port, _)| Name::resolve(port));
+        let Some(port) = port.and_then(|port| scope.bus_ports.get(&port)) else { continue };
+        let elements = &scope.port_elements[branch];
+        match flow.select.literal {
+            Some(element) => match elements.get(&element).and_then(|bit| port.flows.get(bit)) {
+                Some(Some(tie)) => holes.push((flow.select.range, tie.clone())),
+                Some(None) => holes.push((flow.call, "(0.0)".to_owned())),
+                // no element of the branch: reported for the module on its own
+                None => (),
+            },
+            None => {
+                // the names in the index are those of the instance (its genvars)
+                let index = apply_rename(&text[flow.select.index.clone()], scope);
+                let access = apply_rename(&text[flow.access.clone()], scope);
+                // by the bit, as the flow into a bit that such an index selects is written
+                let of_element = |bit: &i32| elements.iter().find(|(_, of)| *of == bit);
+                let flows =
+                    port.flows.iter().filter_map(|(bit, tie)| Some((*of_element(bit)?.0, tie)));
+                holes.push((flow.call, flow_by_index(&index, &access, flows)));
+            }
+        }
     }
     let spans = token_spans(text);
     let next_token = |mut i: usize| {
@@ -916,7 +1094,6 @@ fn find_port_flow_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
         _ => None,
     };
 
-    let mut holes = Vec::new();
     for (i, &(start, _, _)) in spans.iter().enumerate() {
         // the access function and its parenthesis
         if name(i).is_none() {
@@ -987,16 +1164,8 @@ fn find_port_flow_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
                         let index = &text[spans[first_of_index].0..spans[last_of_index].1];
                         let index = apply_rename(index, scope);
                         let access = apply_rename(&text[start..spans[i].1], scope);
-                        let mut flow = "0.0".to_owned();
-                        for (bit, tie) in flows.iter().rev() {
-                            let of_bit = match tie {
-                                Some(tie) => format!("{access}({tie})"),
-                                None => "0.0".to_owned(),
-                            };
-                            let bit = if *bit < 0 { format!("({bit})") } else { bit.to_string() };
-                            flow = format!("(({index}) == {bit} ? {of_bit} : {flow})");
-                        }
-                        holes.push((call, flow));
+                        let flows = flows.iter().map(|(bit, tie)| (*bit, tie));
+                        holes.push((call, flow_by_index(&index, &access, flows)));
                     }
                 }
                 continue;
@@ -1349,6 +1518,53 @@ fn part_select_bits(
     let part = BusPart::new(slice).map_err(|why| anyhow::anyhow!("{why}"))?;
     part.bus(&caller.buses).map_err(|why| anyhow::anyhow!("{why}"))?;
     Ok((ended(&part.base), part.left, part.right))
+}
+
+/// The terminals of the declaration of a branch that can be a vector: a name (`a`), or a
+/// part of what it names (`a[1:2]`, by the rule of [`BusPart`]). Each with its name, the
+/// bounds of a part in the order that they are written, and its place in the text of the
+/// declaration. With such a terminal that is a bus the branch is a vector branch
+/// (Verilog-AMS 2023, 3.12); a bit of a bus (`a[1]`) is a net.
+///
+/// In the module of an instance a bus port stands for the nets that the instance connects
+/// it to, and nothing can be written for its name: only its bits have a net each (see
+/// [`find_bus_port_holes`]). A terminal that is a bus port, or a part of one, is written in
+/// one of two ways, which [`ElabCtx::render_instance_content`] decides:
+///
+/// - In place: where its nets are bits of one bus of the module that has the instance, in
+///   the order of that bus or against it, the terminal is that part of the bus (`p[0:2]`,
+///   `r[2:0]`), from the net of its leftmost bit to that of its rightmost one. Element k of
+///   a vector branch joins the k-th nets from the left of its terminals: it joins the nets
+///   that the instance connects those bits to, and nothing else is written.
+/// - Tied: with any other nets (a concatenation of other nets, bits of two buses, one net
+///   at every bit) the port is a bus of the instance, each bit tied to its net by a
+///   potential of zero, and the terminal is that bus (`x1__a`) or that part of it
+///   (`x1__a[1:2]`). That is what a bus port with a bit whose flow is read is already. A
+///   port that is left open is the bus of the instance without a tie.
+fn vector_terminals(decl: &ast::BranchDecl) -> Vec<(Name, Option<(i32, i32)>, Range<usize>)> {
+    let base = decl.syntax().text_range().start();
+    let mut terminals = Vec::new();
+    for terminal in decl.arg_list().into_iter().flat_map(|list| list.args()) {
+        let text = terminal.syntax().text().to_string();
+        let found = match &terminal {
+            // a name with a path names nothing of the module (`x1.w`)
+            ast::Expr::PathExpr(_) => terminal
+                .as_path()
+                .filter(|path| path.qualifier().is_none())
+                .map(|_| (Name::resolve(text.trim()), None)),
+            ast::Expr::PartSelectExpr(slice) => BusPart::new(slice)
+                .ok()
+                .and_then(|part| Some((part.name?, Some((part.left, part.right))))),
+            _ => None,
+        };
+        if let Some((name, part)) = found {
+            // without the white space around it
+            let start = rel_range(base, terminal.syntax().text_range()).start
+                + (text.len() - text.trim_start().len());
+            terminals.push((name, part, start..start + text.trim().len()));
+        }
+    }
+    terminals
 }
 
 /// What `name` is in `module`: `Some(None)` for a net and for a bus, `Some(Some(what))` for
@@ -1710,6 +1926,11 @@ fn has_a_name(expr: &ast::Expr) -> bool {
 /// More nets than any port has bits: a replication constant that was mistyped
 const MAX_CONCATENATED_NETS: usize = 1 << 16;
 
+/// What stands for the net of a port whose connection was refused (see
+/// [`ElabCtx::raw_port_bindings`]). A net of a module can have this name: which ports were
+/// refused is said by their names, and nothing is decided by the name of a net.
+const REFUSED: &str = "refused";
+
 /// The nets of the concatenation `whole` in a port connection, the leftmost first: "a
 /// vector net formed as a result of the concatenation operator" (Verilog-AMS 2023,
 /// 6.5.5). `expr` is the concatenation or one of its operands:
@@ -2018,7 +2239,8 @@ impl ElabCtx<'_> {
     /// Resolves an instantiation's port-connection list against the target
     /// module's declared ports, returning *raw, un-renamed* source text
     /// (the caller is responsible for running it through its own `Scope`
-    /// before handing it further down -- see `resolve_port_bindings`).
+    /// before handing it further down -- see `resolve_port_bindings`). With them, the
+    /// ports that get a net of the instance, and the ports whose connection was refused.
     fn raw_port_bindings(
         &mut self,
         caller_id: ItemTreeId<TreeModule>,
@@ -2026,11 +2248,13 @@ impl ElabCtx<'_> {
         target: &TreeModule,
         target_ast: &ast::ModuleDecl,
         unit: &ast::InstanceUnit,
-    ) -> (HashMap<Name, PortBinding>, HashSet<Name>) {
+    ) -> (HashMap<Name, PortBinding>, HashSet<Name>, HashSet<Name>) {
         let mut result = HashMap::new();
         // the ports that get a net of the instance: see `check_disciplines`
         let mut own_nets = HashSet::new();
-        let Some(port_conns) = unit.port_conns() else { return (result, own_nets) };
+        // the ports whose connection is refused
+        let mut refused = HashSet::new();
+        let Some(port_conns) = unit.port_conns() else { return (result, own_nets, refused) };
         let conns: Vec<_> = port_conns.port_conns().collect();
         // in the order of the header: see `ast::ModuleDecl::header_port_names`
         let port_names = target_ast.header_port_names();
@@ -2081,20 +2305,19 @@ impl ElabCtx<'_> {
                     }
                     // The port is not one that is left open: nothing more is said about
                     // it. The text that is made with this net is not compiled.
-                    let refused = "refused".to_owned();
+                    let net = REFUSED.to_owned();
                     let binding = match target.buses.iter().find(|bus| bus.base_name == name) {
                         Some(bus) => PortBinding::Bus(
-                            ordered_bits(bus.msb, bus.lsb)
-                                .map(|bit| (bit, refused.clone()))
-                                .collect(),
+                            ordered_bits(bus.msb, bus.lsb).map(|bit| (bit, net.clone())).collect(),
                         ),
-                        None => PortBinding::Scalar(refused),
+                        None => PortBinding::Scalar(net),
                     };
+                    refused.insert(name.clone());
                     result.insert(name, binding);
                 }
             }
         }
-        (result, own_nets)
+        (result, own_nets, refused)
     }
 
     /// The disciplines of a port and of the nets that it is connected to. "It shall be an
@@ -2310,6 +2533,8 @@ impl ElabCtx<'_> {
     ) -> String {
         let target_ast = self.module_ast(self.tree[target_id].ast_id);
         let mut out = String::new();
+        // the instantiations of the module, each by its place in `out`
+        let mut instantiations = Vec::new();
 
         for item in target_ast.module_items() {
             match item {
@@ -2319,9 +2544,7 @@ impl ElabCtx<'_> {
                 // internal net), so re-declaring them as ports here would
                 // collide with that outer declaration -- drop entirely.
                 ast::ModuleItem::BodyPortDecl(_) if !port_names.is_empty() => continue,
-                ast::ModuleItem::Instantiation(nested) => {
-                    out.push_str(&self.expand_instantiation(target_id, &nested, scope, prefix));
-                }
+                ast::ModuleItem::Instantiation(nested) => instantiations.push((out.len(), nested)),
                 ast::ModuleItem::ParamDecl(decl) => {
                     let base = decl.syntax().text_range().start();
                     let mut holes = Vec::new();
@@ -2385,16 +2608,70 @@ impl ElabCtx<'_> {
                 }
                 // A branch that is declared for a port whose flow is read is the branch
                 // that ties the net of the port to what it is connected to: its names are
-                // written as the name of that one (see `find_port_flow_holes`).
+                // written as the name of that one (see `find_port_flow_holes`). The
+                // elements of one that is declared for a bus port are the branches that
+                // tie the bits whose flow is read (see `port_element_flows`).
                 ast::ModuleItem::BranchDecl(decl)
                     if decl.names().any(|name| {
                         scope.port_branches.contains_key(&name.as_name().to_string())
                     }) => {}
+                // A terminal of a vector branch that is a bus port of the instance, or a
+                // part of one: the part of the bus that its nets are, or the bus of the
+                // instance that is tied to them (see `vector_terminals`).
+                ast::ModuleItem::BranchDecl(decl) if !scope.vector_terminals.is_empty() => {
+                    let holes: Vec<_> = vector_terminals(&decl)
+                        .into_iter()
+                        .filter_map(|(port, part, place)| {
+                            Some((place, scope.vector_terminals.get(&(port, part))?.clone()))
+                        })
+                        .collect();
+                    out.push_str(&render_with_holes(
+                        &decl.syntax().text().to_string(),
+                        &holes,
+                        scope,
+                    ));
+                }
                 other => out.push_str(&apply_rename(&other.syntax().text().to_string(), scope)),
             }
             out.push('\n');
         }
-        out
+        // The items of the instances are written once the other items of the module are,
+        // each in its place: a path in one of those that reads an element of the branch
+        // of a bus port of an instance (`I(x1.po[1])`) says which bits of that port are
+        // behind a branch, wherever in the module it is written.
+        self.note_path_elements(&out);
+        let mut flat = String::with_capacity(out.len());
+        let mut written = 0;
+        for (place, nested) in instantiations {
+            flat.push_str(&out[written..place]);
+            flat.push_str(&self.expand_instantiation(target_id, &nested, scope, prefix));
+            written = place;
+        }
+        flat.push_str(&out[written..]);
+        flat
+    }
+
+    /// Notes what the paths of `text` select with an integer as its index (`x1.po[1]`), for
+    /// the instances that are written behind it. `text` is what [`render_with_holes`] makes
+    /// of the items of a module, with its paths marked (see [`PATH_MARK`]).
+    ///
+    /// An element of the branch of a bus port of an instance that a path reads is read
+    /// as it is where the module of the instance reads it (`I(po[1])`): "Potential and
+    /// flow access for named and unnamed branches (including port branches) can be done
+    /// hierarchically." (Verilog-AMS 2023, 6.7.1) Its bit of the port is behind a branch
+    /// then, whose flow the path is (see [`ElabCtx::flat_port_element`]). The branch of a
+    /// port that is one net is behind one by its declaration alone.
+    fn note_path_elements(&mut self, text: &str) {
+        let mut pieces = text.split(PATH_MARK).skip(1);
+        while let (Some(mark), Some(behind)) = (pieces.next(), pieces.next()) {
+            let Some((from, names)) = mark.split_once(PATH_FROM) else { continue };
+            let Some((index, _)) = literal_index(behind) else { continue };
+            let mut at: Vec<&str> = from.split(PATH_NAME).filter(|name| !name.is_empty()).collect();
+            at.extend(names.split(PATH_NAME));
+            let Some(item) = at.pop() else { continue };
+            let at = at.into_iter().map(str::to_owned).collect();
+            self.path_elements.entry(at).or_default().insert((item.to_owned(), index));
+        }
     }
 
     /// Expands one instantiation statement (all of its comma-separated
@@ -2419,7 +2696,6 @@ impl ElabCtx<'_> {
         let parent = self.tree[parent_id].clone();
         self.check_transition_time(target_id, &target_ast);
         self.check_port_flows_of_instance(&target, &target_ast, &parent, inst);
-        self.check_vector_branches_of_instance(&target, &parent, inst);
 
         let param_raw = self.resolve_param_bindings(&target, inst.param_overrides());
         let param_binding: HashMap<Name, String> =
@@ -2431,7 +2707,7 @@ impl ElabCtx<'_> {
             let Some(unit_name) = unit.name() else { continue };
             let base_name = unit_name.as_name();
 
-            let (port_raw, own_nets) =
+            let (port_raw, own_nets, refused) =
                 self.raw_port_bindings(parent_id, &parent, &target, &target_ast, &unit);
 
             let indices: Vec<Option<i32>> = match unit.width().and_then(|r| fold_width_range(&r)) {
@@ -2478,6 +2754,7 @@ impl ElabCtx<'_> {
                 };
                 if self.path.is_empty() {
                     self.at = Some(unit.syntax().text_range());
+                    self.at_instantiation = Some(inst.syntax().text_range());
                     self.reported.clear();
                 }
                 self.path.push(match idx {
@@ -2489,6 +2766,7 @@ impl ElabCtx<'_> {
                     &child_prefix,
                     &port_binding,
                     &own_nets,
+                    &refused,
                     &param_binding,
                 ));
                 self.path.pop();
@@ -2545,37 +2823,6 @@ impl ElabCtx<'_> {
             if !self.errors.iter().any(|(_, said)| *said == error) {
                 self.errors.push((Some(inst.syntax().text_range()), error));
             }
-        }
-    }
-
-    /// A module with a vector branch (`branch (a, b) br;` with a bus as a terminal,
-    /// Verilog-AMS 2023, 3.12) is refused as the module of an instance. A vector branch is
-    /// declared element by element where the module is lowered, between the bits of the
-    /// buses that are its terminals. As the module of an instance its terminals are bus
-    /// ports, which stand for the nets that the instance connects them to (a bus, a part
-    /// of one, a concatenation): the text of the declaration names the buses, and nothing
-    /// puts those nets in their place. Once for a module, whatever the number of its
-    /// instances.
-    fn check_vector_branches_of_instance(
-        &mut self,
-        target: &TreeModule,
-        parent: &TreeModule,
-        inst: &ast::Instantiation,
-    ) {
-        let names: Vec<String> =
-            target.vector_branches.iter().map(|branch| format!("'{}'", branch.base_name)).collect();
-        let branches = match &names[..] {
-            [] => return,
-            [name] => format!("the vector branch {name}"),
-            [names @ .., last] => format!("the vector branches {} and {last}", names.join(", ")),
-        };
-        let error = format!(
-            "module '{}' has {branches}, and module '{}' has an instance of it: a vector \
-             branch is not supported in an instance",
-            target.name, parent.name,
-        );
-        if !self.errors.iter().any(|(_, said)| *said == error) {
-            self.errors.push((Some(inst.syntax().text_range()), error));
         }
     }
 
@@ -2636,7 +2883,9 @@ impl ElabCtx<'_> {
     /// prefixed) plus any fresh open-port net declarations, followed by
     /// the target's own (recursively expanded) items. The ports `own_nets` are
     /// nets of the instance that a potential of zero ties to what they are
-    /// connected to (see `check_disciplines`).
+    /// connected to (see `check_disciplines`). The ports `refused` are those whose
+    /// connection was refused (see `raw_port_bindings`): no nets, and nothing more is
+    /// said about them.
     /// The item `name` (a `kind`: `net`) of the instance that is being written has the
     /// name `prefix` + `name` in the module that is being flattened. "Each node in the
     /// hierarchical name tree is treated as a separate scope with respect to identifiers"
@@ -2752,6 +3001,7 @@ impl ElabCtx<'_> {
         prefix: &str,
         port_binding: &HashMap<Name, PortBinding>,
         own_nets: &HashSet<Name>,
+        refused: &HashSet<Name>,
         param_binding: &HashMap<Name, String>,
     ) -> String {
         let target = self.tree[target_id].clone();
@@ -2800,15 +3050,61 @@ impl ElabCtx<'_> {
             let ast::ModuleItem::BranchDecl(decl) = item else { continue };
             let flow = decl.syntax().descendants().find_map(ast::PortFlow::cast);
             let Some(port) = flow.and_then(|flow| port_of_flow(&flow)) else { continue };
-            let node = target.nodes.iter().find(|node| node.is_port && *node.name == *port);
+            // a bus port has the discipline of its bits
+            let bus = target.buses.iter().find(|bus| *bus.base_name == *port);
+            let net = bus.map_or_else(|| Name::resolve(&port), |bus| bus.bit_name(bus.msb));
+            let node = target.nodes.iter().find(|node| node.is_port && node.name == net);
             let access = node
                 .and_then(|node| node.discipline(self.tree))
                 .and_then(|discipline| self.natures.get(&discipline)?.flow_access.clone())
                 .map(|access| access.to_string());
             for name in decl.names() {
-                scope
-                    .port_branches
-                    .insert(name.as_name().to_string(), (port.clone(), access.clone()));
+                let name = name.as_name();
+                scope.port_branches.insert(name.to_string(), (port.clone(), access.clone()));
+                // The branch of a bus port is a vector branch: the element at a place of
+                // its range, from the left, is the branch of the bit at that place of the
+                // range of the port.
+                let vector = target.vector_branches.iter().find(|vector| vector.base_name == name);
+                if let (Some(bus), Some(vector)) = (bus, vector) {
+                    let elements = ordered_bits(vector.msb, vector.lsb);
+                    let elements = elements.zip(ordered_bits(bus.msb, bus.lsb)).collect();
+                    scope.port_elements.insert(name, elements);
+                }
+            }
+        }
+        // The flow of an element of such a branch (`I(pd[1])`) is the flow into the bit of
+        // that element: the bit is read as it is with `I(<d[bit]>)`, and so is every bit
+        // where the index of an element is no integer literal.
+        if !scope.port_elements.is_empty() {
+            let text = target_ast.syntax().text().to_string();
+            for flow in port_element_flows(&text, &target.name, &scope) {
+                let branch = &flow.select.port;
+                let Some((port, _)) = scope.port_branches.get(&**branch) else { continue };
+                let bits = flow_bits.entry(port.clone()).or_insert_with(|| Some(BTreeSet::new()));
+                match (flow.select.literal, bits) {
+                    (Some(element), Some(bits)) => {
+                        bits.extend(scope.port_elements[branch].get(&element));
+                    }
+                    (Some(_), None) => (),
+                    (None, bits) => *bits = None,
+                }
+            }
+            // An element that a path reads from a module around the instance is read as
+            // well (see `note_path_elements`). Not at a port that is left open: no flow
+            // enters there, and the path is refused.
+            for (branch, element) in self.path_elements.get(&self.path).into_iter().flatten() {
+                let Some((port, _)) = scope.port_branches.get(branch) else { continue };
+                let elements = scope.port_elements.get(&Name::resolve(branch));
+                let Some(bit) = elements.and_then(|elements| elements.get(element)) else {
+                    continue;
+                };
+                if !port_binding.contains_key(&Name::resolve(port)) {
+                    continue;
+                }
+                let bits = flow_bits.entry(port.clone()).or_insert_with(|| Some(BTreeSet::new()));
+                if let Some(bits) = bits {
+                    bits.insert(*bit);
+                }
             }
         }
         // NOTE: a vectored port's bits beyond the first are appended to
@@ -2840,6 +3136,21 @@ impl ElabCtx<'_> {
 
         for port in &port_names {
             scope.connected.insert(port.to_string(), port_binding.contains_key(port));
+        }
+
+        // The terminals of the vector branches of the module, by the name that each is or
+        // is a part of: the bounds of a part, and the first name of its declaration. What
+        // is written for one that is a bus port is decided with the nets of that port,
+        // below (see `vector_terminals`).
+        let mut terminals: HashMap<Name, Vec<(Option<(i32, i32)>, Name)>> = HashMap::new();
+        if !target.vector_branches.is_empty() {
+            for item in target_ast.module_items() {
+                let ast::ModuleItem::BranchDecl(decl) = item else { continue };
+                let Some(branch) = decl.names().next() else { continue };
+                for (name, part, _) in vector_terminals(&decl) {
+                    terminals.entry(name).or_default().push((part, branch.as_name()));
+                }
+            }
         }
 
         for node in target.nodes.iter() {
@@ -2958,6 +3269,62 @@ impl ElabCtx<'_> {
                 .or_else(|| {
                     first.and_then(|node| self.potential_of(node)).filter(|_| read.is_some())
                 });
+            // The terminals of vector branches that are this port, or a part of it (see
+            // `vector_terminals`). In place: the part of one bus that the nets of the
+            // terminal are, in the order of that bus or against it.
+            let at_port = terminals.get(&bus.base_name).map_or(&[][..], |at_port| &at_port[..]);
+            let in_place = |part: Option<(i32, i32)>| {
+                let (left, right) = part.unwrap_or((bus.msb, bus.lsb));
+                let nets: Option<BTreeMap<i32, String>> = ordered_bits(left, right)
+                    .map(|bit| Some((bit, bound_bits.get(&bit)?.clone())))
+                    .collect();
+                ByIndex::new(&nets?)?.part(left, right)
+            };
+            // A port that is a bus of the instance for one of the reasons above has its
+            // terminals at that bus. So has one with a terminal whose nets are no part of
+            // one bus: that is one more reason for the port to be a bus of the instance.
+            let at_instance = own.is_some();
+            let tied = at_port.iter().find(|(part, _)| in_place(*part).is_none());
+            let own = own.or_else(|| {
+                let node = first.filter(|_| tied.is_some())?;
+                self.potential_of(node).or_else(|| {
+                    // left open: nothing is tied, and no access function is written
+                    let discipline =
+                        node.discipline(self.tree).filter(|_| bound_bits.is_empty())?;
+                    Some([ident(&discipline), String::new()])
+                })
+            });
+            // The tie is a potential of zero: a port of a discipline without a potential
+            // cannot be tied. (A connection that was refused is no connection to nets:
+            // what is wrong with it has been said.)
+            let refused = refused.contains(&bus.base_name);
+            if let (Some((_, branch)), None, false) = (tied, &own, refused) {
+                let head = format!(
+                    "module '{}' has the vector branch '{branch}' at its bus port '{}', whose \
+                     discipline has no potential, and the instance ",
+                    target.name, bus.base_name,
+                );
+                // once for an array of instances
+                if self.untied.insert((self.at, head.clone())) {
+                    let top = self.top.map_or(String::new(), |top| self.tree[top].name.to_string());
+                    let error = format!(
+                        "{head}'{}' of module '{top}' connects that port to nets that are not a \
+                         part of one bus: such a port cannot be tied to its nets",
+                        self.path.join("."),
+                    );
+                    self.errors.push((self.at_instantiation, error));
+                }
+            }
+            for (part, _) in at_port {
+                let text = in_place(*part).filter(|_| !at_instance).unwrap_or_else(|| {
+                    let net = ident(&format!("{prefix}{}", bus.base_name));
+                    match part {
+                        Some((left, right)) => format!("{net}[{left}:{right}]"),
+                        None => net,
+                    }
+                });
+                scope.vector_terminals.insert((bus.base_name.clone(), *part), text);
+            }
             let mut flows = BTreeMap::new();
             let mut outside = BTreeMap::new();
             if let Some([discipline, access]) = &own {
@@ -3056,7 +3423,8 @@ impl ElabCtx<'_> {
         // Bus *ports* are entirely handled above (per-bit) -- the bare
         // base name of a bus port never legally appears standalone in
         // Verilog-A (every use requires a bit-select), so it must not get
-        // its own `scope.subst` entry.
+        // its own `scope.subst` entry. (As a terminal of a vector branch it
+        // does stand alone, and is written by `scope.vector_terminals`.)
         // A named block of the module is an item of the instance as its variables are:
         // "each module instance and named begin-end block define a new branch of the
         // hierarchy" (Verilog-AMS 2023, 6.7). Two instances of the module are two blocks.
@@ -3122,6 +3490,7 @@ impl ElabCtx<'_> {
         self.names.clear();
         self.path.clear();
         self.scopes.clear();
+        self.path_elements.clear();
         let implicit = self.implicit.get(&module_id).into_iter().flat_map(|nets| nets.keys());
         let implicit: Vec<_> = implicit.map(|name| (name.clone(), "net")).collect();
         for (name, kind) in declared_names(self.tree, module).into_iter().chain(implicit) {
@@ -3240,7 +3609,16 @@ impl ElabCtx<'_> {
             let from: Vec<String> = from.map(str::to_owned).collect();
             let names: Vec<&str> = names.split(PATH_NAME).collect();
             rest = &marked[len + PATH_MARK.len_utf8()..];
-            match self.flat_bus_port_bit(&from, &names, rest) {
+            let found = match self.flat_port_element(&from, &names, rest) {
+                Some(Ok(found)) => Some(found),
+                Some(Err(message)) => {
+                    self.errors.push((None, message));
+                    out.push_str(&names.join("."));
+                    continue;
+                }
+                None => self.flat_bus_port_bit(&from, &names, rest),
+            };
+            match found {
                 Some((net, index)) => {
                     out.push_str(&ended(&net));
                     rest = &rest[index..];
@@ -3288,21 +3666,55 @@ impl ElabCtx<'_> {
         let (scope, rest) = self.path_scope(at, names)?;
         let [port] = rest else { return None };
         let port = scope.bus_ports.get(&Name::resolve(port))?;
-        let spans = token_spans(behind);
-        let mut tokens = spans.iter().filter(|span| !is_trivia(span.2));
-        tokens.next().filter(|span| span.2 == TokenKind::OpenBracket)?;
-        let mut literal = tokens.next()?;
-        let negative = literal.2 == TokenKind::Minus;
-        if negative {
-            literal = tokens.next()?;
-        }
-        let close = tokens.next().filter(|span| span.2 == TokenKind::CloseBracket)?;
-        let bit: i32 = behind[literal.0..literal.1].parse().ok()?;
-        let bit = if negative { -bit } else { bit };
+        let (bit, index) = literal_index(behind)?;
         // a bit whose flow the module of the instance reads: the net that it is connected
         // to, as for a port whose flow is read (see `flat_path`)
         let net = port.outside.get(&bit).or_else(|| port.bits.get(&bit))?;
-        Some((net.clone(), close.1))
+        Some((net.clone(), index))
+    }
+
+    /// `x1.pd[1]`, an element of the branch that the module of an instance declares for a
+    /// bus port (`branch (<d>) pd;`): the branch whose flow is the flow into the bit of
+    /// that element, and the length of its index in `behind`, the text that follows the
+    /// path. "Potential and flow access for named and unnamed branches (including port
+    /// branches) can be done hierarchically." (Verilog-AMS 2023, 6.7.1) The index is an
+    /// integer literal, as that of a bit of a bus port of an instance by a path is. The
+    /// bit of the element is behind a branch for this path if the module of the instance
+    /// does not read the element itself (see [`note_path_elements`](Self::note_path_elements)).
+    /// What cannot be written is an error, with its message.
+    ///
+    /// `None` if the path leads to no such branch, and for one of a port that the instance
+    /// leaves open: [`flat_path`](Self::flat_path) says of it what it says of the branch
+    /// of such a port that is one net.
+    fn flat_port_element(
+        &self,
+        at: &[String],
+        names: &[&str],
+        behind: &str,
+    ) -> Option<Result<(String, usize), String>> {
+        let (scope, rest) = self.path_scope(at, names)?;
+        let [branch] = rest else { return None };
+        let elements = scope.port_elements.get(&Name::resolve(branch))?;
+        let (port, _) = scope.port_branches.get(*branch)?;
+        if scope.connected.get(port) != Some(&true) {
+            return None;
+        }
+        let written = names.join(".");
+        let Some((element, index)) = literal_index(behind) else {
+            return Some(Err(format!(
+                "path '{written}': '{branch}' is the branch of a bus port of an instance, and a \
+                 path leads to one element of it that an integer selects ('{written}[0]')"
+            )));
+        };
+        let flows = &scope.bus_ports.get(&Name::resolve(port))?.flows;
+        Some(match elements.get(&element).and_then(|bit| flows.get(bit)) {
+            Some(Some(tie)) => Ok((tie.clone(), index)),
+            _ => Err(format!(
+                "path '{written}[{element}]': '{branch}[{element}]' is an element of the branch \
+                 of the port '{port}' of an instance, and no branch leads into that bit of the \
+                 port: a path to such an element is not supported"
+            )),
+        })
     }
 
     /// The path `names`, written in the module of the instance `at` (the module that is
@@ -3363,7 +3775,8 @@ impl ElabCtx<'_> {
                         rest[0],
                     )
                 } else if let Some((port, _)) = open_port {
-                    // such a branch of a port that is connected is in `subst`
+                    // such a branch of a port that is connected is in `subst`, and an
+                    // element of one of a bus port is written by `flat_port_element`
                     format!(
                         "path '{written}': '{}' is a branch of the port '{port}' of an \
                          instance, and that port is left open: no flow enters there, and a \
@@ -4996,6 +5409,116 @@ endmodule
         let error =
             refused(leaf("[0:1]", "ip = 0.0;") + &top("leaf x1(w, c);", "x = I(<x1.d[1]>);"));
         assert!(error.contains("x1.d"), "{error}");
+
+        // The branch of a bus port (`branch (<d>) pd;`, 3.12.1: "A port branch is a vector
+        // branch if the port identifier is a vector port."). The flow of an element is the
+        // flow into its bit: `I(pd[k])` is written as `I(<d[bit]>)` is for the bit of that
+        // element, the bits behind a branch are those that it would have with `I(<d[bit]>)`,
+        // and the declaration is not written. (Before, the module was refused as the
+        // module of an instance for its vector branch.)
+        let with_branch = |range: &str, decl: &str, stmts: &str| {
+            leaf(range, stmts).replace("    genvar i;\n", &format!("    genvar i;\n    {decl}\n"))
+        };
+        // one element is read: its bit is behind a branch, the other is tied as before
+        let stmts = "I(d[0], d[1]) <+ V(d[0], d[1]); ip = I(pd[0]);";
+        let source = with_branch("[0:1]", "branch (<d>) pd;", stmts);
+        let out = flattened(&(source + &top("leaf x1({a, b}, c);", "")));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("x1__ip = I(x1__flow__d__0);"), "{out}");
+        assert_eq!(
+            tail(&out, 4),
+            "electrical [0:1] x1__d;\nbranch (a, x1__d[0]) x1__flow__d__0;\n\
+             analog V(x1__flow__d__0) <+ 0;\nanalog V(x1__d[1], b) <+ 0;"
+        );
+        assert!(!top_text.contains("pd") && !top_text.contains("branch (<"), "{out}");
+        // on its own the module is what it was
+        assert!(module_of(&out, "leaf").contains("branch (<d>) pd;"), "{out}");
+        assert!(module_of(&out, "leaf").contains("ip = I(pd[0]);"), "{out}");
+
+        // Element 0 is the leftmost bit of the port as it is declared, and with a range on
+        // the name the leftmost index is: `pd[8]` of `pd[7:8]` is the bit -1 of `[0:-1]`.
+        // Two names of one declaration, and the port access function beside them.
+        let stmts = "ip = I(pd[8]) + I(pe[1]) - I(<d[-1]>);";
+        let source = with_branch("[0:-1]", "branch (<d>) pd[7:8], pe;", stmts);
+        let out = flattened(&(source + &top("leaf x1(w, c);", "")));
+        let reads = "x1__ip = I(x1__flow__d__m1) + I(x1__flow__d__m1) - I(x1__flow__d__m1);";
+        assert!(module_of(&out, "top").contains(reads), "{out}");
+        assert_eq!(
+            tail(&out, 4),
+            "electrical [0:-1] x1__d;\nbranch (w[1], x1__d[-1]) x1__flow__d__m1;\n\
+             analog V(x1__flow__d__m1) <+ 0;\nanalog V(x1__d[0], w[0]) <+ 0;"
+        );
+
+        // An index that is no integer literal: every bit is behind a branch, and the flow is
+        // that of the branch whose element the index is. In a port whose range falls,
+        // element 0 is the bit 1.
+        let stmts = "for (i = 0; i < 2; i = i + 1) ip = ip + I(pd[i]); ip = ip + I(pd[2 - 1]);";
+        let source = with_branch("[1:0]", "branch (<d>) pd;", stmts);
+        let out = flattened(&(source + &top("leaf x1({b, a}, c);", "")));
+        let top_text = module_of(&out, "top");
+        for arm in [
+            "(x1__i) == 0 ? I(x1__flow__d__1) :",
+            "(x1__i) == 1 ? I(x1__flow__d__0) :",
+            "(2 - 1) == 0 ? I(x1__flow__d__1) :",
+            "(2 - 1) == 1 ? I(x1__flow__d__0) :",
+        ] {
+            assert_eq!(top_text.matches(arm).count(), 1, "{arm}: {out}");
+        }
+        assert!(!top_text.contains("pd"), "{out}");
+        assert_eq!(
+            tail(&out, 5),
+            "electrical [1:0] x1__d;\nbranch (a, x1__d[0]) x1__flow__d__0;\n\
+             analog V(x1__flow__d__0) <+ 0;\nbranch (b, x1__d[1]) x1__flow__d__1;\n\
+             analog V(x1__flow__d__1) <+ 0;"
+        );
+
+        // a port that is left open: no flow enters at its bits
+        let stmts = "ip = I(pd[1]); for (i = 0; i < 2; i = i + 1) ip = ip + I(pd[i]);";
+        let source = with_branch("[0:1]", "branch (<d>) pd;", stmts);
+        let out = flattened(&(source + &top("leaf x1(.o(c));", "")));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("x1__ip = (0.0);"), "{out}");
+        let reads = "x1__ip = x1__ip + ((x1__i) == 0 ? 0.0 : ((x1__i) == 1 ? 0.0 : 0.0));";
+        assert!(top_text.contains(reads), "{out}");
+        assert!(!top_text.contains("flow__") && !top_text.contains("pd"), "{out}");
+        assert_eq!(tail(&out, 1), "electrical [0:1] x1__d;");
+
+        // A branch that is declared and not read: no bit is behind a branch, and the port is
+        // the nets that it is connected to, as that of a module without the declaration is.
+        let stmts = "I(d[0], d[1]) <+ 2 * V(d[0], d[1]);";
+        let source = with_branch("[0:1]", "branch (<d>) pd, pe[5:4];", stmts);
+        let out = flattened(&(source + &top("leaf x1({a, b}, c);", "")));
+        let top_text = module_of(&out, "top");
+        assert!(top_text.contains("I(a, b) <+ 2 * V(a, b);"), "{out}");
+        for gone in ["x1__d", "flow__", "pd", "pe", "branch"] {
+            assert!(!top_text.contains(gone), "{gone}: {out}");
+        }
+
+        // two instances and an array of instances: each has its own
+        let source = with_branch("[0:1]", "branch (<d>) pd;", "ip = I(pd[1]);");
+        let insts = "leaf x1(w, c); leaf y[0:1]({a, b}, c);";
+        let out = flattened(&(source.clone() + &top(insts, "")));
+        for branch in [
+            "branch (w[1], x1__d[1]) x1__flow__d__1;",
+            "branch (b, y_0__d[1]) y_0__flow__d__1;",
+            "branch (b, y_1__d[1]) y_1__flow__d__1;",
+        ] {
+            assert_eq!(out.matches(branch).count(), 1, "{branch}: {out}");
+        }
+        // a path to an element that the module of the instance reads
+        let out = flattened(&(source + &top("leaf x1({a, b}, c);", "x = I(x1.pd[1]);")));
+        assert!(module_of(&out, "top").contains("x = I(x1__flow__d__1);"), "{out}");
+
+        // A bus port that the module declares ground stays refused for the flow into it,
+        // and that is the one error.
+        let source =
+            with_branch("[0:1]", "branch (<d>) pd;\n    ground [0:1] d;", "ip = I(pd[1]);");
+        let error = refused(source + &top("leaf x1(w, c);", ""));
+        let said = "module 'leaf' has the flow into 'd' (<d>), which that module declares \
+                    ground, and module 'top' has an instance of it: such a flow is not supported \
+                    in an instance";
+        assert!(error.starts_with(said), "{error}");
+        assert_eq!(error.matches("error: ").count(), 0, "{error}");
     }
 
     // Concatenations of 1 to 257 nets in pieces of every kind: the leftmost net is the
@@ -6127,6 +6650,36 @@ endmodule
             let line = 1 + source.lines().position(|line| line.trim() == at).unwrap();
             assert!(error.contains(&format!("--> /root.va:{line}:")), "{items}: {error}");
         }
+
+        // A vector branch of an instance has the name of the instance in front of its own,
+        // as a branch between two nets has: an item of that name in the module that has
+        // the instance is the one error, at the instantiation.
+        let vector =
+            "`include \"disciplines.vams\"\nmodule leaf(a, b);\n    inout [0:1] a, b;\n    \
+                      electrical [0:1] a, b;\n    branch (a, b) br;\n    analog I(br[0]) <+ \
+                      V(br[0]);\nendmodule\nmodule top(a, b);\n    inout [0:1] a, b;\n    \
+                      electrical [0:1] a, b;\n    ITEMS\nendmodule\n";
+        for (items, other) in [
+            ("real x1__br;\n    leaf x1(a, b);", "variable 'x1__br'"),
+            ("leaf x1(a, b);\n    branch (a[0], b[1]) x1__br;", "branch 'x1__br'"),
+            ("branch (b, a) x1__br;\n    leaf x1(a, b);", "vector branch 'x1__br'"),
+        ] {
+            let source = vector.replace("ITEMS", items);
+            let error = match CompilationDB::new_virtual(&source) {
+                Ok(_) => panic!("{items} was accepted"),
+                Err(error) => error.to_string(),
+            };
+            let message = format!(
+                "vector branch 'br' of instance 'x1' (module 'leaf') and {other} of module 'top' \
+                 both have the name 'x1__br' where the instances are flattened: rename the \
+                 instance or that item of the module\n"
+            );
+            assert!(error.starts_with(&message), "{items}: {error}");
+            assert_eq!(error.matches("-->").count(), 1, "{items}: {error}");
+            assert_eq!(error.matches("error: ").count(), 0, "{items}: {error}");
+            let line = 1 + source.lines().position(|line| line.trim() == "leaf x1(a, b);").unwrap();
+            assert!(error.contains(&format!("--> /root.va:{line}:")), "{items}: {error}");
+        }
     }
 
     const PATHS: &str = r#"`include "disciplines.vams"
@@ -6321,67 +6874,478 @@ module top(";
         assert!(out.contains("I(a, c) <+ outer.x1.g * V(a, c);"), "{out}");
     }
 
+    /// `leaf(a, b, c)` with the bus port `a` of the range `range`, the bus port `b` of three
+    /// nets, the port `c`, the genvar `i`, and `items`
+    fn vector_leaf(range: &str, items: &str) -> String {
+        format!(
+            "`include \"disciplines.vams\"\nmodule leaf(a, b, c);\n    inout {range} a;\n    \
+             inout [0:2] b;\n    inout c;\n    electrical {range} a;\n    electrical [0:2] b;\n    \
+             electrical c;\n    genvar i;\n    {items}\nendmodule\n"
+        )
+    }
+
+    /// `top` with the buses `p` and `q` (`[0:2]`), `r` (`[2:0]`) and `s` (`[0:5]`), the nets
+    /// `c` and `d`, and `items`
+    fn vector_top(items: &str) -> String {
+        format!(
+            "module top(p, q, r, s, c, d);\n    inout [0:2] p, q;\n    inout [2:0] r;\n    \
+             inout [0:5] s;\n    inout c, d;\n    electrical [0:2] p, q;\n    \
+             electrical [2:0] r;\n    electrical [0:5] s;\n    electrical c, d;\n    \
+             {items}\nendmodule\n"
+        )
+    }
+
+    /// The last statement of `top` in the tests of a vector branch in an instance: the lines
+    /// behind it are the nets of the ports that are nets of an instance, and their ties
+    const OWN: &str = "analog I(c, d) <+ V(c, d);";
+
+    /// Flattens `leaf` and [`vector_top`] with `insts` and [`OWN`]. The module `top` has each
+    /// of `lines` once, and `nets` are its lines behind [`OWN`]: nothing else is written for
+    /// the ports of the instances. The modules in front of `top` are what they were.
+    fn vector_instance(leaf: &str, insts: &str, lines: &[&str], nets: &[&str]) -> String {
+        let out = flattened(&(leaf.to_owned() + &vector_top(&format!("{insts}\n    {OWN}"))));
+        let top = module_of(&out, "top");
+        for line in lines {
+            assert_eq!(top.matches(line).count(), 1, "{insts}: {line}: {top}");
+        }
+        let all: Vec<&str> = top.lines().filter(|line| !line.trim().is_empty()).collect();
+        let own = all.iter().position(|line| *line == OWN).unwrap();
+        assert_eq!(all[own + 1..], *nets, "{insts}: {top}");
+        assert_eq!(module_of(&out, "leaf"), module_of(leaf, "leaf"), "{insts}");
+        out
+    }
+
+    fn strs(lines: &[String]) -> Vec<&str> {
+        lines.iter().map(String::as_str).collect()
+    }
+
+    /// The bus `x1__a` of the instance `x1` and the ties of its bits `0`, `1` and `2` to
+    /// `nets`: what is written for a bus port that is tied
+    fn tied(bus: &str, range: &str, nets: [&str; 3]) -> Vec<String> {
+        let mut lines = vec![format!("electrical {range} {bus};")];
+        for (bit, net) in nets.iter().enumerate() {
+            lines.push(format!("analog V({bus}[{bit}], {net}) <+ 0;"));
+        }
+        lines
+    }
+
     // A module with a vector branch (`branch (a, b) br;` with a bus as a terminal,
-    // Verilog-AMS 2023, 3.12) that another module has an instance of: not supported. The
-    // terminals of the branch are bus ports, which the instance connects to nets of the
-    // other module, and the flattened text has no vector branch between those nets. It is
-    // refused at the instantiation, once for the module whatever the number of its
-    // instances, with the names of its vector branches. It is not flattened with the buses
-    // of the other module in the place of the ports: here the port `a` is connected to
-    // `a[1:0]`, so `br[0]` of the instance joins `a[1]` and `b[0]`, and the module `top`
-    // has a bus `a` of its own.
+    // Verilog-AMS 2023, 3.12) as the module of an instance. The instance means what the
+    // declarations and the statements of its module mean in the module that has it, on the
+    // nets that the instance connects the ports to: element k of `br` joins the k-th pair
+    // from the left of the terminals as the module of the instance declares them. (Before,
+    // the instantiation was refused: "a vector branch is not supported in an instance".)
+    //
+    // A terminal that is a bus port is written in one of two ways.
+    // In place: where the bits of the port are bits of one bus of the module that has the
+    // instance, in their order or against it, the terminal is that part of the bus, from
+    // the net of the leftmost bit of the port to that of its rightmost one (`p[0:2]`,
+    // `r[2:0]`). Nothing else is written: the port is its nets, as before.
+    // Tied: with any other connection the port is a bus of the instance (`x1__a`), each bit
+    // tied to its net by a potential of zero, and the terminal is that bus. A port that is
+    // left open is the bus of the instance without a tie.
     #[test]
     fn vector_branch_in_an_instance() {
-        let leaf = |branches: &str| {
+        // Two buses. The uses of the branch have the name of the branch of the instance,
+        // and the index is what it was, with the names of the instance.
+        let items = "branch (a, b) br;\n    analog for (i = 0; i < 3; i = i + 1) I(br[i]) <+ (i + \
+                     1)*V(br[i]);";
+        let two = vector_leaf("[0:2]", items);
+        let uses = "analog for (x1__i = 0; x1__i < 3; x1__i = x1__i + 1) I(x1__br[x1__i]) <+ \
+                    (x1__i + 1)*V(x1__br[x1__i]);";
+        // in place: a bus, a bus that runs the other way, a part, a part against the bus,
+        // and the bits of one bus in a concatenation, in its order and against it
+        for (conn, branch) in [
+            ("p, q, c", "branch (p[0:2], q[0:2]) x1__br;"),
+            ("r, q, c", "branch (r[2:0], q[0:2]) x1__br;"),
+            ("s[1:3], q, c", "branch (s[1:3], q[0:2]) x1__br;"),
+            ("s[3:1], q, c", "branch (s[3:1], q[0:2]) x1__br;"),
+            ("{p[0], p[1], p[2]}, q, c", "branch (p[0:2], q[0:2]) x1__br;"),
+            ("{s[4], s[3], s[2]}, q, c", "branch (s[4:2], q[0:2]) x1__br;"),
+            (".c(c), .b(r), .a(q)", "branch (q[0:2], r[2:0]) x1__br;"),
+        ] {
+            let out = vector_instance(&two, &format!("leaf x1({conn});"), &[branch, uses], &[]);
+            assert!(!module_of(&out, "top").contains("x1__a"), "{conn}: {out}");
+        }
+        // tied: a concatenation of other nets, bits of two buses, the bits of one bus in
+        // another order, and one net at every bit
+        for (conn, nets) in [
+            ("{d, p[0], s[5]}, q, c", ["d", "p[0]", "s[5]"]),
+            ("{p[0], q[1], p[2]}, q, c", ["p[0]", "q[1]", "p[2]"]),
+            ("{p[0], p[2], p[1]}, q, c", ["p[0]", "p[2]", "p[1]"]),
+            ("{d, d, d}, q, c", ["d", "d", "d"]),
+        ] {
+            let branch = "branch (x1__a, q[0:2]) x1__br;";
+            let nets = tied("x1__a", "[0:2]", nets);
+            vector_instance(&two, &format!("leaf x1({conn});"), &[branch, uses], &strs(&nets));
+        }
+        // both terminals tied: the nets of the ports in the order of their declarations
+        let mut nets = tied("x1__a", "[0:2]", ["d", "p[0]", "s[5]"]);
+        nets.extend(tied("x1__b", "[0:2]", ["q[2]", "c", "d"]));
+        let branch = "branch (x1__a, x1__b) x1__br;";
+        vector_instance(
+            &two,
+            "leaf x1({d, p[0], s[5]}, {q[2], c, d}, c);",
+            &[branch],
+            &strs(&nets),
+        );
+        // a port that is left open is the bus of the instance, without a tie
+        let branch = "branch (x1__a, q[0:2]) x1__br;";
+        vector_instance(
+            &two,
+            "leaf x1(.b(q), .c(c));",
+            &[branch, uses],
+            &["electrical [0:2] x1__a;"],
+        );
+        let branch = "branch (p[0:2], x1__b) x1__br;";
+        vector_instance(&two, "leaf x1(p);", &[branch, uses], &["electrical [0:2] x1__b;"]);
+
+        // a bus port whose range falls: its leftmost bit is `a[2]`, at the leftmost net
+        let down = vector_leaf("[2:0]", items);
+        for (conn, branch) in [
+            ("p, q, c", "branch (p[0:2], q[0:2]) x1__br;"),
+            ("r, q, c", "branch (r[2:0], q[0:2]) x1__br;"),
+            ("s[4:2], q, c", "branch (s[4:2], q[0:2]) x1__br;"),
+        ] {
+            vector_instance(&down, &format!("leaf x1({conn});"), &[branch, uses], &[]);
+        }
+        let nets = tied("x1__a", "[2:0]", ["s[5]", "p[0]", "d"]);
+        let branch = "branch (x1__a, q[0:2]) x1__br;";
+        vector_instance(&down, "leaf x1({d, p[0], s[5]}, q, c);", &[branch, uses], &strs(&nets));
+
+        // A bus and a scalar net, on either side, and a bus alone; two names in one
+        // declaration. The scalar terminal is the net of its port, as before.
+        let items = "branch (a, c) bs, bu;\n    branch (c, a) bt;\n    branch (a) bg;\n    analog \
+                     begin\n        I(bs[0]) <+ V(bu[1]);\n        I(bt[1]) <+ V(bg[2]);\n    end";
+        let star = vector_leaf("[0:2]", items);
+        let uses = ["I(x1__bs[0]) <+ V(x1__bu[1]);", "I(x1__bt[1]) <+ V(x1__bg[2]);"];
+        for (conn, a, c, nets) in [
+            ("p, q, c", "p[0:2]", "c", vec![]),
+            ("r, q, s[4]", "r[2:0]", "s[4]", vec![]),
+            ("s[3:1], q", "s[3:1]", "x1__open__c", vec![]),
+            ("{d, p[0], s[5]}, q, d", "x1__a", "d", tied("x1__a", "[0:2]", ["d", "p[0]", "s[5]"])),
+            (".c(c), .b(q)", "x1__a", "c", vec!["electrical [0:2] x1__a;".to_owned()]),
+        ] {
+            let branches = [
+                format!("branch ({a}, {c}) x1__bs, x1__bu;"),
+                format!("branch ({c}, {a}) x1__bt;"),
+                format!("branch ({a}) x1__bg;"),
+            ];
+            let lines: Vec<&str> = branches.iter().map(String::as_str).chain(uses).collect();
+            vector_instance(&star, &format!("leaf x1({conn});"), &lines, &strs(&nets));
+        }
+
+        // A part of the bus port as a terminal: in place where the nets of that part are a
+        // part of one bus, whatever the port is connected to beside them. The bounds are
+        // those of the nets. A bit of the port in the body is its net, as before.
+        let items =
+            "branch (a[1:2], c) bp;\n    analog begin\n        I(bp[0]) <+ V(bp[1]);\n        \
+                     I(a[0], c) <+ V(a[0], c);\n    end";
+        let part = vector_leaf("[0:2]", items);
+        let uses = "I(x1__bp[0]) <+ V(x1__bp[1]);";
+        for (conn, branch, bit) in [
+            ("p, q, c", "branch (p[1:2], c) x1__bp;", "p[0]"),
+            ("r, q, c", "branch (r[1:0], c) x1__bp;", "r[2]"),
+            ("s[1:3], q, c", "branch (s[2:3], c) x1__bp;", "s[1]"),
+            ("s[3:1], q, c", "branch (s[2:1], c) x1__bp;", "s[3]"),
+            ("{d, p[0], p[1]}, q, c", "branch (p[0:1], c) x1__bp;", "d"),
+            ("{d, r[2:1]}, q, c", "branch (r[2:1], c) x1__bp;", "d"),
+        ] {
+            let own = format!("I({bit}, c) <+ V({bit}, c);");
+            let lines = [branch, uses, own.as_str()];
+            let out = vector_instance(&part, &format!("leaf x1({conn});"), &lines, &[]);
+            assert!(!module_of(&out, "top").contains("x1__a"), "{conn}: {out}");
+        }
+        // tied otherwise: the terminal is that part of the bus of the instance, and so is
+        // a bit of the port in the body
+        let lines = ["branch (x1__a[1:2], c) x1__bp;", uses, "I(x1__a[0], c) <+ V(x1__a[0], c);"];
+        let nets = tied("x1__a", "[0:2]", ["d", "p[0]", "s[5]"]);
+        vector_instance(&part, "leaf x1({d, p[0], s[5]}, q, c);", &lines, &strs(&nets));
+        vector_instance(&part, "leaf x1(.b(q), .c(c));", &lines, &["electrical [0:2] x1__a;"]);
+        // a part that is written against the port, a part of one net, bounds that are
+        // constant expressions, and a part of each of two ports
+        let items = "branch (a[2:1], c) bq;\n    branch (a[1:1]) b1;\n    branch (a[2-1:1+1], \
+                     b[1<<1:1]) bx;\n    analog I(bq[0]) <+ V(b1[0]) + V(bx[1]);";
+        let parts = vector_leaf("[0:2]", items);
+        let uses = "analog I(x1__bq[0]) <+ V(x1__b1[0]) + V(x1__bx[1]);";
+        for (conn, branches) in [
+            ("p, q, c", ["(p[2:1], c) x1__bq;", "(p[1:1]) x1__b1;", "(p[1:2], q[2:1]) x1__bx;"]),
+            (
+                "s[5:3], r, c",
+                ["(s[3:4], c) x1__bq;", "(s[4:4]) x1__b1;", "(s[4:3], r[0:1]) x1__bx;"],
+            ),
+        ] {
+            let branches = branches.map(|branch| format!("branch {branch}"));
+            let lines: Vec<&str> = branches.iter().map(String::as_str).chain([uses]).collect();
+            vector_instance(&parts, &format!("leaf x1({conn});"), &lines, &[]);
+        }
+
+        // a range on the name of the branch is kept as it is written
+        let items = "branch (a, b) br[5:3], bn [ -1 : 1 ];\n    analog for (i = 0; i < 3; i = i + \
+                     1) I(br[5 - i]) <+ V(bn[i - 1]);";
+        let named = vector_leaf("[0:2]", items);
+        let uses = "I(x1__br[5 - x1__i]) <+ V(x1__bn[x1__i - 1]);";
+        let branch = "branch (r[2:0], q[0:2]) x1__br[5:3], x1__bn [ -1 : 1 ];";
+        vector_instance(&named, "leaf x1(r, q, c);", &[branch, uses], &[]);
+        let branch = "branch (x1__a, q[0:2]) x1__br[5:3], x1__bn [ -1 : 1 ];";
+        let nets = tied("x1__a", "[0:2]", ["d", "d", "c"]);
+        vector_instance(&named, "leaf x1({d, d, c}, q, c);", &[branch, uses], &strs(&nets));
+
+        // buses of the module of the instance itself are buses of the instance, as before:
+        // nothing is tied for them, whatever the ports are connected to
+        let items = "electrical [0:2] w, v;\n    branch (w, v) bi;\n    branch (w[0:1], v[2:1]) \
+                     bj[7:6];\n    branch (w, a) bm;\n    analog I(bi[0]) <+ V(bj[6]) + V(bm[2]);";
+        let inner = vector_leaf("[0:2]", items);
+        let lines = [
+            "electrical [0:2] x1__w, x1__v;",
+            "branch (x1__w, x1__v) x1__bi;",
+            "branch (x1__w[0:1], x1__v[2:1]) x1__bj[7:6];",
+            "branch (x1__w, s[3:1]) x1__bm;",
+            "analog I(x1__bi[0]) <+ V(x1__bj[6]) + V(x1__bm[2]);",
+        ];
+        vector_instance(&inner, "leaf x1(s[3:1], q, c);", &lines, &[]);
+
+        // a bus port of one net: a bit of a bus is a part of one net of that bus, and a net
+        // that is no bit of a bus is tied
+        let one = vector_leaf("[5:5]", "branch (a, c) bs;\n    analog I(bs[0]) <+ V(bs[0]);");
+        for conn in ["p[1:1], q, c", "p[1], q, c", "{p[1]}, q, c"] {
+            let branch = "branch (p[1:1], c) x1__bs;";
+            vector_instance(&one, &format!("leaf x1({conn});"), &[branch], &[]);
+        }
+        let nets = ["electrical [5:5] x1__a;", "analog V(x1__a[5], d) <+ 0;"];
+        vector_instance(&one, "leaf x1(d, q, c);", &["branch (x1__a, c) x1__bs;"], &nets);
+
+        // two instances, and the elements of an array of instances: each has its own
+        let insts = "leaf x1(p, q, c);\n    leaf x2(r, {d, c, d}, c);";
+        let lines = ["branch (p[0:2], q[0:2]) x1__br;", "branch (r[2:0], x2__b) x2__br;"];
+        let nets = tied("x2__b", "[0:2]", ["d", "c", "d"]);
+        vector_instance(&two, insts, &lines, &strs(&nets));
+        let lines = ["branch (s[3:1], q[0:2]) x_0__br;", "branch (s[3:1], q[0:2]) x_m1__br;"];
+        vector_instance(&two, "leaf x[-1:0](s[3:1], q, c);", &lines, &[]);
+        let lines = ["branch (x_0__a, q[0:2]) x_0__br;", "branch (x_1__a, q[0:2]) x_1__br;"];
+        let mut nets = tied("x_0__a", "[0:2]", ["d", "p[0]", "s[5]"]);
+        nets.extend(tied("x_1__a", "[0:2]", ["d", "p[0]", "s[5]"]));
+        vector_instance(&two, "leaf x[0:1]({d, p[0], s[5]}, q, c);", &lines, &strs(&nets));
+
+        // An instance in an instance: the nets are those that the port of the instance
+        // around it is connected to. The module in between is flattened for itself.
+        let mid = "module mid(e, f, c);\n    inout [0:2] e, f;\n    inout c;\n    \
+                   electrical [0:2] e, f;\n    electrical c;\n    leaf x(f[2:0], e, c);\nendmodule\n";
+        let nested = two.clone() + mid;
+        let lines = ["branch (q[2:0], r[2:0]) y1__x__br;"];
+        let out = vector_instance(&nested, "mid y1(r, q, c);", &lines, &[]);
+        assert!(module_of(&out, "mid").contains("branch (f[2:0], e[0:2]) x__br;"), "{out}");
+        let lines = ["branch (y1__x__a, r[2:0]) y1__x__br;"];
+        let nets = tied("y1__x__a", "[0:2]", ["s[5]", "p[0]", "d"]);
+        vector_instance(&nested, "mid y1(r, {d, p[0], s[5]}, c);", &lines, &strs(&nets));
+
+        // another discipline: the tie is written with the access function of its potential
+        let heat = "`include \"disciplines.vams\"\nmodule leaf(t, o);\n    inout [0:1] t;\n    \
+                    inout o;\n    thermal [0:1] t;\n    electrical o;\n    branch (t) bt;\n    \
+                    analog Pwr(bt[0]) <+ Temp(bt[1]);\nendmodule\n";
+        let top_heat = |conn: &str| {
             format!(
-                "`include \"disciplines.vams\"\nmodule leaf(a, b);\n    inout [0:1] a, b;\n    \
-                 electrical [0:1] a, b;\n    {branches}\n    \
-                 analog I(a[0], b[0]) <+ V(a[0], b[0]);\nendmodule\n"
+                "module top(c);\n    inout c;\n    electrical c;\n    thermal [0:1] th;\n    \
+                 thermal t1, t2;\n    leaf x1({conn}, c);\n    analog Pwr(t1, t2) <+ Temp(t1, \
+                 t2);\nendmodule\n"
             )
         };
-        let top = |items: &str| {
+        let out = flattened(&(heat.to_owned() + &top_heat("th")));
+        assert!(module_of(&out, "top").contains("branch (th[0:1]) x1__bt;"), "{out}");
+        assert!(!module_of(&out, "top").contains("x1__t"), "{out}");
+        let out = flattened(&(heat.to_owned() + &top_heat("{t1, t2}")));
+        let top = module_of(&out, "top");
+        assert!(top.contains("branch (x1__t) x1__bt;"), "{out}");
+        let all: Vec<&str> = top.lines().filter(|line| !line.trim().is_empty()).collect();
+        assert_eq!(
+            all[all.len() - 3..],
+            [
+                "thermal [0:1] x1__t;",
+                "analog Temp(x1__t[0], t1) <+ 0;",
+                "analog Temp(x1__t[1], t2) <+ 0;"
+            ],
+            "{out}"
+        );
+
+        // escaped names: the branch of the instance has the name of the instance in front
+        let escaped = "`include \"disciplines.vams\"\nmodule leaf(\\a+ , c);\n    \
+                       inout [0:1] \\a+ ;\n    inout c;\n    electrical [0:1] \\a+ ;\n    \
+                       electrical c;\n    branch (\\a+ , c) \\b-r ;\n    \
+                       analog I(\\b-r [0]) <+ V(\\b-r [1]);\nendmodule\n";
+        let top_escaped = "module top(p, c);\n    inout [0:1] p;\n    inout c;\n    \
+                           electrical [0:1] p;\n    electrical c;\n    leaf x1(p, c);\nendmodule\n";
+        let out = flattened(&(escaped.to_owned() + top_escaped));
+        // (without its white space: an escaped name ends with some)
+        let top: String = module_of(&out, "top").split_whitespace().collect();
+        for piece in [r"branch(p[0:1],c)\x1__b-r;", r"I(\x1__b-r[0])<+V(\x1__b-r[1]);"] {
+            assert!(top.contains(piece), "{piece}: {out}");
+        }
+    }
+
+    // Stays as it is: a vector branch of a module that no module has an instance of. A
+    // module with a vector branch of its own and an instance of a module without one is
+    // flattened, and the vector branch is declared as it is written. A file with the
+    // module with the vector branch alone has no diagnostic.
+    #[test]
+    fn a_vector_branch_of_a_module_that_is_no_instance_stays_as_it_is() {
+        let plain = vector_leaf("[0:2]", "analog I(a[0], b[0]) <+ V(a[0], b[0]);");
+        let out = flattened(&(plain + &vector_top("branch (p, q) br;\n    leaf x1(p, q, c);")));
+        assert_eq!(out.matches("branch (p, q) br;").count(), 1, "{out}");
+
+        let items = "branch (a, b) br;\n    analog for (i = 0; i < 3; i = i + 1) I(br[i]) <+ (i + \
+                     1)*V(br[i]);";
+        let db = CompilationDB::new_virtual(&vector_leaf("[0:2]", items)).unwrap();
+        assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
+    }
+
+    // A bus port whose discipline has no potential cannot be tied to its nets: the tie is a
+    // potential of zero. A module with a vector branch at such a port is the module of an
+    // instance where the port is connected to a part of one bus (in place), and is refused
+    // at the instantiation where the connection needs the tie: once, and that is the one
+    // error.
+    #[test]
+    fn vector_branch_at_a_bus_port_without_a_potential() {
+        let leaf = "`include \"disciplines.vams\"\nmodule leaf(a, c);\n    inout [0:1] a;\n    \
+                    inout c;\n    current [0:1] a;\n    electrical c;\n    branch (a) bg;\n    \
+                    analog begin\n        I(bg[0]) <+ V(c);\n        I(bg[1]) <+ 2*V(c);\n    \
+                    end\nendmodule\n";
+        let top = |conn: &str| {
             format!(
-                "module top(a, b);\n    inout [0:1] a, b;\n    electrical [0:1] a, b;\n    \
-                 {items}\nendmodule\n"
+                "module top(p, c, d, e);\n    inout [0:1] p;\n    inout c, d, e;\n    \
+                 current [0:1] p;\n    current d, e;\n    electrical c;\n    \
+                 leaf x1({conn}, c);\nendmodule\n"
+            )
+        };
+        let out = flattened(&(leaf.to_owned() + &top("p[1:0]")));
+        assert!(module_of(&out, "top").contains("branch (p[1:0]) x1__bg;"), "{out}");
+        assert!(!module_of(&out, "top").contains("x1__a"), "{out}");
+
+        let source = leaf.to_owned() + &top("{d, e}");
+        let error = match CompilationDB::new_virtual(&source) {
+            Ok(_) => panic!("accepted {source}"),
+            Err(error) => error.to_string(),
+        };
+        // what is refused: the vector branch, its port, and that the port has no potential
+        for said in ["vector branch 'bg'", "'leaf'", "port 'a'", "no potential", "'x1'"] {
+            assert!(error.contains(said), "{said}: {error}");
+        }
+        assert!(!error.contains("not supported in an instance"), "{error}");
+        // one error, at the instantiation
+        assert_eq!(error.matches("error: ").count(), 0, "{error}");
+        assert_eq!(error.matches("-->").count(), 1, "{error}");
+        assert!(error.contains("--> /root.va:19:5\n"), "{error}");
+        assert!(error.contains("19 |     leaf x1({d, e}, c);"), "{error}");
+    }
+
+    // A net of the module that has the instance can have any name, also the word that this
+    // pass writes for the net of a connection which it has refused (`refused`): it is a net
+    // as any other. A bus port without a potential under a vector branch, at such a net and
+    // another one, is refused as it is at two nets of other names: once, at the
+    // instantiation. (Before, that error was not said for a net of this name, and the
+    // flattened text had errors of its own.)
+    #[test]
+    fn a_net_with_the_name_refused_at_a_bus_port_without_a_potential() {
+        // `another` has as many letters as `refused`: the same places in the file
+        let exchanged = |text: &str| text.replace("another", "refused");
+
+        let leaf = "`include \"disciplines.vams\"\nmodule leaf(a, c);\n    inout [0:1] a;\n    \
+                    inout c;\n    current [0:1] a;\n    electrical c;\n    branch (a) bg;\n    \
+                    analog begin\n        I(bg[0]) <+ V(c);\n        I(bg[1]) <+ 2*V(c);\n    \
+                    end\nendmodule\n";
+        let top = |net: &str| {
+            format!(
+                "module top(p, c, e, {net});\n    inout [0:1] p;\n    inout c, e, {net};\n    \
+                 current [0:1] p;\n    current e, {net};\n    electrical c;\n    \
+                 leaf x1({{{net}, e}}, c);\nendmodule\n"
             )
         };
         let refused = |source: String| match CompilationDB::new_virtual(&source) {
             Ok(_) => panic!("accepted {source}"),
             Err(error) => error.to_string(),
         };
-        assert_eq!(
-            refused(leaf("branch (a, b) br;") + &top("leaf x1(a[1:0], b);")),
-            "module 'leaf' has the vector branch 'br', and module 'top' has an instance of \
-             it: a vector branch is not supported in an instance\n   --> /root.va:11:5\n   \
-             |\n11 |     leaf x1(a[1:0], b);\n   |     ^^^^^^^^^^^^^^^^^^^"
-        );
-        // two vector branches and two instances: once, at the first instantiation
-        assert_eq!(
-            refused(
-                leaf("branch (a, b) br, bt;\n    branch (a) bg;")
-                    + &top("leaf x1(a, b);\n    leaf x2(b, a);")
-            ),
-            "module 'leaf' has the vector branches 'br', 'bt' and 'bg', and module 'top' has \
-             an instance of it: a vector branch is not supported in an instance\n   --> \
-             /root.va:12:5\n   |\n12 |     leaf x1(a, b);\n   |     ^^^^^^^^^^^^^^"
-        );
-        // an instance in an instance: at the instantiation in the module that has it
-        let mid = "module mid(a, b);\n    inout [0:1] a, b;\n    electrical [0:1] a, b;\n    \
-                   leaf x(a, b);\nendmodule\n";
-        let error = refused(leaf("branch (a, b) br;") + mid + &top("mid y1(a, b);"));
-        let said = "module 'leaf' has the vector branch 'br', and module 'mid' has an instance \
-                    of it: a vector branch is not supported in an instance\n   --> \
-                    /root.va:11:5\n   |\n11 |     leaf x(a, b);\n";
-        assert!(error.starts_with(said), "{error}");
+        let error = refused(leaf.to_owned() + &top("refused"));
+        assert_eq!(error, exchanged(&refused(leaf.to_owned() + &top("another"))));
+        for said in ["vector branch 'bg'", "'leaf'", "port 'a'", "no potential", "'x1'"] {
+            assert!(error.contains(said), "{said}: {error}");
+        }
+        // one error, at the instantiation
+        assert_eq!(error.matches("error: ").count(), 0, "{error}");
+        assert_eq!(error.matches("-->").count(), 1, "{error}");
+        assert!(error.contains("--> /root.va:19:5\n"), "{error}");
+        assert!(error.contains("19 |     leaf x1({refused, e}, c);"), "{error}");
+    }
 
-        // A module with a vector branch of its own and an instance of a module without
-        // one is flattened: the vector branch is declared as it is written.
-        let source = leaf("") + &top("branch (a, b) br;\n    leaf x1(a, b);");
-        let out = flattened(&source);
-        assert_eq!(out.matches("branch (a, b) br;").count(), 1, "{out}");
-        // and the module with the vector branch is compiled on its own
-        let db = CompilationDB::new_virtual(&leaf("branch (a, b) br;")).unwrap();
-        assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
+    // The same name where the port has a potential: a port that is tied to a net of the
+    // name `refused`, one that is in place at a bus of that name and one that is left open
+    // beside it are written as they are with another name.
+    #[test]
+    fn a_net_with_the_name_refused_is_a_net_as_any_other() {
+        let exchanged = |text: &str| text.replace("another", "refused");
+
+        // `top` with the buses `p` and `q`, the net `c`, and `net`: a net, or a bus of the
+        // range `range`
+        let items = "branch (a, b) br;\n    branch (a, c) bs;\n    analog I(br[0]) <+ V(bs[1]);";
+        let two = vector_leaf("[0:2]", items);
+        let top = |net: &str, range: &str, conn: &str| {
+            format!(
+                "module top(p, q, c, {net});\n    inout [0:2] p, q;\n    inout c;\n    \
+                 inout {range}{net};\n    electrical [0:2] p, q;\n    electrical c;\n    \
+                 electrical {range}{net};\n    leaf x1({conn});\n    analog I(c) <+ V(c);\n\
+                 endmodule\n"
+            )
+        };
+        let bus = "electrical [0:2] x1__a;";
+        for (range, conn, lines, has_bus) in [
+            // tied: beside another net, and at every bit
+            (
+                "",
+                "{another, p[0], another}, q, c",
+                vec![
+                    "branch (x1__a, q[0:2]) x1__br;",
+                    "branch (x1__a, c) x1__bs;",
+                    bus,
+                    "analog V(x1__a[0], refused) <+ 0;",
+                    "analog V(x1__a[1], p[0]) <+ 0;",
+                    "analog V(x1__a[2], refused) <+ 0;",
+                ],
+                true,
+            ),
+            (
+                "",
+                "{another, another, another}, q, another",
+                vec![
+                    "branch (x1__a, refused) x1__bs;",
+                    bus,
+                    "analog V(x1__a[0], refused) <+ 0;",
+                    "analog V(x1__a[1], refused) <+ 0;",
+                    "analog V(x1__a[2], refused) <+ 0;",
+                ],
+                true,
+            ),
+            // in place: a bus of that name, and a part of it against its range
+            ("[0:2] ", "another, q, c", vec!["branch (refused[0:2], q[0:2]) x1__br;"], false),
+            ("[0:2] ", "q, another[2:0], c", vec!["branch (q[0:2], refused[2:0]) x1__br;"], false),
+            // left open, beside a bus and beside a net of that name
+            (
+                "[0:2] ",
+                ".b(another), .c(c)",
+                vec!["branch (x1__a, refused[0:2]) x1__br;", bus],
+                true,
+            ),
+            ("", ".b(q), .c(another)", vec!["branch (x1__a, refused) x1__bs;", bus], true),
+        ] {
+            let out = flattened(&(two.clone() + &top("refused", range, &exchanged(conn))));
+            let other = flattened(&(two.clone() + &top("another", range, conn)));
+            assert_eq!(out, exchanged(&other), "{conn}");
+            let text = module_of(&out, "top");
+            for line in &lines {
+                assert_eq!(text.matches(line).count(), 1, "{conn}: {line}: {text}");
+            }
+            assert_eq!(text.contains("x1__a"), has_bus, "{conn}: {text}");
+            // no tie but those
+            let ties = lines.iter().filter(|line| line.ends_with(" <+ 0;")).count();
+            assert_eq!(text.matches(" <+ 0;").count(), ties, "{conn}: {text}");
+        }
     }
 
     // The name of a vector branch is a name of its module, as that of a bus is: the module
@@ -6434,37 +7398,447 @@ module top(";
         assert!(error.contains("--> /root.va:17:"), "{error}");
     }
 
-    // An element of a vector branch of an instance by a path (`I(x1.br[1])`): the path
-    // leads to the element, as `V(x1.s)` leads to a branch between two nets, and the module
-    // of the instance is refused for its vector branch at the instantiation. (The path
-    // was refused as no bit of a bus, and the file was not flattened for that error: what
-    // is not supported was not said.)
+    // An element of a vector branch of an instance by a path, `V(x1.br[1])`
+    // ("hierarchical_branch_identifier [ constant_expression ]", Verilog-AMS 2023, A.8.9).
+    // The path is the name that the branch has where the instance is flattened, as the path
+    // to a branch between two nets of an instance is, and its index stays what it is: an
+    // integer, a constant expression, a genvar of a loop of the module that has the path.
+    // It is read, and it is the destination of a contribution: "Potential and flow
+    // contributions to named and unnamed branches can be done hierarchically." (6.7.1)
+    // (Before, the module of the instance was refused for its vector branch.)
     #[test]
     fn an_element_of_a_vector_branch_of_an_instance_by_a_path() {
-        let source = |probe: &str| {
+        let source = "`include \"disciplines.vams\"\nmodule leaf(a, b);\n    inout [0:1] a, b;\n    \
+                      electrical [0:1] a, b;\n    branch (a, b) br;\n    branch (a, b) bn[5:4];\n    \
+                      analog begin\n        I(br[0]) <+ 1m*V(br[0]);\n        I(br[1]) <+ \
+                      2m*V(br[1]);\n        I(bn[5]) <+ 3m*V(bn[4]);\n    end\nendmodule\nmodule \
+                      mid(a, b);\n    inout [0:1] a, b;\n    electrical [0:1] a, b;\n    leaf x(a, \
+                      b);\n    analog I(a[0], b[0]) <+ 1u*V(x.br[1]) + 1u*V(mid.x.bn[4]);\n\
+                      endmodule\nmodule top(a, b);\n    inout [0:1] a, b;\n    electrical [0:1] a, \
+                      b;\n    genvar k;\n    analog I(a[0], b[1]) <+ 1u*V(x1.br[1]) + 2u*I(x1 . br \
+                      [ 0 ]) + 3u*V(top.x1.br[0]) + 4u*V($root.top.x1.bn[5]);\n    leaf x1(a, b);\n    \
+                      leaf x[0:1](b, a);\n    mid y1(a, b);\n    analog begin\n        for (k = 0; k \
+                      < 2; k = k + 1)\n            I(a[0], b[1]) <+ 1u*V(x1.br[k]) + 1u*V(x1.bn[5 - \
+                      k]);\n        I(x1.br[1]) <+ 1u*V(x1.br[2-1]);\n        I(x[0].br[0]) <+ \
+                      1u*V(x[1].br[1]);\n        I(y1.x.br[0]) <+ 1u*V(top.y1.x.bn[4]);\n    \
+                      end\nendmodule\n";
+        let out = flattened(source);
+        let top = module_of(&out, "top");
+        for text in [
+            // the path is written in front of the instantiation, with white space in it,
+            // and behind the name of the module
+            "analog I(a[0], b[1]) <+ 1u*V(x1__br[1]) + 2u*I(x1__br [ 0 ]) + 3u*V(top.x1__br[0]) + \
+             4u*V($root.top.x1__bn[5]);",
+            // a genvar of the module that has the path, a range on the name of the branch
+            "I(a[0], b[1]) <+ 1u*V(x1__br[k]) + 1u*V(x1__bn[5 - k]);",
+            // the destination of a contribution, and a constant expression
+            "I(x1__br[1]) <+ 1u*V(x1__br[2-1]);",
+            // the elements of an array of instances, and an instance of an instance
+            "I(x_0__br[0]) <+ 1u*V(x_1__br[1]);",
+            "I(y1__x__br[0]) <+ 1u*V(top.y1__x__bn[4]);",
+            // the paths of the module of an instance
+            "analog I(a[0], b[0]) <+ 1u*V(y1__x__br[1]) + 1u*V(top.y1__x__bn[4]);",
+            // the branches that the paths lead to
+            "branch (a[0:1], b[0:1]) x1__br;",
+            "branch (a[0:1], b[0:1]) x1__bn[5:4];",
+            "branch (b[0:1], a[0:1]) x_0__br;",
+            "branch (b[0:1], a[0:1]) x_1__br;",
+            "branch (a[0:1], b[0:1]) y1__x__br;",
+        ] {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+        // every module of the file is flattened for itself
+        let mid = module_of(&out, "mid");
+        let text = "analog I(a[0], b[0]) <+ 1u*V(x__br[1]) + 1u*V(mid.x__bn[4]);";
+        assert_eq!(mid.matches(text).count(), 1, "{text}: {mid}");
+        assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{out}");
+    }
+
+    // An element of the branch of a bus port of an instance by a path, `I(x1.po[1])`:
+    // "Potential and flow access for named and unnamed branches (including port branches)
+    // can be done hierarchically." (Verilog-AMS 2023, 6.7.1) It is the flow of the branch
+    // that leads into the bit of that element, as `I(x1.pb)` is for the branch of a port
+    // that is one net. The index is an integer, as that of a bit of a bus port of an
+    // instance by a path is (`x1.d[0]`). (Before, the module of the instance was refused
+    // for its vector branch, and a second line said of a port that is connected that it
+    // is left open.)
+    #[test]
+    fn an_element_of_the_branch_of_a_bus_port_of_an_instance_by_a_path() {
+        // `po[0]` is the flow into `o[3]`, the leftmost bit of the port, `po[2]` that into
+        // `o[1]`; the module reads both itself
+        let leaf = "`include \"disciplines.vams\"\nmodule leaf(o, c);\n    inout [3:1] o;\n    \
+                    inout c;\n    electrical [3:1] o;\n    electrical c;\n    branch (<o>) po;\n    \
+                    analog begin\n        I(o[3], o[2]) <+ 1m*V(o[3], o[2]);\n        I(o[2], \
+                    o[1]) <+ 1m*V(o[2], o[1]);\n        I(c) <+ 2.0*I(po[0]) + 3.0*I(po[2]);\n    \
+                    end\nendmodule\n";
+        let top = |conn: &str, stmts: &str| {
             format!(
-                "`include \"disciplines.vams\"\nmodule leaf(a, b);\n    inout [0:1] a, b;\n    \
-                 electrical [0:1] a, b;\n    branch (a, b) br;\n    analog begin\n        \
-                 I(br[0]) <+ 1m*V(br[0]);\n        I(br[1]) <+ 2m*V(br[1]);\n    \
-                 end\nendmodule\nmodule top(a, b);\n    inout [0:1] a, b;\n    electrical \
-                 [0:1] a, b;\n    leaf x1(a, b);\n    analog I(a[0], b[1]) <+ 1u*V(a[0], \
-                 b[1]) + {probe};\nendmodule\n"
+                "module top(a, c);\n    inout [0:2] a;\n    inout c;\n    electrical [0:2] a;\n    \
+                 electrical c;\n    genvar k;\n    leaf x1({conn});\n    analog begin\n        \
+                 {stmts}\n    end\nendmodule\n"
             )
         };
-        for probe in ["1u*I(x1.br[1])", "1u*V(x1.br[0])", "1u*V(top.x1.br[0])"] {
-            let error = match CompilationDB::new_virtual(&source(probe)) {
-                Ok(db) => {
-                    panic!("accepted {probe}: {}", db.compilation_unit().test_diagnostics(&db))
-                }
-                Err(error) => error.to_string(),
-            };
-            assert_eq!(
-                error,
-                "module 'leaf' has the vector branch 'br', and module 'top' has an instance of \
-                 it: a vector branch is not supported in an instance\n   --> /root.va:14:5\n   \
-                 |\n14 |     leaf x1(a, b);\n   |     ^^^^^^^^^^^^^^",
-                "{probe}"
-            );
+        let refused = |source: String| match CompilationDB::new_virtual(&source) {
+            Ok(_) => panic!("accepted {source}"),
+            Err(error) => error.to_string(),
+        };
+
+        // with white space in the path, and behind the name of the module
+        let stmts = "I(c) <+ 5.0*I(x1.po[0]) + 7.0*I(x1 . po [ 2 ]) + I(top.x1.po[0]);";
+        let out = flattened(&(leaf.to_owned() + &top("a, c", stmts)));
+        let top_text = module_of(&out, "top");
+        for text in [
+            "I(c) <+ 2.0*I(x1__flow__o__3) + 3.0*I(x1__flow__o__1);",
+            "I(c) <+ 5.0*I(x1__flow__o__3) + 7.0*I(x1__flow__o__1) + I(top.x1__flow__o__3);",
+        ] {
+            assert_eq!(top_text.matches(text).count(), 1, "{text}: {top_text}");
         }
+        let all: Vec<&str> = top_text.lines().filter(|line| !line.trim().is_empty()).collect();
+        assert_eq!(
+            all[all.len() - 6..],
+            [
+                "electrical [3:1] x1__o;",
+                "branch (a[2], x1__o[1]) x1__flow__o__1;",
+                "analog V(x1__flow__o__1) <+ 0;",
+                "analog V(x1__o[2], a[1]) <+ 0;",
+                "branch (a[0], x1__o[3]) x1__flow__o__3;",
+                "analog V(x1__flow__o__3) <+ 0;"
+            ],
+            "{out}"
+        );
+        assert!(!top_text.contains("x1__po") && !top_text.contains("branch (<"), "{out}");
+        assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{out}");
+
+        // An index that is no integer: one error, which names the path and asks for an
+        // integer. It does not say that the port is left open, which it is not.
+        for stmts in
+            ["I(c) <+ I(x1.po[1 - 1]);", "for (k = 0; k < 3; k = k + 1) I(c) <+ I(x1.po[k]);"]
+        {
+            let error = refused(leaf.to_owned() + &top("a, c", stmts));
+            assert!(error.starts_with("path 'x1.po': 'po' is "), "{stmts}: {error}");
+            assert!(error.contains("an integer selects ('x1.po[0]')"), "{stmts}: {error}");
+            assert!(!error.contains("left open"), "{stmts}: {error}");
+            assert_eq!(error.matches("error: ").count(), 0, "{stmts}: {error}");
+        }
+
+        // a port that the instance leaves open: no flow enters there, as for the branch of
+        // a port that is one net
+        assert_eq!(
+            refused(leaf.to_owned() + &top(".c(c)", "I(c) <+ I(x1.po[0]);")),
+            "path 'x1.po': 'po' is a branch of the port 'o' of an instance, and that port is \
+             left open: no flow enters there, and a path to such a branch is not supported"
+        );
+    }
+
+    /// `leaf(o, c)` with the bus port `o` (`[3:1]`) and the branch `branch` of that port,
+    /// a chain of three conductances from `o[3]` to `c`, and `reads`
+    fn port_branch_leaf(branch: &str, reads: &str) -> String {
+        format!(
+            "`include \"disciplines.vams\"\nmodule leaf(o, c);\n    inout [3:1] o;\n    \
+             inout c;\n    electrical [3:1] o;\n    electrical c;\n    branch (<o>) {branch};\n    \
+             analog begin\n        I(o[3], o[2]) <+ 1m*V(o[3], o[2]);\n        I(o[2], o[1]) <+ \
+             1m*V(o[2], o[1]);\n        I(o[1], c) <+ 1m*V(o[1], c);\n        {reads}\n    end\n\
+             endmodule\n"
+        )
+    }
+
+    /// `top` with the buses `a` (`[0:2]`), `r` (`[2:0]`) and `s` (`[0:5]`), the nets `c` and
+    /// `d`, and `items`
+    fn port_branch_top(items: &str) -> String {
+        format!(
+            "module top(a, r, s, c, d);\n    inout [0:2] a;\n    inout [2:0] r;\n    \
+             inout [0:5] s;\n    inout c, d;\n    electrical [0:2] a;\n    electrical [2:0] r;\n    \
+             electrical [0:5] s;\n    electrical c, d;\n    {items}\nendmodule\n"
+        )
+    }
+
+    /// The last `count` lines of the module `name` of a flattened file, without its empty
+    /// lines: the nets of the ports that are nets of an instance, and their ties
+    fn last_lines<'a>(out: &'a str, name: &str, count: usize) -> Vec<&'a str> {
+        let all: Vec<&str> =
+            module_of(out, name).lines().filter(|line| !line.trim().is_empty()).collect();
+        all[all.len() - count..].to_vec()
+    }
+
+    // An element of the branch of a bus port of an instance that a path reads and the
+    // module of the instance does not: `I(x1.po[1])`, where `leaf` declares `branch (<o>)
+    // po;` and reads no element, or other ones. The path counts as a read of that element:
+    // its bit of the port is behind a branch as it is where the module of the instance
+    // reads `I(po[1])` itself, and the path is the flow of that branch. The branch of a
+    // port that is one net is read so already, since its declaration puts the port behind
+    // a branch. Nothing else gets a branch: not a bit that neither the module nor a path
+    // reads, and not the port of another instance of the module. (Before, such a path was
+    // refused: "the module of that instance does not read its flow".)
+    #[test]
+    fn an_element_of_the_branch_of_a_bus_port_that_only_a_path_reads() {
+        // `po[0]` is the flow into `o[3]`, the leftmost bit of the port, `po[1]` that into
+        // `o[2]`, and `po[2]` that into `o[1]`
+        let quiet = port_branch_leaf("po", "");
+        let body = [
+            "I(x1__o[3], x1__o[2]) <+ 1m*V(x1__o[3], x1__o[2]);",
+            "I(x1__o[2], x1__o[1]) <+ 1m*V(x1__o[2], x1__o[1]);",
+            "I(x1__o[1], c) <+ 1m*V(x1__o[1], c);",
+        ];
+        // what is written for the port, with the nets of `o[3]`, `o[2]` and `o[1]`: the
+        // bus of the instance, the branch into the bit 2, and the ties of the other bits
+        let middle = |x: &str, [n3, n2, n1]: [&str; 3]| {
+            vec![
+                format!("electrical [3:1] {x}__o;"),
+                format!("analog V({x}__o[1], {n1}) <+ 0;"),
+                format!("branch ({n2}, {x}__o[2]) {x}__flow__o__2;"),
+                format!("analog V({x}__flow__o__2) <+ 0;"),
+                format!("analog V({x}__o[3], {n3}) <+ 0;"),
+            ]
+        };
+        // the port at a bus, at a bus that runs the other way, at a part, at a part against
+        // its bus, at a concatenation of other nets, at bits of two buses, at one net
+        for (conn, nets) in [
+            ("a", ["a[0]", "a[1]", "a[2]"]),
+            ("r", ["r[2]", "r[1]", "r[0]"]),
+            ("s[1:3]", ["s[1]", "s[2]", "s[3]"]),
+            ("s[3:1]", ["s[3]", "s[2]", "s[1]"]),
+            ("{d, a[0], s[5]}", ["d", "a[0]", "s[5]"]),
+            ("{a[0], r[1], a[2]}", ["a[0]", "r[1]", "a[2]"]),
+            ("{d, d, d}", ["d", "d", "d"]),
+        ] {
+            let items = format!("leaf x1({conn}, c);\n    analog I(d) <+ 5.0*I(x1.po[1]);");
+            let out = flattened(&(quiet.clone() + &port_branch_top(&items)));
+            let text = module_of(&out, "top");
+            for line in body.into_iter().chain(["analog I(d) <+ 5.0*I(x1__flow__o__2);"]) {
+                assert_eq!(text.matches(line).count(), 1, "{conn}: {line}: {text}");
+            }
+            assert_eq!(last_lines(&out, "top", 5), strs(&middle("x1", nets)), "{conn}: {out}");
+            assert!(!text.contains("x1__po") && !text.contains("branch (<"), "{conn}: {out}");
+            assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{conn}: {out}");
+            assert_eq!(module_of(&out, "leaf"), module_of(&quiet, "leaf"), "{conn}");
+        }
+
+        // the path in front of the instantiation, with white space in it, and behind the
+        // name of the module
+        let items = "analog I(d) <+ I(x1 . po [ 1 ]) + 2.0*I(top.x1.po[1]);\n    leaf x1(a, c);";
+        let out = flattened(&(quiet.clone() + &port_branch_top(items)));
+        let line = "analog I(d) <+ I(x1__flow__o__2) + 2.0*I(top.x1__flow__o__2);";
+        assert_eq!(module_of(&out, "top").matches(line).count(), 1, "{out}");
+        let nets = middle("x1", ["a[0]", "a[1]", "a[2]"]);
+        assert_eq!(last_lines(&out, "top", 5), strs(&nets), "{out}");
+
+        // The module reads the element 0 itself and a path reads the element 2, and the
+        // element 0 as well: the bits 3 and 1 are behind a branch, each once.
+        let own = port_branch_leaf("po", "I(c) <+ 2.0*I(po[0]);");
+        let items = "leaf x1(a, c);\n    analog I(d) <+ 5.0*I(x1.po[2]) + 7.0*I(x1.po[0]);";
+        let out = flattened(&(own + &port_branch_top(items)));
+        let text = module_of(&out, "top");
+        for line in [
+            "I(c) <+ 2.0*I(x1__flow__o__3);",
+            "analog I(d) <+ 5.0*I(x1__flow__o__1) + 7.0*I(x1__flow__o__3);",
+        ] {
+            assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
+        }
+        assert_eq!(
+            last_lines(&out, "top", 6),
+            [
+                "electrical [3:1] x1__o;",
+                "branch (a[2], x1__o[1]) x1__flow__o__1;",
+                "analog V(x1__flow__o__1) <+ 0;",
+                "analog V(x1__o[2], a[1]) <+ 0;",
+                "branch (a[0], x1__o[3]) x1__flow__o__3;",
+                "analog V(x1__flow__o__3) <+ 0;"
+            ],
+            "{out}"
+        );
+
+        // Two instances and an array of two: the path leads into one of them, and only
+        // that one has its bit behind a branch. The others are their nets, as before.
+        let items = "leaf x1(a, c);\n    leaf x2(r, c);\n    leaf x[0:1](s[1:3], c);\n    \
+                     analog I(d) <+ I(x2.po[0]) + I(x[1].po[2]);";
+        let out = flattened(&(quiet.clone() + &port_branch_top(items)));
+        let text = module_of(&out, "top");
+        let line = "analog I(d) <+ I(x2__flow__o__3) + I(x_1__flow__o__1);";
+        assert_eq!(text.matches(line).count(), 1, "{text}");
+        assert_eq!(
+            last_lines(&out, "top", 10),
+            [
+                "electrical [3:1] x2__o;",
+                "analog V(x2__o[1], r[0]) <+ 0;",
+                "analog V(x2__o[2], r[1]) <+ 0;",
+                "branch (r[2], x2__o[3]) x2__flow__o__3;",
+                "analog V(x2__flow__o__3) <+ 0;",
+                "electrical [3:1] x_1__o;",
+                "branch (s[3], x_1__o[1]) x_1__flow__o__1;",
+                "analog V(x_1__flow__o__1) <+ 0;",
+                "analog V(x_1__o[2], s[2]) <+ 0;",
+                "analog V(x_1__o[3], s[1]) <+ 0;"
+            ],
+            "{out}"
+        );
+        assert!(!text.contains("x1__o") && !text.contains("x_0__o"), "{out}");
+        assert_eq!(text.matches("I(a[0], a[1]) <+ 1m*V(a[0], a[1]);").count(), 1, "{text}");
+        assert_eq!(text.matches("I(s[1], s[2]) <+ 1m*V(s[1], s[2]);").count(), 1, "{text}");
+
+        // An instance in an instance. The module in between reads the element 0 by a path,
+        // and the module around it the element 2: in that one both bits are behind a
+        // branch. The module in between, flattened for itself, has its own read only.
+        let mid = |stmt: &str| {
+            format!(
+                "module mid(f, c);\n    inout [0:2] f;\n    inout c;\n    electrical [0:2] f;\n    \
+                 electrical c;\n    leaf x1(f[2:0], c);\n    {stmt}\nendmodule\n"
+            )
+        };
+        let items = "mid y1(a, c);\n    analog I(d) <+ 5.0*I(y1.x1.po[2]) + I(top.y1.x1.po[2]);";
+        let nested = quiet.clone() + &mid("analog I(c) <+ 2.0*I(x1.po[0]);");
+        let out = flattened(&(nested + &port_branch_top(items)));
+        let text = module_of(&out, "top");
+        for line in [
+            "analog I(c) <+ 2.0*I(y1__x1__flow__o__3);",
+            "analog I(d) <+ 5.0*I(y1__x1__flow__o__1) + I(top.y1__x1__flow__o__1);",
+        ] {
+            assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
+        }
+        assert_eq!(
+            last_lines(&out, "top", 6),
+            [
+                "electrical [3:1] y1__x1__o;",
+                "branch (a[0], y1__x1__o[1]) y1__x1__flow__o__1;",
+                "analog V(y1__x1__flow__o__1) <+ 0;",
+                "analog V(y1__x1__o[2], a[1]) <+ 0;",
+                "branch (a[2], y1__x1__o[3]) y1__x1__flow__o__3;",
+                "analog V(y1__x1__flow__o__3) <+ 0;"
+            ],
+            "{out}"
+        );
+        let text = module_of(&out, "mid");
+        assert_eq!(text.matches("analog I(c) <+ 2.0*I(x1__flow__o__3);").count(), 1, "{text}");
+        assert_eq!(
+            last_lines(&out, "mid", 5),
+            [
+                "electrical [3:1] x1__o;",
+                "analog V(x1__o[1], f[0]) <+ 0;",
+                "analog V(x1__o[2], f[1]) <+ 0;",
+                "branch (f[2], x1__o[3]) x1__flow__o__3;",
+                "analog V(x1__flow__o__3) <+ 0;"
+            ],
+            "{out}"
+        );
+        // only the module around it reads: the module in between has no bit behind a branch
+        let items = "mid y1(a, c);\n    analog I(d) <+ 5.0*I(y1.x1.po[1]);";
+        let nested = quiet.clone() + &mid("analog I(c) <+ V(c);");
+        let out = flattened(&(nested + &port_branch_top(items)));
+        let line = "analog I(d) <+ 5.0*I(y1__x1__flow__o__2);";
+        assert_eq!(module_of(&out, "top").matches(line).count(), 1, "{out}");
+        let nets = middle("y1__x1", ["a[2]", "a[1]", "a[0]"]);
+        assert_eq!(last_lines(&out, "top", 5), strs(&nets), "{out}");
+        assert!(!module_of(&out, "mid").contains("x1__o"), "{out}");
+
+        // a range on the name of the branch: `po[7]` is the flow into `o[1]`, and with the
+        // range `[-1:1]`, `po[-1]` is that into `o[3]`
+        for (branch, path, bit, nets) in [
+            ("po[5:7]", "x1.po[7]", 1, ["branch (a[2], x1__o[1]) x1__flow__o__1;", "a[1]", "a[0]"]),
+            (
+                "po [ -1 : 1 ]",
+                "x1.po[-1]",
+                3,
+                ["branch (a[0], x1__o[3]) x1__flow__o__3;", "a[1]", "a[2]"],
+            ),
+        ] {
+            let items = format!("leaf x1(a, c);\n    analog I(d) <+ 5.0*I({path});");
+            let out = flattened(&(port_branch_leaf(branch, "") + &port_branch_top(&items)));
+            let text = module_of(&out, "top");
+            let line = format!("analog I(d) <+ 5.0*I(x1__flow__o__{bit});");
+            assert_eq!(text.matches(&line).count(), 1, "{path}: {text}");
+            let [tie, middle_net, other] = nets;
+            let other_bit = 4 - bit;
+            for line in [
+                tie.to_owned(),
+                format!("analog V(x1__flow__o__{bit}) <+ 0;"),
+                format!("analog V(x1__o[2], {middle_net}) <+ 0;"),
+                format!("analog V(x1__o[{other_bit}], {other}) <+ 0;"),
+            ] {
+                assert_eq!(text.matches(&line).count(), 1, "{path}: {line}: {text}");
+            }
+            assert_eq!(text.matches("branch (").count(), 1, "{path}: {text}");
+        }
+    }
+
+    // What stays of a path to an element of the branch of a bus port of an instance, where
+    // the module of the instance does not read that element. Without the path nothing is
+    // written for the port: the declaration of the branch alone puts no bit behind a
+    // branch. A port that the instance leaves open has the message of the branch of a port
+    // that is one net, and an index that is no integer has its message.
+    #[test]
+    fn what_stays_of_a_path_to_an_element_that_its_module_does_not_read() {
+        let quiet = port_branch_leaf("po", "");
+        let out = flattened(&(quiet.clone() + &port_branch_top("leaf x1(a, c);")));
+        let text = module_of(&out, "top");
+        assert!(!text.contains("x1__o") && !text.contains("branch"), "{out}");
+        assert_eq!(text.matches("I(a[0], a[1]) <+ 1m*V(a[0], a[1]);").count(), 1, "{text}");
+
+        let refused = |items: &str| {
+            let source = quiet.clone() + &port_branch_top(items);
+            match CompilationDB::new_virtual(&source) {
+                Ok(_) => panic!("accepted {source}"),
+                Err(error) => error.to_string(),
+            }
+        };
+        assert_eq!(
+            refused("leaf x1(.c(c));\n    analog I(d) <+ 5.0*I(x1.po[1]);"),
+            "path 'x1.po': 'po' is a branch of the port 'o' of an instance, and that port is \
+             left open: no flow enters there, and a path to such a branch is not supported"
+        );
+        let error = refused("leaf x1(a, c);\n    analog I(d) <+ 5.0*I(x1.po[2 - 1]);");
+        assert!(error.starts_with("path 'x1.po': 'po' is "), "{error}");
+        assert!(error.contains("an integer selects ('x1.po[0]')"), "{error}");
+        assert_eq!(error.matches("error: ").count(), 0, "{error}");
+    }
+
+    // Stays as it is: a branch between two nets of an instance, which the vector branch of
+    // an instance follows in its names and in its paths. Its declaration with the nets of
+    // the instance, and the path to it, read and as the destination of a contribution, in
+    // an element of an array of instances and in an instance of an instance. The whole
+    // text of the module is held, without its empty lines.
+    #[test]
+    fn a_branch_between_two_nets_of_an_instance_stays_as_it_is() {
+        let source = "`include \"disciplines.vams\"\nmodule leaf(p, n);\n    inout p, n;\n    \
+                      electrical p, n, mid;\n    branch (p, mid) br;\n    analog begin\n        \
+                      I(br) <+ 1m*V(br);\n        I(mid, n) <+ 2m*V(mid, n);\n    end\nendmodule\n\
+                      module mid(p, n);\n    inout p, n;\n    electrical p, n;\n    leaf x(p, n);\n\
+                      endmodule\nmodule top(a, b);\n    inout a, b;\n    electrical a, b;\n    \
+                      leaf x1(a, b);\n    leaf x[0:1](b, a);\n    mid y1(a, b);\n    analog \
+                      begin\n        I(a, b) <+ 1u*V(x1.br) + 2u*I(x1.br);\n        I(x1.br) <+ \
+                      3u*V(x[0].br);\n        I(x[1].br) <+ 4u*V(y1.x.br);\n        I(y1.x.br) <+ \
+                      5u*V(top.x1.br);\n    end\nendmodule\n";
+        let out = flattened(source);
+        let top = module_of(&out, "top");
+        let lines: Vec<&str> = top.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        // what an instance of `leaf` between `p` and `n` is, under the names `x`
+        let instance = |x: &str, p: &str, n: &str| {
+            [
+                format!("electrical {x}__mid;"),
+                format!("branch ({p}, {x}__mid) {x}__br;"),
+                "analog begin".to_owned(),
+                format!("I({x}__br) <+ 1m*V({x}__br);"),
+                format!("I({x}__mid, {n}) <+ 2m*V({x}__mid, {n});"),
+                "end".to_owned(),
+            ]
+        };
+        let mut expected = vec!["module top(a, b);".to_owned(), "inout a, b;".to_owned()];
+        expected.push("electrical a, b;".to_owned());
+        expected.extend(instance("x1", "a", "b"));
+        expected.extend(instance("x_0", "b", "a"));
+        expected.extend(instance("x_1", "b", "a"));
+        expected.extend(instance("y1__x", "a", "b"));
+        expected.extend(
+            [
+                "analog begin",
+                "I(a, b) <+ 1u*V(x1__br) + 2u*I(x1__br);",
+                "I(x1__br) <+ 3u*V(x_0__br);",
+                "I(x_1__br) <+ 4u*V(y1__x__br);",
+                "I(y1__x__br) <+ 5u*V(top.x1__br);",
+                "end",
+            ]
+            .map(str::to_owned),
+        );
+        assert_eq!(lines, expected, "{top}");
+        // the modules without an instance are the text that was written
+        assert_eq!(module_of(&out, "leaf"), module_of(source, "leaf"));
     }
 }

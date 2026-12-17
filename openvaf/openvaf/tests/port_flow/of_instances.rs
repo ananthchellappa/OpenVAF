@@ -16,13 +16,17 @@
 //! Compared: the potentials of the terminals at the operating point and the density of the
 //! noise at each terminal at three frequencies, with `-s` and without, with one device and
 //! with three in parallel.
+//!
+//! The branch of a bus port ("A port branch is a vector branch if the port identifier is a
+//! vector port.", 3.12.1) in a module that another module has an instance of:
+//! [`instances_port_branches`].
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use mini_harness::Result;
 
 use super::{against_twin, module, twin_of, Compared};
 use crate::compile_and_load_modules;
-use crate::load::{osdi_str, OsdiDescriptor};
+use crate::load::{load_osdi_lib, osdi_str, OsdiDescriptor};
 
 /// The modules that the cases have instances of
 const LEAVES: &str = r#"
@@ -680,6 +684,506 @@ pub fn instances() -> Result<()> {
                         "{at}: the unknowns of the instance are {found:?}, expected {:?}",
                         case.unknowns
                     ));
+                }
+            }
+        }
+    }
+    assert!(
+        differences.is_empty(),
+        "{} differences, the first of them:\n{}",
+        differences.len(),
+        differences[..differences.len().min(40)].join("\n")
+    );
+    Ok(())
+}
+
+/// The modules of [`LEAVES`] that have a bus port, with the branch of that port in the place
+/// of the port access function: `branch (<d>) pd;` declares one port branch for each bit,
+/// from 0 at the leftmost bit as the port is declared, or by the range on its name, and
+/// `I(pd[k])` is the flow into that bit.
+const BRANCH_LEAVES: &str = r#"
+// the flow into each bit by an integer
+module sense_bus(d, o);
+    inout [0:1] d;
+    inout o;
+    electrical [0:1] d;
+    electrical o;
+    branch (<d>) pd;
+    analog begin
+        I(d[0], d[1]) <+ 0.5 * V(d[0], d[1]) + white_noise(1e-18, "rs") + ddt(1e-3 * V(d[0], d[1]));
+        I(d[1]) <+ 0.25 * V(d[1]);
+        I(o) <+ 0.5 * I(pd[0]) + 0.125 * I(pd[1]);
+    end
+endmodule
+
+// by a genvar, with a range on the name of the branch: pd[3] is the bit d[0]
+module sense_loop(d, o);
+    inout [0:1] d;
+    inout o;
+    electrical [0:1] d;
+    electrical o;
+    genvar i;
+    branch (<d>) pd[3:4];
+    analog begin
+        I(d[0], d[1]) <+ 0.5 * V(d[0], d[1]) + white_noise(1e-18, "rs") + ddt(1e-3 * V(d[0], d[1]));
+        I(d[1]) <+ 0.25 * V(d[1]);
+        for (i = 0; i < 2; i = i + 1)
+            I(o) <+ (0.5 - 0.375 * i) * I(pd[i + 3]);
+    end
+endmodule
+
+// one bit of three is read, of a range that falls: the element 0 is the leftmost bit, d[2];
+// the branch has two names
+module sense_bit(d, o);
+    inout [2:0] d;
+    inout o;
+    electrical [2:0] d;
+    electrical o;
+    branch (<d>) pd, pe;
+    analog begin
+        I(d[2], d[0]) <+ 0.5 * V(d[2], d[0]) + white_noise(1e-18, "rs");
+        I(d[1]) <+ 0.25 * V(d[1]);
+        I(o) <+ 0.25 * I(pd[0]) + 0.25 * I(pe[0]);
+    end
+endmodule
+
+// the same with an index that is a constant expression, and a range on the name: pd[7] is d[2]
+module sense_expr(d, o);
+    inout [2:0] d;
+    inout o;
+    electrical [2:0] d;
+    electrical o;
+    branch (<d>) pd[7:5];
+    analog begin
+        I(d[2], d[0]) <+ 0.5 * V(d[2], d[0]) + white_noise(1e-18, "rs");
+        I(d[1]) <+ 0.25 * V(d[1]);
+        I(o) <+ 0.5 * I(pd[8 - 1]);
+    end
+endmodule
+
+// its bus port is the bus port of an instance of sense_bus
+module mid_bus(e, o);
+    inout [0:1] e;
+    inout o;
+    electrical [0:1] e;
+    electrical o;
+    sense_bus x(e, o);
+    analog I(e[0], e[1]) <+ V(e[0], e[1]) / 8.0;
+endmodule
+
+// the branch of the bus port is declared, and the module reads no element of it: a
+// conductance, a capacitance and noise between the bits, a conductance from the bit 1 to o
+module quiet_bus(d, o);
+    inout [0:1] d;
+    inout o;
+    electrical [0:1] d;
+    electrical o;
+    branch (<d>) pd;
+    analog begin
+        I(d[0], d[1]) <+ 0.5 * V(d[0], d[1]) + white_noise(1e-18, "rs") + ddt(1e-3 * V(d[0], d[1]));
+        I(d[1], o) <+ 0.25 * V(d[1], o);
+    end
+endmodule
+
+// three bits of a range that falls, and a range on the name of the branch: pd[7] is d[2]
+// and pd[5] is d[0]; the module reads pd[7], and no other element
+module half_bus(d, o);
+    inout [2:0] d;
+    inout o;
+    electrical [2:0] d;
+    electrical o;
+    branch (<d>) pd[7:5];
+    analog begin
+        I(d[2], d[0]) <+ 0.5 * V(d[2], d[0]) + white_noise(1e-18, "rs");
+        I(d[1]) <+ 0.25 * V(d[1]);
+        I(o) <+ 0.5 * I(pd[7]);
+    end
+endmodule
+
+// its bus port is the bus port of an instance of quiet_bus, of which it reads the element 1
+// by a path
+module quiet_mid(e, o);
+    inout [0:1] e;
+    inout o;
+    electrical [0:1] e;
+    electrical o;
+    quiet_bus x(e, o);
+    analog begin
+        I(e[0], e[1]) <+ V(e[0], e[1]) / 8.0;
+        I(o) <+ 0.125 * I(x.pd[1]);
+    end
+endmodule
+"#;
+
+/// One instance of `quiet_bus` with the bits of its bus port at `d0` and `d1` and its port
+/// `o` at `o`, in a twin, where a path reads the element 0 only: `x` is the net behind the
+/// source of 0 V in front of the bit 0
+#[rustfmt::skip]
+macro_rules! quiet_twin_0 {
+    ($d0:literal, $d1:literal, $o:literal, $x:literal) => {
+        concat!(
+            "V(", $d0, ", ", $x, ") <+ zero; ",
+            "I(", $x, ", ", $d1, ") <+ 0.5 * V(", $x, ", ", $d1, ") + white_noise(1e-18, \"rs\") \
+             + ddt(1e-3 * V(", $x, ", ", $d1, ")); ",
+            "I(", $d1, ", ", $o, ") <+ 0.25 * V(", $d1, ", ", $o, "); "
+        )
+    };
+}
+
+/// The same where a path reads the element 1 only: `y` is the net behind the source of 0 V
+/// in front of the bit 1
+#[rustfmt::skip]
+macro_rules! quiet_twin_1 {
+    ($d0:literal, $d1:literal, $o:literal, $y:literal) => {
+        concat!(
+            "V(", $d1, ", ", $y, ") <+ zero; ",
+            "I(", $d0, ", ", $y, ") <+ 0.5 * V(", $d0, ", ", $y, ") + white_noise(1e-18, \"rs\") \
+             + ddt(1e-3 * V(", $d0, ", ", $y, ")); ",
+            "I(", $y, ", ", $o, ") <+ 0.25 * V(", $y, ", ", $o, "); "
+        )
+    };
+}
+
+/// The same where both elements are read: a source of 0 V in front of each bit
+#[rustfmt::skip]
+macro_rules! quiet_twin_both {
+    ($d0:literal, $d1:literal, $o:literal, $x:literal, $y:literal) => {
+        concat!(
+            "V(", $d0, ", ", $x, ") <+ zero; V(", $d1, ", ", $y, ") <+ zero; ",
+            "I(", $x, ", ", $y, ") <+ 0.5 * V(", $x, ", ", $y, ") + white_noise(1e-18, \"rs\") \
+             + ddt(1e-3 * V(", $x, ", ", $y, ")); ",
+            "I(", $y, ", ", $o, ") <+ 0.25 * V(", $y, ", ", $o, "); "
+        )
+    };
+}
+
+/// The flow of an element of the branch of a bus port of an instance, read by a path from
+/// the module that has the instance (`I(x1.pd[1])`): "Potential and flow access for named
+/// and unnamed branches (including port branches) can be done hierarchically." (6.7.1) The
+/// instances are those of [`BRANCH_LEAVES`]; in the twin the flow is that of the source of
+/// 0 V in front of the bit.
+///
+/// The cases from "only a path reads" on have instances of `quiet_bus`, `half_bus` and
+/// `quiet_mid`, which do not read the element that the path reads. The path counts as a
+/// read of it: that bit is behind a branch, and no other bit is but those that the module
+/// of the instance reads itself. (Before, such a path was refused.)
+const BRANCH_PATH_CASES: &[Case] = &[
+    Case {
+        what: "an element of the branch of a bus port of an instance, by a path",
+        decls: "sense_bus x1({a, b}, n1);",
+        stmts: "I(n1, c) <+ V(n1, c); I(c) <+ 0.125 * I(x1.pd[1]);",
+        twin_decls: "electrical x, y;",
+        twin_stmts: concat!(
+            "I(n1, c) <+ V(n1, c); I(c) <+ 0.125 * I(b, y); ",
+            sense_bus_twin!("a", "b", "n1", "x", "y")
+        ),
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(x1__flow__d__0)",
+            "flow(x1__flow__d__1)",
+            "n1",
+            "x1__d[0]",
+            "x1__d[1]",
+        ],
+    },
+    Case {
+        what: "an element by a path, with a range on the name of the branch",
+        decls: "sense_expr x1({a, n1, b}, n2);",
+        stmts: "I(n2, c) <+ V(n2, c); I(c) <+ 0.25 * I(x1.pd[7]);",
+        twin_decls: "electrical x;",
+        twin_stmts: "I(n2, c) <+ V(n2, c); I(c) <+ 0.25 * I(a, x); V(a, x) <+ zero; \
+                     I(x, b) <+ 0.5 * V(x, b) + white_noise(1e-18, \"rs\"); \
+                     I(n1) <+ 0.25 * V(n1); I(n2) <+ 0.5 * I(a, x);",
+        reads: &[],
+        unknowns: &["a", "b", "c", "flow(x1__flow__d__2)", "n1", "n2", "x1__d[2]"],
+    },
+    Case {
+        what: "an element of the branch of an instance in an instance, by a path",
+        decls: "mid_bus y1({a, b}, n1);",
+        stmts: "I(n1, c) <+ V(n1, c); I(c) <+ 0.125 * I(y1.x.pd[0]);",
+        twin_decls: "electrical x, y;",
+        twin_stmts: concat!(
+            "I(n1, c) <+ V(n1, c); I(c) <+ 0.125 * I(a, x); I(a, b) <+ V(a, b) / 8.0; ",
+            sense_bus_twin!("a", "b", "n1", "x", "y")
+        ),
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(y1__x__flow__d__0)",
+            "flow(y1__x__flow__d__1)",
+            "n1",
+            "y1__x__d[0]",
+            "y1__x__d[1]",
+        ],
+    },
+    Case {
+        what: "an element of the branch of an element of an array of instances, by a path",
+        decls: "sense_bus y[0:1]({a, b}, n1);",
+        stmts: "I(n1, c) <+ V(n1, c); I(c) <+ 0.125 * I(y[1].pd[0]);",
+        twin_decls: "electrical x, y, x2, y2;",
+        twin_stmts: concat!(
+            "I(n1, c) <+ V(n1, c); I(c) <+ 0.125 * I(a, x2); ",
+            sense_bus_twin!("a", "b", "n1", "x", "y"),
+            sense_bus_twin!("a", "b", "n1", "x2", "y2")
+        ),
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(y_0__flow__d__0)",
+            "flow(y_0__flow__d__1)",
+            "flow(y_1__flow__d__0)",
+            "flow(y_1__flow__d__1)",
+            "n1",
+            "y_0__d[0]",
+            "y_0__d[1]",
+            "y_1__d[0]",
+            "y_1__d[1]",
+        ],
+    },
+    Case {
+        what: "only a path reads an element: the module of the instance reads none",
+        decls: "quiet_bus x1({a, b}, n1);",
+        stmts: "I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(x1.pd[0]);",
+        twin_decls: "electrical x;",
+        twin_stmts: concat!(
+            "I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(a, x); ",
+            quiet_twin_0!("a", "b", "n1", "x")
+        ),
+        reads: &[],
+        unknowns: &["a", "b", "c", "flow(x1__flow__d__0)", "n1", "x1__d[0]"],
+    },
+    Case {
+        what: "only paths read: both elements, one of them twice, behind the name of the module",
+        decls: "quiet_bus x1({a, b}, n1);",
+        stmts: "I(n1, c) <+ V(n1, c); \
+                I(c) <+ 0.5 * I(x1.pd[0]) + 0.125 * I(x1 . pd [ 1 ]) + 0.25 * I(pf.x1.pd[1]);",
+        twin_decls: "electrical x, y;",
+        twin_stmts: concat!(
+            "I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(a, x) + 0.125 * I(b, y) + 0.25 * I(b, y); ",
+            quiet_twin_both!("a", "b", "n1", "x", "y")
+        ),
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(x1__flow__d__0)",
+            "flow(x1__flow__d__1)",
+            "n1",
+            "x1__d[0]",
+            "x1__d[1]",
+        ],
+    },
+    Case {
+        what: "the module reads one element and only a path another, with a range on the name",
+        decls: "half_bus x1({a, n1, b}, n2);",
+        stmts: "I(n2, c) <+ V(n2, c); I(c) <+ 0.25 * I(x1.pd[5]);",
+        twin_decls: "electrical x, y;",
+        twin_stmts: "I(n2, c) <+ V(n2, c); I(c) <+ 0.25 * I(b, y); V(a, x) <+ zero; \
+                     V(b, y) <+ zero; I(x, y) <+ 0.5 * V(x, y) + white_noise(1e-18, \"rs\"); \
+                     I(n1) <+ 0.25 * V(n1); I(n2) <+ 0.5 * I(a, x);",
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(x1__flow__d__0)",
+            "flow(x1__flow__d__2)",
+            "n1",
+            "n2",
+            "x1__d[0]",
+            "x1__d[2]",
+        ],
+    },
+    Case {
+        what: "only paths read, through two levels: the module in between and the one around it",
+        decls: "quiet_mid y1({a, b}, n1);",
+        stmts: "I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(y1.x.pd[0]);",
+        twin_decls: "electrical x, y;",
+        twin_stmts: concat!(
+            "I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(a, x); I(a, b) <+ V(a, b) / 8.0; \
+             I(n1) <+ 0.125 * I(b, y); ",
+            quiet_twin_both!("a", "b", "n1", "x", "y")
+        ),
+        reads: &[],
+        unknowns: &[
+            "a",
+            "b",
+            "c",
+            "flow(y1__x__flow__d__0)",
+            "flow(y1__x__flow__d__1)",
+            "n1",
+            "y1__x__d[0]",
+            "y1__x__d[1]",
+        ],
+    },
+    Case {
+        what: "only a path reads an element of one instance of an array",
+        decls: "quiet_bus y[0:1]({a, b}, n1);",
+        stmts: "I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(y[1].pd[1]);",
+        twin_decls: "electrical y2;",
+        twin_stmts: concat!(
+            "I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(b, y2); \
+             I(a, b) <+ 0.5 * V(a, b) + white_noise(1e-18, \"rs\") + ddt(1e-3 * V(a, b)); \
+             I(b, n1) <+ 0.25 * V(b, n1); ",
+            quiet_twin_1!("a", "b", "n1", "y2")
+        ),
+        reads: &[],
+        unknowns: &["a", "b", "c", "flow(y_1__flow__d__1)", "n1", "y_1__d[1]"],
+    },
+    Case {
+        what: "only a path reads, the port at a bus of the module",
+        decls: "electrical [0:1] w; quiet_bus x1(w, n1);",
+        stmts: "I(a, w[0]) <+ 2.0 * V(a, w[0]); I(w[1], b) <+ 4.0 * V(w[1], b); \
+                I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(x1.pd[1]);",
+        twin_decls: "electrical [0:1] w; electrical y;",
+        twin_stmts: concat!(
+            "I(a, w[0]) <+ 2.0 * V(a, w[0]); I(w[1], b) <+ 4.0 * V(w[1], b); \
+             I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(w[1], y); ",
+            quiet_twin_1!("w[0]", "w[1]", "n1", "y")
+        ),
+        reads: &[],
+        unknowns: &["a", "b", "c", "flow(x1__flow__d__1)", "n1", "w[0]", "w[1]", "x1__d[1]"],
+    },
+    Case {
+        what: "only a path reads, the port at a part that is written against its bus",
+        decls: "electrical [0:1] w; quiet_bus x1(w[1:0], n1);",
+        stmts: "I(a, w[1]) <+ 2.0 * V(a, w[1]); I(w[0], b) <+ 4.0 * V(w[0], b); \
+                I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(x1.pd[0]);",
+        twin_decls: "electrical [0:1] w; electrical x;",
+        twin_stmts: concat!(
+            "I(a, w[1]) <+ 2.0 * V(a, w[1]); I(w[0], b) <+ 4.0 * V(w[0], b); \
+             I(n1, c) <+ V(n1, c); I(c) <+ 0.5 * I(w[1], x); ",
+            quiet_twin_0!("w[1]", "w[0]", "n1", "x")
+        ),
+        reads: &[],
+        unknowns: &["a", "b", "c", "flow(x1__flow__d__0)", "n1", "w[0]", "w[1]", "x1__d[0]"],
+    },
+    Case {
+        what: "only a path reads, one net at both bits",
+        decls: "quiet_bus x1({a, a}, n1);",
+        stmts: "I(n1, c) <+ V(n1, c); I(n1, b) <+ V(n1, b); I(c) <+ 0.5 * I(x1.pd[1]);",
+        // the source of 0 V has a name: the conductance of the instance is beside it
+        twin_decls: "electrical y; branch (a, y) src;",
+        twin_stmts: "I(n1, c) <+ V(n1, c); I(n1, b) <+ V(n1, b); I(c) <+ 0.5 * I(src); \
+                     V(src) <+ zero; \
+                     I(a, y) <+ 0.5 * V(a, y) + white_noise(1e-18, \"rs\") + ddt(1e-3 * V(a, y)); \
+                     I(y, n1) <+ 0.25 * V(y, n1);",
+        reads: &[],
+        unknowns: &["a", "b", "c", "flow(x1__flow__d__1)", "n1", "x1__d[1]"],
+    },
+];
+
+/// The file of a case with the modules of [`BRANCH_LEAVES`]
+fn branch_text(case: &Case) -> String {
+    format!(
+        "`include \"disciplines.vams\"\n{BRANCH_LEAVES}\n{}",
+        module("pf", case.decls, &format!("{} ;", case.stmts))
+    )
+}
+
+/// The module `pf` of a file, or what the compiler says where it writes no library
+fn compiled(
+    root_file: &Utf8Path,
+    compact: bool,
+) -> std::result::Result<&'static OsdiDescriptor, String> {
+    let lib_file = match openvaf::compile(&crate::compile_opts(root_file, compact)) {
+        Ok(openvaf::CompilationTermination::Compiled { lib_file }) => lib_file,
+        Ok(openvaf::CompilationTermination::FatalDiagnostic) => {
+            return Err("does not compile".to_owned())
+        }
+        Err(error) => {
+            let said = format!("{error:#}");
+            return Err(format!("is refused: {}", said.lines().next().unwrap_or_default()));
+        }
+    };
+    let libs = unsafe { load_osdi_lib(&lib_file).unwrap() };
+    Ok(libs.iter().find(|desc| unsafe { osdi_str(desc.name) } == "pf").unwrap())
+}
+
+// The branch of a bus port in a module that another module has an instance of: `I(pd[k])`
+// is the flow into that bit of the port of the instance, which is what `I(<d[i]>)` is
+// there. (Before, the instantiation was refused: the branch of a bus port is a vector
+// branch, and "a vector branch is not supported in an instance".)
+//
+// Every case of [`CASES`] with a bus port, with the modules of [`BRANCH_LEAVES`] in the
+// place of those of [`LEAVES`]: against the twin of the case, which is written without
+// instances, with a source of 0 V in front of each bit, and against the module of the case
+// itself, whose instances read the flow with the port access function. Then the cases of
+// [`BRANCH_PATH_CASES`], which read an element by a path, against their twins: an element
+// that the module of the instance reads as well, and one that only the path reads. Compared
+// as in [`instances`], and the unknowns of the module are those of the case: a bit is
+// behind a branch where the port access function has it behind one.
+pub fn instances_port_branches() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let bus_leaves = ["sense_bus", "sense_loop", "sense_bit", "sense_expr", "mid_bus"];
+    let with_bus_port = |case: &&Case| bus_leaves.iter().any(|leaf| case.decls.contains(leaf));
+    let of_cases: Vec<&Case> = CASES.iter().filter(with_bus_port).collect();
+    assert_eq!(of_cases.len(), 11);
+    let cases: Vec<(&Case, bool)> = of_cases
+        .into_iter()
+        .map(|case| (case, true))
+        .chain(BRANCH_PATH_CASES.iter().map(|case| (case, false)))
+        .collect();
+
+    let mut differences: Vec<String> = Vec::new();
+    for compact in [true, false] {
+        for (k, &(case, with_access)) in cases.iter().enumerate() {
+            let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+            let descriptor = |kind: &str, text: String| {
+                let root_file = tmp_dir
+                    .join(format!("openvaf_port_flow_port_branches_{kind}_{compact}_{k}.va"));
+                std::fs::write(&root_file, text)?;
+                Result::<_>::Ok(compiled(&root_file, compact))
+            };
+            let at = format!("compact={compact} {}: {}", case.what, case.decls);
+            // the references first: they compile whatever the branch of a bus port does
+            let mut references = vec![("the twin", descriptor("twin", twin(case))?)];
+            if with_access {
+                references.push(("the port access function", descriptor("access", text(case))?));
+            }
+            let module = match descriptor("module", branch_text(case))? {
+                Ok(module) => module,
+                Err(said) => {
+                    differences.push(format!("{at}: {said}"));
+                    continue;
+                }
+            };
+            for (which, reference) in references {
+                let reference = match reference {
+                    Ok(reference) => reference,
+                    Err(said) => {
+                        differences.push(format!("{at}: {which} {said}"));
+                        continue;
+                    }
+                };
+                for mfactor in [1.0, 3.0] {
+                    let at = format!("{at} $mfactor={mfactor}, against {which}");
+                    let compared =
+                        against_twin(module, reference, (0.0, 0.0, mfactor), case.reads, &at)?;
+                    let Compared::Done { unknowns: mut found, differences: wrong } = compared
+                    else {
+                        differences.push(format!("{at}: the circuit has no operating point"));
+                        continue;
+                    };
+                    differences.extend(wrong);
+                    found.sort_unstable();
+                    if found != case.unknowns {
+                        differences.push(format!(
+                            "{at}: the unknowns of the instance are {found:?}, expected {:?}",
+                            case.unknowns
+                        ));
+                    }
                 }
             }
         }

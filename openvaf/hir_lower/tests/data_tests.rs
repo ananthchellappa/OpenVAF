@@ -120,6 +120,28 @@ fn port_branch_scalar_twins_test() -> Result {
     Ok(())
 }
 
+/// The modules of ui/vector_branch_instance_twins.va: `<name>` has an instance of a module
+/// with vector branches, `<name>_ref` is that module written by hand without the instance,
+/// with the vector branches of the instance on the nets that its ports are connected to (a
+/// part of a bus, or a bus of the instance that is tied to the nets), or with an instance
+/// of the module that reads the flow into the bits of a bus port with the port access
+/// function. An instance is flattened before anything is lowered: the same MIR.
+///
+/// What this comparison does not hold: which nets an element joins, and which net a bit of
+/// a bus of an instance is tied to. The MIR names no nets of a branch, and the nodes of a
+/// tie are numbered anew here ([`nodes_in_order`]). Tried with pairs of modules that differ
+/// in one thing: another value in a statement is told apart, and so is one net at two bits
+/// against two nets; ties that are exchanged, ties to other nets and a terminal `q[0:1]`
+/// against `q[1:0]` are not. Which nets they are is held by the tests of the flattened
+/// text (`vector_branch_in_an_instance` and the tests beside it in
+/// `openvaf/hir/src/elaborate.rs`) and by the bytes of the library and the numbers of the
+/// mock simulator (`in_an_instance`, `in_an_instance_tied` and the tests beside them in
+/// `openvaf/openvaf/tests/vector_branch`).
+fn vector_branch_instance_twins_test() -> Result {
+    twins(&openvaf_test_data("ui").join("vector_branch_instance_twins.va"), 4, nodes_in_order);
+    Ok(())
+}
+
 /// The MIR text with the tags of its instructions counted anew. The tag of an instruction
 /// is the number of the expression that it is lowered from (`@0005`), and `br[2]` is one
 /// expression more than `br2`: its index. So the tags of a module with a vector branch are
@@ -141,6 +163,35 @@ fn expr_tags_in_order(mir: String) -> String {
             _ => text.push_str(&format!("{line}\n")),
         }
     }
+    text
+}
+
+/// [`expr_tags_in_order`], with the nodes that the MIR text names numbered anew, in the order
+/// in which it names them. A net of an instance that is tied to its net is one node with
+/// it, and the MIR names the two by their numbers among the nodes of the file
+/// (`collapse_node83_Some(node77)`): those of a module are not those of its twin, and they
+/// are in the same order. Numbered so, the text does not say which node is which: two
+/// modules that differ only in the nets that their bits are tied to have the same text.
+fn nodes_in_order(mir: String) -> String {
+    let mir = expr_tags_in_order(mir);
+    let mut nodes: Vec<&str> = Vec::new();
+    let mut text = String::with_capacity(mir.len());
+    let mut rest = mir.as_str();
+    while let Some(pos) = rest.find("node") {
+        text.push_str(&rest[..pos + 4]);
+        rest = &rest[pos + 4..];
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits != 0 {
+            let node = &rest[..digits];
+            let number = nodes.iter().position(|it| *it == node).unwrap_or_else(|| {
+                nodes.push(node);
+                nodes.len() - 1
+            });
+            text.push_str(&format!("#{number}"));
+            rest = &rest[digits..];
+        }
+    }
+    text.push_str(rest);
     text
 }
 
@@ -261,5 +312,6 @@ harness! {
     Test::new("vector_branch_grammar_twins", &vector_branch_grammar_twins_test),
     Test::new("port_branch_bus_twins", &port_branch_bus_twins_test),
     Test::new("port_branch_scalar_twins", &port_branch_scalar_twins_test),
+    Test::new("vector_branch_instance_twins", &vector_branch_instance_twins_test),
     Test::new("repeat_count_once", &repeat_count_once_test)
 }

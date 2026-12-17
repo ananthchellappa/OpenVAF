@@ -46,7 +46,7 @@ use mini_harness::Result;
 mod of_bus_ports;
 mod of_instances;
 pub use of_bus_ports::bus_ports;
-pub use of_instances::instances;
+pub use of_instances::{instances, instances_port_branches};
 
 use crate::compile_and_load_modules;
 use crate::ddt::{solve, Cx};
