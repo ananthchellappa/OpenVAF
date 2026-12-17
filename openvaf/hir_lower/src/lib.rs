@@ -246,6 +246,15 @@ pub enum ParamKind {
     /// written by the simulator: nonzero in an evaluation in which the event occurs
     EventTrigger(u32),
     ImplicitUnknown(ImplicitEquation),
+    /// Whether the two nets are one node in this instance: whether the last call of its
+    /// set-up has marked their pair. The evaluation reads the word that the set-up keeps
+    /// of that; the array of the marks is the simulator's and may hold more. For the flow
+    /// of a branch whose potential of zero is not known at the set-up, between two nets
+    /// that the potential of zero of another branch makes one node (`sim_back::dae`).
+    OneNode {
+        hi: Node,
+        lo: Option<Node>,
+    },
 }
 
 impl ParamKind {
@@ -273,6 +282,8 @@ impl ParamKind {
                 | ParamKind::EnableLim
                 | ParamKind::InitialStep
                 | ParamKind::FinalStep
+                // what the set-up has left for the evaluation: no part of the set-up itself
+                | ParamKind::OneNode { .. }
         )
     }
 }
@@ -383,7 +394,32 @@ pub enum PlaceKind {
     /// net and the reference node, a potential of zero there unless the network is used,
     /// and the flows read where it is). An output of the set-up only, as
     /// `CollapseImplicitEquation` is: where it is not known at the set-up, the unknown stays.
+    ///
+    /// And for a branch with a potential of zero of its own that a potential which is not
+    /// the literal zero is contributed to somewhere in the module, or whose flow is read
+    /// somewhere in the module, whatever else is contributed to it, where another branch
+    /// has a potential of zero between the same two nets, in either order: whether this
+    /// branch is the potential of zero at the end of the analog block (`IsTie`; no flag
+    /// where that is true whatever is reached). Where the flag is known at the set-up, the
+    /// flow is no unknown in an instance in which it holds and that call of the set-up has
+    /// marked the pair of the two nets. Where it is not (it depends on the solution), the
+    /// unknown stays, and the row of the flow is the flow itself (the flow is zero) only
+    /// in an evaluation in which the flag holds, the last set-up of the instance has
+    /// marked the pair of the two nets (`ParamKind::OneNode`), and no source of potential
+    /// is contributed to the branch (`PotentialContributed`). Everywhere else the row is
+    /// the equation of the branch: where the branch is the source beside the potential of
+    /// zero of the other one, its flow is what that equation gives.
     CollapseFlow(BranchWrite),
+    /// Whether the branch is a source of potential at this point of the evaluation: a
+    /// potential that is not the literal zero was contributed to it, and no flow behind
+    /// that ("contributing a flow to a branch which already has a value retained for the
+    /// potential results in the potential being discarded", Verilog-AMS 2023, 5.6.1.3). A
+    /// potential of zero changes nothing of it: "multiple contributions to the same
+    /// potential branch or same flow branch will be additive" (5.6.1.3), and it adds
+    /// nothing. An output for a branch that has the flag `CollapseFlow` for its potential
+    /// of zero: the equations ask it where that potential of zero is not known at the
+    /// set-up (`sim_back::dae`).
+    PotentialContributed(BranchWrite),
     /// A parameter during param initiliztion is mutable (write default in case its not given)
     Param(Parameter),
     ParamMin(Parameter),
@@ -531,6 +567,7 @@ impl PlaceKind {
             | PlaceKind::IsVoltageSrcOrTie(_)
             | PlaceKind::FlowRead(_)
             | PlaceKind::CollapseFlow(_)
+            | PlaceKind::PotentialContributed(_)
             | PlaceKind::CollapseImplicitEquation(_)
             | PlaceKind::EventReached { .. } => Type::Bool,
             PlaceKind::RandomOutput(_) | PlaceKind::RandomInit(_) => Type::Integer,
@@ -601,6 +638,11 @@ pub struct HirInterner {
     /// while the potential of zero holds) whether the hint makes one node of its nets in
     /// another instance or not.
     pub flow_read_ties: Vec<BranchWrite>,
+    /// The branches with a potential of zero of their own (`V(br) <+ 0;`, and a flow probe,
+    /// which has one): each has a collapse hint somewhere in the module. A branch between
+    /// the same two nets that is not among them is beside the potential of zero where the
+    /// nets are one node, with its own equation: see `sim_back::node_collapse`.
+    pub ties: Vec<BranchWrite>,
     /// The statements that were lowered as statements of the set-up ([`SetupStatements`]),
     /// in the order of the source
     pub setup_stmts: Vec<StmtId>,
@@ -631,6 +673,7 @@ impl Default for HirInterner {
             indirect_branch_equations: Vec::default(),
             events: Vec::default(),
             flow_read_ties: Vec::default(),
+            ties: Vec::default(),
             setup_stmts: Vec::default(),
             setup_stmt_vars: Vec::default(),
             setup_stmts_refused: Vec::default(),
@@ -1096,6 +1139,42 @@ impl<'a> MirBuilder<'a> {
             }
         }
 
+        // `PlaceKind::CollapseFlow` as well, for a branch with a potential of zero of its
+        // own (a hint) that a potential which is not the literal zero is contributed to
+        // somewhere in the module (`LoweringCtx::potentials`), or whose flow is read
+        // somewhere in the module, whatever else is contributed to it (a flow, or nothing
+        // at all), where another branch has a hint between the same two nets, in either
+        // order: the nets can be one node where this branch is no potential of zero, by the
+        // hint of the other one. The flag is `PlaceKind::IsTie` of the branch at the end of
+        // the analog block, and there is none where that is true whatever is reached. Its
+        // flow goes with the one node where the branch itself is the potential of zero. (A
+        // branch that alone has a hint between its nets gets no flag here: only its own
+        // hint makes the one node. No module without two branches with a hint between the
+        // same two nets has a value from this.)
+        let mut beside_a_tie: Vec<BranchWrite> = Vec::new();
+        for k in 0..ctx.hints.len() {
+            let (branch, hi, lo, _) = ctx.hints[k];
+            let is_source = ctx.potentials.contains(&branch)
+                || ctx.get_place(PlaceKind::FlowRead(branch)).is_some();
+            if !is_source || ctx.hints[..k].iter().any(|hint| hint.0 == branch) {
+                continue;
+            }
+            let beside_another = ctx.hints.iter().any(|&(tie, tie_hi, tie_lo, _)| {
+                let same_nets =
+                    (tie_hi, tie_lo) == (hi, lo) || (Some(tie_hi), tie_lo) == (lo, Some(hi));
+                tie != branch && same_nets
+            });
+            if beside_another {
+                // the potential of zero in every instance: its flow goes with the pair of
+                // its nets as it is
+                let tie = ctx.use_place(PlaceKind::IsTie(branch));
+                if tie != mir::TRUE {
+                    ctx.def_place(PlaceKind::CollapseFlow(branch), tie);
+                    beside_a_tie.push(branch);
+                }
+            }
+        }
+
         // `PlaceKind::IsVoltageSrcOrTie`, for the branches with a potential of zero that
         // can be one that the simulator makes no node of: where it is not known at the
         // set-up (which is not known here: every potential of zero under a condition), in
@@ -1152,6 +1231,9 @@ impl<'a> MirBuilder<'a> {
             }
             PlaceKind::IsTie(branch) => {
                 with_tie.contains(&branch) && is_output(PlaceKind::IsVoltageSrcOrTie(branch))
+            }
+            PlaceKind::PotentialContributed(branch) => {
+                beside_a_tie.contains(&branch) && is_output(PlaceKind::CollapseFlow(branch))
             }
             _ => is_output(kind),
         };

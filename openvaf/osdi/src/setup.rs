@@ -486,6 +486,12 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         // Fill constants section of instance data
         unsafe { inst_data.store_consts(cx, instance, builder.llbuilder) };
 
+        // the words of the set-up for pairs of nets: this call has marked none yet
+        for &pair in &inst_data.one_node {
+            let word = unsafe { &*inst_data.one_node_ptr(builder.llbuilder, instance, pair) };
+            unsafe { builder.store(word, cx.const_c_bool(false)) };
+        }
+
         builder.params = vec![BuilderVal::Undef; intern.params.len()].into();
 
         let true_ = cx.const_bool(true);
@@ -734,14 +740,16 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     .dae_system
                     .unknowns
                     .index(&SimUnknownKind::Current(branch.into()))
-                    .filter(|&flow| module.node_collapse.flow(flow).is_some()),
+                    .filter(|&flow| {
+                        module.node_collapse.flow(flow).is_some()
+                            || module.node_collapse.tie_flow(flow).is_some()
+                    }),
                 _ => None,
             };
             if let Some(eq) = pair_of {
                 let should_collapse = val.unwrap_unchecked();
 
                 let llcx = cx.llcx;
-                let llbuilder = &*builder.llbuilder;
                 unsafe {
                     let else_bb = LLVMAppendBasicBlockInContext(
                         NonNull::from(llcx).as_ptr(),
@@ -753,7 +761,17 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                         NonNull::from(builder.fun).as_ptr(),
                         UNNAMED,
                     );
-                    let should_collapse = builder.values[should_collapse].get(&builder);
+                    let mut should_collapse = builder.values[should_collapse].get(&builder);
+                    if let Some((_, nets)) = module.node_collapse.tie_flow(eq) {
+                        // The flow of a branch that is the potential of zero here goes
+                        // with its two nets: where they are one node, which the hints of
+                        // this call have said by now (every hint is in front of the exit):
+                        // the word of the set-up, and not what the array holds.
+                        let one_node = inst_data.is_one_node(cx, builder.llbuilder, instance, nets);
+                        let never = cx.const_bool(false);
+                        should_collapse = builder.select(should_collapse, one_node, never);
+                    }
+                    let llbuilder = &*builder.llbuilder;
                     LLVMBuildCondBr(
                         NonNull::from(llbuilder).as_ptr(),
                         NonNull::from(should_collapse).as_ptr(),

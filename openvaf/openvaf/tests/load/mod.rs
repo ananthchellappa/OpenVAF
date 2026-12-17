@@ -376,6 +376,18 @@ impl OsdiInstance {
         }
     }
 
+    /// The same array as its bytes, for a caller that writes it as a simulator does between
+    /// two calls of the set-up: zero where the pair is not marked. The compiled set-up
+    /// stores 1 where it marks a pair.
+    pub fn collapsed_marks(&self) -> &[Cell<u8>] {
+        let ptr = self.data as *mut u8;
+        // SAFETY: self.data is a valid allocation and the descriptor is assumed valid
+        unsafe {
+            let ptr = ptr.add(self.descriptor.collapsed_offset as usize) as *mut Cell<u8>;
+            slice::from_raw_parts(ptr, self.descriptor.num_collapsible as usize)
+        }
+    }
+
     pub fn collapse_nodes(&self, connected_terminals: u32) -> Vec<u32> {
         let collapsed = self.collapsed();
         let node_mapping = self.node_mapping();

@@ -145,7 +145,17 @@ impl OsdiInstance {
         connected_terminals: u32,
         temp: f64,
     ) -> Result<MockSimulation> {
-        let mut internal_nodes = self.process_params(model, connected_terminals, temp)?;
+        let internal_nodes = self.process_params(model, connected_terminals, temp)?;
+        Ok(self.mock_nodes(connected_terminals, internal_nodes))
+    }
+
+    /// The simulation of an instance that is set up, with the nodes that `collapse_nodes`
+    /// has left of it (`internal_nodes`)
+    pub(super) fn mock_nodes(
+        &self,
+        connected_terminals: u32,
+        mut internal_nodes: Vec<u32>,
+    ) -> MockSimulation {
         let mut sim = MockSimulation::new();
         // create internal nodes
         let terminals: Vec<_> = self.descriptor.nodes()[..connected_terminals as usize]
@@ -197,7 +207,7 @@ impl OsdiInstance {
         sim.state_1.resize(self.descriptor.num_states as usize, 0.0);
         sim.state_2.resize(self.descriptor.num_states as usize, 0.0);
         sim.noise_dense.resize(self.descriptor.num_noise_src as usize, 0.0);
-        Ok(sim)
+        sim
     }
 
     pub fn load_spice(&self, model: &OsdiModel, sim: &mut MockSimulation) {

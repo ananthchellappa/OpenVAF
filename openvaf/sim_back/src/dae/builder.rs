@@ -3,6 +3,7 @@ use bitset::BitSet;
 use hir::{BranchWrite, CompilationDB, Node, ParamSysFun};
 use hir_lower::{
     CallBackKind, CurrentKind, HirInterner, ImplicitEquation, ImplicitEquationKind, ParamKind,
+    PlaceKind,
 };
 use indexmap::IndexSet;
 use mir::builder::InstBuilder;
@@ -964,6 +965,7 @@ impl<'a> Builder<'a> {
         residual.nature_kind = nature_kind;
         // self.add_noise(contrib, SimUnknownKind::Current(dst.into()), None, false);
         self.add_noise(contrib, SimUnknownKind::Current(dst.into()), None);
+        self.no_flow_on_one_node(dst, eq_val);
 
         let (hi, lo) = dst.nodes(self.db);
         let hi = SimUnknownKind::KirchoffLaw(hi);
@@ -971,6 +973,84 @@ impl<'a> Builder<'a> {
         get_residual!(self, hi).add(&mut self.cursor, false, eq_val);
         if let Some(lo) = lo {
             get_residual!(self, lo).add(&mut self.cursor, true, eq_val);
+        }
+    }
+
+    /// The flow of a branch whose potential of zero is not known at the set-up (it stands
+    /// under a condition of the solution), beside another branch between the same two nets
+    /// that has a potential of zero as well: in an evaluation that reaches the potential of
+    /// zero of this branch while the two nets are one node in this instance, and in which
+    /// that potential of zero is all that the branch is, the flow is zero. The row is the
+    /// flow itself there, and its derivative by the flow is one.
+    ///
+    /// The unknown of such a flow stays in every instance (see `NodeCollapse`), and its
+    /// equation says that no potential is across the branch. On one node that is `0 = 0`,
+    /// and no other row has the unknown: the simulator had a matrix without an inverse
+    /// where the module has a solution.
+    ///
+    /// The two nets are one node where the last set-up of the instance has marked their
+    /// pair: the evaluation reads its word of that (`ParamKind::OneNode`). Where it is not
+    /// marked (the other branch is no potential of zero here, or its hint is withdrawn
+    /// because its flow is read) the row is as it was: the flow is what the circuit sends
+    /// through a source of 0 V. Nothing changes for a branch whose potential of zero is
+    /// known at the set-up: its flow is taken away with the node there.
+    ///
+    /// A branch that a source of potential is contributed to in the same evaluation
+    /// (`PlaceKind::PotentialContributed`) is that source, with or without the potential of
+    /// zero, which adds nothing to it: the row is as it was there as well, the equation of
+    /// the source, as it is where the nets are two nodes. (It was the flow itself wherever
+    /// the potential of zero was reached: `V(br) <+ r * I(br) + e;` with
+    /// `if (V(c) > 0.5) V(br) <+ 0;` had no flow on one node above 0.5 V, and -e / r below
+    /// it and on two nodes.)
+    fn no_flow_on_one_node(&mut self, branch: BranchWrite, flow: Value) {
+        let flag = self.intern.outputs.get(&PlaceKind::CollapseFlow(branch));
+        let Some(is_tie) = flag.and_then(|val| val.expand()) else { return };
+        let is_tie = strip_optbarrier(&self.cursor, is_tie);
+        if !self.intern.ties.contains(&branch)
+            || !is_op_dependent(&self.cursor, is_tie, self.op_dependent_insts, self.intern)
+        {
+            return;
+        }
+        let is_source = self.intern.outputs.get(&PlaceKind::PotentialContributed(branch));
+        let is_source = is_source.and_then(|val| val.expand());
+        let is_source = is_source.map_or(FALSE, |val| strip_optbarrier(&self.cursor, val));
+        if is_source == TRUE {
+            return;
+        }
+        let (hi, lo) = branch.nodes(self.db);
+        let one_node = self.intern.ensure_param(&mut self.cursor, ParamKind::OneNode { hi, lo });
+        let is_tie = self.cursor.ins().bicast(is_tie);
+        let one_node = self.cursor.ins().bicast(one_node);
+        let mut no_flow = self.cursor.ins().iand(is_tie, one_node);
+        if is_source != FALSE {
+            let no_source = self.cursor.ins().bnot(is_source);
+            let no_source = self.cursor.ins().bicast(no_source);
+            no_flow = self.cursor.ins().iand(no_flow, no_source);
+        }
+        let no_flow = self.cursor.ins().ibcast(no_flow);
+        let start_bb = self.cursor.current_block().unwrap();
+        let no_flow_bb = self.cursor.layout_mut().append_new_block();
+        let next_bb = self.cursor.layout_mut().append_new_block();
+        self.cfg.ensure_bb(next_bb);
+        self.cfg.add_edge(start_bb, no_flow_bb);
+        self.cfg.add_edge(start_bb, next_bb);
+        self.cfg.add_edge(no_flow_bb, next_bb);
+        self.cursor.ins().br(no_flow, no_flow_bb, next_bb);
+        self.cursor.goto_bottom(no_flow_bb);
+        self.cursor.ins().jump(next_bb);
+        self.cursor.goto_bottom(next_bb);
+        let unknown = self.ensure_unknown(SimUnknownKind::Current(branch.into()));
+        let row = &mut self.system.residual[unknown];
+        let parts = [
+            (&mut row.resist, flow),
+            (&mut row.react, F_ZERO),
+            (&mut row.resist_small_signal, F_ZERO),
+            (&mut row.react_small_signal, F_ZERO),
+        ];
+        for (part, on_one_node) in parts {
+            if *part != on_one_node {
+                *part = self.cursor.ins().phi(&[(start_bb, *part), (no_flow_bb, on_one_node)]);
+            }
         }
     }
 

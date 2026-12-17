@@ -329,6 +329,20 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                         ParamKind::FinalStep => {
                             is_flag_set_mem(cx, FINAL_STEP, &flags, builder.llbuilder)
                         }
+                        // the word that the last call of the set-up of the instance has
+                        // left for the pair of the two nets (not the entry of `collapsed`,
+                        // which is the simulator's); no hint of the set-up has that pair:
+                        // never
+                        ParamKind::OneNode { hi, lo } => {
+                            let nets = &module.dae_system.unknowns;
+                            let net = |net| nets.unwrap_index(&SimUnknownKind::KirchoffLaw(net));
+                            match module.node_collapse.nets_pair(net(hi), lo.map(net)) {
+                                Some(pair) => {
+                                    inst_data.is_one_node(cx, builder.llbuilder, instance, pair)
+                                }
+                                None => cx.const_bool(false),
+                            }
+                        }
                     }
                 };
                 BuilderVal::Eager(val)

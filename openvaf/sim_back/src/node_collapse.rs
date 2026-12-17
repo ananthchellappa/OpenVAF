@@ -1,4 +1,4 @@
-use ahash::AHashSet;
+use ahash::{AHashMap, AHashSet};
 use bitset::HybridBitSet;
 use hir::{BranchWrite, Node};
 use hir_lower::{CallBackKind, CurrentKind, ParamKind, PlaceKind};
@@ -30,6 +30,11 @@ pub struct NodeCollapse {
     /// The flows of branches that are sources of flow, each a pair with the reference node
     /// that a flag of the set-up collapses (`PlaceKind::CollapseFlow`)
     flows: AHashSet<SimUnknown>,
+    /// The flows of branches that are a source or a potential of zero, beside another
+    /// branch with a potential of zero, each with the pair of its two nets: a flag
+    /// of the set-up collapses the flow where that pair is collapsed
+    /// (`PlaceKind::CollapseFlow`)
+    tie_flows: AHashMap<SimUnknown, CollapsePair>,
 }
 
 impl NodeCollapse {
@@ -173,6 +178,7 @@ impl NodeCollapse {
         }
         let mut extra_pairs = TiVec::from(vec![HybridBitSet::default(); pairs.len()]);
         let mut flows: AHashSet<SimUnknown> = AHashSet::new();
+        let mut tie_flows: AHashMap<SimUnknown, CollapsePair> = AHashMap::new();
         let ports = ctx.module.module.ports(ctx.db);
         for (unknown, &kind) in dae_system.unknowns.iter_enumerated() {
             if let SimUnknownKind::Current(kind) = kind {
@@ -189,16 +195,21 @@ impl NodeCollapse {
                     pairs.index(&(lo, Some(hi)))
                 });
                 let Some(source_pair) = source_pair else { continue };
-                // The flow of a branch that is a source of flow in every instance has its
-                // equation with the one node as well: the flow is what is contributed to
-                // the branch, with a potential of zero across it. (The flow of a source of
-                // potential has none there: its equation says that the potential is what
-                // the one node has already.) Such a branch is beside the potential of zero
-                // that makes the one node: a branch with a potential of zero of its own
-                // whose flow is read is a source of potential where that is reached. Its
-                // unknown is taken away with the one node in the instances that reach no
-                // probe of its flow (`PlaceKind::CollapseFlow`, a flag of the set-up), and
-                // in none where that is not known at the set-up.
+                // The flow of a branch between two nets that are one node has no equation
+                // where the branch itself is the potential of zero: its equation says that
+                // the potential is what the one node has already. The unknown of such a
+                // flow is taken away with the one node (below).
+                //
+                // A branch beside the potential of zero, with none of its own, has its
+                // equation with the one node as well, with a potential of zero across it.
+                //
+                // The flow of a branch that is a source of flow in every instance is what
+                // is contributed to the branch. Such a branch is beside the potential of
+                // zero that makes the one node: a branch with a potential of zero of its
+                // own whose flow is read is a source of potential where that is reached.
+                // Its unknown is taken away with the one node in the instances that reach
+                // no probe of its flow (`PlaceKind::CollapseFlow`, a flag of the set-up),
+                // and in none where that is not known at the set-up.
                 //
                 // Between two ports, or a port and the reference node, it is never taken
                 // away. A simulator that makes no node of two terminals has a branch of its
@@ -210,12 +221,45 @@ impl NodeCollapse {
                 // not say which branch a flow belongs to, and the equation of a source of
                 // flow is no potential of zero: the two terminals had the source of flow
                 // between them and nothing else.
+                let own_tie = ctx.intern.ties.contains(&branch);
+                let flag = PlaceKind::CollapseFlow(branch);
                 if dae_system.residual[unknown].nature_kind == ResidualNatureKind::Flow {
-                    if has_own_net
-                        && init.intern.outputs.contains_key(&PlaceKind::CollapseFlow(branch))
-                    {
+                    if has_own_net && !own_tie && init.intern.outputs.contains_key(&flag) {
                         pairs.ensure((unknown, None));
                         flows.insert(unknown);
+                    }
+                    continue;
+                }
+                // The flow of a branch that is a source of potential, or a source of
+                // potential in one instance and of flow in another, is what its equation
+                // gives: `V(a, b) <+ 0; V(br) <+ r * I(br) + e;` has -e / r in `I(br)`.
+                // Its unknown stays in every instance, with or without the one node. (It
+                // was taken away with the one node whichever branch the potential of zero
+                // belongs to: the pair was found by the two nets alone, and the flow read
+                // zero.) Where the equation does not tell the flow (`V(br) <+ 5;` on one
+                // node), the equations of the module have no solution, and the simulator
+                // says so.
+                if !own_tie {
+                    continue;
+                }
+                // A branch with a potential of zero of its own that a potential which is
+                // not the literal zero is contributed to somewhere in the module, or
+                // whose flow is read somewhere in the module (it read zero where the
+                // other branch made the one node), whatever else is contributed to it,
+                // beside another branch with a potential of zero between the same two
+                // nets: the nets are one node by the hint of either, and the flow of this
+                // one goes with them where the branch itself is the potential of zero
+                // (the flag `PlaceKind::CollapseFlow`) and that call of the set-up has
+                // marked the pair of the nets (its word of the pair, not the array).
+                // Where the flag is not known at the set-up, the unknown stays, and its
+                // pair is never marked: the row of the flow is the flow itself only in
+                // an evaluation in which the flag holds, the last set-up of the instance
+                // has marked the pair of the nets, and no source of potential is
+                // contributed to the branch (`no_flow_on_one_node` of the equations).
+                if ctx.intern.outputs.contains_key(&flag) {
+                    pairs.ensure((unknown, None));
+                    if init.intern.outputs.contains_key(&flag) {
+                        tie_flows.insert(unknown, source_pair);
                     }
                     continue;
                 }
@@ -229,7 +273,7 @@ impl NodeCollapse {
         while extra_pairs.len() < pairs.len() {
             extra_pairs.push(HybridBitSet::default());
         }
-        NodeCollapse { pairs, extra_pairs, always, kept, flows }
+        NodeCollapse { pairs, extra_pairs, always, kept, flows, tie_flows }
     }
 
     /// The pairs that are collapsed in every instance, whatever its parameters are: the
@@ -246,22 +290,31 @@ impl NodeCollapse {
         if self.kept.contains(&(hi, lo)) {
             return;
         }
-        // two nets are one pair, in whichever order a statement has them
-        let pair = self
-            .pairs
-            .index(&(hi, lo))
-            .or_else(|| self.pairs.index(&(lo?, Some(hi))))
-            .expect("every collapse hint has its pair");
+        let pair = self.nets_pair(hi, lo).expect("every collapse hint has its pair");
         f(pair);
         for extra_pair in self.extra_pairs[pair].iter() {
             f(extra_pair)
         }
     }
 
+    /// The pair of two nets, or of a net and the reference node, where a potential of zero
+    /// can make one node of them: two nets are one pair, in whichever order a statement has
+    /// them
+    pub fn nets_pair(&self, hi: SimUnknown, lo: Option<SimUnknown>) -> Option<CollapsePair> {
+        self.pairs.index(&(hi, lo)).or_else(|| self.pairs.index(&(lo?, Some(hi))))
+    }
+
     /// The pair of the flow of a branch that a flag of the set-up collapses
     /// (`PlaceKind::CollapseFlow`), where the flow has one
     pub fn flow(&self, flow: SimUnknown) -> Option<CollapsePair> {
         self.flows.contains(&flow).then(|| self.pairs.unwrap_index(&(flow, None)))
+    }
+
+    /// The pair of the flow of a branch that a flag of the set-up collapses where the pair
+    /// of its two nets is collapsed, and that pair (`PlaceKind::CollapseFlow`)
+    pub fn tie_flow(&self, flow: SimUnknown) -> Option<(CollapsePair, CollapsePair)> {
+        let nets = *self.tie_flows.get(&flow)?;
+        Some((self.pairs.unwrap_index(&(flow, None)), nets))
     }
 
     /// Returns an iterator that yields all possible combination of

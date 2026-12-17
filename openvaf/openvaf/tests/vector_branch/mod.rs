@@ -48,8 +48,8 @@
 //!   or, where the nets are not a part of one bus, a bus of the instance whose bits are tied
 //!   to the nets ([`in_an_instance_tied`]). A bus port without a potential cannot be tied
 //!   ([`refused_in_an_instance`]). A net of any name is such a net ([`net_named_refused`]).
-//!   An element across the two nets of a tie has the library of the tied text by hand, and
-//!   a flow that is lost in both: [`in_an_instance_across_a_tie`] holds the first only.
+//!   An element across the two nets of a tie is a branch from a net to itself: a source of
+//!   potential there has its flow as an unknown ([`in_an_instance_across_a_tie`]).
 //!
 //! What is not supported is refused: [`not_supported`].
 
@@ -1962,16 +1962,23 @@ fn refused_at_the_instantiation(file: &str, src: &str, said: &[&str]) -> Result<
 
 // An element of a vector branch of an instance whose two ends are the two nets of one tie.
 // The port `a` of `vb_loop` at `{q[0], d}` is a bus of the instance, whose bit `x1__a[0]` is
-// tied to `q[0]`, and the port `b` at `q` is in place: `br[0]` joins `x1__a[0]` and `q[0]`.
+// tied to `q[0]`, and the port `b` at `q` is in place: `br[0]` joins `x1__a[0]` and `q[0]`,
+// which are one node. The element is a source of potential, 2 kOhm and 2 mV, beside the tie.
+// Its flow is an unknown, with the equation 2 mV + 2 kOhm * I(br[0]) = 0 (-1 uA), and three
+// times that flow leaves at `c`. `br[1]` is 1 mS from `d` to `q[1]`.
+// `vb_across_star`: an element from a bus port to a scalar port (`branch (a, c) bs;`), whose
+// bit is tied to the net that the scalar port is connected to: 1 mOhm and -3 V (3 kA), a
+// ten-thousandth of it at `o`, and 1 mS from `d` to `c`.
 //
-// This test holds one thing: the module with the instance has the library of the tied text
-// written by hand, byte for byte, with `-s` and without. It holds no number of that module.
-// The flow of such an element, where it has a potential contribution, is lost behind the
-// flattening today, for the text written by hand as for the instance: the two nets of a
-// tie are one node, and the flow of a branch across them is no unknown (`I(br[0])` reads
-// zero, where the same elements on the nets themselves have the unknown `flow(br[0])`).
-// That is a limit of the back end that is known and not pinned here, neither as the number
-// that is read today nor as the one that is right.
+// Each module is held beside the tied text written by hand (the same library, byte for
+// byte, with `-s` and without) and beside the same elements on the nets themselves, where
+// the element is a branch from a net to itself: the same unknowns in the three, and by hand
+// the residual of every unknown and every matrix entry at two operating points.
+// `vb_across_path`: the flow of the element read by a path from the module that has the
+// instance (`I(x1.br[0])`), which has the same numbers.
+// (Before, the flow of such an element was no unknown in the module with the instance and
+// in the tied text by hand: its pair with the reference node was collapsed with the pair
+// of the tie, `I(br[0])` read zero, and nothing left at `c`.)
 pub fn in_an_instance_across_a_tie() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -1990,32 +1997,145 @@ module vb_loop(a, b, c);
         I(c) <+ 3*I(br[0]);
     end
 endmodule
+
+module vb_spoke(a, c, o);
+    inout [0:1] a;
+    inout c, o;
+    electrical [0:1] a;
+    electrical c, o;
+    branch (a, c) bs;
+    analog begin
+        V(bs[0]) <+ 1m*I(bs[0]) - 3;
+        I(bs[1]) <+ 1m*V(bs[1]);
+        I(o) <+ 1e-4*I(bs[0]);
+    end
+endmodule
+
+module vb_quiet(a, b, c);
+    inout [0:1] a, b;
+    inout c;
+    electrical [0:1] a, b;
+    electrical c;
+    branch (a, b) br;
+    analog begin
+        V(br[0]) <+ 2k*I(br[0]) + 2m;
+        I(br[1]) <+ 1m*V(br[1]);
+    end
+endmodule
 "#;
-    let top = |items: &str| {
+    let top = |name: &str, items: &str| {
         format!(
-            "\nmodule vb_across(q, c, d);\n    inout [0:1] q;\n    inout c, d;\n    \
+            "\nmodule {name}(q, c, d);\n    inout [0:1] q;\n    inout c, d;\n    \
              electrical [0:1] q;\n    electrical c, d;\n{items}endmodule\n"
         )
     };
-    let by_hand = "    branch (x1__a, q[0:1]) x1__br;\n    analog begin\n        V(x1__br[0]) <+ \
-                   2k*I(x1__br[0]) + 2m;\n        I(x1__br[1]) <+ 1m*V(x1__br[1]);\n        I(c) \
-                   <+ 3*I(x1__br[0]);\n    end\n"
-        .to_owned()
-        + &ties("x1__a", "[0:1]", 0, &nets(&["q[0]", "d"]));
-    let src = format!("{LEAF}{}{KEEPER}", top("    vb_loop x1({q[0], d}, q, c);\n"));
-    let twin = format!("{LEAF}{}{KEEPER}", top(&by_hand));
+    let star = |items: &str| {
+        format!(
+            "\nmodule vb_across_star(c, d, o);\n    inout c, d, o;\n    electrical c, d, o;\n\
+             {items}endmodule\n"
+        )
+    };
+    let src = top("vb_across", "    vb_loop x1({q[0], d}, q, c);\n")
+        + &star("    vb_spoke x1({c, d}, c, o);\n");
+    let twin = top(
+        "vb_across",
+        &("    branch (x1__a, q[0:1]) x1__br;\n    analog begin\n        V(x1__br[0]) <+ \
+           2k*I(x1__br[0]) + 2m;\n        I(x1__br[1]) <+ 1m*V(x1__br[1]);\n        I(c) <+ \
+           3*I(x1__br[0]);\n    end\n"
+            .to_owned()
+            + &ties("x1__a", "[0:1]", 0, &nets(&["q[0]", "d"]))),
+    ) + &star(
+        &("    branch (x1__a, c) x1__bs;\n    analog begin\n        V(x1__bs[0]) <+ \
+           1m*I(x1__bs[0]) - 3;\n        I(x1__bs[1]) <+ 1m*V(x1__bs[1]);\n        I(o) <+ \
+           1e-4*I(x1__bs[0]);\n    end\n"
+            .to_owned()
+            + &ties("x1__a", "[0:1]", 0, &nets(&["c", "d"]))),
+    );
+    let direct = top(
+        "vb_across",
+        "    branch (q[0], q[0]) \\x1__br[0] ;\n    branch (d, q[1]) \\x1__br[1] ;\n    analog \
+         begin\n        V(\\x1__br[0] ) <+ 2k*I(\\x1__br[0] ) + 2m;\n        I(\\x1__br[1] ) <+ \
+         1m*V(\\x1__br[1] );\n        I(c) <+ 3*I(\\x1__br[0] );\n    end\n",
+    ) + &star(
+        "    branch (c, c) \\x1__bs[0] ;\n    branch (d, c) \\x1__bs[1] ;\n    analog begin\n        \
+         V(\\x1__bs[0] ) <+ 1m*I(\\x1__bs[0] ) - 3;\n        I(\\x1__bs[1] ) <+ 1m*V(\\x1__bs[1] \
+         );\n        I(o) <+ 1e-4*I(\\x1__bs[0] );\n    end\n",
+    );
+    // `name`: the element from `tied` to `to`, with `ohms` and `volts`, `read` times its
+    // flow at `at`, and 1 mS from `d` to `other`
+    let check = |name: &str, what: &str, numbers: &Numbers, point: usize| {
+        let (tied, at, other, flow, ohms, volts, read) = if name == "vb_across_star" {
+            ("c", "o", "c", "flow(x1__bs[0])", 1e-3, -3.0, 1e-4)
+        } else {
+            ("q[0]", "c", "q[1]", "flow(x1__br[0])", 2e3, 2e-3, 3.0)
+        };
+        // the terminals and the flow of the element: the nets of the bus of the instance
+        // are one node with the nets that they are tied to
+        assert_eq!(numbers.nodes.len(), if name == "vb_across_star" { 5 } else { 6 }, "{what}");
+        let [tied, at, other, d, flow] = [tied, at, other, "d", flow].map(|it| numbers.index(it));
+        assert_eq!(flow, numbers.nodes.len() - 1, "{what}: {:?}", numbers.nodes);
+        let current = potential_at(flow, point);
+        let near = |val: f64, expected: f64| (val - expected).abs() <= 1e-12 * expected.abs();
+        // 1 mS from d to the other net
+        let through = 1e-3 * (potential_at(d, point) - potential_at(other, point));
+        let mut expected = vec![0.0; numbers.nodes.len()];
+        expected[d] += through;
+        expected[other] -= through;
+        // the flow of the element leaves the net that is tied and enters the same node
+        expected[tied] += 0.0;
+        expected[at] += read * current;
+        // no potential is across the element
+        expected[flow] += volts + ohms * current;
+        for (k, node) in numbers.nodes.iter().enumerate().skip(1) {
+            let (resist, react) = numbers.residual(k);
+            assert!(
+                near(resist, expected[k]) || (k == other && (resist - expected[k]).abs() < 1e-15),
+                "{what}: the residual of {node} is {resist:e}, by hand {:e}",
+                expected[k]
+            );
+            assert_eq!(react, 0.0, "{what}: the reactive residual of {node}");
+        }
+        let mut matrix = numbers.matrix();
+        for (row, column, expected) in [
+            (at, flow, read),
+            (flow, flow, ohms),
+            (d, d, 1e-3),
+            (d, other, -1e-3),
+            (other, d, -1e-3),
+            (other, other, 1e-3),
+        ] {
+            let entry = matrix.remove(&(row, column));
+            assert_eq!(entry, Some((expected, 0.0)), "{what}: the entry {row}, {column}");
+        }
+        // what leaves the one node enters it: nothing, where the two ends have entries
+        for entry in [(tied, flow), (flow, tied)] {
+            let found = matrix.remove(&entry).unwrap_or((0.0, 0.0));
+            assert_eq!(found, (0.0, 0.0), "{what}: the entry {}, {}", entry.0, entry.1);
+        }
+        assert!(matrix.is_empty(), "{what}: more matrix entries than those of the elements");
+    };
+    let names = ["vb_across", "vb_across_star"];
+    instance_twins("inst_across", [LEAF, LEAF], &src, &twin, Some(&direct), &names, &check)?;
+
+    // the flow of the element by a path
+    let by_path = format!(
+        "{LEAF}{}{KEEPER}",
+        top(
+            "vb_across_path",
+            "    vb_quiet x1({q[0], d}, q, c);\n    analog I(c) <+ 3*I(x1.br[0]);\n"
+        )
+    );
     for compact in [false, true] {
-        let lib = library("inst_across", &src, compact)?
-            .unwrap_or_else(|said| panic!("compact={compact} with the instance: {said}"));
-        let twin_lib = library("inst_across_ref", &twin, compact)?
-            .unwrap_or_else(|said| panic!("compact={compact} written by hand: {said}"));
-        assert!(
-            lib == twin_lib,
-            "compact={compact}: the library ({} bytes) is not that of the module written by hand \
-             ({} bytes)",
-            lib.len(),
-            twin_lib.len()
-        );
+        let libs = compile("inst_across_path", &by_path, compact)?;
+        for point in [0, 1] {
+            let what = format!("vb_across_path compact={compact} point {point}");
+            check(
+                "vb_across_path",
+                &what,
+                &Numbers::at(module(libs, "vb_across_path"), point)?,
+                point,
+            );
+        }
     }
     Ok(())
 }

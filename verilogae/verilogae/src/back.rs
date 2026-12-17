@@ -406,6 +406,8 @@ impl CodegenCtx<'_, '_> {
                     ParamKind::EnableIntegration | ParamKind::EnableLim => {
                         codegen.builder.cx.const_bool(false)
                     }
+                    // no set-up of an instance has marked a pair of nets
+                    ParamKind::OneNode { .. } => codegen.builder.cx.const_bool(false),
                     // A single evaluation behaves like the first and the last step
                     ParamKind::InitialStep | ParamKind::FinalStep => {
                         codegen.builder.cx.const_bool(true)
@@ -760,6 +762,7 @@ impl CodegenCtx<'_, '_> {
                     ParamKind::EnableIntegration | ParamKind::EnableLim => {
                         builder.cx.const_bool(false)
                     }
+                    ParamKind::OneNode { .. } => builder.cx.const_bool(false),
                     // A single evaluation behaves like the first and the last step
                     ParamKind::InitialStep | ParamKind::FinalStep => builder.cx.const_bool(true),
                 };

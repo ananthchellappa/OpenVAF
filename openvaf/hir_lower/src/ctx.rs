@@ -57,6 +57,9 @@ pub struct LoweringCtx<'a, 'c> {
     /// Any other flow behind a potential of zero leaves the hint as it is: the nets are one
     /// node, the flow is nothing, and models are written for that.
     pub opened: Vec<BranchWrite>,
+    /// The branches that a potential was contributed to that is not the literal zero: the
+    /// sources of potential of the module
+    pub potentials: Vec<BranchWrite>,
     /// Number of random number generators with hidden state (site ids) so far
     pub num_randoms: u32,
     /// Lowering an initializer: random number generators are pure
@@ -130,6 +133,7 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             default_transition: None,
             hints: Vec::new(),
             opened: Vec::new(),
+            potentials: Vec::new(),
             num_randoms: 0,
             pure_random: false,
             random_seeds: Vec::new(),
@@ -199,7 +203,8 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 | PlaceKind::IsTie(_)
                 | PlaceKind::IsVoltageSrcOrTie(_)
                 | PlaceKind::FlowRead(_)
-                | PlaceKind::CollapseFlow(_) => FALSE,
+                | PlaceKind::CollapseFlow(_)
+                | PlaceKind::PotentialContributed(_) => FALSE,
                 PlaceKind::BoundStep => INFINITY,
                 PlaceKind::AbsDelayTime(_) => F_ZERO,
                 PlaceKind::AbsDelayMax(_) => F_ZERO,

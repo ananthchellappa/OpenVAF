@@ -15,6 +15,7 @@ use llvm_sys::core::{
     LLVMBuildICmp,
     LLVMBuildIntCast2,
     LLVMBuildLoad2,
+    LLVMBuildSelect,
     LLVMBuildStore,
     LLVMBuildStructGEP2,
     LLVMConstInt,
@@ -27,6 +28,7 @@ use mir_llvm::{CodegenCx, MemLoc, UNNAMED};
 use rustc_hash::FxHasher;
 use sim_back::dae::{self, MatrixEntryId, SimUnknown};
 use sim_back::init::CacheSlot;
+use sim_back::node_collapse::CollapsePair;
 use sim_back::SimUnknownKind;
 use stdx::packed_option::PackedOption;
 use stdx::{impl_debug_display, impl_idx_from};
@@ -297,6 +299,12 @@ pub struct OsdiInstanceData<'ll> {
     /// the reactive residual of its node and shares the slot of that residual. A
     /// reference never shares a slot with anything else.
     pub react_refs: Vec<(SimUnknown, EvalOutputSlot)>,
+    /// The pairs of nets of which the set-up keeps a word of its own, one byte each behind
+    /// every other field: whether its last call has marked the pair. The array `collapsed`
+    /// is the simulator's, and may hold what an earlier call has set. They are the pairs
+    /// that the evaluation asks about (`ParamKind::OneNode`) and those that the exit of
+    /// the set-up asks about (`NodeCollapse::tie_flow`); a module without one has no word.
+    pub one_node: Vec<CollapsePair>,
 }
 
 /// Whether the reactive residual of `unknown`, the node of the implicit equation `eq`,
@@ -576,6 +584,18 @@ impl<'ll> OsdiInstanceData<'ll> {
             }
         }
 
+        let nets = &module.dae_system.unknowns;
+        let net = |net| nets.unwrap_index(&SimUnknownKind::KirchoffLaw(net));
+        let asked = module.intern.params.raw.keys().filter_map(|kind| match *kind {
+            ParamKind::OneNode { hi, lo } => module.node_collapse.nets_pair(net(hi), lo.map(net)),
+            _ => None,
+        });
+        let of_flows =
+            nets.iter_enumerated().filter_map(|(flow, _)| module.node_collapse.tie_flow(flow));
+        let mut one_node: Vec<CollapsePair> = asked.chain(of_flows.map(|(_, nets)| nets)).collect();
+        one_node.sort_unstable();
+        one_node.dedup();
+
         let state_idx = cx.ty_array(cx.ty_int(), module.intern.lim_state.len() as u32);
         let static_fields: [_; NUM_CONST_FIELDS as usize] = [
             param_given,
@@ -603,6 +623,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             .chain(accept_watch.then_some(ty_f64))
             .chain(accept_watch.then_some(cx.ty_int()))
             .chain(tables.iter().map(|&size| cx.ty_array(ty_f64, size)))
+            .chain(one_node.iter().map(|_| cx.ty_c_bool()))
             .collect();
 
         let name = &module.sym;
@@ -637,6 +658,7 @@ impl<'ll> OsdiInstanceData<'ll> {
             tables_of_the_setup,
             tables_in_files,
             react_refs,
+            one_node,
         }
     }
 
@@ -1784,6 +1806,7 @@ impl<'ll> OsdiInstanceData<'ll> {
     ) {
         let builder_ptr = NonNull::from(llbuilder).as_ptr();
         let ty_ptr = NonNull::from(self.ty).as_ptr();
+        let instance = ptr;
 
         // Create GEP for the struct field
         let mut ptr = LLVMBuildStructGEP2(
@@ -1815,6 +1838,51 @@ impl<'ll> OsdiInstanceData<'ll> {
 
         // Final store operation
         LLVMBuildStore(builder_ptr, NonNull::from(cx.const_c_bool(true)).as_ptr(), ptr);
+
+        // and the word of the set-up, where the pair is one of those that have a word
+        let (c_bool, eq) = (NonNull::from(cx.ty_c_bool()).as_ptr(), LLVMIntPredicate::LLVMIntEQ);
+        for &pair in &self.one_node {
+            let word = self.one_node_ptr(llbuilder, instance, pair);
+            let pair = cx.const_unsigned_int(pair.into()) as *const llvm_sys::LLVMValue as *mut _;
+            let is_pair = LLVMBuildICmp(builder_ptr, eq, idx_1, pair, UNNAMED);
+            let before = LLVMBuildLoad2(builder_ptr, c_bool, word, UNNAMED);
+            let marked = NonNull::from(cx.const_c_bool(true)).as_ptr();
+            let now = LLVMBuildSelect(builder_ptr, is_pair, marked, before, UNNAMED);
+            LLVMBuildStore(builder_ptr, now, word);
+        }
+    }
+
+    /// Pointer to the word of the set-up for the pair of nets `pair`
+    /// ([`one_node`](Self::one_node))
+    pub unsafe fn one_node_ptr(
+        &self,
+        llbuilder: &llvm_sys::LLVMBuilder,
+        ptr: &'ll llvm_sys::LLVMValue,
+        pair: CollapsePair,
+    ) -> llvm_sys::prelude::LLVMValueRef {
+        let word = self.one_node.iter().position(|it| *it == pair).expect("the pair has a word");
+        let elem = self.event_trigger_elem(self.events.len() as u32)
+            + 2 * u32::from(self.accept_watch)
+            + (self.tables.len() + word) as u32;
+        let (ty, ptr) = (NonNull::from(self.ty).as_ptr(), NonNull::from(ptr).as_ptr());
+        LLVMBuildStructGEP2(NonNull::from(llbuilder).as_ptr(), ty, ptr, elem, UNNAMED)
+    }
+
+    /// Whether the last call of the set-up of the instance has marked the pair of nets
+    /// `pair`: the word of the set-up for it
+    pub unsafe fn is_one_node(
+        &self,
+        cx: &CodegenCx<'_, 'll>,
+        llbuilder: &llvm_sys::LLVMBuilder,
+        ptr: &'ll llvm_sys::LLVMValue,
+        pair: CollapsePair,
+    ) -> &'ll llvm_sys::LLVMValue {
+        let builder_ptr = NonNull::from(llbuilder).as_ptr();
+        let mark = self.one_node_ptr(llbuilder, ptr, pair);
+        let c_bool = NonNull::from(cx.ty_c_bool()).as_ptr();
+        let is_marked = LLVMBuildLoad2(builder_ptr, c_bool, mark, UNNAMED);
+        let unmarked = LLVMConstInt(c_bool, 0, 0);
+        &*LLVMBuildICmp(builder_ptr, LLVMIntPredicate::LLVMIntNE, is_marked, unmarked, UNNAMED)
     }
 
     pub unsafe fn temperature_loc(
@@ -1915,7 +1983,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     | ParamKind::NewState(_)
                     | ParamKind::TransitionOutput(_)
                     | ParamKind::EventTrigger(_)
-                    | ParamKind::ImplicitUnknown(_) => unreachable!(),
+                    | ParamKind::ImplicitUnknown(_)
+                    | ParamKind::OneNode { .. } => unreachable!(),
                 }
             }
             EvalOutput::Cache(slot) => inst_data.cache_slot_ptr(llbuilder, slot, inst_ptr),
@@ -2005,7 +2074,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                     | ParamKind::NewState(_)
                     | ParamKind::TransitionOutput(_)
                     | ParamKind::EventTrigger(_)
-                    | ParamKind::ImplicitUnknown(_) => unreachable!(),
+                    | ParamKind::ImplicitUnknown(_)
+                    | ParamKind::OneNode { .. } => unreachable!(),
                 }
             }
             EvalOutput::Cache(slot) => inst_data.cache_slot_ptr(llbuilder, slot, inst_ptr),

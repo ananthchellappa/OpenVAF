@@ -128,8 +128,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 self.lower_jump(target)
             }
             Stmt::Return => {
-                let exit = match *self.ctx.returns.last().expect("a return stands in a function")
-                {
+                let exit = match *self.ctx.returns.last().expect("a return stands in a function") {
                     Some(exit) => exit,
                     None => {
                         let exit = self.ctx.create_block();
@@ -660,9 +659,17 @@ impl BodyLoweringCtx<'_, '_, '_> {
         // one such net alone ("The node associated with the net will be the global reference
         // node in the circuit.", Verilog-AMS 2023, 3.6.4). What flows from the reference
         // node to itself is in no equation.
+        //
+        // A source of potential on a branch that is declared there has its equation, as on
+        // a branch from a net to itself: no potential is across it, and
+        // `V(bg) <+ r * I(bg) + e;` has -e / r in `I(bg)`. (It was left out as well, and
+        // `I(bg)` read zero. The unnamed branch there has no flow that a probe could name.)
         let (hi, lo) = write.nodes(self.ctx.db);
         if self.ctx.node(hi).is_none() && lo.map_or(true, |lo| self.ctx.node(lo).is_none()) {
-            return;
+            let source_of_potential = voltage_src && !is_zero;
+            if !(source_of_potential && matches!(write, BranchWrite::Named(_))) {
+                return;
+            }
         }
 
         let mut negate = false;
@@ -682,6 +689,13 @@ impl BodyLoweringCtx<'_, '_, '_> {
             if !self.ctx.opened.contains(&write) {
                 self.ctx.opened.push(write);
             }
+        } else if voltage_src && !self.ctx.potentials.contains(&write) {
+            self.ctx.potentials.push(write);
+        }
+        // a potential that is not the literal zero makes the branch a source of potential,
+        // and a flow discards it; a potential of zero adds nothing to what the branch is
+        if !(voltage_src && is_zero) {
+            self.ctx.def_place(PlaceKind::PotentialContributed(write), voltage_src.into());
         }
 
         let (mut hi, mut lo) = write.nodes(self.ctx.db);
@@ -692,6 +706,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
             // TODO: make this a place instead?
             let call = self.ctx.call(CallBackKind::CollapseHint(hi, lo), &[]);
             self.ctx.hints.push((write, hi, lo, call));
+            if !self.ctx.intern.ties.contains(&write) {
+                self.ctx.intern.ties.push(write);
+            }
         }
 
         self.ctx.def_place(
