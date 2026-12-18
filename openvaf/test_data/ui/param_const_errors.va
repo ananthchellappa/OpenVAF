@@ -1,0 +1,182 @@
+// What the default value and the range of a parameter and the value of a local parameter
+// must not read: `$temperature`, `$vt` without an argument (the thermal voltage at
+// `$temperature`), `$abstime` and `$port_connected`. "[...] the initializer, shall be a
+// constant expression, that is, an expression containing only constant numbers and
+// previously defined parameters." (Verilog-AMS 2023, 3.4) The value of a parameter is
+// computed where the model is set up: without a temperature, a time and the ports of an
+// instance. Each call is one error, and so is each call of an analog function that reads
+// one of them, itself or through the functions it calls: the function is legal in the
+// analog block.
+
+`include "disciplines.vams"
+
+module param_const_errors(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real q = 3.0;
+
+    analog function real ft;
+        input x;
+        real x;
+        ft = x * $temperature;
+    endfunction
+    analog function real fv;
+        input x;
+        real x;
+        fv = x * $vt;
+    endfunction
+    analog function real fa;
+        input x;
+        real x;
+        fa = x * $abstime;
+    endfunction
+    // through another function
+    analog function real ft2;
+        input x;
+        real x;
+        ft2 = 2.0 * ft(x);
+    endfunction
+    analog function real fv2;
+        input x;
+        real x;
+        fv2 = 2.0 * fv(x);
+    endfunction
+    analog function real fa2;
+        input x;
+        real x;
+        fa2 = 2.0 * fa(x);
+    endfunction
+    // through two
+    analog function real ft3;
+        input x;
+        real x;
+        ft3 = 1.0 + ft2(x);
+    endfunction
+    // two reads of one function, and a function that reads two
+    analog function real ftt;
+        input x;
+        real x;
+        ftt = x * $temperature + $temperature;
+    endfunction
+    analog function real fat;
+        input x;
+        real x;
+        fat = x * $abstime + $temperature;
+    endfunction
+    // two functions that call each other, which is an error of theirs
+    analog function real ring;
+        input x;
+        real x;
+        ring = gnir(x) + $temperature; // error: the analog function 'ring' calls itself
+    endfunction
+    analog function real gnir;
+        input x;
+        real x;
+        gnir = ring(x); // error: the analog function 'gnir' calls itself
+    endfunction
+
+    // $temperature
+    parameter real t_model = $temperature; // error: '$temperature' is not allowed in constants
+    (* type = "instance" *) parameter real t_inst = $temperature; // error: '$temperature' is not allowed in constants
+    parameter integer t_int = $temperature; // error: '$temperature' is not allowed in constants
+    parameter real t_arr[0:1] = '{$temperature, 1.0}; // error: '$temperature' is not allowed in constants
+    parameter real t_lower = 1.0 from [$temperature:inf); // error: '$temperature' is not allowed in constants
+    parameter real t_upper = 1.0 from (-inf:$temperature]; // error: '$temperature' is not allowed in constants
+    parameter real t_value = 1.0 exclude $temperature; // error: '$temperature' is not allowed in constants
+    parameter real t_range = 1.0 exclude [$temperature:1k]; // error: '$temperature' is not allowed in constants
+    localparam real t_local = $temperature; // error: '$temperature' is not allowed in constants
+    parameter real t_cond = (q > 0) ? 1.0 : $temperature; // error: '$temperature' is not allowed in constants
+    parameter real t_arg = exp($temperature / 1k); // error: '$temperature' is not allowed in constants
+    parameter real t_fun = ft(1.0); // error: '$temperature' is not allowed in constants
+    parameter real t_fun2 = ft2(1.0); // error: '$temperature' is not allowed in constants
+    parameter real t_unused = $temperature; // error: '$temperature' is not allowed in constants
+
+    // $vt without an argument
+    parameter real v_model = $vt; // error: '$vt' is not allowed in constants
+    (* type = "instance" *) parameter real v_inst = $vt; // error: '$vt' is not allowed in constants
+    parameter integer v_int = $vt; // error: '$vt' is not allowed in constants
+    parameter real v_arr[0:1] = '{$vt, 1.0}; // error: '$vt' is not allowed in constants
+    parameter real v_lower = 1.0 from [$vt:inf); // error: '$vt' is not allowed in constants
+    parameter real v_upper = 1.0 from (-inf:$vt]; // error: '$vt' is not allowed in constants
+    parameter real v_value = 1.0 exclude $vt; // error: '$vt' is not allowed in constants
+    parameter real v_range = 1.0 exclude [$vt:1k]; // error: '$vt' is not allowed in constants
+    localparam real v_local = $vt; // error: '$vt' is not allowed in constants
+    parameter real v_cond = (q > 0) ? 1.0 : $vt; // error: '$vt' is not allowed in constants
+    parameter real v_arg = exp($vt); // error: '$vt' is not allowed in constants
+    parameter real v_fun = fv(1.0); // error: '$vt' is not allowed in constants
+    parameter real v_fun2 = fv2(1.0); // error: '$vt' is not allowed in constants
+    parameter real v_unused = $vt; // error: '$vt' is not allowed in constants
+
+    // $abstime
+    parameter real a_model = $abstime; // error: '$abstime' is not allowed in constants
+    (* type = "instance" *) parameter real a_inst = $abstime; // error: '$abstime' is not allowed in constants
+    parameter integer a_int = $abstime; // error: '$abstime' is not allowed in constants
+    parameter real a_arr[0:1] = '{$abstime, 1.0}; // error: '$abstime' is not allowed in constants
+    parameter real a_lower = 1.0 from [$abstime:inf); // error: '$abstime' is not allowed in constants
+    parameter real a_upper = 1.0 from (-inf:$abstime]; // error: '$abstime' is not allowed in constants
+    parameter real a_value = 1.0 exclude $abstime; // error: '$abstime' is not allowed in constants
+    parameter real a_range = 1.0 exclude [$abstime:1k]; // error: '$abstime' is not allowed in constants
+    localparam real a_local = $abstime; // error: '$abstime' is not allowed in constants
+    parameter real a_cond = (q > 0) ? 1.0 : $abstime; // error: '$abstime' is not allowed in constants
+    parameter real a_arg = exp($abstime); // error: '$abstime' is not allowed in constants
+    parameter real a_fun = fa(1.0); // error: '$abstime' is not allowed in constants
+    parameter real a_fun2 = fa2(1.0); // error: '$abstime' is not allowed in constants
+    parameter real a_unused = $abstime; // error: '$abstime' is not allowed in constants
+
+    // $port_connected (an analog function has no ports to ask for)
+    parameter real c_model = $port_connected(c); // error: '$port_connected' is not allowed in constants
+    (* type = "instance" *) parameter real c_inst = $port_connected(c); // error: '$port_connected' is not allowed in constants
+    parameter integer c_int = $port_connected(c); // error: '$port_connected' is not allowed in constants
+    parameter real c_arr[0:1] = '{$port_connected(c), 1.0}; // error: '$port_connected' is not allowed in constants
+    parameter real c_lower = 1.0 from [$port_connected(c):inf); // error: '$port_connected' is not allowed in constants
+    parameter real c_upper = 1.0 from (-inf:$port_connected(c)]; // error: '$port_connected' is not allowed in constants
+    parameter real c_value = 1.0 exclude $port_connected(c); // error: '$port_connected' is not allowed in constants
+    parameter real c_range = 1.0 exclude [$port_connected(c):1k]; // error: '$port_connected' is not allowed in constants
+    localparam real c_local = $port_connected(c); // error: '$port_connected' is not allowed in constants
+    parameter real c_cond = $port_connected(c) ? 1.0 : 2.0; // error: '$port_connected' is not allowed in constants
+    parameter real c_arg = exp($port_connected(c)); // error: '$port_connected' is not allowed in constants
+    parameter real c_unused = $port_connected(c); // error: '$port_connected' is not allowed in constants
+
+    // one error for each call
+    parameter real twice = $temperature // error: '$temperature' is not allowed in constants
+        + $temperature; // error: '$temperature' is not allowed in constants
+    parameter real calls = ft(1.0) // error: '$temperature' is not allowed in constants
+        + ft(2.0); // error: '$temperature' is not allowed in constants
+    parameter real both = 1.0 from [$abstime: // error: '$abstime' is not allowed in constants
+        $temperature]; // error: '$temperature' is not allowed in constants
+    // and one for a call of a function, whatever the function reads: the first read is named
+    parameter real once = ftt(1.0); // error: '$temperature' is not allowed in constants
+    parameter real first = fat(1.0); // error: '$abstime' is not allowed in constants
+    parameter real deep = ft3(1.0); // error: '$temperature' is not allowed in constants
+    // $vt of a temperature that is refused: the error of its argument
+    parameter real vt_of_t = $vt($temperature); // error: '$temperature' is not allowed in constants
+    parameter real vt_of_a = $vt($abstime); // error: '$abstime' is not allowed in constants
+    // the range of an array is one error, not one for each element, and so is a value that
+    // a replication repeats
+    parameter real arr_range[0:2] = '{1.0, 2.0, 3.0} from [$temperature:inf); // error: '$temperature' is not allowed in constants
+    parameter real arr_fun[0:2] = '{1.0, 2.0, 3.0} exclude ft(1.0); // error: '$temperature' is not allowed in constants
+    parameter real arr_all[0:2] = '{3{$vt}}; // error: '$vt' is not allowed in constants
+    // a string, and the range of a local parameter
+    parameter string s_cond = ($temperature > 300.0) ? "hot" : "cold"; // error: '$temperature' is not allowed in constants
+    localparam real l_lower = 1.0 from [$abstime:inf); // error: '$abstime' is not allowed in constants
+    // through functions that call each other: the read is found, once
+    parameter real in_ring = gnir(1.0); // error: '$temperature' is not allowed in constants
+
+    analog begin
+        I(a, b) <+ (t_model + t_inst + t_int + t_arr[0] + t_lower + t_upper + t_value + t_range
+            + t_local + t_cond + t_arg + t_fun + t_fun2) * V(a, b);
+        I(a, b) <+ (v_model + v_inst + v_int + v_arr[0] + v_lower + v_upper + v_value + v_range
+            + v_local + v_cond + v_arg + v_fun + v_fun2) * V(a, b);
+        I(a, b) <+ (a_model + a_inst + a_int + a_arr[0] + a_lower + a_upper + a_value + a_range
+            + a_local + a_cond + a_arg + a_fun + a_fun2) * V(a, b);
+        I(a, b) <+ (c_model + c_inst + c_int + c_arr[0] + c_lower + c_upper + c_value + c_range
+            + c_local + c_cond + c_arg) * V(a, b);
+        I(a, b) <+ (twice + calls + both + once + first + deep + vt_of_t + vt_of_a
+            + arr_range[1] + arr_fun[2] + arr_all[1] + l_lower) * V(a, b);
+        if (s_cond == "hot")
+            I(c, b) <+ V(c, b);
+        // the functions and the four are legal here
+        I(c, b) <+ (ft3(1.0) + fv2(1.0) + fa2(1.0) + ftt(1.0) + fat(1.0)) * V(c, b);
+        I(c, b) <+ ($temperature + $vt + $abstime + $port_connected(c)) * V(c, b);
+    end
+endmodule

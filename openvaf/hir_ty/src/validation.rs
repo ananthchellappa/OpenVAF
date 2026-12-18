@@ -698,6 +698,18 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     IllegalCtxAccessKind::Builtin { name } => {
                         res.with_message(format!("'{}' is not allowed in {}", name, ctx))
                     }
+                    IllegalCtxAccessKind::BuiltinInFunction { name, via } => {
+                        // "'f' calls 'g', which reads '$temperature'"
+                        let name_of = |fun| format!("'{}'", self.db.function_data(fun).name);
+                        let mut chain = name_of(via[0]);
+                        for (i, &fun) in via[1..].iter().enumerate() {
+                            chain.push_str(if i == 0 { " calls " } else { ", which calls " });
+                            chain.push_str(&name_of(fun));
+                        }
+                        chain.push_str(if via.len() == 1 { " reads" } else { ", which reads" });
+                        res.with_message(format!("'{}' is not allowed in {}", name, ctx))
+                            .with_notes(vec![format!("note: {chain} '{name}'")])
+                    }
                     IllegalCtxAccessKind::Var(var) => {
                         let name = var.lookup(self.db.upcast()).name(self.db.upcast());
                         let def = var.lookup(self.db.upcast()).ast_ptr(self.db.upcast()).range();

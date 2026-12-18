@@ -1,0 +1,25 @@
+// More of what `param_const_errors.va` has: a call that has an error of its own beside the
+// one of the parameter (two causes, two errors: decision N4), a read in an argument of
+// `$simparam`, and a parameter of a named block. A line has two errors here: none is named.
+
+`include "disciplines.vams"
+
+module param_const_other_errors(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    electrical n1;
+    parameter real q = 3.0;
+    parameter real c_net = ($port_connected(n1) ? 1.0 : 2.0);
+    parameter real t_arg = ($temperature(1) ? 1.0 : 2.0);
+    parameter real s_arg = $simparam("x", $temperature);
+
+    analog begin
+        begin : blk
+            parameter real pb = $temperature;
+            I(a, b) <+ pb * V(a, b);
+        end
+        I(a, b) <+ (q + c_net + t_arg + s_arg) * V(a, b);
+        I(n1, b) <+ V(n1, b);
+        I(c, b) <+ V(c, b);
+    end
+endmodule

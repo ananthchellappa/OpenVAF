@@ -67,6 +67,9 @@ impl HirInterner {
         let mut ctx = FunctionBuilderContext::default();
         let (builder, term) = FunctionBuilder::edit(func, literals, &mut ctx, false);
         let mut ctx = LoweringCtx::new(db, builder, true, self);
+        // a random function with a constant seed is the first value of its sequence in the
+        // range of a parameter too, as it is in the default value (`lower_expr_body`)
+        ctx.pure_random = true;
 
         for (i, param) in params.iter().copied().enumerate() {
             let mut param_val = ctx.use_param(ParamKind::Param(param));

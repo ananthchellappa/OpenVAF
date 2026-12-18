@@ -1,0 +1,470 @@
+error: the analog function 'ring' calls itself
+   --> /param_const_errors.va:70:16
+   |
+70 |         ring = gnir(x) + $temperature; // error: the analog function 'ring' calls itself
+   |                ^^^^^^^ this call leads back to 'ring'
+   |
+   = note: 'ring' calls 'gnir', which calls 'ring'
+   = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'gnir' calls itself
+   --> /param_const_errors.va:75:16
+   |
+75 |         gnir = ring(x); // error: the analog function 'gnir' calls itself
+   |                ^^^^^^^ this call leads back to 'gnir'
+   |
+   = note: 'gnir' calls 'ring', which calls 'gnir'
+   = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:79:30
+   |
+79 |     parameter real t_model = $temperature; // error: '$temperature' is not allowed in constants
+   |                              ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:80:53
+   |
+80 |     (* type = "instance" *) parameter real t_inst = $temperature; // error: '$temperature' is not allowed in constants
+   |                                                     ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:81:31
+   |
+81 |     parameter integer t_int = $temperature; // error: '$temperature' is not allowed in constants
+   |                               ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:82:35
+   |
+82 |     parameter real t_arr[0:1] = '{$temperature, 1.0}; // error: '$temperature' is not allowed in constants
+   |                                   ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:83:40
+   |
+83 |     parameter real t_lower = 1.0 from [$temperature:inf); // error: '$temperature' is not allowed in constants
+   |                                        ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:84:45
+   |
+84 |     parameter real t_upper = 1.0 from (-inf:$temperature]; // error: '$temperature' is not allowed in constants
+   |                                             ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:85:42
+   |
+85 |     parameter real t_value = 1.0 exclude $temperature; // error: '$temperature' is not allowed in constants
+   |                                          ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:86:43
+   |
+86 |     parameter real t_range = 1.0 exclude [$temperature:1k]; // error: '$temperature' is not allowed in constants
+   |                                           ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:87:31
+   |
+87 |     localparam real t_local = $temperature; // error: '$temperature' is not allowed in constants
+   |                               ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:88:45
+   |
+88 |     parameter real t_cond = (q > 0) ? 1.0 : $temperature; // error: '$temperature' is not allowed in constants
+   |                                             ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:89:32
+   |
+89 |     parameter real t_arg = exp($temperature / 1k); // error: '$temperature' is not allowed in constants
+   |                                ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:90:28
+   |
+90 |     parameter real t_fun = ft(1.0); // error: '$temperature' is not allowed in constants
+   |                            ^^^^^^^ not allowed here
+   |
+   = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:91:29
+   |
+91 |     parameter real t_fun2 = ft2(1.0); // error: '$temperature' is not allowed in constants
+   |                             ^^^^^^^^ not allowed here
+   |
+   = note: 'ft2' calls 'ft', which reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_errors.va:92:31
+   |
+92 |     parameter real t_unused = $temperature; // error: '$temperature' is not allowed in constants
+   |                               ^^^^^^^^^^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+   --> /param_const_errors.va:95:30
+   |
+95 |     parameter real v_model = $vt; // error: '$vt' is not allowed in constants
+   |                              ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+   --> /param_const_errors.va:96:53
+   |
+96 |     (* type = "instance" *) parameter real v_inst = $vt; // error: '$vt' is not allowed in constants
+   |                                                     ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+   --> /param_const_errors.va:97:31
+   |
+97 |     parameter integer v_int = $vt; // error: '$vt' is not allowed in constants
+   |                               ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+   --> /param_const_errors.va:98:35
+   |
+98 |     parameter real v_arr[0:1] = '{$vt, 1.0}; // error: '$vt' is not allowed in constants
+   |                                   ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+   --> /param_const_errors.va:99:40
+   |
+99 |     parameter real v_lower = 1.0 from [$vt:inf); // error: '$vt' is not allowed in constants
+   |                                        ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:100:45
+    |
+100 |     parameter real v_upper = 1.0 from (-inf:$vt]; // error: '$vt' is not allowed in constants
+    |                                             ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:101:42
+    |
+101 |     parameter real v_value = 1.0 exclude $vt; // error: '$vt' is not allowed in constants
+    |                                          ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:102:43
+    |
+102 |     parameter real v_range = 1.0 exclude [$vt:1k]; // error: '$vt' is not allowed in constants
+    |                                           ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:103:31
+    |
+103 |     localparam real v_local = $vt; // error: '$vt' is not allowed in constants
+    |                               ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:104:45
+    |
+104 |     parameter real v_cond = (q > 0) ? 1.0 : $vt; // error: '$vt' is not allowed in constants
+    |                                             ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:105:32
+    |
+105 |     parameter real v_arg = exp($vt); // error: '$vt' is not allowed in constants
+    |                                ^^^ not allowed here
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:106:28
+    |
+106 |     parameter real v_fun = fv(1.0); // error: '$vt' is not allowed in constants
+    |                            ^^^^^^^ not allowed here
+    |
+    = note: 'fv' reads '$vt'
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:107:29
+    |
+107 |     parameter real v_fun2 = fv2(1.0); // error: '$vt' is not allowed in constants
+    |                             ^^^^^^^^ not allowed here
+    |
+    = note: 'fv2' calls 'fv', which reads '$vt'
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:108:31
+    |
+108 |     parameter real v_unused = $vt; // error: '$vt' is not allowed in constants
+    |                               ^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:111:30
+    |
+111 |     parameter real a_model = $abstime; // error: '$abstime' is not allowed in constants
+    |                              ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:112:53
+    |
+112 |     (* type = "instance" *) parameter real a_inst = $abstime; // error: '$abstime' is not allowed in constants
+    |                                                     ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:113:31
+    |
+113 |     parameter integer a_int = $abstime; // error: '$abstime' is not allowed in constants
+    |                               ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:114:35
+    |
+114 |     parameter real a_arr[0:1] = '{$abstime, 1.0}; // error: '$abstime' is not allowed in constants
+    |                                   ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:115:40
+    |
+115 |     parameter real a_lower = 1.0 from [$abstime:inf); // error: '$abstime' is not allowed in constants
+    |                                        ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:116:45
+    |
+116 |     parameter real a_upper = 1.0 from (-inf:$abstime]; // error: '$abstime' is not allowed in constants
+    |                                             ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:117:42
+    |
+117 |     parameter real a_value = 1.0 exclude $abstime; // error: '$abstime' is not allowed in constants
+    |                                          ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:118:43
+    |
+118 |     parameter real a_range = 1.0 exclude [$abstime:1k]; // error: '$abstime' is not allowed in constants
+    |                                           ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:119:31
+    |
+119 |     localparam real a_local = $abstime; // error: '$abstime' is not allowed in constants
+    |                               ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:120:45
+    |
+120 |     parameter real a_cond = (q > 0) ? 1.0 : $abstime; // error: '$abstime' is not allowed in constants
+    |                                             ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:121:32
+    |
+121 |     parameter real a_arg = exp($abstime); // error: '$abstime' is not allowed in constants
+    |                                ^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:122:28
+    |
+122 |     parameter real a_fun = fa(1.0); // error: '$abstime' is not allowed in constants
+    |                            ^^^^^^^ not allowed here
+    |
+    = note: 'fa' reads '$abstime'
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:123:29
+    |
+123 |     parameter real a_fun2 = fa2(1.0); // error: '$abstime' is not allowed in constants
+    |                             ^^^^^^^^ not allowed here
+    |
+    = note: 'fa2' calls 'fa', which reads '$abstime'
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:124:31
+    |
+124 |     parameter real a_unused = $abstime; // error: '$abstime' is not allowed in constants
+    |                               ^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:127:30
+    |
+127 |     parameter real c_model = $port_connected(c); // error: '$port_connected' is not allowed in constants
+    |                              ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:128:53
+    |
+128 |     (* type = "instance" *) parameter real c_inst = $port_connected(c); // error: '$port_connected' is not allowed in constants
+    |                                                     ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:129:31
+    |
+129 |     parameter integer c_int = $port_connected(c); // error: '$port_connected' is not allowed in constants
+    |                               ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:130:35
+    |
+130 |     parameter real c_arr[0:1] = '{$port_connected(c), 1.0}; // error: '$port_connected' is not allowed in constants
+    |                                   ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:131:40
+    |
+131 |     parameter real c_lower = 1.0 from [$port_connected(c):inf); // error: '$port_connected' is not allowed in constants
+    |                                        ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:132:45
+    |
+132 |     parameter real c_upper = 1.0 from (-inf:$port_connected(c)]; // error: '$port_connected' is not allowed in constants
+    |                                             ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:133:42
+    |
+133 |     parameter real c_value = 1.0 exclude $port_connected(c); // error: '$port_connected' is not allowed in constants
+    |                                          ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:134:43
+    |
+134 |     parameter real c_range = 1.0 exclude [$port_connected(c):1k]; // error: '$port_connected' is not allowed in constants
+    |                                           ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:135:31
+    |
+135 |     localparam real c_local = $port_connected(c); // error: '$port_connected' is not allowed in constants
+    |                               ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:136:29
+    |
+136 |     parameter real c_cond = $port_connected(c) ? 1.0 : 2.0; // error: '$port_connected' is not allowed in constants
+    |                             ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:137:32
+    |
+137 |     parameter real c_arg = exp($port_connected(c)); // error: '$port_connected' is not allowed in constants
+    |                                ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$port_connected' is not allowed in constants
+    --> /param_const_errors.va:138:31
+    |
+138 |     parameter real c_unused = $port_connected(c); // error: '$port_connected' is not allowed in constants
+    |                               ^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:141:28
+    |
+141 |     parameter real twice = $temperature // error: '$temperature' is not allowed in constants
+    |                            ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:142:11
+    |
+142 |         + $temperature; // error: '$temperature' is not allowed in constants
+    |           ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:143:28
+    |
+143 |     parameter real calls = ft(1.0) // error: '$temperature' is not allowed in constants
+    |                            ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:144:11
+    |
+144 |         + ft(2.0); // error: '$temperature' is not allowed in constants
+    |           ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:145:37
+    |
+145 |     parameter real both = 1.0 from [$abstime: // error: '$abstime' is not allowed in constants
+    |                                     ^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:146:9
+    |
+146 |         $temperature]; // error: '$temperature' is not allowed in constants
+    |         ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:148:27
+    |
+148 |     parameter real once = ftt(1.0); // error: '$temperature' is not allowed in constants
+    |                           ^^^^^^^^ not allowed here
+    |
+    = note: 'ftt' reads '$temperature'
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:149:28
+    |
+149 |     parameter real first = fat(1.0); // error: '$abstime' is not allowed in constants
+    |                            ^^^^^^^^ not allowed here
+    |
+    = note: 'fat' reads '$abstime'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:150:27
+    |
+150 |     parameter real deep = ft3(1.0); // error: '$temperature' is not allowed in constants
+    |                           ^^^^^^^^ not allowed here
+    |
+    = note: 'ft3' calls 'ft2', which calls 'ft', which reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:152:34
+    |
+152 |     parameter real vt_of_t = $vt($temperature); // error: '$temperature' is not allowed in constants
+    |                                  ^^^^^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:153:34
+    |
+153 |     parameter real vt_of_a = $vt($abstime); // error: '$abstime' is not allowed in constants
+    |                                  ^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:156:60
+    |
+156 |     parameter real arr_range[0:2] = '{1.0, 2.0, 3.0} from [$temperature:inf); // error: '$temperature' is not allowed in constants
+    |                                                            ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:157:60
+    |
+157 |     parameter real arr_fun[0:2] = '{1.0, 2.0, 3.0} exclude ft(1.0); // error: '$temperature' is not allowed in constants
+    |                                                            ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$vt' is not allowed in constants
+    --> /param_const_errors.va:158:39
+    |
+158 |     parameter real arr_all[0:2] = '{3{$vt}}; // error: '$vt' is not allowed in constants
+    |                                       ^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:160:32
+    |
+160 |     parameter string s_cond = ($temperature > 300.0) ? "hot" : "cold"; // error: '$temperature' is not allowed in constants
+    |                                ^^^^^^^^^^^^ not allowed here
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_errors.va:161:41
+    |
+161 |     localparam real l_lower = 1.0 from [$abstime:inf); // error: '$abstime' is not allowed in constants
+    |                                         ^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_errors.va:163:30
+    |
+163 |     parameter real in_ring = gnir(1.0); // error: '$temperature' is not allowed in constants
+    |                              ^^^^^^^^^ not allowed here
+    |
+    = note: 'gnir' calls 'ring', which reads '$temperature'
+

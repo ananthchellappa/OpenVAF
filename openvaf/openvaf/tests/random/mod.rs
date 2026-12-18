@@ -1226,3 +1226,325 @@ pub fn errors() -> Result<()> {
     }
     Ok(())
 }
+
+const PARAM_RANGE_SRC: &str = r#"`include "disciplines.vams"
+module random_range(a, b);
+    inout a, b;
+    electrical a, b;
+    // the first value of the sequence of the seed: a default value, and the same call as
+    // the bound of a range and as a value that is excluded
+    parameter real u = $rdist_uniform(1, 0.0, 1.0);
+    parameter real u_from = 1.0 from [$rdist_uniform(1, 0.0, 1.0):inf);
+    parameter real u_to = 0.0 from (-inf:$rdist_uniform(1, 0.0, 1.0));
+    parameter real u_not = 1.0 exclude $rdist_uniform(1, 0.0, 1.0);
+    parameter real n = $rdist_normal(1, 0.0, 1.0);
+    parameter real n_from = 0.0 from [$rdist_normal(1, 0.0, 1.0):inf);
+    parameter real n_not = 1.0 exclude $rdist_normal(1, 0.0, 1.0);
+    parameter integer k = $arandom(1);
+    parameter integer k_from = 2147483646 from [$arandom(1):inf);
+    parameter integer k_not = 1 exclude $arandom(1);
+    (* type = "instance" *) parameter real i_from = 1.0 from [$rdist_uniform(1, 0.0, 1.0):inf);
+    analog I(a, b) <+ (u + u_from + u_to + u_not + n + n_from + n_not + k + k_from + k_not
+        + i_from) * V(a, b);
+endmodule
+"#;
+
+/// With full Verilog-A (`-s`) `$arandom(constant)` and `$rdist_*(constant, ...)` give the
+/// first value of the sequence of their seed where they are the bound of a range or a value
+/// that is excluded, as they do where they are the default value: the number is the same.
+/// (A bound was zero.)
+pub fn param_range() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let root_file = tmp_dir.join("openvaf_random_param_range.va");
+    std::fs::write(&root_file, PARAM_RANGE_SRC)?;
+    let libs = compile_and_load_modules(&root_file, false);
+    assert_eq!(libs.len(), 1);
+    let desc = &libs[0];
+
+    // the default values
+    let model = desc.new_model();
+    model.process_params()?;
+    let u = model.real_param(desc.param_id("u"));
+    let n = model.real_param(desc.param_id("n"));
+    let k = model.int_param(desc.param_id("k"));
+    assert_eq!((u, n, k), (0.2173706229077652, -1.2829243751141945, 933599716));
+    // the next number below
+    let below = |x: f64| f64::from_bits(if x > 0.0 { x.to_bits() - 1 } else { x.to_bits() + 1 });
+    assert!(below(u) < u && below(n) < n);
+
+    // whether the set-up refuses the value of a parameter of the model, or of the instance
+    let refused = |name: &str, real: Option<f64>, int: Option<i32>, of_instance: bool| {
+        let model = desc.new_model();
+        let mut instance = model.new_instance();
+        let id = desc.param_id(name);
+        match (real, int, of_instance) {
+            (Some(val), _, false) => model.set_real_param(id, val),
+            (Some(val), _, true) => instance.set_real_param(id, val),
+            (_, Some(val), _) => model.set_int_param(id, val),
+            _ => unreachable!(),
+        }
+        let res = model
+            .process_params()
+            .and_then(|()| instance.mock_simulation(&model, desc.num_terminals, 300.0));
+        match res {
+            Ok(_) => false,
+            Err(err) => {
+                let expected = format!("value supplied for parameter '{name}' is out of bounds");
+                assert_eq!(format!("{err}"), expected);
+                true
+            }
+        }
+    };
+
+    for (name, val, expected) in [
+        ("u_from", u, false),
+        ("u_from", below(u), true),
+        ("u_from", 0.0, true),
+        ("u_from", 0.5, false),
+        ("u_to", below(u), false),
+        ("u_to", u, true),
+        ("u_not", u, true),
+        ("u_not", below(u), false),
+        ("u_not", 0.0, false),
+        ("n_from", n, false),
+        ("n_from", below(n), true),
+        ("n_from", -1.0, false),
+        ("n_from", -2.0, true),
+        ("n_not", n, true),
+        ("n_not", 0.0, false),
+        ("i_from", u, false),
+        ("i_from", below(u), true),
+        ("i_from", 0.0, true),
+    ] {
+        let got = refused(name, Some(val), None, name == "i_from");
+        assert_eq!(got, expected, "{name}={val:e} is refused");
+    }
+    for (name, val, expected) in [
+        ("k_from", k, false),
+        ("k_from", k - 1, true),
+        ("k_from", 0, true),
+        ("k_not", k, true),
+        ("k_not", k - 1, false),
+        ("k_not", 0, false),
+    ] {
+        assert_eq!(refused(name, None, Some(val), false), expected, "{name}={val} is refused");
+    }
+    Ok(())
+}
+
+/// The calls of [`param_range_functions`], in which `S` stands for the seed: the eight
+/// functions that give the first value of the sequence of a constant seed, with their
+/// arguments over three decades and more where they have them
+const PARAM_RANGE_CALLS: [&str; 26] = [
+    "$rdist_uniform(S, 0.0, 1.0e-3)",
+    "$rdist_uniform(S, 0.0, 1.0)",
+    "$rdist_uniform(S, 0.0, 1.0e3)",
+    "$rdist_normal(S, 0.0, 1.0e-3)",
+    "$rdist_normal(S, 0.0, 1.0)",
+    "$rdist_normal(S, 0.0, 1.0e3)",
+    "$rdist_exponential(S, 1.0e-3)",
+    "$rdist_exponential(S, 1.0)",
+    "$rdist_exponential(S, 1.0e3)",
+    "$rdist_poisson(S, 4.0)",
+    "$rdist_poisson(S, 40.0)",
+    "$rdist_poisson(S, 400.0)",
+    "$rdist_poisson(S, 4.0e3)",
+    "$rdist_chi_square(S, 3.0)",
+    "$rdist_chi_square(S, 30.0)",
+    "$rdist_chi_square(S, 300.0)",
+    "$rdist_chi_square(S, 3.0e3)",
+    "$rdist_t(S, 3.0)",
+    "$rdist_t(S, 30.0)",
+    "$rdist_t(S, 300.0)",
+    "$rdist_t(S, 3.0e3)",
+    "$rdist_erlang(S, 2.0, 1.0e-3)",
+    "$rdist_erlang(S, 2.0, 1.0)",
+    "$rdist_erlang(S, 2.0, 1.0e3)",
+    "$rdist_erlang(S, 20.0, 1.0)",
+    "$arandom(S)",
+];
+
+/// The next number below `x` and the next one above it
+fn neighbours(x: f64) -> (f64, f64) {
+    let below = |x: f64| {
+        if x == 0.0 {
+            -f64::from_bits(1)
+        } else if x > 0.0 {
+            f64::from_bits(x.to_bits() - 1)
+        } else {
+            f64::from_bits(x.to_bits() + 1)
+        }
+    };
+    (below(x), -below(-x))
+}
+
+/// With full Verilog-A (`-s`) the bound of a range and a value that is excluded are the
+/// number that the same call gives as a default value, for each of the eight functions of
+/// [`PARAM_RANGE_CALLS`] with the seeds 1, 2 and 12345: `from [call:inf)` accepts the
+/// number and refuses the next one below it, and `exclude call` refuses the number and
+/// nothing else. Every check is on a bound: the default values of the parameters with a
+/// range are inside it whatever the bound is. (A bound was zero.)
+pub fn param_range_functions() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let mut calls = Vec::new();
+    for call in PARAM_RANGE_CALLS {
+        for seed in [1, 2, 12345] {
+            calls.push(call.replace('S', &seed.to_string()));
+        }
+    }
+    let is_int = |call: &str| call.starts_with("$arandom");
+
+    // d<i> has the number of the call as its default value, f<i> the call as the bound of
+    // its range and x<i> the call as the value that is excluded
+    let mut src = String::from(
+        "`include \"disciplines.vams\"\nmodule random_range_functions(a, b);\n    inout a, b;\n    electrical a, b;\n",
+    );
+    let mut sum = String::from("0.0");
+    for (i, call) in calls.iter().enumerate() {
+        let (ty, inside, other) = if is_int(call) {
+            // the largest integer is what `inf` is for an integer: `:inf)` refuses it
+            ("integer", "2147483646", "-1")
+        } else {
+            ("real", "1.0e30", "1.0e30")
+        };
+        src += &format!("    parameter {ty} d{i} = {call};\n");
+        src += &format!("    parameter {ty} f{i} = {inside} from [{call}:inf);\n");
+        src += &format!("    parameter {ty} x{i} = {other} exclude {call};\n");
+        sum += &format!("\n        + d{i} + f{i} + x{i}");
+    }
+    src += &format!("    analog I(a, b) <+ ({sum}) * V(a, b);\nendmodule\n");
+
+    let tmp_dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let root_file = tmp_dir.join("openvaf_random_param_range_functions.va");
+    std::fs::write(&root_file, src)?;
+    let libs = compile_and_load_modules(&root_file, false);
+    assert_eq!(libs.len(), 1);
+    let desc = &libs[0];
+
+    // the default values
+    let defaults = desc.new_model();
+    defaults.process_params()?;
+
+    // Whether the set-up of the model refuses the value of the parameter `name` (a real
+    // one, or an integer): `Err` is what it says that is not about this parameter
+    let refused = |name: &str, real: Option<f64>, int: Option<i32>| {
+        let model = desc.new_model();
+        let id = desc.param_id(name);
+        match (real, int) {
+            (Some(val), _) => model.set_real_param(id, val),
+            (_, Some(val)) => model.set_int_param(id, val),
+            _ => unreachable!(),
+        }
+        match model.process_params() {
+            Ok(()) => Ok(false),
+            Err(err) => {
+                let err = format!("{err}");
+                if err == format!("value supplied for parameter '{name}' is out of bounds") {
+                    Ok(true)
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    };
+
+    // the checks: what is checked, what the set-up does, whether it shall refuse
+    let mut checks = Vec::new();
+    for (i, call) in calls.iter().enumerate() {
+        let (d, f, x) = (format!("d{i}"), format!("f{i}"), format!("x{i}"));
+        if is_int(call) {
+            let num = defaults.int_param(desc.param_id(&d));
+            let mut check = |name: &str, val: i32, expected: bool| {
+                checks.push((
+                    format!("{call} = {num}: {name}={val}"),
+                    refused(name, None, Some(val)),
+                    expected,
+                ))
+            };
+            check(&f, num, false);
+            check(&x, num, true);
+            if let Some(below) = num.checked_sub(1) {
+                check(&f, below, true);
+                check(&x, below, false);
+            }
+            if let Some(above) = num.checked_add(1).filter(|&above| above < i32::MAX) {
+                check(&f, above, false);
+                check(&x, above, false);
+            }
+            if num != 0 {
+                check(&f, 0, num > 0);
+                check(&x, 0, false);
+            }
+        } else {
+            let num = defaults.real_param(desc.param_id(&d));
+            assert!(num.is_finite(), "{call} is {num:e}");
+            let (below, above) = neighbours(num);
+            assert!(below < num && num < above, "{call}: {below:e} < {num:e} < {above:e}");
+            let mut check = |name: &str, val: f64, expected: bool| {
+                checks.push((
+                    format!("{call} = {num:e}: {name}={val:e}"),
+                    refused(name, Some(val), None),
+                    expected,
+                ))
+            };
+            check(&f, num, false);
+            check(&f, below, true);
+            check(&f, above, false);
+            check(&x, num, true);
+            check(&x, below, false);
+            check(&x, above, false);
+            // the bound that was
+            if num != 0.0 {
+                check(&f, 0.0, num > 0.0);
+                check(&x, 0.0, false);
+            }
+        }
+    }
+    let count = checks.len();
+    let wrong: Vec<_> = checks
+        .into_iter()
+        .filter(|(_, got, expected)| got != &Ok(*expected))
+        .map(|(what, got, expected)| format!("{what}: refused is {got:?}, expected {expected}"))
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} checks of {} calls are wrong:\n{}",
+        wrong.len(),
+        calls.len(),
+        wrong.join("\n")
+    );
+
+    // The numbers themselves, where the review of the change has them: those of a module
+    // with one call. (`$rdist_chi_square(1, 3.0)` is 0.5143540804694494 in this module,
+    // three units in its last place away; the checks above are on the numbers of this one.)
+    let number = |call: &str| {
+        let i = calls.iter().position(|it| it == call).unwrap();
+        let id = desc.param_id(&format!("d{i}"));
+        if is_int(call) {
+            f64::from(defaults.int_param(id))
+        } else {
+            defaults.real_param(id)
+        }
+    };
+    for (call, expected) in [
+        ("$rdist_uniform(1, 0.0, 1.0)", 0.2173706229077652),
+        ("$rdist_uniform(2, 0.0, 1.0)", 0.047929061693139374),
+        ("$rdist_normal(1, 0.0, 1.0)", -1.2829243751141945),
+        ("$rdist_exponential(1, 1.0)", 1.5261514426449148),
+        ("$rdist_poisson(1, 4.0)", 2.0),
+        ("$rdist_chi_square(1, 3.0)", 0.5143540804694491),
+        ("$rdist_t(1, 3.0)", -1.5220915275695337),
+        ("$rdist_erlang(1, 2.0, 1.0)", 1.2478877654805136),
+        ("$arandom(1)", 933599716.0),
+    ] {
+        assert_close(number(call), expected, call);
+    }
+    Ok(())
+}

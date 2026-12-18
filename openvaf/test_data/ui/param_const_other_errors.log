@@ -1,0 +1,50 @@
+error: '$port_connected' is not allowed in constants
+   --> /param_const_other_errors.va:12:29
+   |
+12 |     parameter real c_net = ($port_connected(n1) ? 1.0 : 2.0);
+   |                             ^^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: expected a port reference but no direction was declared for net 'n1'
+   --> /param_const_other_errors.va:12:29
+   |
+10 |     electrical n1;
+   |     -------------- info: 'n1' was declared here
+11 |     parameter real q = 3.0;
+12 |     parameter real c_net = ($port_connected(n1) ? 1.0 : 2.0);
+   |                             ^^^^^^^^^^^^^^^^^^^ expected port
+   |
+   = help: prefix one of the declarations with inout, input or output
+
+error: invalid argument count: expected 0 arguments but found 1
+   --> /param_const_other_errors.va:13:29
+   |
+13 |     parameter real t_arg = ($temperature(1) ? 1.0 : 2.0);
+   |                             ^^^^^^^^^^^^^^^ expected 0 arguments
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_other_errors.va:13:29
+   |
+13 |     parameter real t_arg = ($temperature(1) ? 1.0 : 2.0);
+   |                             ^^^^^^^^^^^^^^^ not allowed here
+
+warning[L015]: call to $simparam in a constant is evaluated before the simulation
+   --> /param_const_other_errors.va:14:28
+   |
+14 |     parameter real s_arg = $simparam("x", $temperature);
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to $simparam in a constant
+   |
+   = help: the value of paramaeters like "gmin' or "sourceScaleFactor" may vary between iterations
+   = variant_const_simparam is set to warn by default
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_other_errors.va:14:43
+   |
+14 |     parameter real s_arg = $simparam("x", $temperature);
+   |                                           ^^^^^^^^^^^^ not allowed here
+
+error: '$temperature' is not allowed in constants
+   --> /param_const_other_errors.va:18:33
+   |
+18 |             parameter real pb = $temperature;
+   |                                 ^^^^^^^^^^^^ not allowed here
+

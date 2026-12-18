@@ -87,6 +87,23 @@ fn annotated_test(file: &Path) -> Result {
     Ok(())
 }
 
+/// A UI test of what the value of a parameter may read (`param_const*.va`), compiled with
+/// full Verilog-A semantics (`-s`): the diagnostics are those of the compact model, which
+/// [`ui_test`] records in `<name>.log`.
+fn param_const_test(file: &Path) -> Result {
+    let mut db = CompilationDB::new_fs(
+        AbsPathBuf::assert(file.canonicalize().unwrap()),
+        &[],
+        &[],
+        &cli_lints(file),
+    )
+    .unwrap();
+    db.set_full_semantics_flag(true).unwrap();
+    let actual = db.compilation_unit().test_diagnostics(&db);
+    expect_file![file.with_extension("log")].assert_eq(&actual);
+    Ok(())
+}
+
 const ANNOTATION: &str = "// error: ";
 
 fn is_annotated(file: &Path) -> bool {
@@ -1227,6 +1244,14 @@ fn is_flow_probe_test(file: &Path) -> bool {
             .map_or(false, |stem| stem.starts_with("flow_probe"))
 }
 
+fn is_param_const_test(file: &Path) -> bool {
+    is_va_file(file)
+        && file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map_or(false, |stem| stem.starts_with("param_const"))
+}
+
 harness! {
     Test::from_dir_filtered("integration", &integration_test, &Path::is_dir, &ignore_dev_tests, &project_root().join("integration_tests")),
     Test::from_dir_filtered("ui", &ui_test, &is_va_file, &ignore_never, &openvaf_test_data("ui")),
@@ -1234,6 +1259,7 @@ harness! {
     Test::from_dir_filtered("event_value", &event_value_test, &is_event_value_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("contribution_discarded", &contribution_discarded_test, &is_contribution_discarded_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("flow_probe", &flow_probe_test, &is_flow_probe_test, &ignore_never, &openvaf_test_data("ui")),
+    Test::from_dir_filtered("param_const", &param_const_test, &is_param_const_test, &ignore_never, &openvaf_test_data("ui")),
     Test::new("event_value_nested_loops", &event_value_nested_loops),
     Test::new("contribution_discarded_nested_loops", &contribution_discarded_nested_loops),
     Test::new("vector_branch_not_supported", &vector_branch_not_supported),

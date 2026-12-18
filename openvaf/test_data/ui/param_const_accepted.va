@@ -1,0 +1,93 @@
+// What the default value and the range of a parameter and the value of a local parameter
+// may read, beside numbers and the parameters before it: `$vt` of a temperature that is
+// given, `$param_given`, `$simparam`, the hierarchical system parameters and an analog
+// function of these. And where `$temperature`, `$vt`, `$abstime` and `$port_connected` are
+// read outside of a parameter: the initial value of a variable is that of the instance.
+// No diagnostic. The values are in `openvaf/tests/param_dependence` (`const_accepted`),
+// what is refused in `param_const_errors.va`.
+
+`include "disciplines.vams"
+
+module param_const_accepted(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real q = 3.0;
+    localparam real lq = 2.0;
+    aliasparam qa = q;
+
+    analog function real twice;
+        input x;
+        real x;
+        twice = 2.0 * x;
+    endfunction
+    analog function real vt_of;
+        input x;
+        real x;
+        vt_of = $vt(x);
+    endfunction
+    analog function real given;
+        input x;
+        real x;
+        given = $param_given(q) ? x : 2.0 * x;
+    endfunction
+    analog function real sim;
+        input x;
+        real x;
+        sim = x * $simparam("x", 1.0);
+    endfunction
+    // read by a variable and by the analog block
+    analog function real ft;
+        input x;
+        real x;
+        ft = x * $temperature + $vt + $abstime;
+    endfunction
+
+    // the thermal voltage at a temperature that is given
+    parameter real vt_300 = $vt(300);
+    (* type = "instance" *) parameter real vt_inst = $vt(300.0);
+    parameter real vt_q = $vt(q);
+    localparam real vt_local = $vt(q);
+    parameter real vt_lower = 1.0 from [$vt(300):inf);
+    parameter real vt_value = 1.0 exclude $vt(300);
+    parameter real vt_fun = vt_of(300.0);
+    // whether a parameter is given
+    parameter real given_q = $param_given(q) ? 1.0 : 2.0;
+    parameter integer given_int = $param_given(q);
+    parameter real given_lower = 3.0 from [($param_given(q) ? 1.0 : 2.0):inf);
+    parameter real given_fun = given(1.0);
+    // parameters of the simulator
+    parameter real tnom = $simparam("tnom");
+    parameter string of_module = $simparam$str("module");
+    parameter real sim_fun = sim(1.0);
+    // hierarchical system parameters
+    parameter real mult = $mfactor;
+    parameter real xpos = $xposition;
+    parameter real ypos = $yposition;
+    parameter real ang = $angle;
+    parameter real hf = $hflip;
+    parameter real vf = $vflip;
+    // a function of constants, the parameters before it
+    parameter real fun = twice(2.0);
+    parameter real of_q = q * 2;
+    parameter real of_lq = lq * 2;
+    parameter real of_qa = qa * 2;
+    parameter real arr[0:1] = '{$vt(300), twice(q)} from [0:inf);
+
+    // a variable is no parameter
+    real x_t = $temperature;
+    real x_v = $vt;
+    real x_a = $abstime;
+    real x_c = $port_connected(c) ? 1.0 : 2.0;
+    real x_f = ft(1.0);
+
+    analog begin
+        I(a, b) <+ (vt_300 + vt_inst + vt_q + vt_local + vt_lower + vt_value + vt_fun) * V(a, b);
+        I(a, b) <+ (given_q + given_int + given_lower + given_fun) * V(a, b);
+        I(a, b) <+ (tnom + sim_fun + mult + xpos + ypos + ang + hf + vf) * V(a, b);
+        I(a, b) <+ (fun + of_q + of_lq + of_qa + arr[0] + arr[1]) * V(a, b);
+        if (of_module == "x")
+            I(c, b) <+ V(c, b);
+        I(c, b) <+ (x_t + x_v + x_a + x_c + x_f + ft(2.0)) * V(c, b);
+        I(c, b) <+ ($temperature + $vt + $abstime + $port_connected(c)) * V(c, b);
+    end
+endmodule

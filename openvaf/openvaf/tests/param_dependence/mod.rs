@@ -1043,3 +1043,589 @@ pub fn access_null_instance() -> Result<()> {
     );
     Ok(())
 }
+
+/// The declarations of the module of [`const_accepted`]: what the default value and the
+/// range of a parameter and the value of a local parameter may read beside numbers and the
+/// parameters before them, and variables whose initial value reads what an instance has
+/// (`$temperature`, `$vt`, `$abstime`, `$port_connected`, an analog function that reads
+/// one): a variable is no parameter.
+const CONST_DECLS: &str = r#"`include "disciplines.vams"
+module pc(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real q = 3.0;
+    localparam real lq = 2.0;
+    aliasparam qa = q;
+    analog function real twice;
+        input x;
+        real x;
+        twice = 2.0 * x;
+    endfunction
+    analog function real vt_of;
+        input x;
+        real x;
+        vt_of = $vt(x);
+    endfunction
+    analog function real given;
+        input x;
+        real x;
+        given = $param_given(q) ? x : 2.0 * x;
+    endfunction
+    analog function real sim;
+        input x;
+        real x;
+        sim = x * $simparam("x", 1.0);
+    endfunction
+    analog function real ft;
+        input x;
+        real x;
+        ft = x * $temperature;
+    endfunction
+    // the thermal voltage at a temperature that is given
+    parameter real vt_300 = $vt(300);
+    (* type = "instance" *) parameter real vt_inst = $vt(300.0);
+    parameter real vt_q = $vt(q);
+    localparam real vt_local = $vt(q);
+    parameter real vt_fun = vt_of(q);
+    // whether a parameter is given
+    parameter real given_q = $param_given(q) ? 1.0 : 2.0;
+    parameter integer given_int = $param_given(q);
+    parameter real given_fun = given(1.0);
+    // a parameter of the simulator
+    parameter real sim_x = $simparam("x", 1.0);
+    parameter real sim_fun = sim(3.0);
+    // the hierarchical system parameters
+    parameter real mult = $mfactor;
+    parameter real xpos = $xposition;
+    parameter real ypos = $yposition;
+    parameter real ang = $angle;
+    parameter real hf = $hflip;
+    parameter real vf = $vflip;
+    // a function of constants, the parameters before it
+    parameter real fun = twice(2.0);
+    parameter real of_q = q * 2;
+    parameter real of_lq = lq * 2;
+    parameter real of_qa = qa * 2;
+    parameter real arr[0:1] = '{$vt(300), twice(q)};
+    // ranges
+    parameter real lower = 1.0 from [$vt(300):inf);
+    parameter real value = 1.0 exclude $vt(300);
+    parameter real given_lower = 3.0 from [($param_given(q) ? 1.0 : 2.0):inf);
+    // variables
+    real x_t = $temperature;
+    real x_v = $vt;
+    real x_a = $abstime;
+    real x_c = $port_connected(c) ? 1.0 : 2.0;
+    real x_f = ft(2.0);
+"#;
+
+/// What an instance of the module of [`const_accepted`] reads: the name of the output
+/// variable `o_<name>` that holds a value, and the value
+const CONST_READS: [(&str, &str); 29] = [
+    ("vt_300", "vt_300"),
+    ("vt_inst", "vt_inst"),
+    ("vt_q", "vt_q"),
+    ("vt_local", "vt_local"),
+    ("vt_fun", "vt_fun"),
+    ("given_q", "given_q"),
+    ("given_int", "given_int"),
+    ("given_fun", "given_fun"),
+    ("sim_x", "sim_x"),
+    ("sim_fun", "sim_fun"),
+    ("mult", "mult"),
+    ("xpos", "xpos"),
+    ("ypos", "ypos"),
+    ("ang", "ang"),
+    ("hf", "hf"),
+    ("vf", "vf"),
+    ("fun", "fun"),
+    ("of_q", "of_q"),
+    ("of_lq", "of_lq"),
+    ("of_qa", "of_qa"),
+    ("arr0", "arr[0]"),
+    ("arr1", "arr[1]"),
+    ("lower", "lower"),
+    ("value", "value"),
+    ("given_lower", "given_lower"),
+    ("x_t", "x_t"),
+    ("x_v", "x_v"),
+    ("x_c", "x_c"),
+    ("x_f", "x_f"),
+];
+
+fn const_source() -> String {
+    let mut src = String::from(CONST_DECLS);
+    for (name, _) in CONST_READS {
+        src += &format!("    (* desc = \"{name}\" *) real o_{name};\n");
+    }
+    src += "    (* desc = \"x_a\" *) real o_x_a;\n    analog begin\n";
+    for (name, read) in CONST_READS {
+        src += &format!("        o_{name} = {read};\n");
+    }
+    src += "        o_x_a = x_a;\n        I(a, b) <+ q * V(a, b);\n        I(c, b) <+ V(c, b);\n";
+    src + "    end\nendmodule\n"
+}
+
+/// The conditions of an instance of the module of [`const_accepted`]
+#[derive(Clone, Copy)]
+struct ConstSet {
+    /// `q` on the line of the model
+    q: Option<f64>,
+    /// `$mfactor` on the line of the instance
+    mfactor: Option<f64>,
+    temperature: f64,
+    /// The ports that are connected, from the first one
+    ports: u32,
+}
+
+impl ConstSet {
+    /// The value that `name` of [`CONST_READS`] has for the instance
+    fn value(&self, name: &str) -> f64 {
+        // what the compiler has for the thermal voltage: k/q times the temperature
+        let vt = |temperature: f64| 1.3806488e-23 / 1.602176565e-19 * temperature;
+        let q = self.q.unwrap_or(3.0);
+        let given = if self.q.is_some() { 1.0 } else { 2.0 };
+        match name {
+            "vt_300" | "vt_inst" | "arr0" => vt(300.0),
+            "vt_q" | "vt_local" | "vt_fun" => vt(q),
+            "given_q" | "given_fun" => given,
+            "given_int" => 2.0 - given,
+            // no simulator has the parameter x where the model is set up
+            "sim_x" => 1.0,
+            "sim_fun" => 3.0,
+            "mult" => self.mfactor.unwrap_or(1.0),
+            "xpos" | "ypos" | "ang" => 0.0,
+            "hf" | "vf" | "lower" | "value" => 1.0,
+            "fun" | "of_lq" => 4.0,
+            "of_q" | "of_qa" | "arr1" => 2.0 * q,
+            "given_lower" => 3.0,
+            "x_t" => self.temperature,
+            "x_v" => vt(self.temperature),
+            "x_c" if self.ports == 3 => 1.0,
+            "x_c" => 2.0,
+            "x_f" => 2.0 * self.temperature,
+            _ => unreachable!("{name}"),
+        }
+    }
+}
+
+/// What the default value and the range of a parameter read beside numbers and the
+/// parameters before them, with the values of the table of the scout of this change: the
+/// thermal voltage at a temperature that is given (`$vt(300)`, `$vt(q)`), `$param_given`,
+/// `$simparam`, the six hierarchical system parameters, an analog function of these,
+/// another parameter, a local parameter and an alias. And a variable is no parameter: its
+/// initial value reads `$temperature`, `$vt`, `$abstime` and `$port_connected` of the
+/// instance, as it did.
+pub fn const_accepted() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let base = ConstSet { q: None, mfactor: None, temperature: 300.15, ports: 3 };
+    let sets = [
+        base,
+        ConstSet { q: Some(5.0), ..base },
+        ConstSet { q: Some(3.0), ..base },
+        ConstSet { mfactor: Some(2.0), ..base },
+        ConstSet { temperature: 400.0, ..base },
+        ConstSet { temperature: 77.5, q: Some(1e3), ..base },
+        ConstSet { ports: 2, ..base },
+    ];
+
+    for compact in [true, false] {
+        let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf_param_const_accepted_{compact}.va"));
+        std::fs::write(&root_file, const_source())?;
+        let desc = module(compile_and_load_modules(&root_file, compact), "pc");
+        assert_eq!(desc.num_terminals, 3, "compact={compact}");
+
+        // a model with `given` on its line, and an instance of it under `set`, evaluated
+        // once at the time `abstime`
+        let instance_of = |set: &ConstSet, given: &[(&str, f64)], abstime: f64| {
+            let model = desc.new_model();
+            for &(name, val) in given {
+                model.set_real_param(desc.param_id(name), val);
+            }
+            if let Some(q) = set.q {
+                model.set_real_param(desc.param_id("q"), q);
+            }
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            if let Some(mfactor) = set.mfactor {
+                instance.set_real_param(desc.param_id("$mfactor"), mfactor);
+            }
+            let mut sim = instance.mock_simulation(&model, set.ports, set.temperature)?;
+            sim.abstime = abstime;
+            sim.set_voltage("a", 1.0);
+            sim.set_voltage("b", 0.0);
+            instance.eval(&model, &mut sim, OP);
+            Ok::<_, anyhow::Error>((model, instance))
+        };
+
+        for (n, set) in sets.iter().enumerate() {
+            let (model, instance) = instance_of(set, &[], 0.0)?;
+            for (name, _) in CONST_READS {
+                let val = instance.real_opvar(&model, desc.opvar_id(&format!("o_{name}")));
+                let exp = set.value(name);
+                assert!(
+                    (val - exp).abs() <= 1e-14 * exp.abs(),
+                    "compact={compact} set {n}: {name} is {val:e}, expected {exp:e}"
+                );
+            }
+        }
+        // the number of the table
+        let (model, instance) = instance_of(&base, &[], 0.0)?;
+        let vt_300 = instance.real_opvar(&model, desc.opvar_id("o_vt_300"));
+        assert_eq!(vt_300, 0.025851997154882865, "compact={compact}: $vt(300)");
+        assert_eq!(model.real_param(desc.param_id("vt_300")), vt_300, "compact={compact}");
+
+        // the initial value of a variable that reads $abstime: the time of the evaluation
+        for abstime in [0.0, 2.5, 1e-9] {
+            let (model, instance) = instance_of(&base, &[], abstime)?;
+            let x_a = instance.real_opvar(&model, desc.opvar_id("o_x_a"));
+            assert_eq!(x_a, abstime, "compact={compact}: real x_a = $abstime;");
+        }
+
+        // The ranges. lower from [$vt(300):inf), value exclude $vt(300), and given_lower
+        // from [1:inf) where q is given and from [2:inf) where it is not.
+        let refused = |set: &ConstSet, name: &str, val: f64| {
+            let Err(err) = instance_of(set, &[(name, val)], 0.0) else { return false };
+            let expected = format!("value supplied for parameter '{name}' is out of bounds");
+            assert_eq!(format!("{err}"), expected, "compact={compact} {name}={val:e}");
+            true
+        };
+        let q_given = ConstSet { q: Some(3.0), ..base };
+        for (set, name, val, expected) in [
+            (base, "lower", 0.02, true),
+            (base, "lower", vt_300 * (1.0 - 1e-15), true),
+            (base, "lower", vt_300, false),
+            (base, "lower", 0.03, false),
+            (base, "value", vt_300, true),
+            (base, "value", vt_300 * (1.0 + 1e-15), false),
+            (base, "value", 0.02, false),
+            (base, "given_lower", 1.5, true),
+            (base, "given_lower", 2.0, false),
+            (q_given, "given_lower", 1.5, false),
+            (q_given, "given_lower", 0.5, true),
+        ] {
+            assert_eq!(
+                refused(&set, name, val),
+                expected,
+                "compact={compact} q given={}: {name}={val:e} is refused",
+                set.q.is_some()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The reads that the default value and the range of a parameter and the value of a local
+/// parameter are refused for (the expression, and the functions it calls): `$temperature`,
+/// `$vt` without an argument, `$abstime` and `$port_connected`, alone, in an arm of `?:`,
+/// in the argument of a function of the language, and through one and two analog
+/// functions (which have no ports to ask for).
+fn const_refused_reads() -> Vec<(String, String)> {
+    let mut reads = Vec::new();
+    for call in ["$temperature", "$vt", "$abstime", "$port_connected(c)"] {
+        reads.push((call.to_owned(), String::new()));
+        reads.push((format!("((q > 0) ? 1.0 : {call})"), String::new()));
+        reads.push((format!("exp({call})"), String::new()));
+        if call == "$port_connected(c)" {
+            continue;
+        }
+        let f1 = format!(
+            "    analog function real f1;\n        input x;\n        real x;\n        f1 = x * {call};\n    endfunction\n"
+        );
+        let f2 = "    analog function real f2;\n        input x;\n        real x;\n        f2 = 2.0 * f1(x);\n    endfunction\n";
+        reads.push(("f1(1.0)".to_owned(), f1.clone()));
+        reads.push(("f2(1.0)".to_owned(), f1 + f2));
+    }
+    // the thermal voltage at a temperature that is refused
+    reads.push(("$vt($temperature)".to_owned(), String::new()));
+    reads
+}
+
+/// The places of a read of [`const_refused_reads`], which stands for `E`: the declaration
+/// of the parameter `pp`, and what the analog block reads (`q` is another parameter: `pp`
+/// is not used)
+const CONST_REFUSED_PLACES: [(&str, &str); 12] = [
+    ("parameter real pp = E;", "pp"),
+    ("(* type = \"instance\" *) parameter real pp = E;", "pp"),
+    ("parameter integer pp = E;", "pp"),
+    ("parameter real pp[0:1] = '{E, 1.0};", "pp[0]"),
+    ("localparam real pp = E;", "pp"),
+    ("parameter real pp = 1.0 from [E:inf);", "pp"),
+    ("parameter real pp = 1.0 from (-inf:E];", "pp"),
+    ("parameter real pp = 1.0 exclude E;", "pp"),
+    ("parameter real pp = 1.0 exclude [E:1k];", "pp"),
+    ("(* type = \"instance\" *) parameter real pp = 1.0 from [E:inf);", "pp"),
+    ("localparam real pp = 1.0 from [E:inf);", "pp"),
+    ("parameter real pp = E;", "q"),
+];
+
+/// What the compiler does with `root_file` if it does not refuse it with its diagnostics,
+/// as it refuses any source that is not Verilog-A: it compiles it, it ends with an error
+/// that is no diagnostic, or it panics (the message).
+fn not_refused(root_file: &camino::Utf8Path, compact: bool) -> Option<String> {
+    let opts = crate::compile_opts(root_file, compact);
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| openvaf::compile(&opts)));
+    match res {
+        Ok(Ok(openvaf::CompilationTermination::FatalDiagnostic)) => None,
+        Ok(Ok(openvaf::CompilationTermination::Compiled { .. })) => Some("compiled".to_owned()),
+        Ok(Err(err)) => Some(format!("error: {err:#}")),
+        Err(panic) => {
+            let msg = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("no message");
+            Some(format!("panic: {msg}"))
+        }
+    }
+}
+
+/// A parameter whose default value or range, and a local parameter whose value, reads
+/// `$temperature`, `$vt` without an argument, `$abstime` or `$port_connected`, or calls an
+/// analog function that does, is refused as any source that is not Verilog-A is, with `-s`
+/// and without, in every place of [`CONST_REFUSED_PLACES`]: the compiler does not panic
+/// and leaves no file beside the source. (The value of a parameter is computed where the
+/// model is set up, which has none of the four; the errors are in the UI test
+/// `param_const_errors`.)
+pub fn const_refused() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let reads = const_refused_reads();
+    // the sources that are not refused, or that leave a file: what happened instead
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for compact in [true, false] {
+        for (n, (read, functions)) in reads.iter().enumerate() {
+            for (m, (decl, used)) in CONST_REFUSED_PLACES.iter().enumerate() {
+                let decl = decl.replace('E', read);
+                let src = format!(
+                    "`include \"disciplines.vams\"\nmodule m(a, b, c);\n    inout a, b, c;\n    electrical a, b, c;\n    parameter real q = 3.0;\n{functions}    {decl}\n    analog begin\n        I(a, b) <+ {used} * V(a, b);\n        I(c, b) <+ V(c, b);\n    end\nendmodule\n"
+                );
+                let stem = format!("openvaf_param_const_refused_{n}_{m}_{compact}");
+                let root_file = dir.join(format!("{stem}.va"));
+                std::fs::write(&root_file, src)?;
+                let mut outcome = not_refused(&root_file, compact);
+                std::fs::remove_file(&root_file)?;
+                // what the compiler has left beside the source: nothing
+                let prefix = format!("{stem}.");
+                for entry in std::fs::read_dir(&dir)? {
+                    let entry = entry?;
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with(&prefix) {
+                        std::fs::remove_file(entry.path())?;
+                        let outcome = outcome.get_or_insert_with(|| "refused".to_owned());
+                        outcome.push_str(&format!(", left {name}"));
+                    }
+                }
+                count += 1;
+                if let Some(outcome) = outcome {
+                    let mode = if compact { "" } else { " (-s)" };
+                    wrong.push(format!("`{decl}`{mode}: {outcome}"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} sources are not refused with an error:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+/// A source of [`const_reported_at`]
+struct ReportedAt {
+    name: &'static str,
+    source: &'static str,
+    /// Its errors: the message, the line of text that the error is reported on, and where
+    /// that line is: its number and the column in the file as it was written, or `None`
+    /// for a line of the text that the instantiations of the file are flattened to
+    errors: &'static [(&'static str, &'static str, Option<(u32, u32)>)],
+}
+
+const CONST_REPORTED_AT: [ReportedAt; 4] = [
+    // a value in an instantiation
+    ReportedAt {
+        name: "value",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real q = 3.0;
+    parameter real pp = 1.0;
+    leaf #(.g($temperature)) x1(a, b);
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[(
+            "'$temperature' is not allowed in constants",
+            "parameter real x1__g = $temperature;",
+            None,
+        )],
+    },
+    // a value in the instantiation of an array of two instances: one call
+    ReportedAt {
+        name: "array",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real q = 3.0;
+    parameter real pp = 1.0;
+    leaf #(.g($abstime)) x1[0:1] (a, b);
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[
+            ("'$abstime' is not allowed in constants", "parameter real x1_0__g = $abstime;", None),
+            ("'$abstime' is not allowed in constants", "parameter real x1_1__g = $abstime;", None),
+        ],
+    },
+    // a read that a macro brings
+    ReportedAt {
+        name: "macro",
+        source: r#"`define TT $temperature
+`include "disciplines.vams"
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real q = 3.0;
+    parameter real pp = `TT;
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[(
+            "'$temperature' is not allowed in constants",
+            "`define TT $temperature",
+            Some((1, 12)),
+        )],
+    },
+    // a read in the module of an instance
+    ReportedAt {
+        name: "module",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = $temperature;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real q = 3.0;
+    parameter real pp = 1.0;
+    leaf x1(a, b);
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[(
+            "'$temperature' is not allowed in constants",
+            "parameter real g = $temperature;",
+            Some((5, 24)),
+        )],
+    },
+];
+
+/// The errors that the compiler reports for `root_file`: the message of each, its place
+/// (`/<file>:<line>:<column>`, without the folder) and the line of text there
+fn reported_errors(
+    root_file: &camino::Utf8Path,
+    compact: bool,
+) -> Result<Vec<(String, String, String)>> {
+    let path = openvaf::AbsPathBuf::assert(root_file.canonicalize()?);
+    let mut db = hir::CompilationDB::new_fs(path, &[], &[], &[])?;
+    db.set_full_semantics_flag(!compact)?;
+    let diagnostics = db.compilation_unit().test_diagnostics(&db);
+    let mut errors = Vec::new();
+    let mut lines = diagnostics.lines();
+    while let Some(line) = lines.next() {
+        let Some(message) = line.strip_prefix("error: ") else { continue };
+        // "   --> /<file>:<line>:<column>", "    |", "<line> | <text>"
+        let place = lines.next().and_then(|line| line.split_once("--> ")).map_or("", |it| it.1);
+        let text = lines.nth(1).and_then(|line| line.split_once(" | ")).map_or("", |it| it.1);
+        errors.push((message.to_owned(), place.to_owned(), text.trim().to_owned()));
+    }
+    Ok(errors)
+}
+
+/// Where the error is reported if the read is not written in the declaration of the
+/// parameter. A value in an instantiation (`leaf #(.g($temperature)) x1(a, b);`) is the
+/// default value of a parameter of the text that the instantiations of the file are
+/// flattened to: the error is reported there, as the one of `.g(V(a))` is, and once for
+/// each instance of an array. A read that a macro brings is reported at the definition of
+/// the macro, and a read in the module of an instance in that module. Each source is
+/// refused as any source that is not Verilog-A is, with `-s` and without: the compiler
+/// does not panic and leaves no file beside the source.
+pub fn const_reported_at() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [true, false] {
+        for case in &CONST_REPORTED_AT {
+            let stem = format!("openvaf_param_const_reported_at_{}_{compact}", case.name);
+            let root_file = dir.join(format!("{stem}.va"));
+            std::fs::write(&root_file, case.source)?;
+            let outcome = not_refused(&root_file, compact);
+            let reported = reported_errors(&root_file, compact)?;
+            std::fs::remove_file(&root_file)?;
+            // what the compiler has left beside the source: nothing
+            let prefix = format!("{stem}.");
+            let mut left = Vec::new();
+            for entry in std::fs::read_dir(&dir)? {
+                let entry = entry?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with(&prefix) {
+                    std::fs::remove_file(entry.path())?;
+                    left.push(name);
+                }
+            }
+            let what = format!("{} compact={compact}", case.name);
+            assert_eq!(outcome, None, "{what}: not refused with an error");
+            assert!(left.is_empty(), "{what}: left {left:?}");
+
+            // finding 8, queued: an array of two instances has two errors for one call
+            assert_eq!(reported.len(), case.errors.len(), "{what}: {reported:?}");
+            for ((message, place, text), (exp_message, exp_text, exp_place)) in
+                reported.iter().zip(case.errors)
+            {
+                assert_eq!(message, exp_message, "{what}");
+                assert_eq!(text, exp_text, "{what}: the line at {place}");
+                match exp_place {
+                    Some((line, column)) => {
+                        assert_eq!(place, &format!("/{stem}.va:{line}:{column}"), "{what}")
+                    }
+                    // finding 8, queued: the place is one of the flattened text, not of
+                    // the file as it was written
+                    None => assert!(
+                        place.starts_with(&format!("/{stem}.va__elaborated.va:")),
+                        "{what}: reported at {place}"
+                    ),
+                }
+            }
+        }
+    }
+    Ok(())
+}

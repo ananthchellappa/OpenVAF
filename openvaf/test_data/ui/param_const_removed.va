@@ -1,0 +1,99 @@
+// The compiler of record (commit 15aa8974) compiled each of these parameters: it removed the
+// read before it built the set-up of the model. Decision N1 refuses them like any other read.
+
+`define USE_T 0
+`include "disciplines.vams"
+
+module param_const_removed(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+
+    // a read in a branch that the argument of the call does not take
+    analog function real g_far;
+        input x;
+        real x;
+        begin
+            if (x > 100.0)
+                g_far = $temperature;
+            else
+                g_far = x;
+        end
+    endfunction
+    // in a branch that nothing takes
+    analog function real g_never_v;
+        input x;
+        real x;
+        begin
+            if (0)
+                g_never_v = $vt;
+            else
+                g_never_v = x;
+        end
+    endfunction
+    analog function real g_never_a;
+        input x;
+        real x;
+        begin
+            if (0)
+                g_never_a = $abstime;
+            else
+                g_never_a = x;
+        end
+    endfunction
+    // a read for a variable that the function does not use
+    analog function real g_unused;
+        input x;
+        real x;
+        real t;
+        begin
+            t = $temperature;
+            g_unused = x;
+        end
+    endfunction
+    // in a branch that a macro switches off
+    analog function real g_macro;
+        input x;
+        real x;
+        begin
+            if (`USE_T)
+                g_macro = x * $vt;
+            else
+                g_macro = x * 0.025;
+        end
+    endfunction
+
+    // the arm of ?: that is not taken, for each of the four
+    parameter real arm_t = (0 ? $temperature : 1.0); // error: '$temperature' is not allowed in constants
+    parameter real arm_t_else = (1 ? 1.0 : $temperature); // error: '$temperature' is not allowed in constants
+    parameter real arm_v = (1 ? 1.0 : $vt); // error: '$vt' is not allowed in constants
+    parameter real arm_a = (1 ? 1.0 : $abstime); // error: '$abstime' is not allowed in constants
+    parameter real arm_c = (1 ? 1.0 : $port_connected(c)); // error: '$port_connected' is not allowed in constants
+    // the operand that && and || do not need
+    parameter real and_c = ((0 && $port_connected(c)) ? 1.0 : 2.0); // error: '$port_connected' is not allowed in constants
+    parameter real or_c = ((1 || $port_connected(c)) ? 1.0 : 2.0); // error: '$port_connected' is not allowed in constants
+    // a product with zero, and the difference of two reads (two calls: two errors)
+    parameter real zero_t = 0.0 * $temperature; // error: '$temperature' is not allowed in constants
+    parameter real diff_t = $temperature // error: '$temperature' is not allowed in constants
+        - $temperature; // error: '$temperature' is not allowed in constants
+    // the arm that is not taken in a bound of a range, in a value that is excluded, in a
+    // parameter of the instance and in a local parameter
+    parameter real from_t = 1.0 from [(1 ? 0.0 : $temperature):inf); // error: '$temperature' is not allowed in constants
+    parameter real not_t = 1.0 exclude (1 ? 5.0 : $temperature); // error: '$temperature' is not allowed in constants
+    (* type = "instance" *) parameter real inst_t = (1 ? 1.0 : $temperature); // error: '$temperature' is not allowed in constants
+    localparam real local_t = (1 ? 1.0 : $temperature); // error: '$temperature' is not allowed in constants
+    // through a function: one error at the call
+    parameter real fun_far = g_far(1.0); // error: '$temperature' is not allowed in constants
+    parameter real fun_never_v = g_never_v(1.0); // error: '$vt' is not allowed in constants
+    parameter real fun_never_a = g_never_a(1.0); // error: '$abstime' is not allowed in constants
+    parameter real fun_unused = g_unused(1.0); // error: '$temperature' is not allowed in constants
+    // a macro that switches the read off, in the parameter and in a function
+    parameter real macro_t = (`USE_T ? $temperature : 1.0); // error: '$temperature' is not allowed in constants
+    parameter real fun_macro = g_macro(1.0); // error: '$vt' is not allowed in constants
+
+    analog begin
+        I(a, b) <+ (arm_t + arm_t_else + arm_v + arm_a + arm_c + and_c + or_c + zero_t + diff_t
+            + from_t + not_t + inst_t + local_t) * V(a, b);
+        I(c, b) <+ (fun_far + fun_never_v + fun_never_a + fun_unused + macro_t + fun_macro)
+            * V(c, b);
+    end
+endmodule

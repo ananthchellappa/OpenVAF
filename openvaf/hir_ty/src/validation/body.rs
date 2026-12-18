@@ -36,6 +36,10 @@ pub enum IllegalCtxAccessKind {
     EventFunction { name: Name, non_const_dominator: Box<[ExprId]> },
     AnalysisFun { name: Name },
     Builtin { name: Name },
+    // A call of an analog function that reads the system function `name`, which is not
+    // allowed where the call stands: `via` are the functions from the one that is called
+    // on, each called by the one before it, of which the last reads `name`
+    BuiltinInFunction { name: Name, via: Vec<FunctionId> },
     Var(VarId),
 }
 
@@ -1119,6 +1123,15 @@ impl ExprValidator<'_, '_> {
             }
         }
 
+        // a function that reads what the set-up of the model does not have
+        if self.is_param_value() {
+            let mut visited = HashSet::default();
+            if let Some((name, via)) = reads_simulation_value(self.parent.db, fun, &mut visited) {
+                let kind = IllegalCtxAccessKind::BuiltinInFunction { name, via };
+                self.report_illegal_access(kind, expr)
+            }
+        }
+
         let (kind, allow_const) = match self.parent.owner {
             DefWithBodyId::ModuleId { initial: true, .. } => {
                 (IllegalRandomKind::AnalogInitial, false)
@@ -1135,6 +1148,17 @@ impl ExprValidator<'_, '_> {
         if calls_untyped_random(self.parent.db, fun, allow_const, &mut visited) {
             self.report(BodyValidationDiagnostic::IllegalRandom { expr, kind, fun: Some(fun) })
         }
+    }
+
+    /// Whether what is validated is the default value or the range of a parameter, or the
+    /// value of a local parameter, where a read of [`is_simulation_value`] is reported. The
+    /// range of an array is lowered once for each element from the same syntax: what is
+    /// wrong with it is reported for the first one.
+    fn is_param_value(&self) -> bool {
+        let DefWithBodyId::ParamId(param) = self.parent.owner else { return false };
+        let is_range = self.parent.body.entry_stmts.first() != Some(&self.stmt);
+        let data = self.parent.db.param_data(param);
+        !(is_range && data.elem.as_ref().map_or(false, |elem| elem.pos != 0))
     }
 
     /// Constant expression: literals and parameters combined with operators
@@ -1233,6 +1257,19 @@ impl ExprValidator<'_, '_> {
                     expr,
                 )
             }
+            // The value of a parameter is computed where the model is set up: without a
+            // temperature, a time and the ports of an instance. "[...] the initializer,
+            // shall be a constant expression, that is, an expression containing only
+            // constant numbers and previously defined parameters." (Verilog-AMS 2023,
+            // 3.4) The initial value of a variable is that of the instance, which has
+            // them.
+            _ if is_simulation_value(call, args) && self.is_param_value() => self
+                .report_illegal_access(
+                    IllegalCtxAccessKind::Builtin {
+                        name: name.as_ref().and_then(|p| p.as_ident()).unwrap(),
+                    },
+                    expr,
+                ),
             // the samples are captured by an instance: no constant has them
             BuiltIn::table_model
                 if matches!(self.parent.ctx, BodyCtx::Const | BodyCtx::ConstOrAnalysis) =>
@@ -1507,6 +1544,51 @@ fn call_path(
         let mut path = call_path(db, callee, target, visited)?;
         path.insert(0, from);
         Some(path)
+    })
+}
+
+/// Whether `call` with `args` is a value of the simulation that the set-up of a model does
+/// not have: the temperature (`$temperature`, and `$vt` without an argument, the thermal
+/// voltage at it), the time (`$abstime`) and the ports of an instance (`$port_connected`)
+fn is_simulation_value(call: BuiltIn, args: &[ExprId]) -> bool {
+    match call {
+        BuiltIn::temperature | BuiltIn::abstime | BuiltIn::port_connected => true,
+        BuiltIn::vt => args.is_empty(),
+        _ => false,
+    }
+}
+
+/// The first call of [`is_simulation_value`] in `fun` or in a function it calls: the name
+/// of the system function, and the functions from `fun` to the one that reads it, each
+/// called by the one before it. `None` if there is none. (An analog function has no ports
+/// to ask `$port_connected` for: that is an error of the function.)
+fn reads_simulation_value(
+    db: &dyn HirTyDB,
+    fun: FunctionId,
+    visited: &mut HashSet<FunctionId>,
+) -> Option<(Name, Vec<FunctionId>)> {
+    if !visited.insert(fun) {
+        return None;
+    }
+    let def = DefWithBodyId::FunctionId(fun);
+    let (body, infer) = (db.body(def), db.inference_result(def));
+    // in the order of the source, so that the same read is named in every run
+    let mut calls: Vec<_> = infer.resolved_calls.iter().collect();
+    calls.sort_unstable_by_key(|&(&expr, _)| expr);
+    calls.into_iter().find_map(|(&expr, call)| match *call {
+        ResolvedFun::BuiltIn(builtin) if builtin != BuiltIn::port_connected => {
+            let Expr::Call { fun: Some(ref name), ref args, .. } = body.exprs[expr] else {
+                return None;
+            };
+            is_simulation_value(builtin, args)
+                .then(|| name.as_ident().map(|name| (name, vec![fun])))?
+        }
+        ResolvedFun::User { func, .. } => {
+            let (name, mut via) = reads_simulation_value(db, func, visited)?;
+            via.insert(0, fun);
+            Some((name, via))
+        }
+        _ => None,
     })
 }
 
