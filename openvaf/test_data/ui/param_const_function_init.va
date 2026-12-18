@@ -1,0 +1,263 @@
+// The initial value of a variable of an analog function is a constant expression
+// ("real_identifier = constant_expression", Verilog-AMS 2023, Syntax 3-1). It reads no
+// argument of the function (an input, an output or an inout one, an element of one that
+// is an array) and not the value of the function, and it calls no function that leads
+// back to its own: each is an error at the initial value, whatever calls the function (a
+// parameter, the analog block, nothing). The compiler of record (commit c024c366) ended
+// with a panic where a parameter or the analog block called such a function, and compiled
+// the function that nothing calls.
+
+`include "disciplines.vams"
+
+module param_const_function_init(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real q = 3.0;
+    parameter integer k0 = 1;
+
+    // an input argument; a parameter calls the function
+    analog function real fin;
+        input x;
+        real x;
+        real t = x; // error: the initial value of variable 't' reads the argument 'x' of the analog function 'fin'
+        fin = t * 2.0;
+    endfunction
+    // in an expression
+    analog function real fexpr;
+        input x;
+        real x;
+        real t = 2.0 * x + 1.0; // error: the initial value of variable 't' reads the argument 'x' of the analog function 'fexpr'
+        fexpr = t;
+    endfunction
+    // two arguments in one initial value: one error for each read
+    analog function real ftwo;
+        input x, y;
+        real x, y;
+        real t = x // error: the initial value of variable 't' reads the argument 'x' of the analog function 'ftwo'
+                 + y; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'ftwo'
+        ftwo = t;
+    endfunction
+    // an integer
+    analog function integer fint;
+        input k;
+        integer k;
+        integer t = k; // error: the initial value of variable 't' reads the argument 'k' of the analog function 'fint'
+        fint = t + 1;
+    endfunction
+    // an output and an inout argument; the analog block calls these
+    analog function real fout;
+        input x;
+        output y;
+        real x, y;
+        real t = y; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'fout'
+        begin
+            y = x;
+            fout = t;
+        end
+    endfunction
+    analog function real finout;
+        input x;
+        inout y;
+        real x, y;
+        real t = y; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'finout'
+        begin
+            y = x;
+            finout = t;
+        end
+    endfunction
+    // an element of an argument that is an array: by a number and by an index
+    analog function real farr;
+        input y;
+        real y[0:1];
+        real t = y[1]; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'farr'
+        farr = t;
+    endfunction
+    analog function real fidx;
+        input y;
+        real y[0:1];
+        real t = y[k0]; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'fidx'
+        fidx = t;
+    endfunction
+    // the initial value of an array, and a variable of a named block
+    analog function real fvec;
+        input x;
+        real x;
+        real v[0:1] = '{x, 1.0}; // error: the initial value of variable 'v' reads the argument 'x' of the analog function 'fvec'
+        fvec = v[0] + v[1];
+    endfunction
+    analog function real fblk;
+        input x;
+        real x;
+        begin : blk
+            real t = x; // error: the initial value of variable 't' reads the argument 'x' of the analog function 'fblk'
+            fblk = t;
+        end
+    endfunction
+    // a variable that the function does not use, and a function that nothing calls
+    analog function real funused;
+        input x;
+        real x;
+        real u = x; // error: the initial value of variable 'u' reads the argument 'x' of the analog function 'funused'
+        funused = 2.0 * x;
+    endfunction
+    analog function real fnobody;
+        input x;
+        real x;
+        real t = x; // error: the initial value of variable 't' reads the argument 'x' of the analog function 'fnobody'
+        fnobody = t;
+    endfunction
+    // the value of the function
+    analog function real fname;
+        input x;
+        real x;
+        real t = fname; // error: the initial value of variable 't' reads the value of the analog function 'fname'
+        fname = t + x;
+    endfunction
+
+    // an initial value that calls back into its function: through one function
+    analog function real gback;
+        input x;
+        real x;
+        gback = fback(x) + 1.0; // error: the analog function 'gback' calls itself
+    endfunction
+    analog function real fback;
+        input x;
+        real x;
+        real t = gback(1.0); // error: the analog function 'fback' calls itself
+        fback = x * t;
+    endfunction
+    // through two, of which one is called in an initial value as well
+    analog function real h3;
+        input x;
+        real x;
+        h3 = f3(x) + 1.0; // error: the analog function 'h3' calls itself
+    endfunction
+    analog function real g3;
+        input x;
+        real x;
+        real u = h3(1.0); // error: the analog function 'g3' calls itself
+        g3 = u + x;
+    endfunction
+    analog function real f3;
+        input x;
+        real x;
+        real t = g3(1.0); // error: the analog function 'f3' calls itself
+        f3 = x * t;
+    endfunction
+
+    // an element of an array of variables of the function is a variable, as the name of
+    // one is: by a number (a parameter calls the function), by an index (the analog block
+    // does), in the initial value of an array (nothing does); another variable, as before
+    analog function real flocal;
+        input x;
+        real x;
+        real w[0:1];
+        real t = w[0]; // error: constant expressions must not contain variable references
+        flocal = t + x;
+    endfunction
+    analog function real flocidx;
+        input x;
+        real x;
+        real w[0:1];
+        real t = w[k0]; // error: constant expressions must not contain variable references
+        flocidx = t + x;
+    endfunction
+    analog function real flocvec;
+        input x;
+        real x;
+        real w[0:1];
+        real v[0:1] = '{w[1], 1.0}; // error: constant expressions must not contain variable references
+        flocvec = v[0] + x;
+    endfunction
+    analog function real fother;
+        input x;
+        real x;
+        real u = 2.0;
+        real t = u; // error: constant expressions must not contain variable references
+        fother = t + x;
+    endfunction
+
+    // an array of variables of the function that is passed to a function as a whole is
+    // variables as well: a parameter calls the function, the analog block does, nothing
+    // does (the array has initial values); an argument that is an array, passed as a
+    // whole, is an argument that is read
+    analog function real fsum2;
+        input ar;
+        real ar[0:1];
+        fsum2 = ar[0] + ar[1];
+    endfunction
+    analog function real fwhole;
+        input x;
+        real x;
+        real w[0:1];
+        real t = fsum2(w); // error: constant expressions must not contain variable references
+        fwhole = t + x;
+    endfunction
+    analog function real fwholea;
+        input x;
+        real x;
+        real w[0:1];
+        real t = 1.0 + fsum2(w); // error: constant expressions must not contain variable references
+        fwholea = t + x;
+    endfunction
+    analog function real fwholen;
+        input x;
+        real x;
+        real w[0:1] = '{1.0, 2.0};
+        real t = fsum2(w); // error: constant expressions must not contain variable references
+        fwholen = t + x;
+    endfunction
+    analog function real fwholearg;
+        input x, y;
+        real x;
+        real y[0:1];
+        real t = fsum2(y); // error: the initial value of variable 't' reads the argument 'y' of the analog function 'fwholearg'
+        fwholearg = t + x;
+    endfunction
+
+    // without a message: a number, a parameter, a function of them that leads nowhere
+    // back, an array parameter that is passed as a whole, and the argument in a statement
+    parameter real arr[0:1] = '{1.0, 2.0};
+    analog function real gok;
+        input x;
+        real x;
+        gok = x + q;
+    endfunction
+    analog function real fok;
+        input x;
+        real x;
+        real t = 2.0;
+        real u = q;
+        real w = gok(1.0);
+        real s = fsum2(arr);
+        integer n = k0;
+        begin
+            t = t + x;
+            fok = t + u + w + n + s;
+        end
+    endfunction
+
+    parameter real p_in = fin(3.0);
+    parameter real p_expr = fexpr(3.0);
+    parameter real p_two = ftwo(3.0, 4.0);
+    parameter integer p_int = fint(3);
+    parameter real p_arr = farr('{1.0, 2.0});
+    parameter real p_idx = fidx('{1.0, 2.0});
+    parameter real p_vec = fvec(3.0);
+    parameter real p_blk = fblk(3.0);
+    parameter real p_unused = funused(3.0);
+    parameter real p_name = fname(3.0);
+    parameter real p_back = fback(2.0);
+    parameter real p_f3 = f3(2.0);
+    parameter real p_ok = fok(1.0);
+    parameter real p_local = flocal(3.0);
+    parameter real p_whole = fwhole(3.0);
+    parameter real p_wharg = fwholearg(3.0, '{1.0, 2.0});
+    real y1, y2;
+    analog begin
+        y2 = 1.0;
+        I(a, b) <+ (fout(V(a, b), y1) + finout(V(a, b), y2) + p_in + p_ok) * V(a, b);
+        I(a, b) <+ (flocidx(V(a, b)) + p_local) * V(a, b);
+        I(a, b) <+ (fwholea(V(a, b)) + p_whole + p_wharg) * V(a, b);
+    end
+endmodule

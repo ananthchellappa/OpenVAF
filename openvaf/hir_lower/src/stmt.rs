@@ -73,10 +73,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     ArrayAssignmentRhs::Vars(vars) => {
                         vars.into_iter().map(|var| self.ctx.read_variable(var)).collect()
                     }
-                    ArrayAssignmentRhs::Params(params) => params
-                        .into_iter()
-                        .map(|param| self.ctx.use_param(ParamKind::Param(param)))
-                        .collect(),
+                    ArrayAssignmentRhs::Params(params) => {
+                        params.into_iter().map(|param| self.ctx.read_parameter(param)).collect()
+                    }
                 };
                 for (dst, val) in assign.dst().zip(vals) {
                     self.ctx.def_place(PlaceKind::Var(dst), val);

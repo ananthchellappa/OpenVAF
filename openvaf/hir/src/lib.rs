@@ -303,6 +303,15 @@ impl Function {
     pub fn body(&self, db: &CompilationDB) -> Body {
         Body::new(self.id.into(), db)
     }
+
+    /// The variables of the function in the order of their declarations, with the
+    /// elements of its arguments that are arrays and the variables of its named blocks.
+    /// Where the value of a parameter calls the function, each call starts with their
+    /// initial values: the set-up of a model or an instance has kept nothing for them.
+    pub fn variables(self, db: &CompilationDB) -> Vec<Variable> {
+        let vars = hir_def::nameres::function_vars(db, self.id);
+        vars.into_iter().map(|id| Variable { id }).collect()
+    }
 }
 
 /// The calls to the built-in functions selected by `which` in a body, in the

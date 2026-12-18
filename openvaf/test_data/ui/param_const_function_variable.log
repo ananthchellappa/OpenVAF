@@ -1,0 +1,288 @@
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_variable.va:117:21
+    |
+117 |         integer k = analysis("dc"); // error: analysis function 'analysis' is not allowed in constants
+    |                     ^^^^^^^^^^^^^^ not allowed here
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_variable.va:123:18
+    |
+123 |         real t = white_noise(1.0, "n"); // error: analysis function 'white_noise' is not allowed in constants
+    |                  ^^^^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_variable.va:129:18
+    |
+129 |         real t = $table_model(1.0, "t.tbl", "1L"); // error: '$table_model' is not allowed in constants
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not allowed here
+
+warning[L015]: call to $simparam in a constant is evaluated before the simulation
+    --> /param_const_function_variable.va:144:18
+    |
+144 |         real s = $simparam("x", 1.0);
+    |                  ^^^^^^^^^^^^^^^^^^^ call to $simparam in a constant
+    |
+    = help: the value of paramaeters like "gmin' or "sourceScaleFactor" may vary between iterations
+    = variant_const_simparam is set to warn by default
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:151:30
+    |
+151 |     parameter real p_model = ft(1.0); // error: '$temperature' is not allowed in constants
+    |                              ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:152:53
+    |
+152 |     (* type = "instance" *) parameter real p_inst = ft(1.0); // error: '$temperature' is not allowed in constants
+    |                                                     ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:153:31
+    |
+153 |     parameter integer p_int = ft(1.0); // error: '$temperature' is not allowed in constants
+    |                               ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:154:35
+    |
+154 |     parameter real p_arr[0:1] = '{ft(1.0), 1.0}; // error: '$temperature' is not allowed in constants
+    |                                   ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:155:31
+    |
+155 |     localparam real p_local = ft(1.0); // error: '$temperature' is not allowed in constants
+    |                               ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:156:39
+    |
+156 |     parameter real p_from = 1.0 from [ft(1.0):inf); // error: '$temperature' is not allowed in constants
+    |                                       ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:157:42
+    |
+157 |     parameter real p_to = 1.0 from (-inf:ft(1.0)]; // error: '$temperature' is not allowed in constants
+    |                                          ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:158:41
+    |
+158 |     parameter real p_excl = 1.0 exclude ft(1.0); // error: '$temperature' is not allowed in constants
+    |                                         ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:159:44
+    |
+159 |     parameter real p_excl_r = 1.0 exclude [ft(1.0):1k]; // error: '$temperature' is not allowed in constants
+    |                                            ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:160:45
+    |
+160 |     parameter real p_cond = (q > 0) ? 1.0 : ft(1.0); // error: '$temperature' is not allowed in constants
+    |                                             ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:161:32
+    |
+161 |     parameter real p_arg = exp(ft(1.0)); // error: '$temperature' is not allowed in constants
+    |                                ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$vt' is not allowed in constants
+    --> /param_const_function_variable.va:163:27
+    |
+163 |     parameter real p_vt = fvt(1.0); // error: '$vt' is not allowed in constants
+    |                           ^^^^^^^^ not allowed here
+    |
+    = note: 'fvt' reads '$vt'
+
+error: '$abstime' is not allowed in constants
+    --> /param_const_function_variable.va:164:28
+    |
+164 |     parameter real p_abs = fabs(1.0); // error: '$abstime' is not allowed in constants
+    |                            ^^^^^^^^^ not allowed here
+    |
+    = note: 'fabs' reads '$abstime'
+
+error: definition of 'p_late' references parameter 'late' defined afterwards
+    --> /param_const_function_variable.va:165:29
+    |
+165 |     parameter real p_late = flate(1.0); // error: definition of 'p_late' references parameter 'late' defined afterwards
+    |                    ---------^^^^^^^^^^
+    |                    |        |
+    |                    |        illegal reference
+    |                    help: 'p_late' is defined here
+    .
+183 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p_late_e' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_function_variable.va:166:31
+    |
+166 |     parameter real p_late_e = flate_e(1.0); // error: definition of 'p_late_e' references parameter 'late_arr[1]' defined afterwards
+    |                    -----------^^^^^^^^^^^^
+    |                    |          |
+    |                    |          illegal reference
+    |                    help: 'p_late_e' is defined here
+    .
+184 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = note: 'flate_e' reads 'late_arr[1]'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p_late_w' references parameter 'late_arr' defined afterwards
+    --> /param_const_function_variable.va:167:31
+    |
+167 |     parameter real p_late_w = flate_w(1.0); // error: definition of 'p_late_w' references parameter 'late_arr' defined afterwards
+    |                    -----------^^^^^^^^^^^^
+    |                    |          |
+    |                    |          illegal reference
+    |                    help: 'p_late_w' is defined here
+    .
+184 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'flate_w' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:168:31
+    |
+168 |     parameter real p_unused = funused(1.0); // error: '$temperature' is not allowed in constants
+    |                               ^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'funused' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:169:28
+    |
+169 |     parameter real p_two = ft2(1.0); // error: '$temperature' is not allowed in constants
+    |                            ^^^^^^^^ not allowed here
+    |
+    = note: 'ft2' calls 'ft', which reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:170:30
+    |
+170 |     parameter real p_three = ft3(1.0); // error: '$temperature' is not allowed in constants
+    |                              ^^^^^^^^ not allowed here
+    |
+    = note: 'ft3' calls 'ft2', which calls 'ft', which reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:171:30
+    |
+171 |     parameter real p_calls = fcalls(1.0); // error: '$temperature' is not allowed in constants
+    |                              ^^^^^^^^^^^ not allowed here
+    |
+    = note: 'fcalls' calls 'fread', which reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:172:28
+    |
+172 |     parameter real p_blk = fblk(1.0); // error: '$temperature' is not allowed in constants
+    |                            ^^^^^^^^^ not allowed here
+    |
+    = note: 'fblk' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:173:29
+    |
+173 |     parameter real p_fint = fint(1.0); // error: '$temperature' is not allowed in constants
+    |                             ^^^^^^^^^ not allowed here
+    |
+    = note: 'fint' reads '$temperature'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:174:29
+    |
+174 |     parameter real p_farr = farr(1.0); // error: '$temperature' is not allowed in constants
+    |                             ^^^^^^^^^ not allowed here
+    |
+    = note: 'farr' reads '$temperature'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_variable.va:175:27
+    |
+175 |     parameter real p_an = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                           ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_variable.va:176:27
+    |
+176 |     parameter real p_wn = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                           ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_variable.va:177:28
+    |
+177 |     parameter real p_tab = ftab(1.0); // error: '$table_model' is not allowed in constants
+    |                            ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_variable.va:179:30
+    |
+179 |     parameter real p_twice = ft(1.0) + // error: '$temperature' is not allowed in constants
+    |                              ^^^^^^^ not allowed here
+    |
+    = note: 'ft' reads '$temperature'
+
+error: '$vt' is not allowed in constants
+    --> /param_const_function_variable.va:180:9
+    |
+180 |         fvt(1.0); // error: '$vt' is not allowed in constants
+    |         ^^^^^^^^ not allowed here
+    |
+    = note: 'fvt' reads '$vt'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_variable.va:196:17
+    |
+196 |     real x_an = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                 ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_variable.va:197:17
+    |
+197 |     real x_wn = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                 ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+

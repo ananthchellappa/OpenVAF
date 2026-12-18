@@ -1,0 +1,205 @@
+// The initial value of a variable of an analog function, where the value of a parameter
+// calls the function. Such a variable starts with its initial value at each call, so what
+// the initial value reads is read where the model is set up: `$temperature`, `$vt`
+// without an argument, `$abstime`, an analysis function, `$table_model` and a parameter
+// that is declared after the parameter with the call are the errors of the same read in
+// a statement of the function (`param_const_function_errors.va`), at the call, with the
+// note that names the functions. The rule goes by the text: a variable that the function
+// does not use counts. The compiler of record (commit c024c366) ended with a panic for
+// such a call, whatever the initial value read.
+
+`include "disciplines.vams"
+
+module param_const_function_variable(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real q = 3.0;
+
+    analog function real fsum;
+        input v;
+        real v[0:1];
+        fsum = v[0] + v[1];
+    endfunction
+    // legal by themselves: a variable may read these, and the analog block may call the
+    // functions
+    analog function real ft;
+        input x;
+        real x;
+        real t = $temperature;
+        ft = x * t;
+    endfunction
+    analog function real fvt;
+        input x;
+        real x;
+        real t = $vt;
+        fvt = x * t;
+    endfunction
+    analog function real fabs;
+        input x;
+        real x;
+        real t = $abstime;
+        fabs = x * t;
+    endfunction
+    analog function real flate;
+        input x;
+        real x;
+        real t = late;
+        flate = x * t;
+    endfunction
+    analog function real flate_e;
+        input x;
+        real x;
+        real t = late_arr[1];
+        flate_e = x * t;
+    endfunction
+    analog function real flate_w;
+        input x;
+        real x;
+        real t = fsum(late_arr);
+        flate_w = x * t;
+    endfunction
+    // a variable that the function does not use
+    analog function real funused;
+        input x;
+        real x;
+        real t = $temperature;
+        funused = x;
+    endfunction
+    // through another function, and through two
+    analog function real ft2;
+        input x;
+        real x;
+        ft2 = 2.0 * ft(x);
+    endfunction
+    analog function real ft3;
+        input x;
+        real x;
+        ft3 = 1.0 + ft2(x);
+    endfunction
+    // the initial value calls a function that reads the temperature
+    analog function real fread;
+        input x;
+        real x;
+        fread = x * $temperature;
+    endfunction
+    analog function real fcalls;
+        input x;
+        real x;
+        real t = fread(2.0);
+        fcalls = x * t;
+    endfunction
+    // a variable of a named block of the function, an integer, an element of an array
+    analog function real fblk;
+        input x;
+        real x;
+        begin : blk
+            real t = $temperature;
+            fblk = x * t;
+        end
+    endfunction
+    analog function real fint;
+        input x;
+        real x;
+        integer k = $temperature;
+        fint = x * k;
+    endfunction
+    analog function real farr;
+        input x;
+        real x;
+        real v[0:1] = '{1.0, $temperature};
+        farr = x * v[1];
+    endfunction
+    // An analysis function and `$table_model` are no initial value of a variable: that is
+    // the error of the variable, as before. A call of the function has its own.
+    analog function real fan;
+        input x;
+        real x;
+        integer k = analysis("dc"); // error: analysis function 'analysis' is not allowed in constants
+        fan = x * k;
+    endfunction
+    analog function real fwn;
+        input x;
+        real x;
+        real t = white_noise(1.0, "n"); // error: analysis function 'white_noise' is not allowed in constants
+        fwn = x * t;
+    endfunction
+    analog function real ftab;
+        input x;
+        real x;
+        real t = $table_model(1.0, "t.tbl", "1L"); // error: '$table_model' is not allowed in constants
+        ftab = x * t;
+    endfunction
+    // what the value of a parameter may read: a number, a parameter that is declared before
+    // the parameter with the call, nothing (zero), the thermal voltage at a temperature
+    // that is given, whether a later parameter is given, a parameter of the simulator
+    analog function real fok;
+        input x;
+        real x;
+        real t = 2.0;
+        real u = q;
+        real w;
+        integer k = 3;
+        real v300 = $vt(300.0);
+        real g = $param_given(late) ? 1.0 : 2.0;
+        real s = $simparam("x", 1.0);
+        real v[0:1] = '{1.0, 2.0};
+        string name = "u";
+        fok = x * t + u + w + k + v300 + g + s + v[1] + ((name == "u") ? 1.0 : 2.0);
+    endfunction
+
+    // in each place of a parameter
+    parameter real p_model = ft(1.0); // error: '$temperature' is not allowed in constants
+    (* type = "instance" *) parameter real p_inst = ft(1.0); // error: '$temperature' is not allowed in constants
+    parameter integer p_int = ft(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_arr[0:1] = '{ft(1.0), 1.0}; // error: '$temperature' is not allowed in constants
+    localparam real p_local = ft(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_from = 1.0 from [ft(1.0):inf); // error: '$temperature' is not allowed in constants
+    parameter real p_to = 1.0 from (-inf:ft(1.0)]; // error: '$temperature' is not allowed in constants
+    parameter real p_excl = 1.0 exclude ft(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_excl_r = 1.0 exclude [ft(1.0):1k]; // error: '$temperature' is not allowed in constants
+    parameter real p_cond = (q > 0) ? 1.0 : ft(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_arg = exp(ft(1.0)); // error: '$temperature' is not allowed in constants
+    // each read
+    parameter real p_vt = fvt(1.0); // error: '$vt' is not allowed in constants
+    parameter real p_abs = fabs(1.0); // error: '$abstime' is not allowed in constants
+    parameter real p_late = flate(1.0); // error: definition of 'p_late' references parameter 'late' defined afterwards
+    parameter real p_late_e = flate_e(1.0); // error: definition of 'p_late_e' references parameter 'late_arr[1]' defined afterwards
+    parameter real p_late_w = flate_w(1.0); // error: definition of 'p_late_w' references parameter 'late_arr' defined afterwards
+    parameter real p_unused = funused(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_two = ft2(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_three = ft3(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_calls = fcalls(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_blk = fblk(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_fint = fint(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_farr = farr(1.0); // error: '$temperature' is not allowed in constants
+    parameter real p_an = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real p_wn = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real p_tab = ftab(1.0); // error: '$table_model' is not allowed in constants
+    // two calls in one value: one error for each
+    parameter real p_twice = ft(1.0) + // error: '$temperature' is not allowed in constants
+        fvt(1.0); // error: '$vt' is not allowed in constants
+    // no error
+    parameter real p_ok = fok(1.0);
+    parameter real late = 4.0;
+    parameter real late_arr[0:1] = '{1.0, 2.0};
+    parameter real p_after = flate(1.0) + flate_e(1.0) + flate_w(1.0);
+
+    // The initial value of a variable is computed for an instance, which has no analysis:
+    // the temperature, the time, the tables and every parameter are read there as before
+    real x_t = ft(1.0);
+    real x_vt = fvt(1.0);
+    real x_abs = fabs(1.0);
+    real x_late = flate(1.0);
+    real x_calls = fcalls(1.0);
+    real x_tab = ftab(1.0);
+    real x_ok = fok(1.0);
+    real x_an = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    real x_wn = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+
+    analog begin
+        I(a, b) <+ (p_model + p_ok + p_after) * V(a, b);
+        I(a, b) <+ (x_t + x_vt + x_abs + x_late + x_calls + x_tab + x_ok + x_an + x_wn) * V(a, b);
+        // the analog block may call each of them
+        I(a, b) <+ (ft(1.0) + fvt(1.0) + fabs(1.0) + flate(1.0) + fcalls(1.0) + fblk(1.0)) * V(a, b);
+    end
+endmodule

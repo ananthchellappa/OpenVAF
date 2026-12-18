@@ -276,7 +276,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         for (i, param) in model_data.params.keys().enumerate() {
             let val = intern.outputs[&PlaceKind::Param(*param)].unwrap_unchecked();
             let inst = func.dfg.value_def(val).unwrap_inst();
-            let bb = func.layout.inst_block(inst).unwrap();
+            // a default value that always runs `$fatal` is never there: the parameter has
+            // to be given
+            let Some(bb) = func.layout.inst_block(inst) else { continue };
             builder.select_bb_before_terminator(bb);
             unsafe {
                 let val = builder.values[val].get(&builder);
@@ -311,7 +313,7 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
                 OsdiInstanceParam::User(param) => {
                     let val = intern.outputs[&PlaceKind::Param(*param)].unwrap_unchecked();
                     let inst = func.dfg.value_def(val).unwrap_inst();
-                    let bb = func.layout.inst_block(inst).unwrap();
+                    let Some(bb) = func.layout.inst_block(inst) else { continue };
                     builder.select_bb_before_terminator(bb);
                     unsafe {
                         let val = builder.values[val].get(&builder);
@@ -709,7 +711,9 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             };
 
             let inst = func.dfg.value_def(val).unwrap_inst();
-            let bb = func.layout.inst_block(inst).unwrap();
+            // a default value that always runs `$fatal` is never there: the set-up ends
+            // with it where the parameter is not given
+            let Some(bb) = func.layout.inst_block(inst) else { continue };
             builder.select_bb_before_terminator(bb);
 
             unsafe {

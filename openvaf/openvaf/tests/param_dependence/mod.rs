@@ -23,7 +23,7 @@
 //! ([`access_others`]). Without an instance (`inst` is NULL) there is no such value: NULL
 //! for every parameter of the model ([`access_null_instance`]).
 
-use std::ffi::CStr;
+use std::ffi::{c_void, CStr};
 use std::ptr;
 
 use camino::Utf8PathBuf;
@@ -31,8 +31,11 @@ use mini_harness::Result;
 
 use crate::compile_and_load_modules;
 use crate::load::{
-    osdi_str, EvalFlags, OsdiDescriptor, OsdiInstance, OsdiModel, ACCESS_FLAG_INSTANCE,
-    ACCESS_FLAG_READ, ACCESS_FLAG_SET, PARA_KIND_INST, PARA_KIND_MASK, PARA_KIND_MODEL,
+    osdi_str, record_log, take_log, EvalFlags, OsdiDescriptor, OsdiInitInfo, OsdiInstance,
+    OsdiModel, OsdiSimParas, ACCESS_FLAG_INSTANCE, ACCESS_FLAG_READ, ACCESS_FLAG_SET,
+    EVAL_RET_FLAG_FATAL, EVAL_RET_FLAG_FINISH, EVAL_RET_FLAG_STOP, INIT_HIDDEN_STATE,
+    LOG_LVL_DISPLAY, LOG_LVL_ERR, LOG_LVL_FATAL, LOG_LVL_INFO, LOG_LVL_WARN, PARA_KIND_INST,
+    PARA_KIND_MASK, PARA_KIND_MODEL,
 };
 use crate::mock_sim::MockSimulation;
 
@@ -1856,7 +1859,7 @@ const LATER_ARRAY: &str = "    parameter real q2[0:1] = '{1.0, 2.0};\n";
 /// after the parameter with the call, read as a whole: as an argument, assigned to an
 /// array of the function, a local array, one with two ranges, and one that the function
 /// does not use (a panic of the compiler of record for each).
-const FUNCTION_READS: [FunctionRead; 20] = [
+const FUNCTION_READS: [FunctionRead; 29] = [
     FunctionRead {
         helpers: "",
         body: "f1 = analysis(\"dc\") ? x : 2.0 * x;",
@@ -2015,6 +2018,82 @@ const FUNCTION_READS: [FunctionRead; 20] = [
         after: LATER_ARRAY,
         message: LATER_REFUSED,
         name: "q2",
+        variable: false,
+    },
+    // in the initial value of a variable of the function
+    FunctionRead {
+        helpers: "",
+        body: "real t = $temperature;\n        f1 = x * t;",
+        after: "",
+        message: "'$temperature' is not allowed in constants",
+        name: "$temperature",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "real t = $vt;\n        f1 = x * t;",
+        after: "",
+        message: "'$vt' is not allowed in constants",
+        name: "$vt",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "real t = $abstime;\n        f1 = x * t;",
+        after: "",
+        message: "'$abstime' is not allowed in constants",
+        name: "$abstime",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "real t = q2;\n        f1 = x * t;",
+        after: "    parameter real q2 = 4.0;\n",
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "real t = q2[1];\n        f1 = x * t;",
+        after: LATER_ARRAY,
+        message: "definition of 'P' references parameter 'q2[1]' defined afterwards",
+        name: "q2[1]",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: FSUM,
+        body: "real t = fsum(q2);\n        f1 = x * t;",
+        after: LATER_ARRAY,
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+    // of a variable that the function does not use, of one of a named block, and of an
+    // element of an array
+    FunctionRead {
+        helpers: "",
+        body: "real t = $temperature;\n        f1 = x;",
+        after: "",
+        message: "'$temperature' is not allowed in constants",
+        name: "$temperature",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body:
+            "begin : blk\n            real t = $temperature;\n            f1 = x * t;\n        end",
+        after: "",
+        message: "'$temperature' is not allowed in constants",
+        name: "$temperature",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "real t[0:1] = '{1.0, $abstime};\n        f1 = x * t[1];",
+        after: "",
+        message: "'$abstime' is not allowed in constants",
+        name: "$abstime",
         variable: false,
     },
 ];
@@ -3317,4 +3396,4021 @@ endmodule
 /// without: the compiler does not panic and leaves no file beside the source.
 pub fn const_function_reported_at() -> Result<()> {
     reported_at("openvaf_param_const_function_reported_at", &CONST_FUNCTION_REPORTED_AT)
+}
+
+/// The modules of [`const_function_variable`]. `pv_an`: an analog function with a variable
+/// that only the analog block calls. `pv`: analog functions that have variables, above the
+/// 40 functions `c1 = x * t;` with `real t = 2.0;` and `c<k> = t;` after
+/// `t = t + c<k-1>(x);` with `real t = 1.0;`.
+const VAR_FUNCTIONS: &str = r#"`include "disciplines.vams"
+module pv_an(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function real fstep;
+        input x;
+        real x;
+        real t = 2.0;
+        begin
+            t = t + 1.0;
+            fstep = x * t;
+        end
+    endfunction
+    (* desc = "an" *) real o_an;
+    (* desc = "an2" *) real o_an2;
+    analog begin
+        o_an = fstep(1.0);
+        o_an2 = fstep(1.0);
+        I(a, b) <+ o_an2 * V(a, b);
+    end
+endmodule
+
+module pv(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real q = 3.0;
+    (* type = "instance" *) parameter real qi = 2.0;
+    // without an initial value: zero
+    analog function real fnone;
+        input x;
+        real x;
+        real t;
+        fnone = x + t;
+    endfunction
+    analog function integer fnone_i;
+        input n;
+        integer n;
+        integer k;
+        fnone_i = n + k;
+    endfunction
+    // a number, a parameter, an expression, an integer
+    analog function real fconst;
+        input x;
+        real x;
+        real t = 2.0;
+        fconst = x * t;
+    endfunction
+    analog function real fparam;
+        input x;
+        real x;
+        real t = q;
+        fparam = x * t;
+    endfunction
+    analog function real fexpr;
+        input x;
+        real x;
+        real t = 2.0 * 3.0 + exp(0.0);
+        fexpr = x * t;
+    endfunction
+    analog function real fint;
+        input x;
+        real x;
+        integer n = 3;
+        fint = x * n;
+    endfunction
+    // an array, with initial values and without
+    analog function real farr;
+        input x;
+        real x;
+        real v[0:1] = '{1.0, 2.0};
+        farr = x * (v[0] + 10.0 * v[1]);
+    endfunction
+    analog function real farr0;
+        input x;
+        real x;
+        real v[0:1];
+        begin
+            v[0] = x;
+            farr0 = v[0] + v[1] + 1.0;
+        end
+    endfunction
+    // two variables
+    analog function real ftwo;
+        input x;
+        real x;
+        real t = 2.0;
+        real u = 5.0;
+        ftwo = x * t + u;
+    endfunction
+    // assigned before it is read
+    analog function real fset;
+        input x;
+        real x;
+        real t = 2.0;
+        begin
+            t = 4.0 * x;
+            fset = t + 1.0;
+        end
+    endfunction
+    // read before it is assigned, with an initial value and without
+    analog function real fstep;
+        input x;
+        real x;
+        real t = 2.0;
+        begin
+            t = t + 1.0;
+            fstep = x * t;
+        end
+    endfunction
+    analog function real fcount;
+        input x;
+        real x;
+        real c;
+        begin
+            c = c + 1.0;
+            fcount = x + c;
+        end
+    endfunction
+    // assigned on one path
+    analog function real fpath;
+        input x;
+        real x;
+        real t;
+        begin
+            if (x > 0.0)
+                t = 3.0;
+            fpath = x * t + 1.0;
+        end
+    endfunction
+    // a string, a variable of a named block
+    analog function real fstr;
+        input x;
+        real x;
+        string s = "u";
+        fstr = (s == "u") ? x : 2.0 * x;
+    endfunction
+    analog function real fblk;
+        input x;
+        real x;
+        begin : blk
+            real y = 2.0;
+            fblk = x * y;
+        end
+    endfunction
+    // an initial value that calls a function with a variable
+    analog function real fcall;
+        input x;
+        real x;
+        real t = fconst(4.0);
+        fcall = x + t;
+    endfunction
+    // beside an argument that is an array, whose elements are variables of the function
+    analog function real fwarr;
+        input v;
+        real v[0:1];
+        real t = 2.0;
+        begin
+            t = t + v[0];
+            fwarr = t + 10.0 * v[1];
+        end
+    endfunction
+    // with an output argument, which a variable of the calling function takes
+    analog function real fout;
+        input x;
+        output y;
+        real x, y;
+        real t = 2.0;
+        begin
+            t = t + 1.0;
+            y = x * t;
+            fout = y + 1.0;
+        end
+    endfunction
+    analog function real fouter;
+        input x;
+        real x;
+        real r;
+        begin
+            fouter = fout(x, r);
+            fouter = fouter + r;
+        end
+    endfunction
+"#;
+
+/// The parameters of the model of `pv` whose default value calls the functions: the name
+/// and the default value
+const VAR_PARAMS: [(&str, &str); 28] = [
+    ("p_none", "fnone(1.0)"),
+    ("p_const", "fconst(1.0)"),
+    ("p_param", "fparam(2.0)"),
+    ("p_expr", "fexpr(1.0)"),
+    ("p_int", "fint(1.5)"),
+    ("p_arr", "farr(1.0)"),
+    ("p_arr0", "farr0(4.0)"),
+    ("p_two", "ftwo(1.0)"),
+    ("p_set", "fset(1.0)"),
+    ("p_step", "fstep(1.0)"),
+    // the same function twice in one value, and in the next parameter
+    ("p_twice", "fstep(1.0) + fstep(1.0)"),
+    ("p_step2", "fstep(2.0)"),
+    ("p_count", "fcount(1.0) + fcount(1.0) + fcount(1.0)"),
+    // a call that assigns the variable, then one that does not, with constants and with a
+    // parameter
+    ("p_path", "fpath(1.0) + fpath(-1.0)"),
+    ("p_path_q", "fpath(q) + fpath(q - 5.0)"),
+    ("p_str", "fstr(1.0)"),
+    ("p_blk", "fblk(1.0)"),
+    ("p_call", "fcall(1.0)"),
+    // a call in the argument of a call
+    ("p_nest", "fstep(fstep(1.0))"),
+    ("p_warr", "fwarr('{1.0, 2.0}) + fwarr('{1.0, 2.0})"),
+    ("p_out", "fouter(1.0)"),
+    ("p_chain1", "c1(1.0)"),
+    ("p_chain2", "c2(1.0)"),
+    ("p_chain40", "c40(1.0)"),
+    ("p_chain40b", "c40(2.0)"),
+    // follows the instance
+    ("p_follow", "fstep(qi)"),
+    ("p_follow_q", "fparam(qi)"),
+    ("p_last", "fstep(1.0)"),
+];
+
+/// The other declarations of `pv`: an integer, an array, a local parameter, parameters of
+/// the instance and ranges
+const VAR_DECLS: &str = r#"    parameter integer p_none_i = fnone_i(4);
+    parameter integer p_intp = fstep(1.0);
+    parameter real p_arrp[0:1] = '{fstep(1.0), fconst(1.0)};
+    localparam real l_step = fstep(1.0) + fstep(1.0);
+    (* type = "instance" *) parameter real i_step = fstep(1.0) + fconst(1.0);
+    (* type = "instance" *) parameter real i_qi = fstep(qi);
+    parameter real p_bound = 1.0 from [fconst(0.25):inf);
+    parameter real p_excl = 1.0 exclude fstep(1.0);
+    parameter real p_range = 1.0 exclude [fconst(2.0):fstep(2.0)];
+    (* type = "instance" *) parameter real i_bound = 1.0 from [fstep(0.25):inf);
+    (* desc = "p_none_i" *) integer o_p_none_i;
+    (* desc = "p_intp" *) integer o_p_intp;
+    (* desc = "p_arrp[0]" *) real o_p_arrp0;
+    (* desc = "p_arrp[1]" *) real o_p_arrp1;
+    (* desc = "l_step" *) real o_l_step;
+    (* desc = "i_step" *) real o_i_step;
+    (* desc = "i_qi" *) real o_i_qi;
+    (* desc = "an" *) real o_an;
+    (* desc = "an2" *) real o_an2;
+"#;
+
+/// The functions `c1` to `c<len>`, each with a variable that it reads before it assigns it
+fn variable_chain(len: usize) -> String {
+    let mut functions = String::from(
+        "    analog function real c1;\n        input x;\n        real x;\n        real t = 2.0;\n        c1 = x * t;\n    endfunction\n",
+    );
+    for k in 2..=len {
+        functions += &format!(
+            "    analog function real c{k};\n        input x;\n        real x;\n        real t = 1.0;\n        begin\n            t = t + c{}(x);\n            c{k} = t;\n        end\n    endfunction\n",
+            k - 1
+        );
+    }
+    functions
+}
+
+fn variable_source() -> String {
+    let mut src = String::from(VAR_FUNCTIONS);
+    src += &variable_chain(40);
+    for (name, value) in VAR_PARAMS {
+        src += &format!("    parameter real {name} = {value};\n");
+    }
+    src += VAR_DECLS;
+    for (name, _) in VAR_PARAMS {
+        src += &format!("    (* desc = \"{name}\" *) real o_{name};\n");
+    }
+    src += "    analog begin\n";
+    for (name, _) in VAR_PARAMS {
+        src += &format!("        o_{name} = {name};\n");
+    }
+    src += "        o_p_none_i = p_none_i;\n        o_p_intp = p_intp;\n        o_p_arrp0 = p_arrp[0];\n        o_p_arrp1 = p_arrp[1];\n        o_l_step = l_step;\n        o_i_step = i_step;\n        o_i_qi = i_qi;\n";
+    src += "        o_an = fstep(1.0);\n        o_an2 = fstep(1.0);\n";
+    src + "        I(a, b) <+ q * V(a, b);\n    end\nendmodule\n"
+}
+
+/// The value of the real parameter or local parameter `name` of `pv` with `q` of the model
+/// and `qi` as the instance has it. Each call starts with the initial values of the
+/// variables of the function: `fstep(x)` is `3 * x` wherever it stands.
+fn variable_value(name: &str, q: f64, qi: f64) -> f64 {
+    let fpath = |x: f64| if x > 0.0 { 3.0 * x + 1.0 } else { 1.0 };
+    match name {
+        "p_none" => 1.0,
+        "p_const" | "p_blk" | "p_chain1" | "p_arrp1" => 2.0,
+        "p_param" => 2.0 * q,
+        "p_expr" | "p_two" | "p_out" => 7.0,
+        "p_int" => 4.5,
+        "p_arr" => 21.0,
+        "p_arr0" | "p_set" | "i_step" => 5.0,
+        "p_step" | "p_chain2" | "p_last" | "p_arrp0" => 3.0,
+        "p_twice" | "p_step2" | "p_count" | "l_step" => 6.0,
+        "p_path" => 5.0,
+        "p_path_q" => fpath(q) + fpath(q - 5.0),
+        "p_str" => 1.0,
+        "p_call" | "p_nest" => 9.0,
+        // 2 + 1 + 20 from each call
+        "p_warr" => 46.0,
+        // 2 * x from the first function and 1 from each of the 39 above it
+        "p_chain40" => 41.0,
+        "p_chain40b" => 43.0,
+        "p_follow" | "i_qi" => 3.0 * qi,
+        "p_follow_q" => qi * q,
+        _ => unreachable!("{name}"),
+    }
+}
+
+/// The value of a parameter may call an analog function that has variables. A variable
+/// starts with its initial value at each call (zero or the empty string without one), as
+/// the set-up of the model and the set-up of each instance compute the value: one that the
+/// function reads before it assigns it, an integer, a string, the elements of an array, a
+/// variable of a named block of the function, one whose initial value reads a parameter or
+/// calls a function, beside an array argument and an output argument; the same function
+/// called twice in one value, in two parameters and in the argument of its own call; 1, 2
+/// and 40 functions that each have a variable; in a default value of the model and of the
+/// instance, of an integer and of an array, in a local parameter, in a bound and as a value
+/// and a range that are excluded. With `-s` and without, for the model and for two
+/// instances of it. (The compiler of record, commit c024c366, ended with a panic for such
+/// a call: the variable was a value that the set-up does not have.)
+///
+/// The analog block calls the same function as before: there the variable is one place for
+/// all calls, 3 and 4 in each evaluation, and with `-s` it is kept from one evaluation to
+/// the next (3 and 4, then 5 and 6), as in the module `pv_an`, where only the analog block
+/// calls the function. The set-up of an instance does not read or write what is kept: the
+/// data of the instance are the same bytes before and after a set-up that does not start
+/// the hidden state afresh, the parameters have the same values after it, and the next
+/// evaluation goes on from what was kept.
+pub fn const_function_variable() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [true, false] {
+        let root_file = dir.join(format!("openvaf_param_const_function_variable_{compact}.va"));
+        std::fs::write(&root_file, variable_source())?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc = module(libs, "pv");
+
+        // the parameters of `instance` of `model` are those of `q` and `qi`
+        let check = |what: &str, model: &OsdiModel, instance: &OsdiInstance, q: f64, qi: f64| {
+            let real = |name: &str| instance.real_opvar(model, desc.opvar_id(&format!("o_{name}")));
+            for (name, _) in VAR_PARAMS {
+                assert_eq!(real(name), variable_value(name, q, qi), "{what}: {name}");
+            }
+            for (name, value) in [("p_arrp0", "p_arrp0"), ("p_arrp1", "p_arrp1")] {
+                assert_eq!(real(name), variable_value(value, q, qi), "{what}: {name}");
+            }
+            for name in ["l_step", "i_step", "i_qi"] {
+                assert_eq!(real(name), variable_value(name, q, qi), "{what}: {name}");
+            }
+            let int = |name: &str| instance.int_opvar(model, desc.opvar_id(&format!("o_{name}")));
+            assert_eq!([int("p_none_i"), int("p_intp")], [4, 3], "{what}: the integers");
+            // what follows the instance has its value in the data of the instance
+            for name in ["p_follow", "p_follow_q"] {
+                let val = instance.real_param(model, desc.param_id(name));
+                assert_eq!(val, Some(variable_value(name, q, qi)), "{what}: {name}");
+            }
+            for name in ["i_step", "i_qi"] {
+                let val = instance.real_param(model, desc.param_id(name));
+                assert_eq!(val, Some(variable_value(name, q, qi)), "{what}: {name}");
+            }
+        };
+
+        // the set-up of the model: with q of the default and on the line of the model
+        for q in [None, Some(5.0), Some(7.5), Some(-1.0)] {
+            let given: Vec<_> = q.iter().map(|&q| ("q", Real(q))).collect();
+            let model = model_with(desc, &given)?;
+            let q = q.unwrap_or(3.0);
+            let what = format!("compact={compact} q={q}");
+            for (name, _) in VAR_PARAMS {
+                // the model has what its own qi gives
+                let val = model.real_param(desc.param_id(name));
+                assert_eq!(val, variable_value(name, q, 2.0), "{what}, the model: {name}");
+            }
+            let ints = [
+                model.int_param(desc.param_id("p_none_i")),
+                model.int_param(desc.param_id("p_intp")),
+            ];
+            assert_eq!(ints, [4, 3], "{what}, the model");
+            assert_eq!(model.real_array_param(desc.param_id("p_arrp")), [3.0, 2.0], "{what}");
+            assert_eq!(model.real_param(desc.param_id("i_step")), 5.0, "{what}, the model");
+            assert_eq!(model.real_param(desc.param_id("i_qi")), 6.0, "{what}, the model");
+
+            // two instances of the model, and one that takes qi of the model
+            for qi in [Some(5.0), None, Some(0.25)] {
+                let given: Vec<_> = qi.iter().map(|&qi| ("qi", Real(qi))).collect();
+                let (instance, _sim) = instance_with(&model, &given)?;
+                let qi = qi.unwrap_or(2.0);
+                check(&format!("{what} qi={qi}"), &model, &instance, q, qi);
+            }
+        }
+
+        // The ranges: p_bound from [0.5:inf), p_excl exclude 3, p_range exclude [4:6], and
+        // i_bound from [0.75:inf) of the instance
+        let refused = |param: &str, val: f64| -> Result<bool> {
+            let instance_param = param == "i_bound";
+            let on_model: &[(&str, Val)] = if instance_param { &[] } else { &[(param, Real(val))] };
+            let res = model_with(desc, on_model).and_then(|model| {
+                let on_instance: &[(&str, Val)] =
+                    if instance_param { &[(param, Real(val))] } else { &[] };
+                instance_with(&model, on_instance).map(|_| ())
+            });
+            let Err(err) = res else { return Ok(false) };
+            let expected = format!("value supplied for parameter '{param}' is out of bounds");
+            assert!(format!("{err:?}").contains(&expected), "compact={compact} {param}={val}");
+            Ok(true)
+        };
+        for (param, val, expected) in [
+            ("p_bound", 0.4, true),
+            ("p_bound", 0.5, false),
+            ("p_bound", 2.0, false),
+            ("p_excl", 3.0, true),
+            ("p_excl", 2.0, false),
+            ("p_excl", 4.0, false),
+            ("p_range", 3.9, false),
+            ("p_range", 4.0, true),
+            ("p_range", 5.0, true),
+            ("p_range", 6.0, true),
+            ("p_range", 6.5, false),
+            ("p_range", 8.0, false),
+            ("i_bound", 0.7, true),
+            ("i_bound", 0.75, false),
+            ("i_bound", 0.5, true),
+        ] {
+            assert_eq!(refused(param, val)?, expected, "compact={compact}: {param}={val}");
+        }
+
+        // The analog block, and what the set-up of an instance leaves of what is kept: the
+        // module with the parameters beside the one without them
+        let kept = if compact {
+            [[3.0, 4.0], [3.0, 4.0], [3.0, 4.0], [3.0, 4.0]]
+        } else {
+            [[3.0, 4.0], [5.0, 6.0], [7.0, 8.0], [9.0, 10.0]]
+        };
+        for name in ["pv_an", "pv"] {
+            let desc = module(libs, name);
+            let what = format!("compact={compact} {name}");
+            let model = model_with(desc, &[])?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            sim.set_voltage("a", 1.0);
+            sim.set_voltage("b", 0.0);
+            let instance = instance;
+            let mut eval = || {
+                instance.eval(&model, &mut sim, OP);
+                let an = instance.real_opvar(&model, desc.opvar_id("o_an"));
+                let an2 = instance.real_opvar(&model, desc.opvar_id("o_an2"));
+                instance.accept(&model, 0.0, 0.0);
+                [an, an2]
+            };
+            let data = || {
+                let size = desc.instance_size as usize;
+                unsafe { std::slice::from_raw_parts(instance.data as *const u8, size) }.to_vec()
+            };
+            assert_eq!([eval(), eval()], [kept[0], kept[1]], "{what}: two evaluations");
+            // a set-up that does not start the hidden state afresh, and one more
+            for n in 0..2 {
+                let before = data();
+                instance.setup_again(&model, desc.num_terminals, 300.0, false)?;
+                assert!(before == data(), "{what}: the data of the instance, set-up {n}");
+            }
+            if name == "pv" {
+                for (param, value) in [("i_step", 5.0), ("i_qi", 6.0), ("p_follow", 6.0)] {
+                    let val = instance.real_param(&model, desc.param_id(param));
+                    assert_eq!(val, Some(value), "{what}: {param} after the set-ups");
+                }
+            }
+            assert_eq!([eval(), eval()], [kept[2], kept[3]], "{what}: after the set-ups");
+            // a set-up that starts the hidden state afresh
+            instance.setup_again(&model, desc.num_terminals, 300.0, true)?;
+            assert_eq!(eval(), kept[0], "{what}: after a set-up that starts afresh");
+            if name == "pv" {
+                let step = instance.real_opvar(&model, desc.opvar_id("o_p_step"));
+                assert_eq!(step, 3.0, "{what}: p_step in the last evaluation");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The functions of the module `pl` of [`const_function_loop`]: each has a loop whose
+/// statement reads an argument of the function
+const LOOP_FUNCTIONS: &str = r#"`include "disciplines.vams"
+module pl(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer n = 4;
+    (* type = "instance" *) parameter integer ni = 2;
+    analog function real ffor;
+        input x, count;
+        real x;
+        integer count;
+        integer i;
+        begin
+            ffor = 0.0;
+            for (i = 0; i < count; i = i + 1)
+                ffor = ffor + x;
+        end
+    endfunction
+    analog function real fwhile;
+        input x, count;
+        real x;
+        integer count;
+        integer i;
+        begin
+            fwhile = 0.0;
+            i = 0;
+            while (i < count) begin
+                fwhile = fwhile + x;
+                i = i + 1;
+            end
+        end
+    endfunction
+    analog function real frepeat;
+        input x, count;
+        real x;
+        integer count;
+        begin
+            frepeat = 0.0;
+            repeat (count)
+                frepeat = frepeat + x;
+        end
+    endfunction
+    // a loop in a loop, and the three kinds in each other
+    analog function real fnest2;
+        input x, count;
+        real x;
+        integer count;
+        integer i, j;
+        begin
+            fnest2 = 0.0;
+            for (i = 0; i < count; i = i + 1)
+                for (j = 0; j < count; j = j + 1)
+                    fnest2 = fnest2 + x;
+        end
+    endfunction
+    analog function real fnest3;
+        input x, count;
+        real x;
+        integer count;
+        integer i, j;
+        begin
+            fnest3 = 0.0;
+            for (i = 0; i < count; i = i + 1) begin
+                j = 0;
+                while (j < count) begin
+                    repeat (count)
+                        fnest3 = fnest3 + x;
+                    j = j + 1;
+                end
+            end
+        end
+    endfunction
+    // the count is a parameter that the function reads
+    analog function real fparam;
+        input x;
+        real x;
+        integer i;
+        begin
+            fparam = 0.0;
+            for (i = 0; i < n; i = i + 1)
+                fparam = fparam + x;
+        end
+    endfunction
+    // with a variable of the function that has an initial value
+    analog function real fvar;
+        input x, count;
+        real x;
+        integer count;
+        integer i;
+        real acc = 100.0;
+        begin
+            for (i = 0; i < count; i = i + 1)
+                acc = acc + x;
+            fvar = acc;
+        end
+    endfunction
+    // left with a break statement
+    analog function real fbreak;
+        input x, count;
+        real x;
+        integer count;
+        integer i;
+        begin
+            fbreak = 0.0;
+            for (i = 0; i < 1000; i = i + 1) begin
+                if (i == count)
+                    break;
+                fbreak = fbreak + x;
+            end
+        end
+    endfunction
+    // left with a return statement, with a value
+    analog function real fret;
+        input x, count;
+        real x;
+        integer count;
+        integer i;
+        begin
+            fret = 0.0;
+            for (i = 0; i < 1000; i = i + 1) begin
+                if (i == count)
+                    return fret + 0.5;
+                fret = fret + x;
+            end
+        end
+    endfunction
+    // a product: each pass reads what the pass before left
+    analog function real fpow;
+        input x, count;
+        real x;
+        integer count;
+        integer i;
+        begin
+            fpow = 1.0;
+            for (i = 0; i < count; i = i + 1)
+                fpow = fpow * x;
+        end
+    endfunction
+    // a function that calls two of them
+    analog function real fboth;
+        input x, count;
+        real x;
+        integer count;
+        fboth = ffor(x, count) + 2.0 * fwhile(x, count);
+    endfunction
+"#;
+
+/// The parameters of the model of `pl` whose default value calls the functions: the name
+/// and the default value
+const LOOP_PARAMS: [(&str, &str); 31] = [
+    ("p_for0", "ffor(1.5, 0)"),
+    ("p_for1", "ffor(1.5, 1)"),
+    ("p_for2", "ffor(1.5, 2)"),
+    ("p_for10", "ffor(1.5, 10)"),
+    ("p_for1000", "ffor(0.5, 1000)"),
+    ("p_while0", "fwhile(1.5, 0)"),
+    ("p_while1", "fwhile(1.5, 1)"),
+    ("p_while2", "fwhile(1.5, 2)"),
+    ("p_while10", "fwhile(1.5, 10)"),
+    ("p_while1000", "fwhile(0.5, 1000)"),
+    ("p_repeat0", "frepeat(1.5, 0)"),
+    ("p_repeat1", "frepeat(1.5, 1)"),
+    ("p_repeat2", "frepeat(1.5, 2)"),
+    ("p_repeat10", "frepeat(1.5, 10)"),
+    ("p_repeat1000", "frepeat(0.5, 1000)"),
+    ("p_nest2", "fnest2(1.0, 10)"),
+    ("p_nest2k", "fnest2(0.5, 1000)"),
+    ("p_nest3", "fnest3(1.0, 10)"),
+    ("p_nest3b", "fnest3(0.5, 2)"),
+    // the count is a parameter: read by the function, and as an argument
+    ("p_param", "fparam(1.5)"),
+    ("p_for_n", "ffor(1.0, n)"),
+    ("p_while_n", "fwhile(2.0, n)"),
+    ("p_repeat_n", "frepeat(2.0, n)"),
+    ("p_var", "fvar(1.0, 3)"),
+    ("p_var2", "fvar(1.0, 3) + fvar(1.0, 2)"),
+    ("p_break", "fbreak(1.0, 7)"),
+    ("p_pow", "fpow(2.0, 10)"),
+    ("p_pow1000", "fpow(2.0, 1000)"),
+    ("p_both", "fboth(1.0, 10)"),
+    // follows the instance
+    ("p_follow", "ffor(2.0, ni)"),
+    ("p_last", "ffor(1.5, 2)"),
+];
+
+const LOOP_DECLS: &str = r#"    parameter integer p_intp = ffor(1.0, 1000);
+    parameter real p_arrp[0:1] = '{ffor(1.0, 3), frepeat(1.0, 5)};
+    localparam real l_for = ffor(1.5, 10);
+    (* type = "instance" *) parameter real i_for = ffor(1.0, ni);
+    localparam real l_break = fbreak(1.0, 7);
+    (* type = "instance" *) parameter real i_break = fbreak(2.0, ni);
+    localparam real l_ret = fret(1.0, 7);
+    (* type = "instance" *) parameter real i_ret = fret(2.0, ni);
+    parameter real p_ret = fret(1.0, n);
+    parameter real p_bound = 20.0 from [ffor(1.5, 10):inf);
+    parameter real p_excl = 1.0 exclude fwhile(0.5, 1000);
+    (* desc = "p_intp" *) integer o_p_intp;
+    (* desc = "p_arrp[0]" *) real o_p_arrp0;
+    (* desc = "p_arrp[1]" *) real o_p_arrp1;
+    (* desc = "l_for" *) real o_l_for;
+    (* desc = "i_for" *) real o_i_for;
+    (* desc = "l_break" *) real o_l_break;
+    (* desc = "i_break" *) real o_i_break;
+    (* desc = "l_ret" *) real o_l_ret;
+    (* desc = "i_ret" *) real o_i_ret;
+    (* desc = "p_ret" *) real o_p_ret;
+"#;
+
+fn loop_source() -> String {
+    let mut src = String::from(LOOP_FUNCTIONS);
+    for (name, value) in LOOP_PARAMS {
+        src += &format!("    parameter real {name} = {value};\n");
+    }
+    src += LOOP_DECLS;
+    for (name, _) in LOOP_PARAMS {
+        src += &format!("    (* desc = \"{name}\" *) real o_{name};\n");
+    }
+    src += "    analog begin\n";
+    for (name, _) in LOOP_PARAMS {
+        src += &format!("        o_{name} = {name};\n");
+    }
+    src += "        o_p_intp = p_intp;\n        o_p_arrp0 = p_arrp[0];\n        o_p_arrp1 = p_arrp[1];\n        o_l_for = l_for;\n        o_i_for = i_for;\n        o_l_break = l_break;\n        o_i_break = i_break;\n        o_l_ret = l_ret;\n        o_i_ret = i_ret;\n        o_p_ret = p_ret;\n";
+    src + "        I(a, b) <+ n * V(a, b);\n    end\nendmodule\n"
+}
+
+/// The value of the real parameter `name` of `pl` with `n` of the model and `ni` as the
+/// instance has it
+fn loop_value(name: &str, n: i32, ni: i32) -> f64 {
+    let (n, ni) = (f64::from(n), f64::from(ni));
+    match name {
+        "p_for0" | "p_while0" | "p_repeat0" => 0.0,
+        "p_for1" | "p_while1" | "p_repeat1" => 1.5,
+        "p_for2" | "p_while2" | "p_repeat2" | "p_last" | "p_arrp0" => 3.0,
+        "p_for10" | "p_while10" | "p_repeat10" | "l_for" => 15.0,
+        "p_for1000" | "p_while1000" | "p_repeat1000" => 500.0,
+        "p_nest2" => 100.0,
+        "p_nest2k" => 500000.0,
+        "p_nest3" => 1000.0,
+        "p_nest3b" => 4.0,
+        "p_param" => 1.5 * n,
+        "p_for_n" => n,
+        "p_while_n" | "p_repeat_n" => 2.0 * n,
+        "p_var" => 103.0,
+        "p_var2" => 205.0,
+        "p_break" => 7.0,
+        "p_pow" => 1024.0,
+        "p_pow1000" => 2f64.powi(1000),
+        "p_both" => 30.0,
+        "p_follow" => 2.0 * ni,
+        "p_arrp1" => 5.0,
+        "i_for" => ni,
+        "l_break" => 7.0,
+        "i_break" => 2.0 * ni,
+        "l_ret" => 7.5,
+        // 1000 passes end the loop before the return statement is reached
+        "i_ret" => 2.0 * ni + if ni < 1000.0 { 0.5 } else { 0.0 },
+        "p_ret" => n + if n < 1000.0 { 0.5 } else { 0.0 },
+        _ => unreachable!("{name}"),
+    }
+}
+
+/// The value of a parameter may call an analog function with a loop whose statement reads
+/// an argument of the function: `for`, `while` and `repeat` with 0, 1, 2, 10 and 1000
+/// passes, a loop in a loop (10 times 10 and 1000 times 1000 passes) and the three kinds
+/// in each other, a count that is a parameter (read by the function and given as an
+/// argument: 0, 1, 4 and 1000 on the line of the model), a loop that a break statement
+/// or a return statement leaves (also in a parameter of the instance and in a local
+/// parameter, where the compiler of record ended with a panic for any jump statement of
+/// a called function), one that adds to a variable of the function which has an initial value, a
+/// product, and a function that calls two functions with loops; in a default value of the
+/// model and of the instance, of an integer and of an array, in a local parameter, in a
+/// bound and as a value that is excluded. With `-s` and without, for the model and for
+/// three instances of it. (The compiler of record, commit c024c366, ended with a panic for
+/// such a call: what the loop read of the function was a value that nothing defined.)
+pub fn const_function_loop() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [true, false] {
+        let root_file = dir.join(format!("openvaf_param_const_function_loop_{compact}.va"));
+        std::fs::write(&root_file, loop_source())?;
+        let desc = module(compile_and_load_modules(&root_file, compact), "pl");
+
+        for n in [None, Some(0), Some(1), Some(1000)] {
+            let given: Vec<_> = n.iter().map(|&n| ("n", Int(n))).collect();
+            let model = model_with(desc, &given)?;
+            let n = n.unwrap_or(4);
+            let what = format!("compact={compact} n={n}");
+            for (name, _) in LOOP_PARAMS {
+                // the model has what its own ni gives
+                let val = model.real_param(desc.param_id(name));
+                assert_eq!(val, loop_value(name, n, 2), "{what}, the model: {name}");
+            }
+            assert_eq!(model.int_param(desc.param_id("p_intp")), 1000, "{what}, the model");
+            assert_eq!(model.real_array_param(desc.param_id("p_arrp")), [3.0, 5.0], "{what}");
+            assert_eq!(model.real_param(desc.param_id("i_for")), 2.0, "{what}, the model");
+
+            for ni in [Some(3), None, Some(1000), Some(0)] {
+                let given: Vec<_> = ni.iter().map(|&ni| ("ni", Int(ni))).collect();
+                let (instance, _sim) = instance_with(&model, &given)?;
+                let ni = ni.unwrap_or(2);
+                let what = format!("{what} ni={ni}");
+                let real =
+                    |name: &str| instance.real_opvar(&model, desc.opvar_id(&format!("o_{name}")));
+                for (name, _) in LOOP_PARAMS {
+                    assert_eq!(real(name), loop_value(name, n, ni), "{what}: {name}");
+                }
+                for name in ["p_arrp0", "p_arrp1", "l_for", "i_for"] {
+                    assert_eq!(real(name), loop_value(name, n, ni), "{what}: {name}");
+                }
+                // a jump statement in a parameter of the instance and in a local parameter
+                for name in ["l_break", "i_break", "l_ret", "i_ret", "p_ret"] {
+                    assert_eq!(real(name), loop_value(name, n, ni), "{what}: {name}");
+                }
+                let intp = instance.int_opvar(&model, desc.opvar_id("o_p_intp"));
+                assert_eq!(intp, 1000, "{what}: p_intp");
+                for name in ["p_follow", "i_for"] {
+                    let val = instance.real_param(&model, desc.param_id(name));
+                    assert_eq!(val, Some(loop_value(name, n, ni)), "{what}: {name}");
+                }
+            }
+        }
+
+        // The ranges: p_bound from [15:inf) and p_excl exclude 500
+        for (param, val, expected) in [
+            ("p_bound", 14.5, true),
+            ("p_bound", 15.0, false),
+            ("p_bound", 1e3, false),
+            ("p_excl", 500.0, true),
+            ("p_excl", 499.5, false),
+            ("p_excl", 0.5, false),
+        ] {
+            let res = model_with(desc, &[(param, Real(val))]);
+            let refused = match res {
+                Ok(_) => false,
+                Err(err) => {
+                    let expected =
+                        format!("value supplied for parameter '{param}' is out of bounds");
+                    let msg = format!("{err:?}");
+                    assert!(msg.contains(&expected), "compact={compact} {param}={val}: {msg}");
+                    true
+                }
+            };
+            assert_eq!(refused, expected, "compact={compact}: {param}={val} is refused");
+        }
+    }
+    Ok(())
+}
+
+/// The statement of the function `f1` of [`const_function_fatal`], in which `$fatal`
+/// always runs: as the first statement, as the last one, and under a condition that the
+/// argument of the call, 1.0, makes true
+const ALWAYS_FATAL: [&str; 3] = [
+    "begin $fatal(0, \"no\"); f1 = x; end",
+    "begin f1 = x; $fatal(0, \"no\"); end",
+    "begin if (x > 0.0) $fatal(0, \"no\"); f1 = x; end",
+];
+
+/// `$fatal` under a condition that a parameter decides, in a function that a parameter of
+/// the model calls: the module `pfm`
+const FATAL_MODEL: &str = r#"`include "disciplines.vams"
+module pfm(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real q = 3.0;
+    analog function real g;
+        input x;
+        real x;
+        begin
+            if (q > 5.0)
+                $fatal(0, "q is %g", q);
+            g = 2.0 * x;
+        end
+    endfunction
+    analog function real ga;
+        input x;
+        real x;
+        begin
+            if (x > 5.0)
+                $fatal(0, "x is %g", x);
+            ga = 2.0 * x;
+        end
+    endfunction
+    parameter real pm = g(1.0);
+    parameter real pa = ga(q);
+    parameter real pn = ga(-1.0);
+    parameter real pb = 4.0 from [g(1.0):inf);
+    (* desc = "pm" *) real o_pm;
+    (* desc = "pa" *) real o_pa;
+    (* desc = "pn" *) real o_pn;
+    analog begin
+        o_pm = pm;
+        o_pa = pa;
+        o_pn = pn;
+        I(a, b) <+ pb * V(a, b);
+    end
+endmodule
+"#;
+
+/// The same in a function that a parameter of the instance, a local parameter and a
+/// parameter of the model that follows the instance call: the module `pfi`
+const FATAL_INSTANCE: &str = r#"`include "disciplines.vams"
+module pfi(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real q = 3.0;
+    (* type = "instance" *) parameter real qi = 2.0;
+    analog function real g;
+        input x;
+        real x;
+        begin
+            if (q > 5.0)
+                $fatal(0, "q is %g", q);
+            g = 2.0 * x;
+        end
+    endfunction
+    analog function real gi;
+        input x;
+        real x;
+        begin
+            if (qi > 5.0)
+                $fatal(0, "qi is %g", qi);
+            gi = 2.0 * x;
+        end
+    endfunction
+    (* type = "instance" *) parameter real pi = g(1.5);
+    localparam real pl = g(2.5);
+    (* type = "instance" *) parameter real pii = gi(1.5);
+    localparam real pli = gi(2.5);
+    parameter real pf = gi(3.5);
+    (* desc = "pi" *) real o_pi;
+    (* desc = "pl" *) real o_pl;
+    (* desc = "pii" *) real o_pii;
+    (* desc = "pli" *) real o_pli;
+    (* desc = "pf" *) real o_pf;
+    analog begin
+        o_pi = pi;
+        o_pl = pl;
+        o_pii = pii;
+        o_pli = pli;
+        o_pf = pf;
+        I(a, b) <+ q * V(a, b);
+    end
+endmodule
+"#;
+
+/// The places of [`CONST_REFUSED_PLACES`] in which the call is the default value of a
+/// parameter that the simulator can give
+const FATAL_DEFAULT_PLACES: [usize; 5] = [0, 1, 2, 3, 11];
+
+/// `$fatal` that always runs in an analog function that a parameter calls, itself or
+/// through 2 and 39 further functions, with `-s` and without, in every place of
+/// [`CONST_REFUSED_PLACES`]. In a bound of a range, in a value or a range that is
+/// excluded and in the value of a local parameter it is an error of the compiler for the
+/// parameter, as no value could pass: the source is refused without a panic and without a
+/// file beside the source. The error is found in the compiled set-up, so the source itself
+/// has no diagnostic. (The message, which names the parameter and `$fatal`, is in the test
+/// `cli::fatal_in_param` of the driver.) In the default value of a parameter that can be
+/// given ([`FATAL_DEFAULT_PLACES`]) the source compiles, without a message: the parameter
+/// has to be given ([`const_function_fatal_default`]). (The compiler of record, commit
+/// c024c366, ended with a panic in every place.)
+///
+/// `$fatal` under a condition that a parameter decides compiles, and the set-up ends with
+/// it where the condition holds: the set-up of the model for a parameter of the model (as
+/// before) and for a local parameter that reads the model only (`pl`), and the set-up of
+/// the instance for a parameter of the instance, a local parameter and a parameter of the
+/// model that follows the instance (for these the compiler of record ended with a panic;
+/// see [`const_function_fatal_places`]).
+pub fn const_function_fatal() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for compact in [true, false] {
+        for (n, body) in ALWAYS_FATAL.iter().enumerate() {
+            for len in [1, 3, 40] {
+                let call = format!("f{len}(1.0)");
+                for (m, (decl, used)) in CONST_REFUSED_PLACES.iter().enumerate() {
+                    let decl = decl.replace('E', &call);
+                    let src = format!(
+                        "`include \"disciplines.vams\"\nmodule m(a, b, c);\n    inout a, b, c;\n    electrical a, b, c;\n    parameter real q = 3.0;\n{}    {decl}\n    analog begin\n        I(a, b) <+ {used} * V(a, b);\n        I(c, b) <+ V(c, b);\n    end\nendmodule\n",
+                        function_chain(len, body)
+                    );
+                    let stem =
+                        format!("openvaf_param_const_function_fatal_{n}_{len}_{m}_{compact}");
+                    let (outcome, diagnostics, left) = outcome_of(&dir, &stem, &src, compact)?;
+                    count += 1;
+                    // a default value compiles, to the library and nothing else
+                    let as_expected = if FATAL_DEFAULT_PLACES.contains(&m) {
+                        outcome.as_deref() == Some("compiled") && left == [format!("{stem}.osdi")]
+                    } else {
+                        outcome.is_none() && left.is_empty()
+                    };
+                    if !as_expected || !diagnostics.is_empty() {
+                        let mode = if compact { "" } else { " (-s)" };
+                        let outcome = outcome.unwrap_or_else(|| "refused".to_owned());
+                        wrong.push(format!(
+                            "`{body}` `{decl}` through {len}{mode}: {outcome}, left {left:?}, diagnostics: {diagnostics}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} sources are not refused, or for a default value compiled, without a diagnostic of the source:\n{}",
+        wrong.len(),
+        wrong.iter().take(30).cloned().collect::<Vec<_>>().join("\n")
+    );
+
+    const FATAL: &str = "Verilog-A $fatal was called";
+    for compact in [true, false] {
+        // a parameter of the model: the set-up of the model ends with $fatal for q > 5
+        let root_file = dir.join(format!("openvaf_param_const_function_fatal_model_{compact}.va"));
+        std::fs::write(&root_file, FATAL_MODEL)?;
+        let desc = module(compile_and_load_modules(&root_file, compact), "pfm");
+        for q in [None, Some(5.0), Some(-2.0)] {
+            let given: Vec<_> = q.iter().map(|&q| ("q", Real(q))).collect();
+            let model = model_with(desc, &given)?;
+            let q = q.unwrap_or(3.0);
+            let (instance, _sim) = instance_with(&model, &[])?;
+            let read = |name: &str| instance.real_opvar(&model, desc.opvar_id(name));
+            assert_eq!(
+                [read("o_pm"), read("o_pa"), read("o_pn")],
+                [2.0, 2.0 * q, -2.0],
+                "compact={compact} q={q}"
+            );
+        }
+        // what the set-up ends with: `Some(true)` if that is `expected`
+        let ends_with = |err: Option<mini_harness::Failed>, expected: &str| {
+            err.map(|err| format!("{err:?}").contains(expected))
+        };
+        for q in [5.5, 7.0, 1e6] {
+            let err = model_with(desc, &[("q", Real(q))]).err();
+            assert_eq!(ends_with(err, FATAL), Some(true), "compact={compact} q={q}: the set-up");
+        }
+        // the range of pb is [2:inf) where the set-up goes on
+        let err = model_with(desc, &[("pb", Real(1.5))]).err();
+        let expected = "value supplied for parameter 'pb' is out of bounds";
+        assert_eq!(ends_with(err, expected), Some(true), "compact={compact}");
+
+        // of the instance: the set-up of the instance ends with $fatal for qi > 5
+        let root_file =
+            dir.join(format!("openvaf_param_const_function_fatal_instance_{compact}.va"));
+        std::fs::write(&root_file, FATAL_INSTANCE)?;
+        let desc = module(compile_and_load_modules(&root_file, compact), "pfi");
+        let model = model_with(desc, &[])?;
+        for qi in [None, Some(5.0), Some(-2.0)] {
+            let given: Vec<_> = qi.iter().map(|&qi| ("qi", Real(qi))).collect();
+            let (instance, _sim) = instance_with(&model, &given)?;
+            let read = |name: &str| instance.real_opvar(&model, desc.opvar_id(name));
+            assert_eq!(
+                [read("o_pi"), read("o_pl"), read("o_pii"), read("o_pli"), read("o_pf")],
+                [3.0, 5.0, 3.0, 5.0, 7.0],
+                "compact={compact} qi={qi:?}"
+            );
+        }
+        for qi in [5.5, 7.0, 1e6] {
+            let err = instance_with(&model, &[("qi", Real(qi))]).err();
+            assert_eq!(ends_with(err, FATAL), Some(true), "compact={compact} qi={qi}: the set-up");
+        }
+        // pl reads the model only: the set-up of the model ends with its `$fatal`
+        let err = model_with(desc, &[("q", Real(7.0))]).err();
+        assert_eq!(ends_with(err, FATAL), Some(true), "compact={compact} q=7: the model");
+    }
+    Ok(())
+}
+
+/// The modules of [`follows_function_more`]. `pj`: pairs of parameters of the model,
+/// `d_<case>` with a read written in the parameter itself and `f_<case>` with the same
+/// read in an analog function that the parameter calls, for strings and an output
+/// argument. `pj2`: a function of the same name as
+/// one of `pj`, which reads a parameter of the model only. `pj_top`: an instance of
+/// `pj_leaf`, whose parameters are those of the module above it.
+const FOLLOW_MORE: &str = r#"`include "disciplines.vams"
+module pj(a, b);
+    inout a, b;
+    electrical a, b;
+    (* type = "instance" *) parameter real qi = 2.0;
+    (* type = "instance" *) parameter string si = "one";
+    parameter real g = 3.0;
+    // a string that the function compares
+    analog function real fcmp;
+        input x;
+        real x;
+        fcmp = (si == "two") ? 10.0 * x : x;
+    endfunction
+    parameter real d_cmp = (si == "two") ? 10.0 * g : g;
+    parameter real f_cmp = fcmp(g);
+    analog function integer fcmp_i;
+        input n;
+        integer n;
+        fcmp_i = (si == "two") ? n : -n;
+    endfunction
+    parameter integer d_cmp_i = (si == "two") ? 4 : -4;
+    parameter integer f_cmp_i = fcmp_i(4);
+    // a function whose value is a string
+    analog function string fsize;
+        input x;
+        real x;
+        fsize = (qi > x) ? "big" : "small";
+    endfunction
+    parameter string d_size = (qi > 3.0) ? "big" : "small";
+    parameter string f_size = fsize(3.0);
+    analog function string fname;
+        input x;
+        real x;
+        fname = si;
+    endfunction
+    parameter string d_name = si;
+    parameter string f_name = fname(0.0);
+    // a string parameter
+    analog function real fe;
+        input x;
+        real x;
+        fe = x * qi;
+    endfunction
+    parameter string d_str = (g * qi > 10.0) ? "big" : "small";
+    parameter string f_str = (fe(g) > 10.0) ? "big" : "small";
+    // a function with an output argument
+    analog function real fo;
+        input x;
+        output y;
+        real x, y;
+        begin
+            y = x * qi;
+            fo = y + 1.0;
+        end
+    endfunction
+    analog function real fw;
+        input x;
+        real x;
+        fw = fo(x, fw);
+    endfunction
+    parameter real d_out = g * qi + 1.0;
+    parameter real f_out = fw(g);
+    (* desc = "d_cmp" *) real o_d_cmp;
+    (* desc = "f_cmp" *) real o_f_cmp;
+    (* desc = "d_cmp_i" *) integer o_d_cmp_i;
+    (* desc = "f_cmp_i" *) integer o_f_cmp_i;
+    (* desc = "d_size" *) string o_d_size;
+    (* desc = "f_size" *) string o_f_size;
+    (* desc = "d_name" *) string o_d_name;
+    (* desc = "f_name" *) string o_f_name;
+    (* desc = "d_str" *) string o_d_str;
+    (* desc = "f_str" *) string o_f_str;
+    (* desc = "d_out" *) real o_d_out;
+    (* desc = "f_out" *) real o_f_out;
+    analog begin
+        o_d_cmp = d_cmp;
+        o_f_cmp = f_cmp;
+        o_d_cmp_i = d_cmp_i;
+        o_f_cmp_i = f_cmp_i;
+        o_d_size = d_size;
+        o_f_size = f_size;
+        o_d_name = d_name;
+        o_f_name = f_name;
+        o_d_str = d_str;
+        o_f_str = f_str;
+        o_d_out = d_out;
+        o_f_out = f_out;
+        I(a, b) <+ g * V(a, b);
+    end
+endmodule
+
+module pj2(a, b);
+    inout a, b;
+    electrical a, b;
+    (* type = "instance" *) parameter real qi = 2.0;
+    parameter real g = 3.0;
+    analog function real fe;
+        input x;
+        real x;
+        fe = x * g;
+    endfunction
+    parameter real f_mul = fe(2.0);
+    (* desc = "f_mul" *) real o_f_mul;
+    analog begin
+        o_f_mul = f_mul;
+        I(a, b) <+ qi * V(a, b);
+    end
+endmodule
+
+module pj_leaf(a, b);
+    inout a, b;
+    electrical a, b;
+    (* type = "instance" *) parameter real qi = 2.0;
+    parameter real g = 3.0;
+    analog function real fe;
+        input x;
+        real x;
+        fe = x * qi;
+    endfunction
+    parameter real d_mul = g * qi;
+    parameter real f_mul = fe(g);
+    analog I(a, b) <+ (d_mul + f_mul) * V(a, b);
+endmodule
+
+module pj_top(a, b);
+    inout a, b;
+    electrical a, b;
+    pj_leaf x1(a, b);
+endmodule
+"#;
+
+/// What [`follows_function`] does not hold of a parameter of the model that calls an
+/// analog function which reads a parameter of the instance: each `f_<case>` beside its
+/// `d_<case>`, for two instances of one model (`qi = 5` and `si = "two"`, and neither), with
+/// `-s` and without. A string that the function compares, for a real and for an integer; a
+/// function whose value is a string; a string parameter; a function with an output
+/// argument; a function of the same name in another module of the file, which reads a
+/// parameter of the model only and does not make its parameter follow; and the module of
+/// an instance, whose parameters are those of the module above it.
+pub fn follows_function_more() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [true, false] {
+        let root_file =
+            dir.join(format!("openvaf_param_dependence_follows_function_more_{compact}.va"));
+        std::fs::write(&root_file, FOLLOW_MORE)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc = module(libs, "pj");
+        let model = model_with(desc, &[])?;
+        // (what the instance is given, cmp, cmp_i, size, name, str, out)
+        let sets: [(&[(&str, Val)], f64, i32, &str, &str, &str, f64); 2] = [
+            (&[("qi", Real(5.0)), ("si", Str(c"two"))], 30.0, 4, "big", "two", "big", 16.0),
+            (&[], 3.0, -4, "small", "one", "small", 7.0),
+        ];
+        let instances = sets
+            .iter()
+            .map(|set| instance_with(&model, set.0).map(|(instance, _)| instance))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (n, (set, instance)) in sets.iter().zip(&instances).enumerate() {
+            let what = format!("compact={compact}, instance {n}");
+            let &(_, cmp, cmp_i, size, name, str, out) = set;
+            for (case, expected) in [("cmp", cmp), ("out", out)] {
+                for param in [format!("d_{case}"), format!("f_{case}")] {
+                    assert_real(&what, instance, &model, &param, expected);
+                }
+            }
+            for param in ["d_cmp_i", "f_cmp_i"] {
+                assert_int(&what, instance, &model, param, cmp_i);
+            }
+            for (case, expected) in [("size", size), ("name", name), ("str", str)] {
+                for param in [format!("d_{case}"), format!("f_{case}")] {
+                    assert_str(&what, instance, &model, &param, expected);
+                }
+            }
+        }
+
+        // a function of the same name that reads a parameter of the model only
+        let desc = module(libs, "pj2");
+        let model = model_with(desc, &[])?;
+        let (instance, _sim) = instance_with(&model, &[("qi", Real(5.0))])?;
+        let read = instance.real_opvar(&model, desc.opvar_id("o_f_mul"));
+        assert_eq!(read, 6.0, "compact={compact}: pj2");
+        assert_eq!(instance.real_param(&model, desc.param_id("f_mul")), None, "compact={compact}");
+
+        // the module of an instance
+        let desc = module(libs, "pj_top");
+        let model = model_with(desc, &[])?;
+        for (qi, expected) in [(Some(5.0), 15.0), (None, 6.0), (Some(0.25), 0.75)] {
+            let given: Vec<_> = qi.iter().map(|&qi| ("x1__qi", Real(qi))).collect();
+            let (instance, _sim) = instance_with(&model, &given)?;
+            for param in ["x1__d_mul", "x1__f_mul"] {
+                let val = instance.real_param(&model, desc.param_id(param));
+                assert_eq!(val, Some(expected), "compact={compact}: pj_top, qi={qi:?}, {param}");
+            }
+        }
+        assert_eq!(model.real_param(desc.param_id("x1__f_mul")), 6.0, "compact={compact}");
+    }
+    Ok(())
+}
+
+/// The module `pjv` of [`follows_function_variable`]: pairs of parameters of the model,
+/// `d_<case>` with a read written in the parameter itself and `f_<case>` with the same
+/// read in the initial value of a variable of an analog function that the parameter calls
+const FOLLOW_VARIABLE: &str = r#"`include "disciplines.vams"
+module pjv(a, b);
+    inout a, b;
+    electrical a, b;
+    (* type = "instance" *) parameter real qi = 2.0;
+    parameter real g = 3.0;
+    analog function real fe;
+        input x;
+        real x;
+        fe = x * qi;
+    endfunction
+    // the initial value reads the parameter of the instance
+    analog function real fvar;
+        input x;
+        real x;
+        real t = qi;
+        fvar = x * t;
+    endfunction
+    parameter real d_var = 3.0 * qi;
+    parameter real f_var = fvar(3.0);
+    // it calls a function that reads it
+    analog function real fvar2;
+        input x;
+        real x;
+        real t = fe(2.0);
+        fvar2 = x + t;
+    endfunction
+    parameter real d_var2 = 3.0 + 2.0 * qi;
+    parameter real f_var2 = fvar2(3.0);
+    // it asks whether it is given
+    analog function real fgiven;
+        input x;
+        real x;
+        real t = $param_given(qi) ? 1.0 : 2.0;
+        fgiven = x * t;
+    endfunction
+    parameter real d_given = 3.0 * ($param_given(qi) ? 1.0 : 2.0);
+    parameter real f_given = fgiven(3.0);
+    // a variable of a named block of the function, and one that the function does not use
+    analog function real fblk;
+        input x;
+        real x;
+        begin : blk
+            real t = qi;
+            fblk = x * t + 1.0;
+        end
+    endfunction
+    parameter real d_blk = 3.0 * qi + 1.0;
+    parameter real f_blk = fblk(3.0);
+    analog function real funused;
+        input x;
+        real x;
+        real t = qi;
+        funused = 2.0 * x;
+    endfunction
+    parameter real d_unused = 0.0 * qi + 6.0;
+    parameter real f_unused = funused(3.0);
+    // in a range
+    parameter real d_lim = 0.5 from [0:qi);
+    parameter real f_lim = 0.5 from [0:fvar(1.0));
+    // the initial value reads a parameter of the model only
+    analog function real fvarm;
+        input x;
+        real x;
+        real t = g;
+        fvarm = x * t;
+    endfunction
+    parameter real d_model = 3.0 * g;
+    parameter real f_model = fvarm(3.0);
+    (* desc = "d_var" *) real o_d_var;
+    (* desc = "f_var" *) real o_f_var;
+    (* desc = "d_var2" *) real o_d_var2;
+    (* desc = "f_var2" *) real o_f_var2;
+    (* desc = "d_given" *) real o_d_given;
+    (* desc = "f_given" *) real o_f_given;
+    (* desc = "d_blk" *) real o_d_blk;
+    (* desc = "f_blk" *) real o_f_blk;
+    (* desc = "d_unused" *) real o_d_unused;
+    (* desc = "f_unused" *) real o_f_unused;
+    (* desc = "d_model" *) real o_d_model;
+    (* desc = "f_model" *) real o_f_model;
+    analog begin
+        o_d_var = d_var;
+        o_f_var = f_var;
+        o_d_var2 = d_var2;
+        o_f_var2 = f_var2;
+        o_d_given = d_given;
+        o_f_given = f_given;
+        o_d_blk = d_blk;
+        o_f_blk = f_blk;
+        o_d_unused = d_unused;
+        o_f_unused = f_unused;
+        o_d_model = d_model;
+        o_f_model = f_model;
+        I(a, b) <+ (d_lim + f_lim) * V(a, b);
+    end
+endmodule
+"#;
+
+/// The initial value of a variable of an analog function is computed with the value of
+/// the parameter that calls the function, at each call. So what it reads is read by the
+/// parameter: `real t = qi;` in the function makes a parameter of the model that calls it
+/// follow the instance like `x * qi` in a statement of the function does
+/// ([`follows_function`]), also through a function that the initial value calls, with
+/// `$param_given(qi)`, for a variable of a named block and for one that the function does
+/// not use, and in a range. Each `f_<case>` beside its `d_<case>`, for three instances of
+/// one model (`qi` of 5, of 0.75 and without one) and with `qi` on the line of the model,
+/// with `-s` and without: 15 for an instance with `qi = 5`, where the model has 6. An
+/// initial value that reads a parameter of the model only does not make the parameter
+/// follow. (The compiler of record, commit c024c366, ended with a panic for such a call.)
+pub fn follows_function_variable() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [true, false] {
+        let root_file =
+            dir.join(format!("openvaf_param_dependence_follows_function_variable_{compact}.va"));
+        std::fs::write(&root_file, FOLLOW_VARIABLE)?;
+        let desc = module(compile_and_load_modules(&root_file, compact), "pjv");
+
+        // for the simulator each is a parameter of the model, as its declaration says
+        for param in desc.params() {
+            let name = unsafe { osdi_str(*param.name) };
+            let kind =
+                if ["$mfactor", "qi"].contains(&name) { PARA_KIND_INST } else { PARA_KIND_MODEL };
+            assert_eq!(param.flags & PARA_KIND_MASK, kind, "compact={compact}: {name}");
+        }
+
+        // the values for an instance with `qi` (on its line: `given`) of a model with `model_qi`
+        let check = |model: &OsdiModel, model_qi: Option<f64>, qi: Option<f64>| -> Result<()> {
+            let on_instance: Vec<_> = qi.iter().map(|&qi| ("qi", Real(qi))).collect();
+            let (instance, _sim) = instance_with(model, &on_instance)?;
+            let what = format!("compact={compact}, qi={qi:?} of a model with qi={model_qi:?}");
+            let given = if qi.or(model_qi).is_some() { 1.0 } else { 2.0 };
+            let qi = qi.or(model_qi).unwrap_or(2.0);
+            for (case, expected) in [
+                ("var", 3.0 * qi),
+                ("var2", 3.0 + 2.0 * qi),
+                ("given", 3.0 * given),
+                ("blk", 3.0 * qi + 1.0),
+                ("unused", 6.0),
+            ] {
+                for param in [format!("d_{case}"), format!("f_{case}")] {
+                    let read = instance.real_opvar(model, desc.opvar_id(&format!("o_{param}")));
+                    assert_eq!(read, expected, "{what}: {param}");
+                    assert_real(&what, &instance, model, &param, expected);
+                }
+            }
+            // of the model: one value, and none of the instance
+            for param in ["d_model", "f_model"] {
+                let read = instance.real_opvar(model, desc.opvar_id(&format!("o_{param}")));
+                assert_eq!(read, 9.0, "{what}: {param}");
+                assert_eq!(instance.real_param(model, desc.param_id(param)), None, "{what}");
+            }
+            Ok(())
+        };
+        let model = model_with(desc, &[])?;
+        for qi in [Some(5.0), Some(0.75), None] {
+            check(&model, None, qi)?;
+        }
+        // the model has what its own qi gives
+        assert_eq!(model.real_param(desc.param_id("f_var")), 6.0, "compact={compact}");
+        assert_eq!(model.real_param(desc.param_id("f_var2")), 7.0, "compact={compact}");
+        let model = model_with(desc, &[("qi", Real(4.0))])?;
+        for qi in [None, Some(7.0)] {
+            check(&model, Some(4.0), qi)?;
+        }
+
+        // The ranges d_lim and f_lim, 0.5 from [0:qi): those of the instance
+        for param in ["d_lim", "f_lim"] {
+            for (lim, qi, expected) in [
+                (None, None, false),
+                (None, Some(4.0), false),
+                (None, Some(0.25), true),
+                (None, Some(0.5), true),
+                (Some(2.5), Some(3.0), false),
+                (Some(2.5), None, true),
+                (Some(2.5), Some(2.5), true),
+            ] {
+                let given: Vec<_> = lim.iter().map(|&lim| (param, Real(lim))).collect();
+                let model = model_with(desc, &given)?;
+                let given: Vec<_> = qi.iter().map(|&qi| ("qi", Real(qi))).collect();
+                let refused = match instance_with(&model, &given) {
+                    Ok(_) => false,
+                    Err(err) => {
+                        let msg = format!("{err:?}");
+                        let out_of_bounds =
+                            format!("value supplied for parameter '{param}' is out of bounds");
+                        assert!(msg.contains(&out_of_bounds), "compact={compact} {param}: {msg}");
+                        true
+                    }
+                };
+                assert_eq!(
+                    refused, expected,
+                    "compact={compact}: {param}={lim:?} on the model, qi={qi:?} on the instance"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What a call of the set-up of a model or of an instance did
+#[derive(Debug, Clone, PartialEq)]
+struct SetUp {
+    /// The flags that it returned (`EVAL_RET_FLAG_FATAL`, `_FINISH`, `_STOP`)
+    flags: u32,
+    /// The number of parameters that it reported out of their ranges
+    out_of_range: u32,
+    /// What it passed to `osdi_log`: the level and the text of each message
+    log: Vec<(u32, String)>,
+}
+
+/// The parameters of a line as [`model_with`] and [`instance_with`] take them
+fn reals<'a>(line: &[(&'a str, f64)]) -> Vec<(&'a str, Val)> {
+    line.iter().map(|&(name, val)| (name, Real(val))).collect()
+}
+
+/// What one more set-up of `model` does
+fn set_up_model(model: &OsdiModel) -> SetUp {
+    let mut sim_params = OsdiSimParas {
+        names: &mut ptr::null_mut(),
+        vals: ptr::null_mut(),
+        names_str: &mut ptr::null_mut(),
+        vals_str: ptr::null_mut(),
+    };
+    let mut res = OsdiInitInfo { flags: 0, num_errors: 0, errors: ptr::null_mut(), entity_seed: 0 };
+    record_log();
+    model.descriptor.setup_model(
+        b"foo\0".as_ptr() as *mut c_void,
+        model.data,
+        &mut sim_params,
+        &mut res,
+    );
+    let log = take_log().into_iter().map(|msg| (msg.lvl, msg.msg)).collect();
+    SetUp { flags: res.flags, out_of_range: res.num_errors, log }
+}
+
+/// A model of `desc` with `given` on its line, and what its set-up does
+fn model_set_up(desc: &'static OsdiDescriptor, given: &[(&str, f64)]) -> (OsdiModel, SetUp) {
+    let model = desc.new_model();
+    for &(name, val) in given {
+        model.set_real_param(desc.param_id(name), val);
+    }
+    let set_up = set_up_model(&model);
+    (model, set_up)
+}
+
+/// What the set-up of a new instance of `model` with `given` on its line does
+fn instance_set_up(model: &OsdiModel, given: &[(&str, f64)]) -> SetUp {
+    let desc = model.descriptor;
+    let instance = model.new_instance();
+    for &(name, val) in given {
+        instance.set_real_param(desc.param_id(name), val);
+    }
+    let mut sim_params = OsdiSimParas {
+        names: &mut ptr::null_mut(),
+        vals: ptr::null_mut(),
+        names_str: &mut ptr::null_mut(),
+        vals_str: ptr::null_mut(),
+    };
+    let mut res = OsdiInitInfo {
+        flags: INIT_HIDDEN_STATE,
+        num_errors: 0,
+        errors: ptr::null_mut(),
+        entity_seed: 0,
+    };
+    record_log();
+    desc.setup_instance(
+        b"foo\0".as_ptr() as *mut c_void,
+        instance.data,
+        model.data,
+        300.0,
+        desc.num_terminals,
+        &mut sim_params,
+        &mut res,
+    );
+    let log = take_log().into_iter().map(|msg| (msg.lvl, msg.msg)).collect();
+    SetUp { flags: res.flags, out_of_range: res.num_errors, log }
+}
+
+/// The functions of [`fatal_places_source`]: `ffc` runs `$fatal` for a positive argument,
+/// `ftw` is the same function without it
+const FATAL_PLACE_FUNCTIONS: &str = r#"    analog function real ffc;
+        input x;
+        real x;
+        begin
+            if (x > 0.0)
+                $fatal(0, "x is positive");
+            ffc = x * 2.0;
+        end
+    endfunction
+    analog function real ftw;
+        input x;
+        real x;
+        ftw = x * 2.0;
+    endfunction
+"#;
+
+/// The places of a call of `ffc` in [`fatal_places_source`]: the name of the place, the
+/// parameter that is the argument of the call (`qi` of the instance or `q` of the model),
+/// the declaration of `p` with the call, and its range twin: the function without
+/// `$fatal` and a range that the values of a positive argument break.
+///
+/// `ii`, `im`: a parameter of the instance. `lf`, `lm`: a local parameter. `fd`, `fb`: a
+/// parameter of the model that follows the instance, by its default value and by a bound.
+/// These are kept with the instance. `mm`, `mb`: a parameter of the model that does not
+/// follow, by its default value and by a bound.
+const FATAL_PLACES: [(&str, &str, &str, &str); 8] = [
+    (
+        "ii",
+        "qi",
+        "(* type = \"instance\" *) parameter real p = ffc(qi);",
+        "(* type = \"instance\" *) parameter real p = ftw(qi) from (-inf:0];",
+    ),
+    (
+        "im",
+        "q",
+        "(* type = \"instance\" *) parameter real p = ffc(q);",
+        "(* type = \"instance\" *) parameter real p = ftw(q) from (-inf:0];",
+    ),
+    ("lf", "qi", "localparam real p = ffc(qi);", "localparam real p = ftw(qi) from (-inf:0];"),
+    ("lm", "q", "localparam real p = ffc(q);", "localparam real p = ftw(q) from (-inf:0];"),
+    ("fd", "qi", "parameter real p = ffc(qi);", "parameter real p = ftw(qi) from (-inf:0];"),
+    (
+        "fb",
+        "qi",
+        "parameter real p = -1.0 from (-inf:ffc(qi) + 10.0);",
+        "parameter real p = -1.0 from (-inf:-1.0 - ftw(qi)];",
+    ),
+    ("mm", "q", "parameter real p = ffc(q);", "parameter real p = ftw(q) from (-inf:0];"),
+    (
+        "mb",
+        "q",
+        "parameter real p = -1.0 from (-inf:ffc(q) + 10.0);",
+        "parameter real p = -1.0 from (-inf:-1.0 - ftw(q)];",
+    ),
+];
+
+/// The modules `<place>_<dn|dr>_<f|t>` for the places of [`FATAL_PLACES`]: `dn` with -1 as
+/// the default value of the parameter that is the argument, `dr` with 1, which reaches
+/// `$fatal`; `f` with the call of `ffc`, `t` with the range twin.
+fn fatal_places_source() -> String {
+    let mut src = String::from("`include \"disciplines.vams\"\n");
+    for (place, decides, fatal, twin) in FATAL_PLACES {
+        for (dflt, default) in [("dn", "-1.0"), ("dr", "1.0")] {
+            for (form, decl) in [("f", fatal), ("t", twin)] {
+                let attr = if decides == "qi" { "(* type = \"instance\" *) " } else { "" };
+                src += &format!(
+                    "module {place}_{dflt}_{form}(a, b);\n    inout a, b;\n    electrical a, b;\n{FATAL_PLACE_FUNCTIONS}    {attr}parameter real {decides} = {default};\n    {decl}\n    (* desc = \"p\" *) real o_p;\n    analog begin\n        o_p = p;\n        I(a, b) <+ 1m * V(a, b);\n    end\nendmodule\n\n"
+                );
+            }
+        }
+    }
+    src
+}
+
+/// How a set-up ends
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Ends {
+    /// It returns without a flag, an error or a message
+    Well,
+    /// With `$fatal` of the function `ffc`: the flag and the message
+    Fatal,
+    /// With the parameter `p` out of its range
+    OutOfRange,
+    /// With the local parameter `p` out of its range: a fatal message of its own
+    LocalOutOfRange,
+}
+
+impl Ends {
+    /// Whether `set_up` ended like this
+    fn is(self, set_up: &SetUp) -> bool {
+        let texts: Vec<&str> = set_up.log.iter().map(|(_, text)| text.as_str()).collect();
+        match self {
+            Ends::Well => set_up.flags == 0 && set_up.out_of_range == 0 && texts.is_empty(),
+            Ends::Fatal => {
+                set_up.flags == EVAL_RET_FLAG_FATAL
+                    && set_up.out_of_range == 0
+                    && texts == ["x is positive\n"]
+            }
+            Ends::OutOfRange => set_up.flags == 0 && set_up.out_of_range == 1 && texts.is_empty(),
+            Ends::LocalOutOfRange => {
+                set_up.flags == EVAL_RET_FLAG_FATAL
+                    && set_up.out_of_range == 0
+                    && texts == ["local parameter p is out of bounds\n"]
+            }
+        }
+    }
+}
+
+/// For the module of `place` (`twin`: its range twin) whose deciding parameter is `default`
+/// by default, a model with the line `model` and an instance with the line `instance`: how
+/// the set-up of the model ends, how the set-up of the instance ends, and `p` as the
+/// instance has it.
+///
+/// The argument of the call is `qi` as the instance has it (its line, else the line of the
+/// model, else the default), or `q` of the model. `ffc(x)` is `2 x` and ends with `$fatal`
+/// for `x > 0`; it is called for the default value where `p` is not given, and for a bound
+/// in any case. The twin is refused where `p` (`2 x`, or what is given) is above 0, in a
+/// bound where `x > 0`. A parameter that is kept with the instance is worked out, and
+/// refused, by the set-up of the instance and never by that of the model; one of the model
+/// by the set-up of the model. A local parameter that reads the model only (`lm`) has one
+/// value for the model and all its instances: its `$fatal` ends the set-up of the model
+/// too, which is not what its range twin does.
+fn fatal_place_expected(
+    place: &str,
+    twin: bool,
+    default: f64,
+    model: &[(&str, f64)],
+    instance: &[(&str, f64)],
+) -> (Ends, Ends, f64) {
+    let find = |set: &[(&str, f64)], name: &str| set.iter().find(|it| it.0 == name).map(|it| it.1);
+    let local = matches!(place, "lf" | "lm");
+    let bound = matches!(place, "fb" | "mb");
+    let refuses = match (twin, local) {
+        (false, _) => Ends::Fatal,
+        (true, true) => Ends::LocalOutOfRange,
+        (true, false) => Ends::OutOfRange,
+    };
+    let given = match place {
+        "ii" | "im" => find(instance, "p").or(find(model, "p")),
+        "fd" | "mm" => find(model, "p"),
+        _ => None,
+    };
+    let (of_model, of_instance) = match place {
+        "ii" | "lf" | "fd" | "fb" => {
+            let of_model = find(model, "qi").unwrap_or(default);
+            (of_model, find(instance, "qi").unwrap_or(of_model))
+        }
+        _ => {
+            let q = find(model, "q").unwrap_or(default);
+            (q, q)
+        }
+    };
+    let value = |arg: f64| if bound { -1.0 } else { given.unwrap_or(2.0 * arg) };
+    let refused = |arg: f64| match (twin, bound) {
+        (false, false) => given.is_none() && arg > 0.0,
+        (true, false) => value(arg) > 0.0,
+        (_, true) => arg > 0.0,
+    };
+    if matches!(place, "mm" | "mb") {
+        let ends = if refused(of_model) { refuses } else { Ends::Well };
+        (ends, Ends::Well, value(of_model))
+    } else if place == "lm" && !twin {
+        // one value for the model and all its instances: both set-ups work it out
+        let ends = if refused(of_model) { refuses } else { Ends::Well };
+        (ends, ends, value(of_model))
+    } else {
+        let ends = if refused(of_instance) { refuses } else { Ends::Well };
+        (Ends::Well, ends, value(of_instance))
+    }
+}
+
+/// `$fatal` counts as the range does. A `$fatal` that is reached while a value is worked
+/// out that is kept with the instance (a parameter of the instance, a local parameter, a
+/// parameter of the model that follows the instance: its default value and the bounds of
+/// its range) ends the set-up of the instance that works it out, and only that: the set-up
+/// of the model does not end with it, prints nothing and sets no flag, whatever the line of
+/// the model has, so that a netlist in which no instance reaches the `$fatal` runs. In a
+/// parameter of the model that does not follow, the set-up of the model ends with it, and
+/// so it does in a local parameter that reads parameters of the model only (`lm`): what
+/// reads that one where the model is set up reads one value
+/// ([`const_function_fatal_local`]).
+///
+/// Each place of [`FATAL_PLACES`] beside its range twin, with a default value of the
+/// argument that reaches `$fatal` and with one that does not: the line of the model empty,
+/// with a value that reaches it and with one that does not, and with `p` itself; for each
+/// instances without the argument and with three values of it. The set-up that refuses the
+/// twin is the set-up that ends with `$fatal`, and no other one does, but for `lm`
+/// ([`fatal_place_expected`]). With `-s` and without. (Before, the set-up of the model
+/// ended with `$fatal` as well where the model's own value of the argument reached it; the
+/// compiler of record, commit c024c366, ended with a panic for each of the `f` modules
+/// that are kept with the instance.)
+pub fn const_function_fatal_places() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for compact in [true, false] {
+        let root_file = dir.join(format!("openvaf_param_const_function_fatal_places_{compact}.va"));
+        std::fs::write(&root_file, fatal_places_source())?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        for (place, decides, _, _) in FATAL_PLACES {
+            let mut models: Vec<Vec<(&str, f64)>> =
+                vec![vec![], vec![(decides, 3.0)], vec![(decides, -2.0)]];
+            let mut instances: Vec<Vec<(&str, f64)>> = match decides {
+                "qi" => vec![vec![], vec![("qi", 3.0)], vec![("qi", -3.0)], vec![("qi", 0.5)]],
+                _ => vec![vec![]],
+            };
+            if matches!(place, "ii" | "im" | "fd" | "mm") {
+                models.push(vec![("p", -5.0)]);
+                models.push(vec![(decides, 3.0), ("p", -5.0)]);
+            }
+            if matches!(place, "ii" | "im") {
+                instances.push(vec![("p", -5.0)]);
+            }
+            if place == "ii" {
+                instances.push(vec![("qi", 3.0), ("p", -5.0)]);
+            }
+            for (dflt, default) in [("dn", -1.0), ("dr", 1.0)] {
+                for (form, twin) in [("f", false), ("t", true)] {
+                    let name = format!("{place}_{dflt}_{form}");
+                    let desc = module(libs, &name);
+                    for on_model in &models {
+                        let what = format!("compact={compact} {name} model {on_model:?}");
+                        let (model, set_up) = model_set_up(desc, on_model);
+                        let (ends, _, _) =
+                            fatal_place_expected(place, twin, default, on_model, &[]);
+                        count += 1;
+                        if !ends.is(&set_up) {
+                            wrong.push(format!(
+                                "{what}: expected {ends:?}, the set-up of the model: {set_up:?}"
+                            ));
+                        }
+                        if ends != Ends::Well || set_up.flags != 0 || set_up.out_of_range != 0 {
+                            // no simulator sets up an instance of such a model
+                            continue;
+                        }
+                        for on_instance in &instances {
+                            let what = format!("{what} instance {on_instance:?}");
+                            let (_, ends, value) =
+                                fatal_place_expected(place, twin, default, on_model, on_instance);
+                            let set_up = instance_set_up(&model, on_instance);
+                            count += 1;
+                            if !ends.is(&set_up) {
+                                wrong.push(format!("{what}: expected {ends:?}, the set-up of the instance: {set_up:?}"));
+                                continue;
+                            }
+                            if ends != Ends::Well {
+                                continue;
+                            }
+                            let (instance, _sim) = instance_with(&model, &reals(on_instance))?;
+                            let read = instance.real_opvar(&model, desc.opvar_id("o_p"));
+                            count += 1;
+                            if read != value {
+                                wrong.push(format!("{what}: p is {read}, expected {value}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} checks are not as expected:\n{}",
+        wrong.len(),
+        wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n")
+    );
+    Ok(())
+}
+
+/// A model line, and for each line of an instance the output variables as its evaluation
+/// has them; `None` where the set-up of the instance ends with `$fatal`
+type ReviewSet = (
+    &'static [(&'static str, f64)],
+    &'static [(&'static [(&'static str, f64)], Option<&'static [(&'static str, f64)]>)],
+);
+
+/// Seven sources of the review of the stage before (its x20 to x23, c13, h11 and x03) with
+/// its expectations: the name, the default value of `qi`, the declarations behind it, the
+/// parameters that have an output variable `o_<name>`, and the sets. `ffc` is that of
+/// [`FATAL_PLACE_FUNCTIONS`]. In every set the set-up of the model returns no fatal flag.
+const FATAL_REVIEW: [(&str, &str, &str, &[&str], &[ReviewSet]); 7] = [
+    (
+        "x20",
+        "-1.0",
+        "(* type = \"instance\" *) parameter real pii = ffc(qi);",
+        &["pii"],
+        &[
+            (&[], &[(&[], Some(&[("o_pii", -2.0)])), (&[("qi", -3.0)], Some(&[("o_pii", -6.0)]))]),
+            (
+                &[("qi", 3.0)],
+                &[
+                    (&[("qi", -1.0)], Some(&[("o_pii", -2.0)])),
+                    (&[("qi", -2.0)], Some(&[("o_pii", -4.0)])),
+                ],
+            ),
+            (&[("qi", 3.0)], &[(&[], None), (&[("qi", -2.0)], Some(&[("o_pii", -4.0)]))]),
+        ],
+    ),
+    (
+        "x21",
+        "-1.0",
+        "localparam real pli = ffc(qi);",
+        &["pli"],
+        &[
+            (&[], &[(&[], Some(&[("o_pli", -2.0)])), (&[("qi", -3.0)], Some(&[("o_pli", -6.0)]))]),
+            (
+                &[("qi", 3.0)],
+                &[
+                    (&[("qi", -1.0)], Some(&[("o_pli", -2.0)])),
+                    (&[("qi", -2.0)], Some(&[("o_pli", -4.0)])),
+                ],
+            ),
+            (&[("qi", 3.0)], &[(&[], None), (&[("qi", -2.0)], Some(&[("o_pli", -4.0)]))]),
+        ],
+    ),
+    (
+        "x22",
+        "-1.0",
+        "parameter real pf = ffc(qi);",
+        &["pf"],
+        &[
+            (&[], &[(&[], Some(&[("o_pf", -2.0)])), (&[("qi", -3.0)], Some(&[("o_pf", -6.0)]))]),
+            (
+                &[("qi", 3.0)],
+                &[
+                    (&[("qi", -1.0)], Some(&[("o_pf", -2.0)])),
+                    (&[("qi", -2.0)], Some(&[("o_pf", -4.0)])),
+                ],
+            ),
+            (&[("qi", 3.0)], &[(&[], None), (&[("qi", -2.0)], Some(&[("o_pf", -4.0)]))]),
+        ],
+    ),
+    (
+        "x23",
+        "-1.0",
+        "parameter real pb = -1.0 from (-inf:ffc(qi) + 10.0);",
+        &["pb"],
+        &[
+            (&[], &[(&[], Some(&[("o_pb", -1.0)])), (&[("qi", -3.0)], Some(&[("o_pb", -1.0)]))]),
+            (
+                &[("qi", 3.0)],
+                &[
+                    (&[("qi", -1.0)], Some(&[("o_pb", -1.0)])),
+                    (&[("qi", -2.0)], Some(&[("o_pb", -1.0)])),
+                ],
+            ),
+            (&[("qi", 3.0)], &[(&[], None), (&[("qi", -2.0)], Some(&[("o_pb", -1.0)]))]),
+        ],
+    ),
+    (
+        "c13",
+        "-1.0",
+        "parameter real p = ffc(qi);",
+        &["p"],
+        &[
+            (&[], &[(&[], Some(&[("o_p", -2.0)])), (&[("qi", -3.0)], Some(&[("o_p", -6.0)]))]),
+            (&[], &[(&[("qi", 3.0)], None), (&[], Some(&[("o_p", -2.0)]))]),
+            (&[("qi", 3.0)], &[(&[], None), (&[("qi", -1.0)], Some(&[("o_p", -2.0)]))]),
+        ],
+    ),
+    (
+        "h11",
+        "1.0",
+        "parameter real p = ffc(qi);",
+        &["p"],
+        &[
+            (
+                &[],
+                &[
+                    (&[("qi", -1.0)], Some(&[("o_p", -2.0)])),
+                    (&[("qi", -3.0)], Some(&[("o_p", -6.0)])),
+                ],
+            ),
+            (&[], &[(&[], None), (&[("qi", -3.0)], Some(&[("o_p", -6.0)]))]),
+        ],
+    ),
+    (
+        "x03",
+        "-1.0",
+        "(* type = \"instance\" *) parameter real pii = ffc(qi);\n    localparam real pli = ffc(qi);",
+        &["pii", "pli"],
+        &[
+            (
+                &[],
+                &[
+                    (&[], Some(&[("o_pii", -2.0), ("o_pli", -2.0)])),
+                    (&[("qi", -3.0)], Some(&[("o_pii", -6.0), ("o_pli", -6.0)])),
+                ],
+            ),
+            (&[], &[(&[("qi", 3.0)], None), (&[], Some(&[("o_pii", -2.0)]))]),
+            (
+                &[("qi", 3.0)],
+                &[(&[("qi", -1.0)], Some(&[("o_pii", -2.0), ("o_pli", -2.0)])), (&[], None)],
+            ),
+        ],
+    ),
+];
+
+/// The sources of [`FATAL_REVIEW`] with the expectations that the review wrote for them: an
+/// instance that gives `qi <= 0` reaches no `$fatal`, whatever the line of the model has
+/// for `qi` and whatever its default value is; the set-up of an instance that works with a
+/// positive `qi` ends with it; the set-up of the model never does. With `-s` and without.
+pub fn const_function_fatal_review() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let mut src = String::from("`include \"disciplines.vams\"\n");
+    for (name, default, decls, params, _) in FATAL_REVIEW {
+        let vars: String =
+            params.iter().map(|p| format!("    (* desc = \"{p}\" *) real o_{p};\n")).collect();
+        let reads: String = params.iter().map(|p| format!("        o_{p} = {p};\n")).collect();
+        src += &format!(
+            "module {name}(a, b);\n    inout a, b;\n    electrical a, b;\n{FATAL_PLACE_FUNCTIONS}    (* type = \"instance\" *) parameter real qi = {default};\n    {decls}\n{vars}    analog begin\n{reads}        I(a, b) <+ 1m * V(a, b);\n    end\nendmodule\n\n"
+        );
+    }
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for compact in [true, false] {
+        let root_file = dir.join(format!("openvaf_param_const_function_fatal_review_{compact}.va"));
+        std::fs::write(&root_file, &src)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        for (name, _, _, _, sets) in FATAL_REVIEW {
+            let desc = module(libs, name);
+            for (n, (on_model, instances)) in sets.iter().enumerate() {
+                let what = format!("compact={compact} {name} set {n}");
+                let (model, set_up) = model_set_up(desc, on_model);
+                count += 1;
+                if !Ends::Well.is(&set_up) {
+                    wrong.push(format!("{what}: the set-up of the model: {set_up:?}"));
+                    continue;
+                }
+                for (on_instance, outputs) in instances.iter() {
+                    let what = format!("{what} instance {on_instance:?}");
+                    let set_up = instance_set_up(&model, on_instance);
+                    let ends = if outputs.is_some() { Ends::Well } else { Ends::Fatal };
+                    count += 1;
+                    if !ends.is(&set_up) {
+                        wrong.push(format!(
+                            "{what}: expected {ends:?}, the set-up of the instance: {set_up:?}"
+                        ));
+                        continue;
+                    }
+                    let Some(outputs) = outputs else { continue };
+                    let (instance, _sim) = instance_with(&model, &reals(on_instance))?;
+                    for &(output, value) in outputs.iter() {
+                        let read = instance.real_opvar(&model, desc.opvar_id(output));
+                        count += 1;
+                        if read != value {
+                            wrong.push(format!("{what}: {output} is {read}, expected {value}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} checks are not as the review expected:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+/// The module `pstop`: parameters of the model that follow the instance, a real, an
+/// integer and a string, and a parameter of the instance, whose functions run `$fatal`
+/// for a positive `qi`; `fstop` in a loop that only `$fatal` leaves before two thousand
+/// million passes. `pr2` and `pcmp` read two of them.
+const FATAL_STOP: &str = r#"`include "disciplines.vams"
+module pstop(a, b);
+    inout a, b;
+    electrical a, b;
+    (* type = "instance" *) parameter real qi = -1.0;
+    analog function real fstop;
+        input x;
+        real x;
+        integer i, n;
+        real s;
+        begin
+            s = 0.0;
+            n = (x > 0.0) ? 2000000000 : 3;
+            for (i = 0; i < n; i = i + 1) begin
+                if (i > 2)
+                    $fatal(0, "pass %d", i);
+                s = s + x;
+            end
+            fstop = s;
+        end
+    endfunction
+    analog function integer fint;
+        input x;
+        real x;
+        begin
+            if (x > 0.0)
+                $fatal(0, "an integer");
+            fint = 7;
+        end
+    endfunction
+    analog function string fstr;
+        input x;
+        real x;
+        begin
+            if (x > 0.0)
+                $fatal(0, "a string");
+            fstr = "seven";
+        end
+    endfunction
+    parameter real pr = fstop(qi);
+    parameter integer pn = fint(qi);
+    parameter string ps = fstr(qi);
+    parameter real pr2 = 10.0 + pr;
+    parameter real pcmp = (ps == "seven") ? 1.0 : 2.0;
+    (* type = "instance" *) parameter real pir = fstop(qi) + 100.0;
+    parameter real pbd = 4.0 from (-inf:fstop(qi) + 100.0);
+    (* desc = "pr" *) real o_pr;
+    (* desc = "pn" *) integer o_pn;
+    (* desc = "ps" *) string o_ps;
+    (* desc = "pr2" *) real o_pr2;
+    (* desc = "pcmp" *) real o_pcmp;
+    (* desc = "pir" *) real o_pir;
+    analog begin
+        o_pr = pr;
+        o_pn = pn;
+        o_ps = ps;
+        o_pr2 = pr2;
+        o_pcmp = pcmp;
+        o_pir = pir;
+        I(a, b) <+ 1m * V(a, b);
+    end
+endmodule
+"#;
+
+/// Where the model is set up, the working out of a value that is kept with the instance
+/// stops at a `$fatal`: the statements behind it do not run, and a loop that only `$fatal`
+/// leaves does not go on. The model's own copy of such a value is then zero, for a string
+/// the empty string, in a new model and in one that was set up before with other values;
+/// what reads it where the model is set up is not worked out either and is zero as well
+/// (`pr2`, `pcmp`; [`const_function_stopped`]. Before, it was worked out from the zero: 10
+/// and 2). So it is where a bound reaches the
+/// `$fatal` (`pbd`), unless the parameter is given: a value that is given stays. The
+/// set-up of the model returns no flag and prints nothing; an instance with a `qi` of its
+/// own that reaches no `$fatal` has its values, and the set-up of one that works with the
+/// `qi` of the model ends with the first `$fatal`. With `-s` and without.
+pub fn const_function_fatal_stops() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [true, false] {
+        let root_file = dir.join(format!("openvaf_param_const_function_fatal_stops_{compact}.va"));
+        std::fs::write(&root_file, FATAL_STOP)?;
+        let desc = module(compile_and_load_modules(&root_file, compact), "pstop");
+        let id = |name: &str| desc.param_id(name);
+        // what the model has for pr, pn, ps, pr2, pcmp and pir
+        let copies = |model: &OsdiModel| {
+            (
+                [model.real_param(id("pr")), model.real_param(id("pr2"))],
+                model.int_param(id("pn")),
+                model.str_param(id("ps")),
+                [model.real_param(id("pcmp")), model.real_param(id("pir"))],
+            )
+        };
+        // what an instance has for them
+        let outputs = |model: &OsdiModel, on_instance: &[(&str, f64)]| -> Result<_> {
+            let (instance, _sim) = instance_with(model, &reals(on_instance))?;
+            let real = |name: &str| instance.real_opvar(model, desc.opvar_id(name));
+            Ok((
+                [real("o_pr"), real("o_pr2")],
+                instance.int_opvar(model, desc.opvar_id("o_pn")),
+                instance.str_opvar(model, desc.opvar_id("o_ps")),
+                [real("o_pcmp"), real("o_pir")],
+            ))
+        };
+
+        // a qi that reaches no $fatal: three passes of the loop
+        let (model, set_up) = model_set_up(desc, &[]);
+        assert!(Ends::Well.is(&set_up), "compact={compact}: {set_up:?}");
+        let expected = ([-3.0, 7.0], 7, "seven", [1.0, 97.0]);
+        assert_eq!(copies(&model), expected, "compact={compact}: the model");
+        assert_eq!(model.real_param(id("pbd")), 4.0, "compact={compact}: the model");
+        assert_eq!(outputs(&model, &[])?, expected, "compact={compact}: an instance");
+
+        // the same model with a qi that reaches it: every copy is zero or empty
+        model.set_real_param(id("qi"), 3.0);
+        let set_up = set_up_model(&model);
+        assert!(Ends::Well.is(&set_up), "compact={compact}: qi=3 on the model: {set_up:?}");
+        let stopped = ([0.0, 0.0], 0, "", [0.0, 0.0]);
+        assert_eq!(copies(&model), stopped, "compact={compact}: the model, set up again");
+        assert_eq!(model.real_param(id("pbd")), 0.0, "compact={compact}: set up again");
+        // and a new model
+        let (model, set_up) = model_set_up(desc, &[("qi", 3.0)]);
+        assert!(Ends::Well.is(&set_up), "compact={compact}: qi=3 on the model: {set_up:?}");
+        assert_eq!(copies(&model), stopped, "compact={compact}: a new model");
+        assert_eq!(model.real_param(id("pbd")), 0.0, "compact={compact}: a new model");
+        // a value that is given stays where its bound reaches $fatal
+        let (given, set_up) = model_set_up(desc, &[("qi", 3.0), ("pbd", 5.0)]);
+        assert!(Ends::Well.is(&set_up), "compact={compact}: qi=3 pbd=5: {set_up:?}");
+        assert_eq!(copies(&given), stopped, "compact={compact}: pbd given");
+        assert_eq!(given.real_param(id("pbd")), 5.0, "compact={compact}: pbd given");
+        assert_eq!(
+            outputs(&model, &[("qi", -2.0)])?,
+            ([-6.0, 4.0], 7, "seven", [1.0, 94.0]),
+            "compact={compact}: an instance with qi=-2 of a model with qi=3"
+        );
+        // an instance that works with the qi of the model, or with a positive one of its own
+        let lines: [&[(&str, f64)]; 2] = [&[], &[("qi", 0.25)]];
+        for on_instance in lines {
+            let set_up = instance_set_up(&model, on_instance);
+            assert_eq!(
+                (set_up.flags, set_up.out_of_range, &set_up.log[..]),
+                (EVAL_RET_FLAG_FATAL, 0, &[(LOG_LVL_FATAL, "pass 3\n".to_owned())][..]),
+                "compact={compact}: the set-up of an instance {on_instance:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The system tasks of [`const_function_tasks`] beside `$fatal`: the name, the statement,
+/// and what a set-up that runs it returns and logs for an argument of 3
+const TASKS: [(&str, &str, u32, Option<(u32, &str)>); 8] = [
+    ("strobe", "$strobe(\"T x is %g\", x);", 0, Some((LOG_LVL_DISPLAY, "T x is 3\n"))),
+    ("display", "$display(\"T x is %g\", x);", 0, Some((LOG_LVL_DISPLAY, "T x is 3\n"))),
+    ("write", "$write(\"T x is %g\", x);", 0, Some((LOG_LVL_DISPLAY, "T x is 3"))),
+    ("warning", "$warning(\"T x is %g\", x);", 0, Some((LOG_LVL_WARN, "T x is 3\n"))),
+    ("error", "$error(\"T x is %g\", x);", 0, Some((LOG_LVL_ERR, "T x is 3\n"))),
+    ("info", "$info(\"T x is %g\", x);", 0, Some((LOG_LVL_INFO, "T x is 3\n"))),
+    ("finish", "$finish;", EVAL_RET_FLAG_FINISH, None),
+    ("stop", "$stop;", EVAL_RET_FLAG_STOP, None),
+];
+
+/// The places of a call of the function with the task: the name, whether the parameter is
+/// kept with the instance, whether `qi` of the instance is the argument (else `q` of the
+/// model), and the declaration
+const TASK_PLACES: [(&str, bool, bool, &str); 7] = [
+    ("ii", true, true, "(* type = \"instance\" *) parameter real p = ft(qi);"),
+    ("lf", true, true, "localparam real p = ft(qi);"),
+    ("fd", true, true, "parameter real p = ft(qi);"),
+    ("fb", true, true, "parameter real p = -1.0 from (-inf:ft(qi) + 10.0);"),
+    ("im", true, false, "(* type = \"instance\" *) parameter real p = ft(q);"),
+    ("mm", false, false, "parameter real p = ft(q);"),
+    // a local parameter that reads the model only: both set-ups work it out
+    ("lm", true, false, "localparam real p = ft(q);"),
+];
+
+/// The other system tasks go the way of `$fatal`: `$strobe`, `$display`, `$write`,
+/// `$warning`, `$error`, `$info`, `$finish` and `$stop` in a function that the value or a
+/// bound of a parameter calls. For a parameter that is kept with the instance the set-up
+/// of each instance that reaches the task prints the message once, or returns the flag of
+/// `$finish` or `$stop`, and the set-up of the model does neither, whatever its line has.
+/// For a parameter of the model that does not follow, the set-up of the model does and
+/// that of an instance does not. For a local parameter that reads the model only (`lm`)
+/// both do, as the compiler of record has it: the set-up of the model works out what the
+/// parameters of the model read, the set-up of each instance what the instance has. The
+/// value is that of the function in each case: the task ends nothing. With `-s` and
+/// without. (Before, the set-up of the model printed and flagged as well, for its own
+/// value of the argument.)
+pub fn const_function_tasks() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let mut src = String::from("`include \"disciplines.vams\"\n");
+    for (task, stmt, _, _) in TASKS {
+        for (place, _, _, decl) in TASK_PLACES {
+            src += &format!(
+                "module tk_{task}_{place}(a, b);\n    inout a, b;\n    electrical a, b;\n    analog function real ft;\n        input x;\n        real x;\n        begin\n            if (x > 0.0)\n                {stmt}\n            ft = x * 2.0;\n        end\n    endfunction\n    parameter real q = -1.0;\n    (* type = \"instance\" *) parameter real qi = -1.0;\n    {decl}\n    (* desc = \"p\" *) real o_p;\n    analog begin\n        o_p = p;\n        I(a, b) <+ 1m * V(a, b);\n    end\nendmodule\n\n"
+            );
+        }
+    }
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for compact in [true, false] {
+        let root_file = dir.join(format!("openvaf_param_const_function_tasks_{compact}.va"));
+        std::fs::write(&root_file, &src)?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        for (task, _, flag, message) in TASKS {
+            // what a set-up does that runs the task, and one that does not
+            let runs = SetUp {
+                flags: flag,
+                out_of_range: 0,
+                log: message.iter().map(|&(lvl, text)| (lvl, text.to_owned())).collect(),
+            };
+            let quiet = SetUp { flags: 0, out_of_range: 0, log: Vec::new() };
+            for (place, of_instance, by_qi, _) in TASK_PLACES {
+                let desc = module(libs, &format!("tk_{task}_{place}"));
+                let decides = if by_qi { "qi" } else { "q" };
+                let models: [&[(&str, f64)]; 2] = [&[], &[(decides, 3.0)]];
+                for on_model in models {
+                    let what = format!("compact={compact} tk_{task}_{place} model {on_model:?}");
+                    let (model, set_up) = model_set_up(desc, on_model);
+                    let of_model = on_model.first().map_or(-1.0, |it| it.1);
+                    let by_model = !of_instance || place == "lm";
+                    let expected = if by_model && of_model > 0.0 { &runs } else { &quiet };
+                    count += 1;
+                    if set_up != *expected {
+                        wrong.push(format!("{what}: the set-up of the model: {set_up:?}"));
+                    }
+                    let lines: &[&[(&str, f64)]] =
+                        if by_qi { &[&[], &[("qi", 3.0)], &[("qi", -3.0)]] } else { &[&[]] };
+                    for on_instance in lines {
+                        let what = format!("{what} instance {on_instance:?}");
+                        let arg = on_instance.first().map_or(of_model, |it| it.1);
+                        let set_up = instance_set_up(&model, on_instance);
+                        let expected = if of_instance && arg > 0.0 { &runs } else { &quiet };
+                        count += 1;
+                        if set_up != *expected {
+                            wrong.push(format!("{what}: the set-up of the instance: {set_up:?}"));
+                        }
+                        let (instance, _sim) = instance_with(&model, &reals(on_instance))?;
+                        let read = instance.real_opvar(&model, desc.opvar_id("o_p"));
+                        let value = if place == "fb" { -1.0 } else { 2.0 * arg };
+                        count += 1;
+                        if read != value {
+                            wrong.push(format!("{what}: p is {read}, expected {value}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} checks are not as expected:\n{}",
+        wrong.len(),
+        wrong.iter().take(40).cloned().collect::<Vec<_>>().join("\n")
+    );
+    Ok(())
+}
+
+/// The modules of [`const_function_fatal_default`]. `need` always runs `$fatal`; in the
+/// twins (`_t`) it runs it under a condition that is always true and that a parameter
+/// decides, so that the compiler does not know. `pneed`: a parameter of the model, with a
+/// parameter in front of it and two behind it. `pneed_i`: a parameter of the instance.
+/// `pneed_f`: a parameter of the model that follows the instance. `pneed_a`: an element of
+/// an array. `ploop`: `$fatal` in the seventh pass of a loop of ten, which the compiler
+/// does not see.
+fn fatal_default_source() -> String {
+    let mut src = String::from("`include \"disciplines.vams\"\n");
+    let modules = [
+        ("pneed", "parameter real p = need(1.0);"),
+        ("pneed_i", "(* type = \"instance\" *) parameter real p = need(1.0);"),
+        ("pneed_f", "parameter real p = qi + need(1.0);"),
+    ];
+    for (name, decl) in modules {
+        for (twin, condition) in [("", ""), ("_t", "if (sure > 0.0)\n                ")] {
+            src += &format!(
+                "module {name}{twin}(a, b);\n    inout a, b;\n    electrical a, b;\n    parameter real sure = 1.0;\n    parameter real before = 2.0;\n    (* type = \"instance\" *) parameter real qi = 1.0;\n    analog function real need;\n        input x;\n        real x;\n        begin\n            {condition}$fatal(0, \"p is not given\");\n            need = x;\n        end\n    endfunction\n    {decl}\n    parameter real after = 3.0 * before;\n    parameter real twice = 2.0 * p;\n    (* desc = \"p\" *) real o_p;\n    (* desc = \"after\" *) real o_after;\n    (* desc = \"twice\" *) real o_twice;\n    analog begin\n        o_p = p;\n        o_after = after;\n        o_twice = twice;\n        I(a, b) <+ 1m * V(a, b);\n    end\nendmodule\n\n"
+            );
+        }
+    }
+    src += r#"module pneed_a(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function real need;
+        input x;
+        real x;
+        begin
+            $fatal(0, "arr is not given");
+            need = x;
+        end
+    endfunction
+    parameter real arr[0:1] = '{1.0, need(1.0)};
+    (* desc = "arr[1]" *) real o_arr1;
+    analog begin
+        o_arr1 = arr[1];
+        I(a, b) <+ 1m * V(a, b);
+    end
+endmodule
+
+module ploop(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function real fl;
+        input n;
+        integer n;
+        integer i;
+        real s;
+        begin
+            s = 0.0;
+            for (i = 0; i < n; i = i + 1) begin
+                if (i > 5)
+                    $fatal(0, "too many passes");
+                s = s + i;
+            end
+            fl = s;
+        end
+    endfunction
+    parameter real p = fl(10);
+    (* desc = "p" *) real o_p;
+    analog begin
+        o_p = p;
+        I(a, b) <+ 1m * V(a, b);
+    end
+endmodule
+"#;
+    src
+}
+
+/// A default value that always runs `$fatal` compiles: the parameter has to be given. The
+/// set-up that works the default value out ends with the fatal error where the parameter
+/// is not given, and does not where it is: the set-up of the model for a parameter of the
+/// model that does not follow (`pneed`, and an element of an array, `pneed_a`), the set-up
+/// of the instance, and not that of the model, for a parameter of the instance (`pneed_i`)
+/// and for one that follows the instance (`pneed_f`). Each module does what its twin does
+/// whose `$fatal` stands under a condition that a parameter makes true: the same flags and
+/// messages, and the same values of the other parameters, in the model and in an instance.
+/// (Before, such a default value was the error "always runs $fatal" of the compilation;
+/// the compiler of record, commit c024c366, ended with a panic.)
+///
+/// A `$fatal` behind a loop is not seen by the compiler (`ploop`): the source compiles and
+/// the set-up ends with the fatal error where the parameter is not given, as before.
+///
+/// With `-s` and without. A bound that always runs `$fatal` and a loop that is never left
+/// stay errors: [`const_function_fatal`] and the test `cli::fatal_in_param`.
+pub fn const_function_fatal_default() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let fatal = |text: &str| SetUp {
+        flags: EVAL_RET_FLAG_FATAL,
+        out_of_range: 0,
+        log: vec![(LOG_LVL_FATAL, text.to_owned())],
+    };
+    let well = SetUp { flags: 0, out_of_range: 0, log: Vec::new() };
+    let need = fatal("p is not given\n");
+    for compact in [true, false] {
+        let root_file =
+            dir.join(format!("openvaf_param_const_function_fatal_default_{compact}.va"));
+        std::fs::write(&root_file, fatal_default_source())?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        // the model's values of the parameters of a module and of its twin
+        let values = |model: &OsdiModel, names: &[&str]| -> Vec<f64> {
+            names.iter().map(|name| model.real_param(model.descriptor.param_id(name))).collect()
+        };
+        let outputs = |model: &OsdiModel, on_instance: &[(&str, f64)]| -> Result<[f64; 3]> {
+            let (instance, _sim) = instance_with(model, &reals(on_instance))?;
+            let desc = model.descriptor;
+            Ok(["o_p", "o_after", "o_twice"]
+                .map(|name| instance.real_opvar(model, desc.opvar_id(name))))
+        };
+
+        // a parameter of the model: the set-up of the model
+        for name in ["pneed", "pneed_t"] {
+            let desc = module(libs, name);
+            let what = format!("compact={compact} {name}");
+            let (model, set_up) = model_set_up(desc, &[]);
+            assert_eq!(set_up, need, "{what}: p is not given");
+            // what stands in front of p has its value, p and what stands behind it none
+            let all = ["before", "p", "after", "twice"];
+            assert_eq!(values(&model, &all), [2.0, 0.0, 0.0, 0.0], "{what}: p is not given");
+            let (model, set_up) = model_set_up(desc, &[("p", 5.0)]);
+            assert_eq!(set_up, well, "{what}: p=5");
+            assert_eq!(values(&model, &all), [2.0, 5.0, 6.0, 10.0], "{what}: p=5");
+            assert_eq!(outputs(&model, &[])?, [5.0, 6.0, 10.0], "{what}: p=5");
+            let (model, set_up) = model_set_up(desc, &[("before", 4.0), ("p", -1.0)]);
+            assert_eq!(set_up, well, "{what}: before=4 p=-1");
+            assert_eq!(values(&model, &all), [4.0, -1.0, 12.0, -2.0], "{what}: before=4 p=-1");
+        }
+
+        // a parameter of the instance, and one that follows the instance: the set-up of
+        // the instance
+        for name in ["pneed_i", "pneed_i_t", "pneed_f", "pneed_f_t"] {
+            let desc = module(libs, name);
+            let what = format!("compact={compact} {name}");
+            let (model, set_up) = model_set_up(desc, &[]);
+            assert_eq!(set_up, well, "{what}: the model, p is not given");
+            assert_eq!(values(&model, &["before", "after"]), [2.0, 6.0], "{what}");
+            let on_instance: [&[(&str, f64)]; 2] = [&[], &[("qi", 4.0)]];
+            for on_instance in on_instance {
+                let set_up = instance_set_up(&model, on_instance);
+                assert_eq!(set_up, need, "{what}: an instance {on_instance:?}, p is not given");
+            }
+            let (model, set_up) = model_set_up(desc, &[("p", 5.0)]);
+            assert_eq!(set_up, well, "{what}: the model, p=5");
+            for on_instance in on_instance {
+                assert_eq!(
+                    instance_set_up(&model, on_instance),
+                    well,
+                    "{what}: p=5 {on_instance:?}"
+                );
+                assert_eq!(outputs(&model, on_instance)?, [5.0, 6.0, 10.0], "{what}: p=5");
+            }
+            if name.starts_with("pneed_i") {
+                // on the line of the instance
+                let (model, _) = model_set_up(desc, &[]);
+                assert_eq!(instance_set_up(&model, &[("p", 6.0)]), well, "{what}: p=6");
+                assert_eq!(outputs(&model, &[("p", 6.0)])?, [6.0, 6.0, 12.0], "{what}: p=6");
+                assert_eq!(instance_set_up(&model, &[]), need, "{what}: beside it");
+            }
+        }
+
+        // an element of an array
+        let desc = module(libs, "pneed_a");
+        let model = desc.new_model();
+        assert_eq!(set_up_model(&model), fatal("arr is not given\n"), "compact={compact}: arr");
+        let model = desc.new_model();
+        model.set_real_array_param(desc.param_id("arr"), &[8.0, 9.0]);
+        assert_eq!(set_up_model(&model), well, "compact={compact}: arr is given");
+        let (instance, _sim) = instance_with(&model, &[])?;
+        let read = instance.real_opvar(&model, desc.opvar_id("o_arr1"));
+        assert_eq!(read, 9.0, "compact={compact}: arr[1]");
+
+        // behind a loop
+        let desc = module(libs, "ploop");
+        let (_, set_up) = model_set_up(desc, &[]);
+        assert_eq!(set_up, fatal("too many passes\n"), "compact={compact}: ploop");
+        let (model, set_up) = model_set_up(desc, &[("p", 5.0)]);
+        assert_eq!(set_up, well, "compact={compact}: ploop, p=5");
+        let (instance, _sim) = instance_with(&model, &[])?;
+        let read = instance.real_opvar(&model, desc.opvar_id("o_p"));
+        assert_eq!(read, 5.0, "compact={compact}: ploop, p=5");
+    }
+    Ok(())
+}
+
+/// The functions of [`fatal_local_source`]. `fchk`, `fint` and `fstr` run `$fatal` for an
+/// argument above 5, with `fatal`; in the range twins they do not. `fpos` runs it for an
+/// argument that is not positive.
+fn fatal_local_functions(fatal: bool) -> String {
+    let stop = if fatal {
+        "            if (x > 5.0)\n                $fatal(0, \"fchk %g\", x);\n"
+    } else {
+        ""
+    };
+    format!(
+        "    analog function real fchk;\n        input x;\n        real x;\n        begin\n{stop}            fchk = 2.0 * x;\n        end\n    endfunction\n    analog function integer fint;\n        input x;\n        real x;\n        begin\n{stop}            fint = 2.0 * x;\n        end\n    endfunction\n    analog function string fstr;\n        input x;\n        real x;\n        begin\n{stop}            fstr = \"seven\";\n        end\n    endfunction\n    analog function real fpos;\n        input x;\n        real x;\n        begin\n            if (x <= 0.0)\n                $fatal(0, \"not positive %g\", x);\n            fpos = x;\n        end\n    endfunction\n"
+    )
+}
+
+/// The modules of [`const_function_fatal_local`]: the name, the declarations behind `q` of
+/// the model and `qi` of the instance (1 by default), the output `o_p`, and the name of
+/// the local parameter if the twin has a range for it, which `q > 5` breaks. In the
+/// declarations `@` stands where that range is written.
+///
+/// A local parameter that reads the model only, with what reads it: `rd` a default value,
+/// `rb` a bound, `rf` a function that ends with `$fatal` for zero, `r2` a second local
+/// parameter that reads the first, `ra` an array, `rx` an excluded value, `rn` an integer,
+/// `rs` a string, `ri` a parameter of the instance, `rl` a local parameter that follows
+/// the instance, `ro` no parameter; `ob` the `$fatal` in a bound of the local parameter.
+/// `km`: a local parameter that follows the instance, through `$mfactor`.
+const FATAL_LOCAL: [(&str, &str, &str, Option<&str>); 13] = [
+    ("rd", "localparam real lm = fchk(q)@;\n    parameter real p = lm + 1.0;", "p", Some("lm")),
+    (
+        "rb",
+        "localparam real lm = fchk(q)@;\n    parameter real p = 1.0 from (-inf:lm);",
+        "p",
+        Some("lm"),
+    ),
+    ("rf", "localparam real lm = fchk(q)@;\n    parameter real p = fpos(lm);", "p", Some("lm")),
+    (
+        "r2",
+        "localparam real lm = fchk(q)@;\n    localparam real l2 = lm + 1.0;\n    parameter real p = l2 + 1.0;",
+        "p",
+        Some("lm"),
+    ),
+    (
+        "ra",
+        "localparam real la[0:1] = '{fchk(q), 1.0}@;\n    parameter real p = la[0] + la[1];",
+        "p",
+        Some("la"),
+    ),
+    ("rx", "localparam real lm = fchk(q)@;\n    parameter real p = 0.0 exclude lm;", "p", Some("lm")),
+    ("rn", "localparam integer li = fint(q)@;\n    parameter real p = li + 1.0;", "p", Some("li")),
+    (
+        "rs",
+        "localparam string ls = fstr(q);\n    parameter real p = (ls == \"seven\") ? 1.0 : 2.0;",
+        "p",
+        None,
+    ),
+    (
+        "ri",
+        "localparam real lm = fchk(q)@;\n    (* type = \"instance\" *) parameter real pi = lm + 1.0;\n    parameter real p = pi;",
+        "p",
+        Some("lm"),
+    ),
+    (
+        "rl",
+        "localparam real lm = fchk(q)@;\n    localparam real lf = lm + qi;\n    parameter real p = lf;",
+        "p",
+        Some("lm"),
+    ),
+    ("ro", "localparam real lm = fchk(q)@;\n    parameter real p = 1.0;", "lm + p", Some("lm")),
+    (
+        "ob",
+        "localparam real lm = 1.0 from (-inf:fchk(q)];\n    parameter real p = lm + 1.0;",
+        "p",
+        None,
+    ),
+    (
+        "km",
+        "localparam real lf = fchk(q) * $mfactor@;\n    parameter real p = 1.0;",
+        "lf + p",
+        Some("lf"),
+    ),
+];
+
+/// The modules `<name>_m`, with `$fatal` in the functions, and `<name>_t`, the twins
+/// without it and with the range `from (-inf:10]` where `@` stands, of [`FATAL_LOCAL`]
+fn fatal_local_source() -> String {
+    let mut src = String::from("`include \"disciplines.vams\"\n");
+    for (name, decls, output, _) in FATAL_LOCAL {
+        for (form, fatal, range) in [("m", true, ""), ("t", false, " from (-inf:10]")] {
+            let functions = fatal_local_functions(fatal);
+            let decls = decls.replace('@', range);
+            src += &format!(
+                "module {name}_{form}(a, b);\n    inout a, b;\n    electrical a, b;\n{functions}    parameter real q = 1.0;\n    (* type = \"instance\" *) parameter real qi = 1.0;\n    {decls}\n    (* desc = \"p\" *) real o_p;\n    analog begin\n        o_p = {output};\n        I(a, b) <+ 1m * V(a, b);\n    end\nendmodule\n\n"
+            );
+        }
+    }
+    src
+}
+
+/// What the module `name` of [`FATAL_LOCAL`] has for `q` of the model and `qi`: `p` as the
+/// model keeps it (with `qi` of the model), and the output of an instance. The local
+/// parameter is `2 q`.
+fn fatal_local_values(name: &str, q: f64, qi: f64) -> (f64, f64) {
+    let output = match name {
+        "rb" | "rs" => 1.0,
+        "rf" => 2.0 * q,
+        "r2" => 2.0 * q + 2.0,
+        "rx" => 0.0,
+        "rl" => 2.0 * q + qi,
+        "ob" => 2.0,
+        _ => 2.0 * q + 1.0,
+    };
+    let kept = match name {
+        "ro" | "km" => 1.0,
+        "rl" => 2.0 * q + 1.0,
+        _ => output,
+    };
+    (kept, output)
+}
+
+/// A local parameter that reads parameters of the model only (`localparam real lm =
+/// fchk(q);`) has one value for the model and all its instances, and a parameter of the
+/// model that reads it does not follow the instance: the set-up of the model works it out
+/// from that value. So the `$fatal` of such a local parameter ends the set-up of the model,
+/// as that of a parameter of the model does, before anything reads the value: with `q = 9`
+/// the set-up of the model ends with the one message "fchk 9" and reports no parameter out
+/// of its range, whatever reads the local parameter ([`FATAL_LOCAL`]: a default value, a
+/// bound, an excluded value, a function with a `$fatal` of its own, a second local
+/// parameter, an array, an integer, a string, a parameter of the instance, a local
+/// parameter that follows, nothing), also where a bound of the local parameter makes the
+/// call, and where the model has no instance; `p` is not worked out from a zero. The set-up
+/// of an instance of such a model ends with the same message. This is not what the range
+/// twin does, whose set-up of the model returns: only its instances are refused.
+///
+/// With a `q` that reaches no `$fatal` (1, 2 and 5) the model and its instances have the
+/// values of the twin. A local parameter that follows the instance (`km`, through
+/// `$mfactor`) stays as it was: the set-up of the model returns and that of the instance
+/// ends. With `-s` and without. (Before, the set-up of the model went on with zero for the
+/// local parameter: `p` was 1 for 19, was reported out of its range, or ended the set-up
+/// with "not positive 0".)
+pub fn const_function_fatal_local() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let well = SetUp { flags: 0, out_of_range: 0, log: Vec::new() };
+    let fatal = |text: String| SetUp {
+        flags: EVAL_RET_FLAG_FATAL,
+        out_of_range: 0,
+        log: vec![(LOG_LVL_FATAL, text)],
+    };
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for compact in [true, false] {
+        let root_file = dir.join(format!("openvaf_param_const_function_fatal_local_{compact}.va"));
+        std::fs::write(&root_file, fatal_local_source())?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        for (name, _, _, local) in FATAL_LOCAL {
+            for twin in [false, true] {
+                let module_name = format!("{name}_{}", if twin { "t" } else { "m" });
+                let desc = module(libs, &module_name);
+                let lines: [&[(&str, f64)]; 6] = [
+                    &[],
+                    &[("q", 2.0)],
+                    &[("q", 5.0)],
+                    &[("q", 5.5)],
+                    &[("q", 9.0)],
+                    &[("q", 9.0), ("p", 0.5)],
+                ];
+                for on_model in lines {
+                    let what = format!("compact={compact} {module_name} model {on_model:?}");
+                    let q = on_model.first().map_or(1.0, |it| it.1);
+                    let given = on_model.get(1).map(|it| it.1);
+                    let reaches = q > 5.0;
+                    let message = format!("fchk {q}\n");
+                    let (model, set_up) = model_set_up(desc, on_model);
+                    // the set-up of the model ends with the `$fatal` of a local parameter
+                    // that reads the model only
+                    let ends = reaches && !twin && name != "km";
+                    let expected = if ends { fatal(message.clone()) } else { well.clone() };
+                    count += 1;
+                    if set_up != expected {
+                        wrong.push(format!("{what}: the set-up of the model: {set_up:?}"));
+                    }
+                    // what the model keeps for p: nothing where its set-up ended before
+                    let (kept, _) = fatal_local_values(name, q, 1.0);
+                    let kept = if ends { given.unwrap_or(0.0) } else { given.unwrap_or(kept) };
+                    let read = model.real_param(desc.param_id("p"));
+                    count += 1;
+                    if read != kept {
+                        wrong
+                            .push(format!("{what}: the model keeps {read} for p, expected {kept}"));
+                    }
+                    let instances: [&[(&str, f64)]; 2] = [&[], &[("qi", 2.0)]];
+                    for on_instance in instances {
+                        let what = format!("{what} instance {on_instance:?}");
+                        let qi = on_instance.first().map_or(1.0, |it| it.1);
+                        let set_up = instance_set_up(&model, on_instance);
+                        let expected = match (reaches, twin, local) {
+                            (false, _, _) | (true, true, None) => well.clone(),
+                            (true, false, _) => fatal(message.clone()),
+                            (true, true, Some(local)) => {
+                                fatal(format!("local parameter {local} is out of bounds\n"))
+                            }
+                        };
+                        count += 1;
+                        if set_up != expected {
+                            wrong.push(format!("{what}: the set-up of the instance: {set_up:?}"));
+                            continue;
+                        }
+                        if expected != well || ends || given.is_some() {
+                            continue;
+                        }
+                        let (instance, _sim) = instance_with(&model, &reals(on_instance))?;
+                        let read = instance.real_opvar(&model, desc.opvar_id("o_p"));
+                        let (_, value) = fatal_local_values(name, q, qi);
+                        count += 1;
+                        if read != value {
+                            wrong.push(format!("{what}: o_p is {read}, expected {value}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} checks are not as expected:\n{}",
+        wrong.len(),
+        wrong.iter().take(60).cloned().collect::<Vec<_>>().join("\n")
+    );
+    Ok(())
+}
+
+/// The message of an initial value that reads the argument `arg` of its function `fun`
+fn init_reads_arg(var: &str, arg: &str, fun: &str) -> String {
+    format!("the initial value of variable '{var}' reads the argument '{arg}' of the analog function '{fun}'")
+}
+
+/// The functions of [`const_function_init`], each with a variable whose initial value is
+/// no constant expression: a name; the functions, of which `f` is the last; the call of
+/// `f`; whether a parameter can make that call (an output argument needs a variable); and
+/// the errors: the message, a text of the source, and where in that text the error is
+/// reported
+#[allow(clippy::type_complexity)]
+fn init_reads(
+) -> Vec<(&'static str, &'static str, &'static str, bool, Vec<(String, &'static str, usize)>)> {
+    let ring = |fun: &str| format!("the analog function '{fun}' calls itself");
+    let variable = || "constant expressions must not contain variable references".to_owned();
+    vec![
+        (
+            "arg",
+            "    analog function real f;\n        input x;\n        real x;\n        real t = x;\n        f = t * 2.0;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(init_reads_arg("t", "x", "f"), "real t = x;", 9)],
+        ),
+        (
+            "expression",
+            "    analog function real f;\n        input x;\n        real x;\n        real t = 2.0 * x + 1.0;\n        f = t;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(init_reads_arg("t", "x", "f"), "2.0 * x + 1.0", 6)],
+        ),
+        (
+            "integer",
+            "    analog function real f;\n        input x, k;\n        real x;\n        integer k;\n        integer t = k;\n        f = t * x;\n    endfunction\n",
+            "f(3.0, 2)",
+            true,
+            vec![(init_reads_arg("t", "k", "f"), "integer t = k;", 12)],
+        ),
+        (
+            "output",
+            "    analog function real f;\n        input x;\n        output y;\n        real x, y;\n        real t = y;\n        begin\n            y = x;\n            f = t;\n        end\n    endfunction\n",
+            "f(3.0, o2)",
+            false,
+            vec![(init_reads_arg("t", "y", "f"), "real t = y;", 9)],
+        ),
+        (
+            "inout",
+            "    analog function real f;\n        input x;\n        inout y;\n        real x, y;\n        real t = y;\n        begin\n            y = x;\n            f = t;\n        end\n    endfunction\n",
+            "f(3.0, o2)",
+            false,
+            vec![(init_reads_arg("t", "y", "f"), "real t = y;", 9)],
+        ),
+        (
+            "element",
+            "    analog function real f;\n        input x, y;\n        real x;\n        real y[0:1];\n        real t = y[1];\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0, '{1.0, 2.0})",
+            true,
+            vec![(init_reads_arg("t", "y", "f"), "real t = y[1];", 9)],
+        ),
+        (
+            "index",
+            "    analog function real f;\n        input x, y;\n        real x;\n        real y[0:1];\n        real t = y[k0];\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0, '{1.0, 2.0})",
+            true,
+            vec![(init_reads_arg("t", "y", "f"), "real t = y[k0];", 9)],
+        ),
+        (
+            "array",
+            "    analog function real f;\n        input x;\n        real x;\n        real v[0:1] = '{x, 1.0};\n        f = v[0] * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(init_reads_arg("v", "x", "f"), "'{x, 1.0}", 2)],
+        ),
+        (
+            "block",
+            "    analog function real f;\n        input x;\n        real x;\n        begin : blk\n            real t = x;\n            f = t * 2.0 + x;\n        end\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(init_reads_arg("t", "x", "f"), "real t = x;", 9)],
+        ),
+        (
+            "two",
+            "    analog function real f;\n        input x, y;\n        real x, y;\n        real t = x\n               + y;\n        f = t * 2.0;\n    endfunction\n",
+            "f(3.0, 4.0)",
+            true,
+            vec![
+                (init_reads_arg("t", "x", "f"), "real t = x\n", 9),
+                (init_reads_arg("t", "y", "f"), "+ y;", 2),
+            ],
+        ),
+        (
+            "unused",
+            "    analog function real f;\n        input x;\n        real x;\n        real u = x;\n        real t;\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(init_reads_arg("u", "x", "f"), "real u = x;", 9)],
+        ),
+        (
+            "name",
+            "    analog function real f;\n        input x;\n        real x;\n        real t = f;\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(
+                "the initial value of variable 't' reads the value of the analog function 'f'"
+                    .to_owned(),
+                "real t = f;",
+                9,
+            )],
+        ),
+        (
+            "back",
+            "    analog function real g;\n        input x;\n        real x;\n        g = f(x) + 1.0;\n    endfunction\n    analog function real f;\n        input x;\n        real x;\n        real t = g(1.0);\n        f = x * t;\n    endfunction\n",
+            "f(2.0)",
+            true,
+            vec![(ring("g"), "g = f(x) + 1.0;", 4), (ring("f"), "real t = g(1.0);", 9)],
+        ),
+        (
+            "back_through_two",
+            "    analog function real h;\n        input x;\n        real x;\n        h = f(x) + 1.0;\n    endfunction\n    analog function real g;\n        input x;\n        real x;\n        real u = h(1.0);\n        g = u + x;\n    endfunction\n    analog function real f;\n        input x;\n        real x;\n        real t = g(1.0);\n        f = x * t;\n    endfunction\n",
+            "f(2.0)",
+            true,
+            vec![
+                (ring("h"), "h = f(x) + 1.0;", 4),
+                (ring("g"), "real u = h(1.0);", 9),
+                (ring("f"), "real t = g(1.0);", 9),
+            ],
+        ),
+        // an element of an array of variables of the function is a variable
+        (
+            "local_element",
+            "    analog function real f;\n        input x;\n        real x;\n        real w[0:1];\n        real t = w[0];\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(variable(), "real t = w[0];", 9)],
+        ),
+        (
+            "local_index",
+            "    analog function real f;\n        input x;\n        real x;\n        real w[0:1];\n        real t = w[k0];\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(variable(), "real t = w[k0];", 9)],
+        ),
+        (
+            "local_two",
+            "    analog function real f;\n        input x;\n        real x;\n        real w[0:1];\n        real t = w[0]\n               + w[1];\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(variable(), "real t = w[0]\n", 9), (variable(), "+ w[1];", 2)],
+        ),
+        (
+            "local_in_array",
+            "    analog function real f;\n        input x;\n        real x;\n        real w[0:1];\n        real v[0:1] = '{w[1], 1.0};\n        f = v[0] * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(variable(), "'{w[1], 1.0}", 2)],
+        ),
+        (
+            "local_block",
+            "    analog function real f;\n        input x;\n        real x;\n        begin : blk\n            real w[0:1];\n            real t = w[1];\n            f = t * 2.0 + x;\n        end\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(variable(), "real t = w[1];", 9)],
+        ),
+        (
+            "local_integer",
+            "    analog function real f;\n        input x;\n        real x;\n        integer w[0:1];\n        integer t = w[1];\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(variable(), "integer t = w[1];", 12)],
+        ),
+        (
+            "local_initialized",
+            "    analog function real f;\n        input x;\n        real x;\n        real w[0:1] = '{3.0, 4.0};\n        real t = w[1];\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(variable(), "real t = w[1];", 9)],
+        ),
+        // so is such an array that is passed to a function as a whole
+        (
+            "local_whole",
+            "    analog function real fs2;\n        input ar;\n        real ar[0:1];\n        fs2 = ar[0] + ar[1];\n    endfunction\n    analog function real f;\n        input x;\n        real x;\n        real w[0:1];\n        real t = fs2(w);\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(variable(), "real t = fs2(w);", 13)],
+        ),
+        (
+            "local_whole_sum",
+            "    analog function real fs2;\n        input ar;\n        real ar[0:1];\n        fs2 = ar[0] + ar[1];\n    endfunction\n    analog function real f;\n        input x;\n        real x;\n        real w[0:1];\n        real v[0:1];\n        real t = fs2(w)\n               + fs2(v);\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0)",
+            true,
+            vec![(variable(), "real t = fs2(w)\n", 13), (variable(), "+ fs2(v);", 6)],
+        ),
+        // an argument that is an array, passed as a whole, is an argument that is read
+        (
+            "arg_whole",
+            "    analog function real fs2;\n        input ar;\n        real ar[0:1];\n        fs2 = ar[0] + ar[1];\n    endfunction\n    analog function real f;\n        input x, y;\n        real x;\n        real y[0:1];\n        real t = fs2(y);\n        f = t * 2.0 + x;\n    endfunction\n",
+            "f(3.0, '{1.0, 2.0})",
+            true,
+            vec![(init_reads_arg("t", "y", "f"), "real t = fs2(y);", 13)],
+        ),
+    ]
+}
+
+/// The initial value of a variable of an analog function is a constant expression
+/// ("real_identifier = constant_expression", Verilog-AMS 2023, Syntax 3-1): one that reads
+/// an argument of the function (an input, an output or an inout one, an element of one
+/// that is an array) or the value of the function is an error at the read, and one that
+/// calls a function which leads back to its own is the error of a function that calls
+/// itself. An element of an array of variables of the function is a variable, as the
+/// name of one is ("constant expressions must not contain variable references"): by a
+/// number and by an index, in the initial value of an array, in a named block, for an
+/// integer, and where the array has initial values itself; two elements are two errors.
+/// Such an array that is passed to a function as a whole (`real t = fs2(w);`) is the same
+/// error, one at each array; an argument that is an array is an argument that is read.
+/// So it is where a parameter calls the function, where only the analog block
+/// does and where nothing does, with `-s` and without: each source of [`init_reads`] is
+/// refused with its errors and nothing else, without a panic and without a file beside
+/// the source. (The compiler of record, commit c024c366, ended with a panic in the first
+/// two places and compiled the third. The messages in one module are in the UI test
+/// `param_const_function_init`.)
+///
+/// An array parameter that is passed as a whole is a constant: `real t = fs2(arr);`
+/// compiles in the three places and has the sum of the elements.
+pub fn const_function_init() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut wrong: Vec<String> = Vec::new();
+    let mut count = 0;
+    for compact in [true, false] {
+        for (name, functions, call, by_param, errors) in init_reads() {
+            // what calls the function: a parameter, the analog block only, nothing
+            for caller in ["parameter", "analog", "nothing"] {
+                if caller == "parameter" && !by_param {
+                    continue;
+                }
+                let value = if caller == "parameter" { call } else { "1.0" };
+                let read = if caller == "analog" { call } else { "p" };
+                let src = format!(
+                    "`include \"disciplines.vams\"\nmodule m(a, b);\n    inout a, b;\n    electrical a, b;\n    parameter integer k0 = 1;\n{functions}    parameter real p = {value};\n    real o, o2;\n    analog begin\n        o2 = 1.0;\n        o = {read};\n        I(a, b) <+ o * V(a, b);\n    end\nendmodule\n"
+                );
+                let stem = format!("openvaf_param_const_function_init_{name}_{caller}_{compact}");
+                let (mut outcome, diagnostics, left) = outcome_of(&dir, &stem, &src, compact)?;
+                if outcome.is_none() {
+                    let mut expected: Vec<(String, String)> = errors
+                        .iter()
+                        .map(|(message, text, offset)| {
+                            let at = src.find(text).expect("the text is in the source") + offset;
+                            let (line, column) = place_at(&src, at);
+                            (message.clone(), format!("/{stem}.va:{line}:{column}"))
+                        })
+                        .collect();
+                    let mut found: Vec<(String, String)> = errors_of(&diagnostics)
+                        .into_iter()
+                        .map(|(message, at, _)| (message, at))
+                        .collect();
+                    expected.sort();
+                    found.sort();
+                    if found != expected {
+                        outcome = Some(format!("reported {found:?}, expected {expected:?}"));
+                    }
+                }
+                if !left.is_empty() {
+                    let outcome = outcome.get_or_insert_with(|| "refused".to_owned());
+                    outcome.push_str(&format!(", left {}", left.join(" ")));
+                }
+                count += 1;
+                if let Some(outcome) = outcome {
+                    let mode = if compact { "" } else { " (-s)" };
+                    wrong.push(format!("{name}, called by {caller}{mode}: {outcome}"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} sources are not refused with their errors:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+
+    // an array parameter as a whole: 2 * (1 + 2) where a parameter or the analog block
+    // calls the function
+    for compact in [true, false] {
+        for (caller, kept, output) in
+            [("parameter", 6.0, 6.0), ("analog", 1.0, 6.0), ("nothing", 1.0, 1.0)]
+        {
+            let value = if caller == "parameter" { "f(2.0)" } else { "1.0" };
+            let read = if caller == "analog" { "f(2.0)" } else { "p" };
+            let src = format!(
+                "`include \"disciplines.vams\"\nmodule m(a, b);\n    inout a, b;\n    electrical a, b;\n    parameter real arr[0:1] = '{{1.0, 2.0}};\n    analog function real fs2;\n        input ar;\n        real ar[0:1];\n        fs2 = ar[0] + ar[1];\n    endfunction\n    analog function real f;\n        input x;\n        real x;\n        real t = fs2(arr);\n        f = x * t;\n    endfunction\n    parameter real p = {value};\n    (* desc = \"o\" *) real o;\n    analog begin\n        o = {read};\n        I(a, b) <+ 1m * V(a, b);\n    end\nendmodule\n"
+            );
+            let root_file = dir.join(format!(
+                "openvaf_param_const_function_init_param_array_{caller}_{compact}.va"
+            ));
+            std::fs::write(&root_file, src)?;
+            let what =
+                format!("compact={compact}: an array parameter as a whole, called by {caller}");
+            let outcome = not_refused(&root_file, compact);
+            assert_eq!(outcome.as_deref(), Some("compiled"), "{what}");
+            let desc = module(compile_and_load_modules(&root_file, compact), "m");
+            let (model, set_up) = model_set_up(desc, &[]);
+            assert_eq!((set_up.flags, set_up.out_of_range), (0, 0), "{what}");
+            assert_eq!(model.real_param(desc.param_id("p")), kept, "{what}: p");
+            let (instance, _sim) = instance_with(&model, &[])?;
+            assert_eq!(instance.real_opvar(&model, desc.opvar_id("o")), output, "{what}: o");
+        }
+    }
+    Ok(())
+}
+
+/// How long the set-ups of one netlist may take ([`within`])
+const SET_UP_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// What `run` returns, if it returns within `limit`. It runs on a thread of its own, which
+/// is left to itself where it does not return: it ends with the tests. So a set-up that
+/// does not return fails its test and does not hold up the others.
+fn within<T: 'static>(limit: std::time::Duration, run: impl FnOnce() -> T + 'static) -> Option<T> {
+    /// What goes to the thread and back: the data of a model stands behind a pointer
+    struct Handed<T>(T);
+    unsafe impl<T> Send for Handed<T> {}
+    impl<T> Handed<T> {
+        fn take(self) -> T {
+            self.0
+        }
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let run = Handed(run);
+    std::thread::spawn(move || {
+        let run = run.take();
+        let _ = sender.send(Handed(run()));
+    });
+    receiver.recv_timeout(limit).ok().map(Handed::take)
+}
+
+/// A line of a netlist: the parameters that it gives
+type Line = &'static [(&'static str, f64)];
+
+/// How the set-up of a model ends
+#[derive(Clone, Copy, PartialEq)]
+enum ModelEnds {
+    /// It returns without a flag, an error or a message
+    Well,
+    /// With a `$fatal`: the flag and the one message
+    Fatal(&'static str),
+    /// It reports so many parameters out of their ranges, and nothing else
+    OutOfRange(u32),
+}
+
+/// What an instance does
+#[derive(Clone, Copy)]
+enum InstanceEnds {
+    /// Its set-up returns without a flag, an error or a message, and its evaluation gives
+    /// these outputs `o1`, `o2`, ...
+    Runs(&'static [f64]),
+    /// Its set-up ends with a `$fatal`: the flag and the one message
+    Fatal(&'static str),
+}
+
+/// A model and its instances, with what is expected of them ([`netlist_wrong`])
+struct Netlist {
+    /// The line of the model
+    model: Line,
+    /// How the set-up of the model ends
+    ends: ModelEnds,
+    /// What the model keeps for some of its parameters after its set-up (`pa[0]`: an
+    /// element of an array)
+    kept: Line,
+    /// The line of each instance and what it does
+    instances: &'static [(Line, InstanceEnds)],
+}
+
+/// The parameters of the netlists that are integers
+const NETLIST_INTEGERS: [&str; 2] = ["k0", "ki"];
+
+/// A module for [`netlist_wrong`]: the functions, the declarations and the statements of
+/// its analog block, which assign the outputs `o1`, `o2`, ... (`outputs` of them)
+fn netlist_module(name: &str, functions: &str, decls: &str, stmts: &str, outputs: usize) -> String {
+    let outputs: String =
+        (1..=outputs).map(|n| format!("    (* desc = \"o{n}\" *) real o{n};\n")).collect();
+    format!(
+        "module {name}(a, b);\n    inout a, b;\n    electrical a, b;\n{outputs}{functions}    {decls}\n    analog begin\n        {stmts}\n        I(a, b) <+ 1m * V(a, b);\n    end\nendmodule\n\n"
+    )
+}
+
+/// The number of checks of the netlist `net` with a model of `desc`, and those that are
+/// not as expected. The set-up of the model ends as `net` says and the model keeps what
+/// it says; a second set-up does the same and leaves every byte of the model. Where the
+/// set-up of the model returns well, each instance ends its set-up with its `$fatal`, or
+/// is set up well and evaluated with its outputs, and a second set-up of it leaves every
+/// byte of the instance.
+fn netlist_wrong(desc: &'static OsdiDescriptor, net: &Netlist) -> (usize, Vec<String>) {
+    let well = SetUp { flags: 0, out_of_range: 0, log: Vec::new() };
+    let fatal = |text: &str| SetUp {
+        flags: EVAL_RET_FLAG_FATAL,
+        out_of_range: 0,
+        log: vec![(LOG_LVL_FATAL, text.to_owned())],
+    };
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    let mut check = |ok: bool, what: String| {
+        count += 1;
+        if !ok {
+            wrong.push(what)
+        }
+    };
+    let model = desc.new_model();
+    for &(name, val) in net.model {
+        let id = desc.param_id(name);
+        if NETLIST_INTEGERS.contains(&name) {
+            model.set_int_param(id, val as i32)
+        } else {
+            model.set_real_param(id, val)
+        }
+    }
+    let data = || {
+        let size = desc.model_size as usize;
+        unsafe { std::slice::from_raw_parts(model.data as *const u8, size) }.to_vec()
+    };
+    let set_up = set_up_model(&model);
+    let expected = match net.ends {
+        ModelEnds::Well => well.clone(),
+        ModelEnds::Fatal(text) => fatal(text),
+        ModelEnds::OutOfRange(out_of_range) => SetUp { flags: 0, out_of_range, log: Vec::new() },
+    };
+    check(set_up == expected, format!("the set-up of the model: {set_up:?}"));
+    for &(name, val) in net.kept {
+        let read = match name.split_once('[') {
+            Some((array, index)) => {
+                let index: usize = index.trim_end_matches(']').parse().unwrap();
+                model.real_array_param(desc.param_id(array))[index]
+            }
+            None if NETLIST_INTEGERS.contains(&name) => {
+                f64::from(model.int_param(desc.param_id(name)))
+            }
+            None => model.real_param(desc.param_id(name)),
+        };
+        check(read == val, format!("the model keeps {read} for {name}, expected {val}"));
+    }
+    let before = data();
+    let again = set_up_model(&model);
+    let same = before == data();
+    check(
+        again == expected && same,
+        format!("a second set-up of the model: {again:?}, the same bytes: {same}"),
+    );
+    if net.ends != ModelEnds::Well {
+        return (count, wrong);
+    }
+    for &(line, ends) in net.instances {
+        let what = format!("an instance {line:?}");
+        let set_up = instance_set_up(&model, line);
+        let outputs = match ends {
+            InstanceEnds::Fatal(text) => {
+                check(set_up == fatal(text), format!("{what}: its set-up: {set_up:?}"));
+                continue;
+            }
+            InstanceEnds::Runs(outputs) => outputs,
+        };
+        check(set_up == well, format!("{what}: its set-up: {set_up:?}"));
+        if set_up != well {
+            continue;
+        }
+        let instance = match instance_with(&model, &reals(line)) {
+            Ok((instance, _sim)) => instance,
+            Err(err) => {
+                check(false, format!("{what}: {err:?}"));
+                continue;
+            }
+        };
+        for (n, &val) in outputs.iter().enumerate() {
+            let read = instance.real_opvar(&model, desc.opvar_id(&format!("o{}", n + 1)));
+            check(read == val, format!("{what}: o{} is {read}, expected {val}", n + 1));
+        }
+        let data = || {
+            let size = desc.instance_size as usize;
+            unsafe { std::slice::from_raw_parts(instance.data as *const u8, size) }.to_vec()
+        };
+        let before = data();
+        let again = instance.setup_again(&model, desc.num_terminals, 300.0, false);
+        let same = before == data();
+        check(
+            again.is_ok() && same,
+            format!("{what}: a second set-up: {again:?}, the same bytes: {same}"),
+        );
+    }
+    (count, wrong)
+}
+
+/// The functions of [`GIVEN`]: `need` always runs `$fatal`; `fg` and `fi` ask whether `p2`
+/// is given, in `?:` and in `if`
+const GIVEN_FUNCTIONS: &str = r#"    analog function real need;
+        input x;
+        real x;
+        begin
+            $fatal(0, "p must be given");
+            need = x;
+        end
+    endfunction
+    analog function real fg;
+        input x;
+        real x;
+        fg = $param_given(p2) ? x : 2.0 * x;
+    endfunction
+    analog function real fi;
+        input x;
+        real x;
+        begin
+            if ($param_given(p2))
+                fi = x;
+            else
+                fi = 2.0 * x;
+        end
+    endfunction
+"#;
+
+/// `p2` is not given: the set-up ends with the `$fatal` of its default value
+const NOT_GIVEN: &str = "p must be given\n";
+
+/// The modules of [`const_function_given`]: the name, the declarations, the statements
+/// that assign the outputs, and the netlists. `p2` has a default value that always runs
+/// `$fatal`, and another value asks whether `p2` is given: `gq` a function of an earlier
+/// parameter in `?:`, `gf` in `if`, `gb` in a bound of an earlier parameter, `g2` two
+/// functions of two earlier parameters, `gh` a later parameter, `gx` an earlier and a
+/// later one, `gn` an earlier one where `p2` is a parameter of the instance, `gk` a
+/// parameter of a named block that stands in front of `p2`.
+const GIVEN: [(&str, &str, &str, &[Netlist]); 8] = [
+    (
+        "gq",
+        "parameter real p1 = fg(3.0);\n    parameter real p2 = need(1.0);",
+        "o1 = p1;\n        o2 = p2;",
+        &GIVEN_BEFORE,
+    ),
+    (
+        "gf",
+        "parameter real p1 = fi(3.0);\n    parameter real p2 = need(1.0);",
+        "o1 = p1;\n        o2 = p2;",
+        &GIVEN_BEFORE,
+    ),
+    (
+        "gb",
+        "parameter real p1 = 3.0 from [fg(0.25):inf);\n    parameter real p2 = need(1.0);",
+        "o1 = p1;\n        o2 = p2;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Fatal(NOT_GIVEN),
+                kept: &[("p1", 3.0), ("p2", 0.0)],
+                instances: &[],
+            },
+            Netlist {
+                model: &[("p2", 4.0)],
+                ends: ModelEnds::Well,
+                kept: &[("p1", 3.0), ("p2", 4.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[3.0, 4.0]))],
+            },
+            // the bound is 0.25 where p2 is given
+            Netlist {
+                model: &[("p2", 4.0), ("p1", 0.2)],
+                ends: ModelEnds::OutOfRange(1),
+                kept: &[],
+                instances: &[],
+            },
+            Netlist {
+                model: &[("p2", 4.0), ("p1", 0.3)],
+                ends: ModelEnds::Well,
+                kept: &[("p1", 0.3)],
+                instances: &[(&[], InstanceEnds::Runs(&[0.3, 4.0]))],
+            },
+        ],
+    ),
+    (
+        "g2",
+        "parameter real p0 = fg(1.0);\n    parameter real p1 = fi(3.0) + fg(2.0);\n    parameter real p2 = need(1.0);",
+        "o1 = p1;\n        o2 = p2;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Fatal(NOT_GIVEN),
+                kept: &[("p0", 2.0), ("p1", 10.0), ("p2", 0.0)],
+                instances: &[],
+            },
+            Netlist {
+                model: &[("p2", 4.0)],
+                ends: ModelEnds::Well,
+                kept: &[("p0", 1.0), ("p1", 5.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[5.0, 4.0]))],
+            },
+        ],
+    ),
+    (
+        "gh",
+        "parameter real p2 = need(1.0);\n    parameter real p1 = $param_given(p2) ? 1.0 : 2.0;",
+        "o1 = p1;\n        o2 = p2;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Fatal(NOT_GIVEN),
+                kept: &[("p2", 0.0), ("p1", 0.0)],
+                instances: &[],
+            },
+            Netlist {
+                model: &[("p2", 4.0)],
+                ends: ModelEnds::Well,
+                kept: &[("p1", 1.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[1.0, 4.0]))],
+            },
+        ],
+    ),
+    (
+        "gx",
+        "parameter real p0 = fg(3.0);\n    parameter real p2 = need(1.0);\n    parameter real p1 = $param_given(p2) ? fi(1.0) : 2.0;",
+        "o1 = p1;\n        o2 = p2;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Fatal(NOT_GIVEN),
+                kept: &[("p0", 6.0), ("p2", 0.0), ("p1", 0.0)],
+                instances: &[],
+            },
+            Netlist {
+                model: &[("p2", 4.0)],
+                ends: ModelEnds::Well,
+                kept: &[("p0", 3.0), ("p1", 1.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[1.0, 4.0]))],
+            },
+        ],
+    ),
+    // p1 follows the instance
+    (
+        "gn",
+        "parameter real p1 = fg(3.0);\n    (* type = \"instance\" *) parameter real p2 = need(1.0);",
+        "o1 = p1;\n        o2 = p2;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("p1", 6.0)],
+                instances: &[
+                    (&[], InstanceEnds::Fatal(NOT_GIVEN)),
+                    (&[("p2", 4.0)], InstanceEnds::Runs(&[3.0, 4.0])),
+                ],
+            },
+            Netlist {
+                model: &[("p2", 4.0)],
+                ends: ModelEnds::Well,
+                kept: &[("p1", 3.0), ("p2", 4.0)],
+                instances: &[
+                    (&[], InstanceEnds::Runs(&[3.0, 4.0])),
+                    (&[("p2", 5.0)], InstanceEnds::Runs(&[3.0, 5.0])),
+                ],
+            },
+        ],
+    ),
+    (
+        "gk",
+        "analog begin : blk\n        parameter real b1 = fg(3.0);\n        o1 = b1;\n    end\n    parameter real p2 = need(1.0);",
+        "o2 = p2;",
+        &[
+            Netlist { model: &[], ends: ModelEnds::Fatal(NOT_GIVEN), kept: &[], instances: &[] },
+            Netlist {
+                model: &[("p2", 4.0)],
+                ends: ModelEnds::Well,
+                kept: &[],
+                instances: &[(&[], InstanceEnds::Runs(&[3.0, 4.0]))],
+            },
+        ],
+    ),
+];
+
+/// The netlists of `gq` and `gf`
+const GIVEN_BEFORE: [Netlist; 3] = [
+    // what stands in front of p2 has its value, p2 none
+    Netlist {
+        model: &[],
+        ends: ModelEnds::Fatal(NOT_GIVEN),
+        kept: &[("p1", 6.0), ("p2", 0.0)],
+        instances: &[],
+    },
+    Netlist {
+        model: &[("p2", 4.0)],
+        ends: ModelEnds::Well,
+        kept: &[("p1", 3.0), ("p2", 4.0)],
+        instances: &[(&[], InstanceEnds::Runs(&[3.0, 4.0]))],
+    },
+    Netlist {
+        model: &[("p2", 4.0), ("p1", 7.0)],
+        ends: ModelEnds::Well,
+        kept: &[("p1", 7.0)],
+        instances: &[(&[], InstanceEnds::Runs(&[7.0, 4.0]))],
+    },
+];
+
+/// Where the value of a parameter begins is where its own set-up asks whether it is
+/// given. `$param_given` of it that another value asks, in an analog function (in `?:`,
+/// in `if`), in a bound, in front of the parameter, behind it or on both sides, is none of
+/// that: a default value that always runs `$fatal` makes a parameter that has to be given
+/// there too ([`const_function_fatal_default`]). Each module of [`GIVEN`] compiles; the
+/// set-up that works the default value out ends with "p must be given" where `p2` is not
+/// given (that of the model, or that of the instance for a parameter of the instance),
+/// what stands in front of `p2` has the value of a `p2` that is not given, and with `p2`
+/// given the set-ups return and the other parameters have the values of a `p2` that is
+/// given. With `-s` and without; each module is a source of its own. (Before, each module
+/// but `gh` was the error "the value or the range of parameter 'p2' ... never ends": the
+/// compiler took the place where the earlier value asks for the start of the value of
+/// `p2`. The compiler of record, commit c024c366, ended with a panic. The compile results
+/// of more forms are in `cli::fatal_in_param`.)
+pub fn const_function_given() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    'all: for compact in [true, false] {
+        let mode = if compact { "" } else { " (-s)" };
+        for (name, decls, stmts, nets) in GIVEN {
+            let root_file =
+                dir.join(format!("openvaf_param_const_function_given_{name}_{compact}.va"));
+            let src = netlist_module(name, GIVEN_FUNCTIONS, decls, stmts, 2);
+            std::fs::write(&root_file, format!("`include \"disciplines.vams\"\n{src}"))?;
+            count += 1;
+            let outcome = not_refused(&root_file, compact);
+            if outcome.as_deref() != Some("compiled") {
+                let outcome = outcome.unwrap_or_else(|| "refused with diagnostics".to_owned());
+                wrong.push(format!("{name}{mode}: not compiled: {outcome}"));
+                continue;
+            }
+            let desc = module(compile_and_load_modules(&root_file, compact), name);
+            for net in nets {
+                let what = format!("{name}{mode} model {:?}", net.model);
+                let Some((checks, found)) = within(SET_UP_LIMIT, move || netlist_wrong(desc, net))
+                else {
+                    count += 1;
+                    wrong.push(format!("{what}: the set-ups did not return within 20 s"));
+                    break 'all;
+                };
+                count += checks;
+                wrong.extend(found.into_iter().map(|it| format!("{what}: {it}")));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} checks are not as expected:\n{}",
+        wrong.len(),
+        wrong.iter().take(60).cloned().collect::<Vec<_>>().join("\n")
+    );
+    Ok(())
+}
+
+/// The functions of [`STOPPED`]. `fchk` runs `$fatal` for an argument above 5. `fdbl`
+/// doubles its argument until it is 100 or more, which it never is from zero; `fdbli` is
+/// the same with an integer as its value.
+const STOPPED_FUNCTIONS: &str = r#"    analog function real fchk;
+        input x;
+        real x;
+        begin
+            if (x > 5.0)
+                $fatal(0, "fchk %g", x);
+            fchk = 2.0 * x;
+        end
+    endfunction
+    analog function real fdbl;
+        input x;
+        real x;
+        real t;
+        begin
+            t = x;
+            while (t < 100.0)
+                t = t * 2.0;
+            fdbl = t;
+        end
+    endfunction
+    analog function integer fdbli;
+        input x;
+        real x;
+        real t;
+        begin
+            t = x;
+            while (t < 100.0)
+                t = t * 2.0;
+            fdbli = t;
+        end
+    endfunction
+    (* type = "instance" *) parameter real qi = 1.0;
+"#;
+
+/// An instance whose `qi` is 9 ends its set-up with the `$fatal` of `fchk`
+const FCHK_9: InstanceEnds = InstanceEnds::Fatal("fchk 9\n");
+
+/// The netlists of a module of [`STOPPED`] with `pf = fchk(qi)` and a reader of `pf` that
+/// is worked out with `fdbl`: what the model keeps for the reader, by its name, and the
+/// outputs `pf` and the reader
+macro_rules! stopped_reader {
+    ($reader:literal) => {
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 2.0), ($reader, 128.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[2.0, 128.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ($reader, 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 128.0])), (&[], FCHK_9)],
+            },
+        ]
+    };
+}
+
+/// The modules of [`const_function_stopped`]: the name, the declarations behind `qi` of
+/// the instance (1 by default), the statements that assign the outputs, and the netlists.
+///
+/// `pf = fchk(qi)` follows the instance: with `qi = 9` on the line of the model its
+/// `$fatal` is taken out of the set-up of the model, which keeps zero for `pf`. What
+/// reads `pf`: `sl` a default value (the review's C10), `sc` a chain of two, `ss` beside
+/// a parameter that reads `qi` and not `pf`, `si` an integer, `sa` an element of an
+/// array, `sk` a parameter of a named block, `sb` a bound, `sx` an excluded value, `sp` a
+/// local parameter, `sn` a parameter of the instance, `sd` a function in its statements.
+/// `sg`: the `$fatal` in a bound of `pf`. `se`: one element of an array is stopped, and
+/// the readers read it, the other one, and one that an index selects. `sr`: a bound of a
+/// parameter that the line of the model gives reads `pf` (the review's D09). `st`: the
+/// read of `pf` stands in an arm of `?:` that the values of the model do not take (the
+/// review's A45).
+const STOPPED: [(&str, &str, &str, &[Netlist]); 15] = [
+    (
+        "sl",
+        "parameter real pf = fchk(qi);\n    parameter real pl = fdbl(pf);",
+        "o1 = pf;\n        o2 = pl;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 2.0), ("pl", 128.0)],
+                instances: &[
+                    (&[], InstanceEnds::Runs(&[2.0, 128.0])),
+                    (&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 128.0])),
+                    (&[("qi", 3.0)], InstanceEnds::Runs(&[6.0, 192.0])),
+                    (&[("qi", 9.0)], FCHK_9),
+                ],
+            },
+            Netlist {
+                model: &[("qi", 2.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 4.0), ("pl", 128.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[4.0, 128.0]))],
+            },
+            // the set-up of the model returns, and no instance that does not reach the
+            // `$fatal` is refused
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pl", 0.0)],
+                instances: &[
+                    (&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 128.0])),
+                    (&[], FCHK_9),
+                    (&[("qi", 3.0)], InstanceEnds::Runs(&[6.0, 192.0])),
+                ],
+            },
+            Netlist {
+                model: &[("qi", 5.5)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pl", 0.0)],
+                instances: &[(&[], InstanceEnds::Fatal("fchk 5.5\n"))],
+            },
+            // the reader is given on the line of the model
+            Netlist {
+                model: &[("qi", 9.0), ("pl", 5.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pl", 5.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 5.0])), (&[], FCHK_9)],
+            },
+            // pf is given: no `$fatal` is reached
+            Netlist {
+                model: &[("qi", 9.0), ("pf", 3.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 3.0), ("pl", 192.0)],
+                instances: &[
+                    (&[], InstanceEnds::Runs(&[3.0, 192.0])),
+                    (&[("qi", 2.0)], InstanceEnds::Runs(&[3.0, 192.0])),
+                ],
+            },
+        ],
+    ),
+    (
+        "sc",
+        "parameter real pf = fchk(qi);\n    parameter real pl = fdbl(pf);\n    parameter real p3 = fdbl(pl / 64.0);",
+        "o1 = pl;\n        o2 = p3;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pl", 128.0), ("p3", 128.0)],
+                instances: &[
+                    (&[], InstanceEnds::Runs(&[128.0, 128.0])),
+                    (&[("qi", 3.0)], InstanceEnds::Runs(&[192.0, 192.0])),
+                ],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pl", 0.0), ("p3", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[128.0, 128.0])), (&[], FCHK_9)],
+            },
+            // pl is given: p3 reads a value of the line of the model
+            Netlist {
+                model: &[("qi", 9.0), ("pl", 5.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pl", 5.0), ("p3", 160.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[5.0, 160.0]))],
+            },
+        ],
+    ),
+    // the sibling has the copy that it always had
+    (
+        "ss",
+        "parameter real pf = fchk(qi);\n    parameter real ps = fdbl(qi);\n    parameter real pl = fdbl(pf);",
+        "o1 = ps;\n        o2 = pl;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("ps", 128.0), ("pl", 128.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[128.0, 128.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("ps", 144.0), ("pf", 0.0), ("pl", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[128.0, 128.0])), (&[], FCHK_9)],
+            },
+        ],
+    ),
+    (
+        "si",
+        "parameter real pf = fchk(qi);\n    parameter integer ki = fdbli(pf);",
+        "o1 = pf;\n        o2 = ki;",
+        stopped_reader!("ki"),
+    ),
+    (
+        "sa",
+        "parameter real pf = fchk(qi);\n    parameter real pa[0:1] = '{fdbl(pf), 1.0};",
+        "o1 = pa[0];\n        o2 = pa[1];",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pa[0]", 128.0), ("pa[1]", 1.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[128.0, 1.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pa[0]", 0.0), ("pa[1]", 1.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[128.0, 1.0])), (&[], FCHK_9)],
+            },
+        ],
+    ),
+    (
+        "sk",
+        "",
+        "begin : blk\n            parameter real bl = fchk(qi);\n            parameter real bp = fdbl(bl);\n            o1 = bl;\n            o2 = bp;\n        end",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[],
+                instances: &[(&[], InstanceEnds::Runs(&[2.0, 128.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 128.0])), (&[], FCHK_9)],
+            },
+        ],
+    ),
+    (
+        "sb",
+        "parameter real pf = fchk(qi);\n    parameter real pb = 1.0 from (-inf:fdbl(pf)];",
+        "o1 = pf;\n        o2 = pb;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pb", 1.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[2.0, 1.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pb", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 1.0])), (&[], FCHK_9)],
+            },
+            Netlist {
+                model: &[("qi", 9.0), ("pb", 7.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pb", 7.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 7.0]))],
+            },
+        ],
+    ),
+    (
+        "sx",
+        "parameter real pf = fchk(qi);\n    parameter real px = 1.0 exclude fdbl(pf);",
+        "o1 = pf;\n        o2 = px;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("px", 1.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[2.0, 1.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("px", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 1.0])), (&[], FCHK_9)],
+            },
+        ],
+    ),
+    (
+        "sp",
+        "parameter real pf = fchk(qi);\n    localparam real lp = fdbl(pf);",
+        "o1 = pf;\n        o2 = lp;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[],
+                instances: &[(&[], InstanceEnds::Runs(&[2.0, 128.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 128.0])), (&[], FCHK_9)],
+            },
+        ],
+    ),
+    (
+        "sn",
+        "parameter real pf = fchk(qi);\n    (* type = \"instance\" *) parameter real pi = fdbl(pf);",
+        "o1 = pf;\n        o2 = pi;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pi", 128.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[2.0, 128.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pi", 0.0)],
+                instances: &[
+                    (&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 128.0])),
+                    (&[("qi", 2.0), ("pi", 7.0)], InstanceEnds::Runs(&[4.0, 7.0])),
+                    (&[], FCHK_9),
+                ],
+            },
+        ],
+    ),
+    (
+        "sd",
+        "parameter real pf = fchk(qi);\n    analog function real fdir;\n        input x;\n        real x;\n        real t;\n        begin\n            t = pf * x;\n            while (t < 100.0)\n                t = t * 2.0;\n            fdir = t;\n        end\n    endfunction\n    parameter real pd = fdir(1.0);",
+        "o1 = pf;\n        o2 = pd;",
+        stopped_reader!("pd"),
+    ),
+    // the range counts as the value does: a pf that is given stays, and what reads it is
+    // not worked out where the bound of pf comes to the `$fatal`
+    (
+        "sg",
+        "parameter real pf = 1.0 from (-inf:fchk(qi) + 10.0];\n    parameter real pl = fdbl(pf);",
+        "o1 = pf;\n        o2 = pl;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 1.0), ("pl", 128.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[1.0, 128.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pl", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[1.0, 128.0])), (&[], FCHK_9)],
+            },
+            Netlist {
+                model: &[("pf", 3.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 3.0), ("pl", 192.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[3.0, 192.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0), ("pf", 3.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 3.0), ("pl", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[3.0, 192.0])), (&[], FCHK_9)],
+            },
+        ],
+    ),
+    // the value that is stopped is the element
+    (
+        "se",
+        "parameter integer k0 = 1;\n    parameter real pa[0:1] = '{fchk(qi), 3.0};\n    parameter real r0 = fdbl(pa[0]);\n    parameter real r1 = fdbl(pa[1]);\n    parameter real rk = fdbl(pa[k0]);",
+        "o1 = r0;\n        o2 = r1;\n        o3 = rk;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pa[0]", 2.0), ("pa[1]", 3.0), ("r0", 128.0), ("r1", 192.0), ("rk", 192.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[128.0, 192.0, 192.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pa[0]", 0.0), ("pa[1]", 3.0), ("r0", 0.0), ("r1", 192.0), ("rk", 192.0)],
+                instances: &[
+                    (&[("qi", 2.0)], InstanceEnds::Runs(&[128.0, 192.0, 192.0])),
+                    (&[], FCHK_9),
+                ],
+            },
+            Netlist {
+                model: &[("qi", 9.0), ("k0", 0.0)],
+                ends: ModelEnds::Well,
+                kept: &[("r0", 0.0), ("r1", 192.0), ("rk", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[128.0, 192.0, 128.0]))],
+            },
+            Netlist {
+                model: &[("k0", 0.0)],
+                ends: ModelEnds::Well,
+                kept: &[("rk", 128.0)],
+                instances: &[],
+            },
+        ],
+    ),
+    // a range that reads a stopped value is not worked out to its end: a pr that is given
+    // stays, and pz, which reads it, is not worked out
+    (
+        "sr",
+        "parameter real pf = fchk(qi);\n    parameter real pr = 170.0 from [fdbl(pf):inf);\n    parameter real pz = pr + 1.0;",
+        "o1 = pr;\n        o2 = pz;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 2.0), ("pr", 170.0), ("pz", 171.0)],
+                instances: &[
+                    (&[], InstanceEnds::Runs(&[170.0, 171.0])),
+                    (&[("qi", 2.0)], InstanceEnds::Runs(&[170.0, 171.0])),
+                    (&[("qi", 9.0)], FCHK_9),
+                ],
+            },
+            Netlist {
+                model: &[("qi", 9.0), ("pr", 170.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pr", 170.0), ("pz", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[170.0, 171.0])), (&[], FCHK_9)],
+            },
+            Netlist {
+                model: &[("qi", 9.0), ("pr", 180.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pr", 180.0), ("pz", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[180.0, 181.0]))],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pr", 0.0), ("pz", 0.0)],
+                instances: &[(&[("qi", 2.0)], InstanceEnds::Runs(&[170.0, 171.0])), (&[], FCHK_9)],
+            },
+            Netlist {
+                model: &[("qi", 2.0), ("pr", 170.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 4.0), ("pr", 170.0), ("pz", 171.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[170.0, 171.0]))],
+            },
+        ],
+    ),
+    // what reads is by the way that the values of the model take: with qi = 9 the arm
+    // that reads pf is not taken, and pl is worked out
+    (
+        "st",
+        "parameter real pf = fchk(qi);\n    parameter real pl = (qi < 5.0) ? fdbl(pf) : 55.0;",
+        "o1 = pf;\n        o2 = pl;",
+        &[
+            Netlist {
+                model: &[],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 2.0), ("pl", 128.0)],
+                instances: &[
+                    (&[], InstanceEnds::Runs(&[2.0, 128.0])),
+                    (&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 128.0])),
+                    (&[("qi", 9.0)], FCHK_9),
+                ],
+            },
+            Netlist {
+                model: &[("qi", 9.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 0.0), ("pl", 55.0)],
+                instances: &[
+                    (&[("qi", 2.0)], InstanceEnds::Runs(&[4.0, 128.0])),
+                    (&[], FCHK_9),
+                    (&[("qi", 3.0)], InstanceEnds::Runs(&[6.0, 192.0])),
+                ],
+            },
+            Netlist {
+                model: &[("qi", 2.0)],
+                ends: ModelEnds::Well,
+                kept: &[("pf", 4.0), ("pl", 128.0)],
+                instances: &[(&[], InstanceEnds::Runs(&[4.0, 128.0])), (&[("qi", 9.0)], FCHK_9)],
+            },
+        ],
+    ),
+];
+
+/// What reads a value that a `$fatal` which was taken out stopped is not worked out
+/// either. A `$fatal` in a value that is kept with the instance is taken out of the
+/// set-up of the model ([`const_function_fatal_places`]): the working out of that
+/// parameter stops there and the model keeps zero for it. Where the set-up of the model
+/// comes to such a `$fatal`, the default value of a later parameter that reads the
+/// parameter, itself or through other parameters, is not worked out in that set-up, and
+/// the model keeps zero for it as well; so it is for a bound and an excluded value that
+/// read it, for a local parameter, a parameter of the instance, an integer, an element of
+/// an array and a parameter of a named block, for a function that reads it in its
+/// statements, and where the `$fatal` stands in a bound of the parameter. A parameter is
+/// stopped, for what reads it, where the set-up of the model did not work its value or
+/// its range out to the end, at such a `$fatal` or at a read of a stopped value: the
+/// model keeps the value that its line gives for it, or zero, and what reads it is not
+/// worked out (`pf` in `sg`, `pr` in `sr`). A value of the line of the model whose range
+/// is worked out to the end is a value like any other, also where its default value
+/// would have read a stopped one, and what reads it is worked out (`pl` in `sc`). What
+/// reads is by the way that the values of the model take, not by the text of the source:
+/// a read in an arm that they do not take is none (`st`). A parameter that reads no such
+/// parameter has the copy that it always had (`ps` in `ss`; the other element in `sa`
+/// and `se`). The set-up of the instance is as it was: it works every value out with the
+/// values of the instance and ends at the `$fatal` that it reaches.
+///
+/// For each netlist of [`STOPPED`] the set-up of the model returns, prints nothing and
+/// sets no flag, also with `qi = 9` on the line of the model, where an instance with `qi =
+/// 2` has the values of a model without it and one without `qi` ends its set-up with
+/// "fchk 9"; a second set-up leaves every byte. Without `-s`, with it, and with `-O 0`.
+/// Each netlist runs on a thread of its own ([`within`]): one that does not return within
+/// 20 s fails the test, which stops there. (Before, the default value of the reader was
+/// worked out from the zero: the loop of `fdbl` did not end and the set-up of the model
+/// did not return, also where every instance gave a good `qi`.)
+pub fn const_function_stopped() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut src = String::from("`include \"disciplines.vams\"\n");
+    for (name, decls, stmts, _) in STOPPED {
+        let outputs = if name == "se" { 3 } else { 2 };
+        src += &netlist_module(name, STOPPED_FUNCTIONS, decls, stmts, outputs);
+    }
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    'all: for (mode, compact, unoptimized) in
+        [("", true, false), (" (-s)", false, false), (" (-O 0)", true, true)]
+    {
+        let root_file =
+            dir.join(format!("openvaf_param_const_function_stopped_{compact}_{unoptimized}.va"));
+        std::fs::write(&root_file, &src)?;
+        let mut opts = crate::compile_opts(&root_file, compact);
+        if unoptimized {
+            opts.opt_lvl = openvaf::LLVMCodeGenOptLevel::LLVMCodeGenLevelNone;
+        }
+        let libs = crate::compile_and_load_modules_with(&opts);
+        for (name, _, _, nets) in STOPPED {
+            let desc = module(libs, name);
+            for net in nets {
+                let what = format!("{name}{mode} model {:?}", net.model);
+                let Some((checks, found)) = within(SET_UP_LIMIT, move || netlist_wrong(desc, net))
+                else {
+                    count += 1;
+                    wrong.push(format!("{what}: the set-ups did not return within 20 s"));
+                    break 'all;
+                };
+                count += checks;
+                wrong.extend(found.into_iter().map(|it| format!("{what}: {it}")));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} checks are not as expected:\n{}",
+        wrong.len(),
+        wrong.iter().take(60).cloned().collect::<Vec<_>>().join("\n")
+    );
+    Ok(())
 }

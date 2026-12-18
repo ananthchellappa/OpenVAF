@@ -1,10 +1,11 @@
-use hir::{BranchWrite, CompilationDB, Node};
+use bitset::BitSet;
+use hir::{BranchWrite, CompilationDB, Node, Parameter};
 use hir_lower::{
     CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation, ParamKind, PlaceKind,
     TransitionSlot,
 };
 use lasso::Rodeo;
-use mir::Function;
+use mir::{Block, ControlFlowGraph, Function, Inst, InstructionData, Opcode};
 use mir_opt::{simplify_cfg, sparse_conditional_constant_propagation};
 pub use module_info::{collect_modules, ModuleInfo};
 use stdx::impl_debug_display;
@@ -200,6 +201,125 @@ fn hidden_state_dump(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NeverEnds;
 
+/// Why a module whose source has no error is not compiled
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotCompiled {
+    /// See [`NeverEnds`]
+    NeverEnds,
+    /// The range of this parameter, or the value of this local parameter, calls an analog
+    /// function that runs `$fatal` whatever the parameters are: no value of the parameter
+    /// could pass, and the set-up would end there, so the module is not compiled. None of
+    /// these: a default value that always runs `$fatal`, which makes a parameter that has
+    /// to be given, and a `$fatal` under a condition that a parameter decides. They end
+    /// the set-up of the model or of the instance that reaches them.
+    AlwaysFatal(Parameter),
+    /// Nothing leads to the end of the value or the range of this parameter, and a part of
+    /// it leads to no `$fatal` either: a loop of an analog function that it calls is never
+    /// left, whatever the parameters are. A `$fatal` beside the loop, which a parameter
+    /// decides, does not make it one of [`Self::AlwaysFatal`].
+    ParamNeverEnds(Parameter),
+}
+
+impl From<NeverEnds> for NotCompiled {
+    fn from(NeverEnds: NeverEnds) -> NotCompiled {
+        NotCompiled::NeverEnds
+    }
+}
+
+/// Removes the blocks that no path from the first block leads to, with what they give to
+/// the phis of the other blocks. The last block stays: the end of the function.
+fn remove_unreached_blocks(func: &mut Function, cfg: &mut ControlFlowGraph) {
+    cfg.compute(func);
+    let mut reached = BitSet::new_empty(func.layout.num_blocks());
+    for bb in cfg.postorder(func) {
+        reached.insert(bb);
+    }
+    let last = func.layout.last_block();
+    let unreached: Vec<Block> =
+        func.layout.blocks().filter(|&bb| !reached.contains(bb) && Some(bb) != last).collect();
+    for bb in unreached {
+        for succ in cfg.succ_iter(bb).filter(|&succ| succ != bb) {
+            for inst in func.layout.block_insts(succ) {
+                if func.dfg.try_remove_phi_edge_at(inst, bb).is_none() {
+                    break;
+                }
+            }
+        }
+        for inst in func.layout.block_insts(bb) {
+            func.dfg.zap_inst(inst)
+        }
+        func.layout.remove_and_clear_block(bb);
+    }
+}
+
+/// Why the module is not compiled, if `func`, the set-up of the model with the parameters
+/// `intern`, never comes to the end of a parameter: see [`NotCompiled::AlwaysFatal`] and
+/// [`NotCompiled::ParamNeverEnds`]. `func` has every `$fatal` in its place.
+///
+/// The default value of a parameter is kept by an instruction behind the value and the
+/// checks of its range. Its block is gone where nothing leads there. `given` has for each
+/// parameter the branch on whether it is given that the set-up of that parameter made.
+fn param_without_end(
+    func: &Function,
+    intern: &HirInterner,
+    given: &[Inst],
+    cfg: &mut ControlFlowGraph,
+    module: &ModuleInfo,
+) -> Option<NotCompiled> {
+    cfg.compute(func);
+    let end = func.layout.last_block();
+    let end_reached = cfg.postorder(func).any(|bb| Some(bb) == end);
+    // Where the value of the parameter `i` begins: where its own branch on whether it is
+    // given goes if it is not. `$param_given` of it that another value asks makes a
+    // branch of that value, which is none of this. `None` for a parameter that the set-up
+    // never comes to.
+    let value_of = |i: usize| match func.dfg.insts[given[i]] {
+        InstructionData::Branch { else_dst, .. } => {
+            func.layout.inst_block(given[i]).map(|_| else_dst)
+        }
+        _ => None,
+    };
+    let params: Vec<_> = module.params.keys().copied().collect();
+    for (i, &param) in params.iter().enumerate() {
+        let val = intern.outputs[&PlaceKind::Param(param)].unwrap_unchecked();
+        let inst = func.dfg.value_def(val).unwrap_inst();
+        if func.layout.inst_block(inst).is_some() {
+            continue;
+        }
+        // What stands in the way. `$fatal` ends its block with `exit`: a block of the value
+        // that leads to none is of a loop without a way out, whatever stands beside it.
+        let never_ends = value_of(i).map_or(false, |value| {
+            let blocks: Vec<Block> = cfg.postorder_from(value).collect();
+            let mut fatal = BitSet::new_empty(func.layout.num_blocks());
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for &bb in &blocks {
+                    let term = func.layout.last_inst(bb);
+                    let exits =
+                        term.map_or(false, |term| func.dfg.insts[term].opcode() == Opcode::Exit);
+                    if exits || cfg.succ_iter(bb).any(|succ| fatal.contains(succ)) {
+                        changed |= fatal.insert(bb);
+                    }
+                }
+            }
+            blocks.iter().any(|&bb| !fatal.contains(bb))
+        });
+        if never_ends {
+            return Some(NotCompiled::ParamNeverEnds(param));
+        }
+        // A default value that always runs `$fatal`: the parameter has to be given, and
+        // where it is the set-up goes on, to the next parameter or to its end. Not where
+        // the range ends with `$fatal` for what is given as well, and not for a local
+        // parameter, which nothing can give.
+        let goes_on = end_reached || (i + 1..params.len()).any(|next| value_of(next).is_some());
+        if !goes_on || module.params[&param].is_local {
+            return Some(NotCompiled::AlwaysFatal(param));
+        }
+    }
+    None
+}
+
 impl<'a> CompiledModule<'a> {
     pub fn new(
         db: &CompilationDB,
@@ -209,7 +329,7 @@ impl<'a> CompiledModule<'a> {
         dump_mir: bool,
         compact: bool,
         dump_hs: bool,
-    ) -> Result<CompiledModule<'a>, NeverEnds> {
+    ) -> Result<CompiledModule<'a>, NotCompiled> {
         // full Verilog-A semantics (hidden state, events) unless compiling a compact model
         let setup_statements =
             (!compact).then(|| Context::detect_setup_statements(db, literals, module));
@@ -262,7 +382,7 @@ impl<'a> CompiledModule<'a> {
         cx.compute_cfg();
         cx.optimize(OptimiziationStage::Initial);
         if !cx.end_is_reached() {
-            return Err(NeverEnds);
+            return Err(NeverEnds.into());
         }
         debug_assert!(cx.func.validate());
         // The blocks that are never reached are known now
@@ -285,7 +405,7 @@ impl<'a> CompiledModule<'a> {
         cx.compute_cfg();
         let gvn = cx.optimize(OptimiziationStage::PostDerivative);
         if !cx.end_is_reached() {
-            return Err(NeverEnds);
+            return Err(NeverEnds.into());
         }
         dae_system.sparsify(&mut cx);
         debug_assert!(cx.func.validate());
@@ -312,23 +432,41 @@ impl<'a> CompiledModule<'a> {
             .collect();
         // Add initialization of instance parameters
         init.intern.insert_param_init(db, &mut init.func, literals, false, true, &inst_params);
+        // A `$fatal` and a jump statement of an analog function that such a value calls
+        // leave a block behind them that nothing leads to. This function is not simplified
+        // again, as the set-up of the model below is.
+        remove_unreached_blocks(&mut init.func, &mut cx.cfg);
 
-        // Model setup MIR
-        let mut model_param_setup = Function::default();
+        // Model setup MIR. What is kept with the instance (a parameter of the instance, a
+        // local one, one of the model that follows the instance) is worked out, and
+        // refused, by the set-up of each instance, as a value outside of its range is: the
+        // model's copy of it runs no system task and ends with no `$fatal`. Not so a
+        // local parameter that reads the model only: parameters of the model, which do
+        // not follow the instance, read its one value here.
         let model_params: Vec<_> = module.params.keys().copied().collect();
-        let mut model_param_intern = HirInterner::default();
-        model_param_intern.insert_param_init(
-            db,
-            &mut model_param_setup,
-            literals,
-            false,
-            true,
-            &model_params,
-        );
-        cx.cfg.compute(&model_param_setup);
-        simplify_cfg(&mut model_param_setup, &mut cx.cfg);
-        sparse_conditional_constant_propagation(&mut model_param_setup, &cx.cfg);
-        simplify_cfg(&mut model_param_setup, &mut cx.cfg);
+        let of_instance: Vec<_> =
+            module.params.values().map(|info| info.is_instance && !info.of_model_only).collect();
+        let mut set_up = |of_instance: &[bool]| {
+            let mut func = Function::default();
+            let mut intern = HirInterner::default();
+            let (taken_out, given) =
+                intern.insert_model_param_init(db, &mut func, literals, &model_params, of_instance);
+            cx.cfg.compute(&func);
+            simplify_cfg(&mut func, &mut cx.cfg);
+            sparse_conditional_constant_propagation(&mut func, &cx.cfg);
+            simplify_cfg(&mut func, &mut cx.cfg);
+            (func, intern, taken_out, given)
+        };
+        let (model_param_setup, model_param_intern, taken_out, given) = set_up(&of_instance);
+        // whether every parameter comes to its end is seen with each `$fatal` in its place
+        let plain = taken_out.then(|| set_up(&[]));
+        let (func, intern, given) = match &plain {
+            Some((func, intern, _, given)) => (func, intern, given),
+            None => (&model_param_setup, &model_param_intern, &given),
+        };
+        if let Some(err) = param_without_end(func, intern, given, &mut cx.cfg, module) {
+            return Err(err);
+        }
 
         if dump_mir {
             println!("Optimized model setup MIR of {}", module.module.name(db));

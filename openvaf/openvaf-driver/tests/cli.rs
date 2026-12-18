@@ -144,6 +144,400 @@ endmodule
     Ok(())
 }
 
+/// `$fatal` that always runs in an analog function that a bound of a range, a value that
+/// is excluded or the value of a local parameter calls: no value of the parameter could
+/// pass. It is an error of the compiler that names the parameter and `$fatal`, with the
+/// status of an error of the source, with `-s` and without, and no file is written. In a
+/// default value it compiles, itself, through three functions, for a parameter of the
+/// instance and for an element of an array: the parameter has to be given. The error
+/// names the parameter with the bound where one with such a default value stands in front
+/// of it. `$fatal` under a condition that a parameter decides compiles. A loop that is
+/// never left where `$fatal` stood is an error with words of its own, in a default value
+/// and in a bound.
+///
+/// A value that is never stored is sorted by what it comes to: a loop without a way out
+/// that can be reached is "never ends", also behind a `$fatal` that a parameter decides
+/// (`wf`), in a default value, for a parameter of the instance, in a bound, in a local
+/// parameter and through three functions; where every way ends at a `$fatal` (`gf`) a
+/// default value compiles and a bound "always runs $fatal".
+///
+/// Where the value of a parameter begins is where its own set-up asks whether it is given:
+/// `$param_given` of it that another value asks is none of that (the `given_` cases, with
+/// the functions of `ASKS`). A default value that always runs `$fatal` compiles where a
+/// function of an earlier parameter asks whether the parameter is given, in `?:` (`ga`)
+/// and in `if` (`gi`), in a default value, in a bound, in a local parameter and in a
+/// parameter of a named block that stands in front, twice, and where it is asked in front
+/// and behind; so it does for a parameter of the instance. A bound, an excluded value and
+/// a local parameter that always run `$fatal` are named themselves where an earlier
+/// function asks `$param_given` of a parameter behind them (`gl`), and a loop that is
+/// never left stays "never ends" with its own name.
+///
+/// A loop that a parameter decides, or that only a `$fatal` under the condition of a
+/// parameter leaves, is the source's own (`decided_`): it compiles in a default value
+/// (`wi`: the `$fatal` inside the loop; `ws`: the loop under the condition), and a bound
+/// whose every way out is a `$fatal` "always runs $fatal". No set-up is run here.
+fn fatal_in_param() -> Result {
+    const FUNCTIONS: &str = r#"`include "disciplines.vams"
+module res(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real q = 3.0;
+    analog function real g;
+        input x;
+        real x;
+        begin
+            $fatal(0, "no");
+            g = x;
+        end
+    endfunction
+    analog function real h;
+        input x;
+        real x;
+        h = g(x) + 1.0;
+    endfunction
+    analog function real k;
+        input x;
+        real x;
+        k = 2.0 * h(x);
+    endfunction
+    analog function real c;
+        input x;
+        real x;
+        begin
+            if (q > 5.0)
+                $fatal(0, "no");
+            c = x;
+        end
+    endfunction
+    analog function real w;
+        input x;
+        real x;
+        begin
+            w = 0.0;
+            while (x > 0.0)
+                w = w + 1.0;
+        end
+    endfunction
+    analog function real wf;
+        input x;
+        real x;
+        begin
+            wf = 0.0;
+            if (q > 5.0)
+                $fatal(0, "no");
+            while (x > 0.0)
+                wf = wf + 1.0;
+        end
+    endfunction
+    analog function real wh;
+        input x;
+        real x;
+        wh = wf(x) + 1.0;
+    endfunction
+    analog function real wk;
+        input x;
+        real x;
+        wk = 2.0 * wh(x);
+    endfunction
+    analog function real gf;
+        input x;
+        real x;
+        begin
+            if (q > 5.0)
+                $fatal(0, "first");
+            $fatal(0, "no");
+            gf = x;
+        end
+    endfunction
+"#;
+    // `ga` and `gi` ask whether `pp` is given, `gl` whether `p3` is; `wi` and `ws` have a
+    // loop that the second argument decides
+    const ASKS: &str = r#"analog function real ga;
+        input x;
+        real x;
+        ga = $param_given(pp) ? x : 2.0 * x;
+    endfunction
+    analog function real gi;
+        input x;
+        real x;
+        begin
+            if ($param_given(pp))
+                gi = x;
+            else
+                gi = 2.0 * x;
+        end
+    endfunction
+    "#;
+    const ASKS_LATER: &str = r#"analog function real gl;
+        input x;
+        real x;
+        gl = $param_given(p3) ? x : 2.0 * x;
+    endfunction
+    "#;
+    const DECIDED: &str = r#"analog function real wi;
+        input x, c;
+        real x, c;
+        real t;
+        begin
+            t = 0.0;
+            while (x > 0.5) begin
+                t = t + 1.0;
+                if (c > 5.0)
+                    $fatal(0, "inside %g", c);
+            end
+            wi = t;
+        end
+    endfunction
+    analog function real ws;
+        input x, c;
+        real x, c;
+        real t;
+        begin
+            t = 0.0;
+            if (c > 5.0) begin
+                while (x > 0.5)
+                    t = t + 1.0;
+            end
+            ws = t + c;
+        end
+    endfunction
+    "#;
+    const NOTE: &str = "an analog function that it calls runs $fatal whatever the parameters are: the set-up of the model would end there";
+    const LOOP_NOTE: &str = "a loop of an analog function that it calls is never left whatever the parameters are: the set-up of the model would not end";
+    // the name of the case, the declarations, and the parameter that the error names
+    let cases: [(&str, &str, Option<&str>); 26] = [
+        ("default", "parameter real pp = g(1.0);", None),
+        ("three", "parameter real pp = k(1.0);", None),
+        ("bound", "parameter real lim = 1.0 from [g(0.25):inf);", Some("lim")),
+        ("bound_three", "parameter real lim = 1.0 from [k(0.25):inf);", Some("lim")),
+        ("exclude", "parameter real ex = 1.0 exclude g(3.0);", Some("ex")),
+        ("local", "localparam real lp = g(1.0);", Some("lp")),
+        ("instance", "(* type = \"instance\" *) parameter real pi = g(1.0);", None),
+        (
+            "instance_bound",
+            "(* type = \"instance\" *) parameter real pi = 1.0 from [g(0.25):inf);",
+            Some("pi"),
+        ),
+        ("array", "parameter real arr[0:1] = '{1.0, g(1.0)};", None),
+        (
+            "second",
+            "parameter real p1 = 2.0;\n    parameter real p2 = g(1.0);\n    parameter real p3 = k(2.0);",
+            None,
+        ),
+        // behind a default value that always runs $fatal
+        (
+            "bound_after",
+            "parameter real p1 = g(1.0);\n    parameter real lim = 1.0 from [g(0.25):inf);\n    parameter real p3 = 2.0;",
+            Some("lim"),
+        ),
+        ("condition", "parameter real pp = c(1.0);", None),
+        ("loop", "parameter real pp = w(1.0);", Some("pp")),
+        // beside a `$fatal` that a parameter decides, in front of it and behind it
+        (
+            "loop_after",
+            "parameter real p1 = c(1.0);\n    parameter real p2 = w(1.0);\n    parameter real p3 = c(2.0);",
+            Some("p2"),
+        ),
+        ("loop_bound", "parameter real lim = 1.0 from [w(1.0):inf);", Some("lim")),
+        ("loop_not_run", "parameter real pp = w(-1.0);", None),
+        // in a default value whose bound has a `$fatal` that a parameter decides
+        ("loop_bound_fatal", "parameter real pp = w(1.0) from [c(0.25):inf);", Some("pp")),
+        // behind a `$fatal` that a parameter decides, in the same function
+        ("loop_fatal", "parameter real pp = wf(1.0);", Some("pp")),
+        ("loop_fatal_three", "parameter real pp = wk(1.0);", Some("pp")),
+        ("loop_fatal_instance", "(* type = \"instance\" *) parameter real pi = wf(1.0);", Some("pi")),
+        ("loop_fatal_bound", "parameter real lim = 1.0 from [wf(1.0):inf);", Some("lim")),
+        ("loop_fatal_local", "localparam real lp = wf(1.0);", Some("lp")),
+        (
+            "loop_fatal_after",
+            "parameter real p1 = g(1.0);\n    parameter real p2 = wf(1.0);\n    parameter real p3 = 2.0;",
+            Some("p2"),
+        ),
+        ("loop_fatal_not_run", "parameter real pp = wf(-1.0);", None),
+        // every way ends at a `$fatal`, one of them under a condition
+        ("fatal_twice", "parameter real pp = gf(1.0);", None),
+        ("fatal_twice_bound", "parameter real lim = 1.0 from [gf(0.25):inf);", Some("lim")),
+    ];
+    // the name of the case, its functions, the declarations, and the parameter that the
+    // error names
+    let asked: [(&str, &str, &str, Option<&str>); 24] = [
+        // a default value that always runs $fatal, asked about in front of it
+        ("given_before", ASKS, "parameter real p1 = ga(3.0);\n    parameter real pp = g(1.0);", None),
+        ("given_before_if", ASKS, "parameter real p1 = gi(3.0);\n    parameter real pp = g(1.0);", None),
+        (
+            "given_before_instance",
+            ASKS,
+            "parameter real p1 = ga(3.0);\n    (* type = \"instance\" *) parameter real pp = g(1.0);",
+            None,
+        ),
+        (
+            "given_before_bound",
+            ASKS,
+            "parameter real p1 = 1.0 from [ga(0.25):inf);\n    parameter real pp = g(1.0);",
+            None,
+        ),
+        ("given_before_local", ASKS, "localparam real l1 = ga(3.0);\n    parameter real pp = g(1.0);", None),
+        (
+            "given_before_twice",
+            ASKS,
+            "parameter real p0 = ga(1.0);\n    parameter real p1 = gi(3.0) + ga(2.0);\n    parameter real pp = g(1.0);",
+            None,
+        ),
+        (
+            "given_before_block",
+            ASKS,
+            "real o1;\n    analog begin : blk\n        parameter real b1 = ga(3.0);\n        o1 = b1;\n    end\n    parameter real pp = g(1.0);",
+            None,
+        ),
+        // behind it, and on both sides
+        (
+            "given_behind",
+            "",
+            "parameter real pp = g(1.0);\n    parameter real p3 = $param_given(pp) ? 1.0 : 2.0;",
+            None,
+        ),
+        (
+            "given_behind_block",
+            "",
+            "parameter real pp = g(1.0);\n    real o1;\n    analog begin : blk\n        parameter real b1 = $param_given(pp) ? 1.0 : 2.0;\n        o1 = b1;\n    end",
+            None,
+        ),
+        (
+            "given_both",
+            ASKS,
+            "parameter real p1 = ga(3.0);\n    parameter real pp = g(1.0);\n    parameter real p3 = $param_given(pp) ? 1.0 : gi(2.0);",
+            None,
+        ),
+        // a `$fatal` that a parameter decides
+        ("given_before_condition", ASKS, "parameter real p1 = ga(3.0);\n    parameter real pp = c(1.0);", None),
+        // a bound that always runs $fatal: of the parameter that is asked about, and in
+        // front of it
+        (
+            "given_own_bound",
+            ASKS,
+            "parameter real p1 = ga(3.0);\n    parameter real pp = 1.0 from [g(0.25):inf);",
+            Some("pp"),
+        ),
+        (
+            "given_later_bound",
+            ASKS_LATER,
+            "parameter real p1 = gl(3.0);\n    parameter real lim = 1.0 from [g(0.25):inf);\n    parameter real p3 = 2.0;",
+            Some("lim"),
+        ),
+        (
+            "given_later_exclude",
+            ASKS_LATER,
+            "parameter real p1 = gl(3.0);\n    parameter real ex = 1.0 exclude g(3.0);\n    parameter real p3 = 2.0;",
+            Some("ex"),
+        ),
+        (
+            "given_later_local",
+            ASKS_LATER,
+            "parameter real p1 = gl(3.0);\n    localparam real lp = g(1.0);\n    parameter real p3 = 2.0;",
+            Some("lp"),
+        ),
+        (
+            "given_later_bound_after",
+            ASKS_LATER,
+            "parameter real p1 = gl(3.0);\n    parameter real p2 = g(1.0);\n    parameter real lim = 1.0 from [g(0.25):inf);\n    parameter real p3 = 2.0;",
+            Some("lim"),
+        ),
+        // a parameter of a named block cannot be given
+        (
+            "given_block_fatal",
+            "",
+            "real o1, o2;\n    analog begin : blk\n        parameter real b2 = g(1.0);\n        parameter real b3 = $param_given(b2) ? 1.0 : 2.0;\n        o1 = b2;\n        o2 = b3;\n    end",
+            Some("b2"),
+        ),
+        // a loop that is never left
+        ("loop_given_before", ASKS, "parameter real p1 = ga(3.0);\n    parameter real pp = w(1.0);", Some("pp")),
+        ("loop_given_before_fatal", ASKS, "parameter real p1 = gi(3.0);\n    parameter real pp = wf(1.0);", Some("pp")),
+        (
+            "loop_given_later",
+            ASKS_LATER,
+            "parameter real p1 = gl(3.0);\n    parameter real pp = w(1.0);\n    parameter real p3 = 2.0;",
+            Some("pp"),
+        ),
+        (
+            "loop_given_later_bound",
+            ASKS_LATER,
+            "parameter real p1 = gl(3.0);\n    parameter real lim = 1.0 from [w(1.0):inf);\n    parameter real p3 = 2.0;",
+            Some("lim"),
+        ),
+        // a loop that a parameter decides
+        ("decided_inside", DECIDED, "parameter real pp = wi(1.0, q);", None),
+        ("decided_stored", DECIDED, "parameter real pp = ws(1.0, q);", None),
+        ("decided_inside_bound", DECIDED, "parameter real lim = 1.0 from [wi(1.0, q):inf);", Some("lim")),
+    ];
+    let cases: Vec<(&str, String, Option<&str>)> =
+        cases
+            .iter()
+            .map(|&(name, decls, param)| (name, decls.to_owned(), param))
+            .chain(asked.iter().map(|&(name, functions, decls, param)| {
+                (name, format!("{functions}{decls}"), param)
+            }))
+            .collect();
+    let openvaf = cargo_bin("openvaf-r");
+    let dir = target_dir().join("cli_fatal_in_param");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let modes: [&[&str]; 2] = [&[], &["-s"]];
+    let mut wrong = Vec::new();
+    for flags in modes {
+        for (name, decls, param) in &cases {
+            let (name, param) = (*name, *param);
+            let source = dir.join(format!("{name}.va"));
+            let lib = dir.join(format!("{name}.osdi"));
+            let src =
+                format!("{FUNCTIONS}    {decls}\n    analog I(a, b) <+ q * V(a, b);\nendmodule\n");
+            std::fs::write(&source, src)?;
+            let _ = std::fs::remove_file(&lib);
+            let out = std::process::Command::new(&openvaf)
+                .args(["-O", "0"])
+                .args(flags)
+                .arg("-o")
+                .arg(&lib)
+                .arg(&source)
+                .output()?;
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let status = out.status.code();
+            let what = format!("{name} {flags:?}: status {status:?}: {}", stderr.trim());
+            let Some(param) = param else {
+                if status != Some(0) || !lib.exists() || stderr.contains("error") {
+                    wrong.push(format!("not compiled: {what}"));
+                }
+                let _ = std::fs::remove_file(&lib);
+                continue;
+            };
+            let (ends, note) = match name {
+                name if name.starts_with("loop") => ("never ends", LOOP_NOTE),
+                _ => ("always runs $fatal", NOTE),
+            };
+            let message =
+                format!("the value or the range of parameter '{param}' of module 'res' {ends}");
+            // nothing but the source is in the folder
+            let left: Vec<_> = std::fs::read_dir(&dir)?
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|file| !file.ends_with(".va"))
+                .collect();
+            let refused = status == Some(65)
+                && stderr.contains(&message)
+                && stderr.contains(note)
+                && stderr.matches("the value or the range of").count() == 1
+                && !stderr.contains("panicked");
+            if !refused || !left.is_empty() {
+                wrong.push(format!("not \"{message}\" alone, or left {left:?}: {what}"));
+                for file in left {
+                    let _ = std::fs::remove_file(dir.join(file));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} cases are not as expected:\n{}", wrong.len(), wrong.join("\n"));
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A library that cannot be written (its folder is read-only) is an error with a message
 /// that names the file and says why, and not a panic of the compiler. The status is that of
 /// an error that is not of the source, and no file is left in the folder.
@@ -509,6 +903,7 @@ endmodule
 harness! {
     Test::new("cli::link_diode", &link_diode),
     Test::new("cli::exit_status", &exit_status),
+    Test::new("cli::fatal_in_param", &fatal_in_param),
     Test::new("cli::event_value_lints", &event_value_lints),
     Test::new("cli::undeclared_net_lint", &undeclared_net_lint),
     Test::new("cli::output_not_writable", &output_not_writable),

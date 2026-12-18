@@ -437,6 +437,40 @@ impl ArrayDecl {
     }
 }
 
+/// The variables of an analog function in the order of their declarations: its own, the
+/// elements of its arguments that are arrays, and those of its named blocks.
+pub fn function_vars(db: &dyn HirDefDB, fun: FunctionId) -> Vec<VarId> {
+    fn vars_of(db: &dyn HirDefDB, map: &DefMap, vars: &mut Vec<VarId>) {
+        for decl in map[map.entry()].declarations.values() {
+            match *decl {
+                ScopeDefItem::VarId(var) => vars.push(var),
+                ScopeDefItem::BlockId(block) => {
+                    if let Some(map) = db.block_def_map(block) {
+                        vars_of(db, &map, vars)
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    let mut vars = Vec::new();
+    vars_of(db, &db.function_def_map(fun), &mut vars);
+    vars
+}
+
+/// The analog function that the variable `var` is declared in, itself or in one of its
+/// named blocks; `None` for a variable of a module.
+pub fn var_function(db: &dyn HirDefDB, var: VarId) -> Option<FunctionId> {
+    let mut src = var.lookup(db).scope.src;
+    loop {
+        match src {
+            DefMapSource::Function(fun) => return Some(fun),
+            DefMapSource::Block(block) => src = block.lookup(db).parent.src,
+            DefMapSource::Root => return None,
+        }
+    }
+}
+
 impl DefMap {
     pub fn def_map_query(db: &dyn HirDefDB, root_file: FileId) -> Arc<DefMap> {
         collect::collect_root_def_map(db, root_file)

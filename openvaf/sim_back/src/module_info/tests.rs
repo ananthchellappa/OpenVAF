@@ -97,6 +97,7 @@ fn parameters() {
                     is_instance: true,
                     is_local: false,
                     follows_instance: false,
+                    of_model_only: false,
                 },
             ),
             (
@@ -110,6 +111,7 @@ fn parameters() {
                     is_instance: true,
                     is_local: false,
                     follows_instance: false,
+                    of_model_only: false,
                 },
             ),
             (
@@ -123,6 +125,7 @@ fn parameters() {
                     is_instance: false,
                     is_local: false,
                     follows_instance: false,
+                    of_model_only: false,
                 },
             ),
         ]
@@ -186,6 +189,8 @@ fn params_follow_the_instance() {
     // of the model, with one value: what reads the parameters of the model only
     let expected = ["g", "kept", "last", "d[0]", "d[1]", "same", "plain"];
     assert_eq!(names(&|info| !info.is_instance), expected);
+    // and of the local ones the one that reads the model only
+    assert_eq!(names(&|info| info.of_model_only), ["twice"]);
 }
 
 // A parameter of the model that calls an analog function follows the instance if the
@@ -289,10 +294,115 @@ fn params_follow_the_instance_through_functions() {
     // of the model, with one value: what reads the parameters of the model only
     let expected = ["g", "kept", "bound", "last", "d[0]", "d[1]"];
     assert_eq!(names(&|info| !info.is_instance), expected);
+    // and of the local ones the one whose function reads the model only
+    assert_eq!(names(&|info| info.of_model_only), ["twice"]);
 }
 
 // Functions that call each other, which is an error of theirs that is reported before the
 // parameters are looked at: the reads of each function are taken once, and the walk ends.
+/// The initial value of a variable of an analog function is computed with the value of
+/// the parameter that calls the function: what it reads, the parameter reads.
+#[test]
+fn params_follow_through_the_variables_of_functions() {
+    let src = indoc! {r#"
+        module test;
+            analog function real fi;
+                input x;
+                real x;
+                fi = x * w;
+            endfunction
+            analog function real fvar;
+                input x;
+                real x;
+                real t = w;
+                fvar = x * t;
+            endfunction
+            analog function real fvarm;
+                input x;
+                real x;
+                real t = g;
+                fvarm = x * t;
+            endfunction
+            analog function real fcalls;
+                input x;
+                real x;
+                real t = fi(2.0);
+                fcalls = x * t;
+            endfunction
+            analog function real fgiven;
+                input x;
+                real x;
+                real t = $param_given(w) ? 1.0 : 2.0;
+                fgiven = x * t;
+            endfunction
+            analog function real fblk;
+                input x;
+                real x;
+                begin : blk
+                    real t = w;
+                    fblk = x * t;
+                end
+            endfunction
+            analog function real funused;
+                input x;
+                real x;
+                real t = w;
+                funused = x;
+            endfunction
+            analog function real farr;
+                input x;
+                real x;
+                real v[0:1] = '{1.0, w};
+                farr = x * v[0];
+            endfunction
+            analog function real fthrough;
+                input x;
+                real x;
+                fthrough = 2.0 * fvar(x);
+            endfunction
+            analog function real farea;
+                input x;
+                real x;
+                real t = area;
+                farea = x * t;
+            endfunction
+            (* type="instance" *) parameter real w=1.0;
+            parameter real g=1m;
+            parameter real area=fvar(2.0);
+            parameter real kept=fvarm(5.0);
+            parameter real calls=fcalls(1.0);
+            parameter real seen=fgiven(1.0);
+            parameter real blk=fblk(1.0);
+            parameter real unused=funused(1.0);
+            parameter real arr=farr(1.0);
+            parameter real through=fthrough(1.0);
+            parameter real lim=0.5 from [0:fvar(1.0));
+            parameter real bound=0.5 from [0:fvarm(1.0));
+            localparam real half=fvar(0.5);
+            parameter real quarter=half/2;
+            parameter real second=farea(1.0);
+        endmodule
+    "#};
+    let db = CompilationDB::new_virtual(src).unwrap();
+    let mut buf = Buffer::no_color();
+    let modules = {
+        let mut sink = ConsoleSink::buffer(&db, &mut buf);
+        sink.annonymize_paths();
+        super::collect_modules(&db, false, &mut sink).unwrap()
+    };
+    assert_eq!(String::from_utf8(buf.into_inner()).unwrap(), "");
+    assert_eq!(modules.len(), 1);
+    let names = |select: &dyn Fn(&super::ParamInfo) -> bool| -> Vec<String> {
+        let params = modules[0].params.iter().filter(|(_, info)| select(info));
+        params.map(|(param, _)| param.name(&db).to_string()).collect()
+    };
+    let expected =
+        ["area", "calls", "seen", "blk", "unused", "arr", "through", "lim", "quarter", "second"];
+    assert_eq!(names(&|info| info.follows_instance), expected);
+    // of the model, with one value: what reads the parameters of the model only
+    assert_eq!(names(&|info| !info.is_instance), ["g", "kept", "bound"]);
+}
+
 #[test]
 fn params_follow_through_functions_in_a_ring() {
     let src = indoc! {r#"

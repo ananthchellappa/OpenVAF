@@ -4,14 +4,16 @@ use std::mem::replace;
 use hir::{CompilationDB, ConstraintValue, ParamConstraint, Parameter, Type};
 use lasso::Rodeo;
 use mir::builder::InstBuilder;
-use mir::{Block, FuncRef, Function, Opcode, Value, FALSE, GRAVESTONE, INFINITY};
+use mir::{
+    Block, FuncRef, Function, Inst, Opcode, Value, FALSE, F_ZERO, GRAVESTONE, INFINITY, ZERO,
+};
 use mir_build::{FunctionBuilder, FunctionBuilderContext};
 use stdx::packed_option::ReservedValue;
 use syntax::ast::ConstraintKind;
 
 use crate::body::BodyLoweringCtx;
 use crate::callbacks::ParamInfoKind;
-use crate::ctx::LoweringCtx;
+use crate::ctx::{LoweringCtx, Stopped};
 use crate::{CallBackKind, HirInterner, ParamKind, PlaceKind};
 
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +59,49 @@ impl HirInterner {
         build_stores: bool,
         params: &[Parameter],
     ) {
+        self.param_init(db, func, literals, build_min_max, build_stores, params, &[]);
+    }
+
+    /// [`Self::insert_param_init`] for the set-up of the model, which works out every
+    /// parameter. `of_instance` says for each of `params` whether it is kept with the
+    /// instance and worked out for it alone: a parameter of the instance, one of the model
+    /// that follows the instance, or a local one, unless that reads the model only (the
+    /// parameters of the model read its one value here). The set-up of each instance
+    /// works such a parameter out again, with its own values, and reports what is wrong
+    /// with it, as it reports a value outside of the range. So the model's copy runs no
+    /// system task of a function that the value or the range calls, and a `$fatal` there
+    /// ends the working out of that parameter only: the copy of its default value is zero
+    /// then (the empty string), and the set-up of the model goes on with the next
+    /// parameter. What reads a parameter that was left like that is not worked out
+    /// either ([`LoweringCtx::read_parameter`]): its copy is zero as well.
+    ///
+    /// Returns whether a `$fatal` was taken out, and for each of `params` the branch on
+    /// whether it is given: its value begins where that goes if it is not. A value that
+    /// asks `$param_given` of the parameter has a branch of its own.
+    pub fn insert_model_param_init(
+        &mut self,
+        db: &CompilationDB,
+        func: &mut Function,
+        literals: &mut Rodeo,
+        params: &[Parameter],
+        of_instance: &[bool],
+    ) -> (bool, Vec<Inst>) {
+        self.param_init(db, func, literals, false, true, params, of_instance)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn param_init(
+        &mut self,
+        db: &CompilationDB,
+        func: &mut Function,
+        literals: &mut Rodeo,
+        build_min_max: bool,
+        build_stores: bool,
+        params: &[Parameter],
+        of_instance: &[bool],
+    ) -> (bool, Vec<Inst>) {
+        let mut taken_out = false;
+        let mut given = Vec::with_capacity(params.len());
         let mut default_vals = if build_stores { vec![GRAVESTONE; params.len()] } else { vec![] };
 
         let f_neg_inf = func.dfg.fconst(NEG_INFINITY.into());
@@ -64,12 +109,14 @@ impl HirInterner {
         let i_inf = func.dfg.iconst(i32::MAX);
         let i_neg_inf = func.dfg.iconst(i32::MIN);
 
+        let old_vals = func.dfg.num_values();
         let mut ctx = FunctionBuilderContext::default();
         let (builder, term) = FunctionBuilder::edit(func, literals, &mut ctx, false);
         let mut ctx = LoweringCtx::new(db, builder, true, self);
         // a random function with a constant seed is the first value of its sequence in the
         // range of a parameter too, as it is in the default value (`lower_expr_body`)
         ctx.pure_random = true;
+        ctx.param_value = true;
 
         for (i, param) in params.iter().copied().enumerate() {
             let mut param_val = ctx.use_param(ParamKind::Param(param));
@@ -85,13 +132,18 @@ impl HirInterner {
 
             let ops = CmpOps::from_ty(&ty);
             let invalid = ctx.dec_callback(CallBackKind::ParamInfo(ParamInfoKind::Invalid, param));
+            ctx.model_copy = of_instance.get(i).copied().unwrap_or(false);
+            // where a `$fatal` was taken out: of what is given, of what is not
+            let mut left = [None; 2];
 
+            let entry = ctx.current_block();
             let (then_src, else_src) = ctx.make_cond(param_given, |ctx, param_given| {
                 if param_given {
                     // Builds the if block for the case when param is given
                     if build_stores {
                         let exit = ctx.create_block();
-                        let mut ctx = BodyLoweringCtx { ctx, body: body.borrow(), path: "" };
+                        let mut ctx =
+                            BodyLoweringCtx { ctx: &mut *ctx, body: body.borrow(), path: "" };
                         ctx.check_param(
                             param_val,
                             &bounds,
@@ -112,14 +164,17 @@ impl HirInterner {
                         );
                         ctx.ctx.switch_to_block(exit);
                     }
+                    // a `$fatal` of a bound: the value that is given stays
+                    left[0] = ctx.join_abandoned();
                     param_val
                 } else {
                     // Builds the else block for the case when param is not given
-                    let default_val = ctx.lower_expr_body(body.borrow(), 0);
+                    let mut default_val = ctx.lower_expr_body(body.borrow(), 0);
                     if build_stores {
                         let exit = ctx.create_block();
-                        let mut ctx = BodyLoweringCtx { ctx, body: body.borrow(), path: "" };
-                        ctx.check_param(
+                        let mut checks =
+                            BodyLoweringCtx { ctx: &mut *ctx, body: body.borrow(), path: "" };
+                        checks.check_param(
                             default_val,
                             &bounds,
                             &[],
@@ -128,7 +183,7 @@ impl HirInterner {
                             invalid,
                             exit,
                         );
-                        ctx.check_param(
+                        checks.check_param(
                             default_val,
                             &bounds,
                             &[],
@@ -137,12 +192,30 @@ impl HirInterner {
                             invalid,
                             exit,
                         );
-                        ctx.ctx.switch_to_block(exit);
-                        default_vals[i] = ctx.ctx.ins().optbarrier(default_val);
+                        ctx.switch_to_block(exit);
+                        // a `$fatal` of the value or of a bound: the model's copy is zero
+                        left[1] = ctx.join_abandoned();
+                        if let Some((worked, abandon)) = left[1] {
+                            let zero = match ty.base_type() {
+                                Type::Integer => ZERO,
+                                Type::String => ctx.sconst(""),
+                                _ => F_ZERO,
+                            };
+                            default_val = ctx.ins().phi(&[(worked, default_val), (abandon, zero)]);
+                        }
+                        default_vals[i] = ctx.ins().optbarrier(default_val);
                     }
                     default_val
                 }
             });
+            ctx.model_copy = false;
+            given.push(ctx.func.func.layout.last_inst(entry).unwrap());
+            if left.iter().any(Option::is_some) {
+                taken_out = true;
+                let ways = [(then_src.0, left[0]), (else_src.0, left[1])];
+                let behind = ctx.current_block();
+                ctx.stopped.push(Stopped { param, behind, ways, flag: None });
+            }
 
             // let last_inst = builder.func.layout.last_inst(else_src.0).unwrap();
             ctx.ins().with_result(new_val).phi(&[then_src, else_src]);
@@ -311,6 +384,10 @@ impl HirInterner {
         }
         ctx.ensured_sealed();
         ctx.func.func.layout.append_inst_to_bb(term, ctx.current_block());
+        // What a loop of an analog function reads and does not assign is, inside of the
+        // loop, another name of the value in front of it. A function that is built loses
+        // these names at its end (`FunctionBuilder::finalize`); this one is edited.
+        func.dfg.strip_alias_after(old_vals);
 
         for (i, param) in params.iter().copied().enumerate() {
             let val = &mut self.params.raw[&ParamKind::Param(param)];
@@ -318,6 +395,7 @@ impl HirInterner {
             *val = replace(&mut self.outputs[&PlaceKind::Param(param)], Some(output_val).into())
                 .unwrap_unchecked();
         }
+        (taken_out, given)
     }
 }
 

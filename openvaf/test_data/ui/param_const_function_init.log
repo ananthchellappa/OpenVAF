@@ -1,0 +1,221 @@
+error: the initial value of variable 't' reads the argument 'x' of the analog function 'fin'
+   --> /param_const_function_init.va:22:18
+   |
+22 |         real t = x; // error: the initial value of variable 't' reads the argument 'x' of the analog function 'fin'
+   |                  ^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'x' of the analog function 'fexpr'
+   --> /param_const_function_init.va:29:24
+   |
+29 |         real t = 2.0 * x + 1.0; // error: the initial value of variable 't' reads the argument 'x' of the analog function 'fexpr'
+   |                        ^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'x' of the analog function 'ftwo'
+   --> /param_const_function_init.va:36:18
+   |
+36 |         real t = x // error: the initial value of variable 't' reads the argument 'x' of the analog function 'ftwo'
+   |                  ^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'y' of the analog function 'ftwo'
+   --> /param_const_function_init.va:37:20
+   |
+37 |                  + y; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'ftwo'
+   |                    ^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'k' of the analog function 'fint'
+   --> /param_const_function_init.va:44:21
+   |
+44 |         integer t = k; // error: the initial value of variable 't' reads the argument 'k' of the analog function 'fint'
+   |                     ^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'y' of the analog function 'fout'
+   --> /param_const_function_init.va:52:18
+   |
+52 |         real t = y; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'fout'
+   |                  ^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'y' of the analog function 'finout'
+   --> /param_const_function_init.va:62:18
+   |
+62 |         real t = y; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'finout'
+   |                  ^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'y' of the analog function 'farr'
+   --> /param_const_function_init.va:72:18
+   |
+72 |         real t = y[1]; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'farr'
+   |                  ^^^^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'y' of the analog function 'fidx'
+   --> /param_const_function_init.va:78:18
+   |
+78 |         real t = y[k0]; // error: the initial value of variable 't' reads the argument 'y' of the analog function 'fidx'
+   |                  ^^^^^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 'v' reads the argument 'x' of the analog function 'fvec'
+   --> /param_const_function_init.va:85:25
+   |
+85 |         real v[0:1] = '{x, 1.0}; // error: the initial value of variable 'v' reads the argument 'x' of the analog function 'fvec'
+   |                         ^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'x' of the analog function 'fblk'
+   --> /param_const_function_init.va:92:22
+   |
+92 |             real t = x; // error: the initial value of variable 't' reads the argument 'x' of the analog function 'fblk'
+   |                      ^ not a constant
+   |
+   = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 'u' reads the argument 'x' of the analog function 'funused'
+    --> /param_const_function_init.va:100:18
+    |
+100 |         real u = x; // error: the initial value of variable 'u' reads the argument 'x' of the analog function 'funused'
+    |                  ^ not a constant
+    |
+    = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the argument 'x' of the analog function 'fnobody'
+    --> /param_const_function_init.va:106:18
+    |
+106 |         real t = x; // error: the initial value of variable 't' reads the argument 'x' of the analog function 'fnobody'
+    |                  ^ not a constant
+    |
+    = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the initial value of variable 't' reads the value of the analog function 'fname'
+    --> /param_const_function_init.va:113:18
+    |
+113 |         real t = fname; // error: the initial value of variable 't' reads the value of the analog function 'fname'
+    |                  ^^^^^ not a constant
+    |
+    = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+
+error: the analog function 'gback' calls itself
+    --> /param_const_function_init.va:121:17
+    |
+121 |         gback = fback(x) + 1.0; // error: the analog function 'gback' calls itself
+    |                 ^^^^^^^^ this call leads back to 'gback'
+    |
+    = note: 'gback' calls 'fback', which calls 'gback'
+    = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'fback' calls itself
+    --> /param_const_function_init.va:126:18
+    |
+126 |         real t = gback(1.0); // error: the analog function 'fback' calls itself
+    |                  ^^^^^^^^^^ this call leads back to 'fback'
+    |
+    = note: 'fback' calls 'gback', which calls 'fback'
+    = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'h3' calls itself
+    --> /param_const_function_init.va:133:14
+    |
+133 |         h3 = f3(x) + 1.0; // error: the analog function 'h3' calls itself
+    |              ^^^^^ this call leads back to 'h3'
+    |
+    = note: 'h3' calls 'f3', which calls 'g3', which calls 'h3'
+    = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'g3' calls itself
+    --> /param_const_function_init.va:138:18
+    |
+138 |         real u = h3(1.0); // error: the analog function 'g3' calls itself
+    |                  ^^^^^^^ this call leads back to 'g3'
+    |
+    = note: 'g3' calls 'h3', which calls 'f3', which calls 'g3'
+    = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'f3' calls itself
+    --> /param_const_function_init.va:144:18
+    |
+144 |         real t = g3(1.0); // error: the analog function 'f3' calls itself
+    |                  ^^^^^^^ this call leads back to 'f3'
+    |
+    = note: 'f3' calls 'g3', which calls 'h3', which calls 'f3'
+    = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: constant expressions must not contain variable references
+    --> /param_const_function_init.va:155:18
+    |
+154 |         real w[0:1];
+    |              ------ help: 'w[0]' was declared here
+155 |         real t = w[0]; // error: constant expressions must not contain variable references
+    |                  ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+    --> /param_const_function_init.va:162:18
+    |
+161 |         real w[0:1];
+    |              ------ help: 'w[0]' was declared here
+162 |         real t = w[k0]; // error: constant expressions must not contain variable references
+    |                  ^^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+    --> /param_const_function_init.va:169:25
+    |
+168 |         real w[0:1];
+    |              ------ help: 'w[1]' was declared here
+169 |         real v[0:1] = '{w[1], 1.0}; // error: constant expressions must not contain variable references
+    |                         ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+    --> /param_const_function_init.va:176:18
+    |
+175 |         real u = 2.0;
+    |              ------- help: 'u' was declared here
+176 |         real t = u; // error: constant expressions must not contain variable references
+    |                  ^ not allowed here
+
+error: constant expressions must not contain variable references
+    --> /param_const_function_init.va:193:24
+    |
+192 |         real w[0:1];
+    |              ------ help: 'w' was declared here
+193 |         real t = fsum2(w); // error: constant expressions must not contain variable references
+    |                        ^ not allowed here
+
+error: constant expressions must not contain variable references
+    --> /param_const_function_init.va:200:30
+    |
+199 |         real w[0:1];
+    |              ------ help: 'w' was declared here
+200 |         real t = 1.0 + fsum2(w); // error: constant expressions must not contain variable references
+    |                              ^ not allowed here
+
+error: constant expressions must not contain variable references
+    --> /param_const_function_init.va:207:24
+    |
+206 |         real w[0:1] = '{1.0, 2.0};
+    |              -------------------- help: 'w' was declared here
+207 |         real t = fsum2(w); // error: constant expressions must not contain variable references
+    |                        ^ not allowed here
+
+error: the initial value of variable 't' reads the argument 'y' of the analog function 'fwholearg'
+    --> /param_const_function_init.va:214:24
+    |
+214 |         real t = fsum2(y); // error: the initial value of variable 't' reads the argument 'y' of the analog function 'fwholearg'
+    |                        ^ not a constant
+    |
+    = help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function
+

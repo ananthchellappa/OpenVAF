@@ -1,6 +1,7 @@
 use ahash::AHashSet;
 use hir::{BranchWrite, CompilationDB, Node, Parameter, StmtId, Type, Variable};
 use mir::builder::{InsertBuilder, InstBuilder};
+use mir::cursor::{Cursor, FuncCursor};
 use mir::{
     Block, DataFlowGraph, FuncRef, Inst, Opcode, SourceLoc, Value, FALSE, F_ZERO, INFINITY, TRUE,
 };
@@ -75,6 +76,26 @@ pub struct LoweringCtx<'a, 'c> {
     /// last: the block that a `return` of the function jumps to. It is made by the first
     /// `return`, so that a function without one is lowered as it was.
     pub(crate) returns: Vec<Option<Block>>,
+    /// Lowering the default value or the range of a parameter
+    /// ([`HirInterner::insert_param_init`]). It is computed where the model or the instance
+    /// is set up, which has kept nothing for the variables of an analog function: each call
+    /// starts with their initial values.
+    pub(crate) param_value: bool,
+    /// The functions whose variables are getting their initial values for such a call,
+    /// the innermost last
+    pub(crate) var_inits: Vec<hir::Function>,
+    /// Lowering, for the set-up of the model, the value or the range of a parameter that
+    /// is kept with the instance ([`HirInterner::insert_model_param_init`]). The set-up of
+    /// each instance works it out again, with the values of the instance, and it is the
+    /// one that runs the system tasks of a function that the value calls: here they are
+    /// left out, and `$fatal` leaves the working out of the value.
+    pub(crate) model_copy: bool,
+    /// The block that a `$fatal` of such a value jumps to, made by the first one
+    pub(crate) abandon: Option<Block>,
+    /// The parameters whose working out, in the set-up of the model, has such a block: it
+    /// may have stopped at a `$fatal` that was taken out. What reads one of them there is
+    /// not worked out either ([`Self::read_parameter`]).
+    pub(crate) stopped: Vec<Stopped>,
     /// How the statements of the set-up are lowered ([`SetupStatements`])
     pub(crate) setup_statements: SetupStatements,
     /// The statements `@(initial_step) statement` at the top of the analog block, while it
@@ -82,6 +103,21 @@ pub struct LoweringCtx<'a, 'c> {
     pub(crate) setup_candidates: AHashSet<StmtId>,
     /// The statement of the set-up whose body is lowered
     pub(crate) setup_stmt: Option<SetupStmt>,
+}
+
+/// A parameter whose working out in the set-up of the model may have stopped at a `$fatal`
+/// that was taken out ([`LoweringCtx::model_copy`]), and where
+pub(crate) struct Stopped {
+    pub(crate) param: Parameter,
+    /// The block behind the parameter, where it is given and where it is not
+    pub(crate) behind: Block,
+    /// For "it is given" and for "it is not": the block that leads to `behind`, with the
+    /// two blocks that lead to that one if a `$fatal` was taken out there: the one that
+    /// worked the value out, and the one of `$fatal` ([`LoweringCtx::join_abandoned`])
+    pub(crate) ways: [(Block, Option<(Block, Block)>); 2],
+    /// Whether it stopped, as a value in `behind`: made where something first reads the
+    /// parameter, so that a parameter that nothing reads is lowered as it was
+    pub(crate) flag: Option<Value>,
 }
 
 /// What the body of a statement of the set-up did so far ([`SetupStatements`])
@@ -140,6 +176,11 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             num_event_waits: 0,
             loops: Vec::new(),
             returns: Vec::new(),
+            param_value: false,
+            var_inits: Vec::new(),
+            model_copy: false,
+            abandon: None,
+            stopped: Vec::new(),
             setup_statements: SetupStatements::default(),
             setup_candidates: AHashSet::default(),
             setup_stmt: None,
@@ -328,6 +369,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
 
     /// Whether a system task is left out here, and counts it if it is
     pub fn leaves_out_system_task(&mut self) -> bool {
+        if self.model_copy {
+            return true;
+        }
         match &mut self.setup_stmt {
             Some(stmt) if stmt.values_only => {
                 stmt.tasks += 1;
@@ -335,6 +379,81 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             }
             _ => false,
         }
+    }
+
+    /// The block that leaves the working out of the model's copy of a value
+    /// ([`Self::model_copy`]): where its `$fatal` jumps to
+    pub(crate) fn abandon_block(&mut self) -> Block {
+        match self.abandon {
+            Some(abandon) => abandon,
+            None => {
+                let abandon = self.create_block();
+                self.abandon = Some(abandon);
+                abandon
+            }
+        }
+    }
+
+    /// Whether the working out of `param` stopped at a `$fatal` that was taken out, as a
+    /// value of the set-up of the model: `None` for a parameter that has no such `$fatal`
+    fn was_stopped(&mut self, param: Parameter) -> Option<Value> {
+        let at = self.stopped.iter().position(|it| it.param == param)?;
+        let Stopped { behind, ways, flag, .. } = self.stopped[at];
+        if flag.is_some() {
+            return flag;
+        }
+        let func = &mut *self.func.func;
+        let ways = ways.map(|(way, left)| match left {
+            Some((worked, abandon)) => {
+                let mut pos = FuncCursor::new(func).at_first_insertion_point(way);
+                (way, pos.ins().phi(&[(worked, FALSE), (abandon, TRUE)]))
+            }
+            None => (way, FALSE),
+        });
+        let flag = FuncCursor::new(func).at_first_insertion_point(behind).ins().phi(&ways);
+        self.stopped[at].flag = Some(flag);
+        Some(flag)
+    }
+
+    /// Leaves the working out of the model's copy of a value where `stopped` holds, as a
+    /// `$fatal` does
+    fn abandon_if(&mut self, stopped: Value) {
+        let abandon = self.abandon_block();
+        let next = self.create_block();
+        self.ins().br(stopped, abandon, next);
+        self.seal_block(next);
+        self.switch_to_block(next);
+    }
+
+    /// The value of the parameter `param` that a value reads. In the model's copy of a
+    /// value ([`Self::model_copy`]) the working out ends at the read, as at a `$fatal`, if
+    /// that of `param` stopped at a `$fatal` that was taken out: the author of the module
+    /// put the `$fatal` there so that nothing sees such a value, and the zero that the
+    /// model keeps for it is none that a loop of a function was written for. The set-up
+    /// of the instance, which works every value out again, ends at the `$fatal` itself.
+    pub fn read_parameter(&mut self, param: Parameter) -> Value {
+        if self.model_copy {
+            if let Some(stopped) = self.was_stopped(param) {
+                self.abandon_if(stopped);
+            }
+        }
+        self.use_param(ParamKind::Param(param))
+    }
+
+    /// Behind the model's copy of a value ([`Self::model_copy`]): the block that its
+    /// `$fatal`s jumped to, if there is one, meets what worked the value out. Returns the
+    /// two blocks that lead to where the lowering goes on: that one, and the one of `$fatal`.
+    pub(crate) fn join_abandoned(&mut self) -> Option<(Block, Block)> {
+        let abandon = self.abandon.take()?;
+        let worked = self.current_block();
+        let done = self.create_block();
+        self.ins().jump(done);
+        self.switch_to_block(abandon);
+        self.seal_block(abandon);
+        self.ins().jump(done);
+        self.switch_to_block(done);
+        self.seal_block(done);
+        Some((worked, abandon))
     }
 
     /// The number of a new call of `$table_model`: an instance keeps the samples of each
@@ -612,6 +731,22 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
     /// module runs: 0, or the empty string, if there is none.
     pub fn read_param_array_element(&mut self, index: Value, elems: &[(i32, Parameter)]) -> Value {
         let ty = elems[0].1.ty(self.db);
+        if self.model_copy {
+            // the element that the index selects is the one that is read
+            // ([`Self::read_parameter`])
+            let flags: Vec<_> = elems
+                .iter()
+                .map(|&(elem_index, elem)| (elem_index, self.was_stopped(elem)))
+                .collect();
+            if flags.iter().any(|(_, flag)| flag.is_some()) {
+                let flags: Vec<_> = flags
+                    .iter()
+                    .map(|&(elem_index, flag)| (elem_index, flag.unwrap_or(FALSE)))
+                    .collect();
+                let stopped = self.select_array_element(index, &flags, FALSE);
+                self.abandon_if(stopped);
+            }
+        }
         let vals: Vec<_> = elems
             .iter()
             .map(|&(elem_index, elem)| (elem_index, self.use_param(ParamKind::Param(elem))))

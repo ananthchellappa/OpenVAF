@@ -732,8 +732,14 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                             name
                         ))
                         .with_notes(vec![self.reads_note(via, name)]),
-                    IllegalCtxAccessKind::Var(var) => {
-                        let name = var.lookup(self.db.upcast()).name(self.db.upcast());
+                    IllegalCtxAccessKind::Var(var) | IllegalCtxAccessKind::VarArray(var) => {
+                        // an array that is read as a whole has the name of its declaration
+                        let name = match kind {
+                            IllegalCtxAccessKind::VarArray(_) => {
+                                self.db.var_data(*var).declared_name().clone()
+                            }
+                            _ => var.lookup(self.db.upcast()).name(self.db.upcast()),
+                        };
                         let def = var.lookup(self.db.upcast()).ast_ptr(self.db.upcast()).range();
                         let FileSpan { range, file } = self.parse.to_file_span(def, self.sm);
                         res.labels.push(Label {
@@ -900,6 +906,29 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     .with_notes(vec![
                         format!("note: {chain}"),
                         "help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it".to_owned(),
+                    ])
+            }
+            BodyValidationDiagnostic::InitReadsFunction { expr, var, fun, ref arg } => {
+                let FileSpan { range, file } = self.expr_src(expr);
+                let var = self.db.var_data(var);
+                let fun = self.db.function_data(fun).name.clone();
+                let reads = match arg {
+                    Some(arg) => format!("the argument '{arg}'"),
+                    None => "the value".to_owned(),
+                };
+                Report::error()
+                    .with_message(format!(
+                        "the initial value of variable '{}' reads {reads} of the analog function '{fun}'",
+                        var.declared_name()
+                    ))
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "not a constant".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "help: the initial value of a variable is a constant expression (Verilog-AMS 2023, Syntax 3-1); assign the variable in the statements of the function".to_owned(),
                     ])
             }
             BodyValidationDiagnostic::IllegalRandom { expr, kind, fun } => {

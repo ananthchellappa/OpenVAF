@@ -31,7 +31,7 @@ use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::{CodegenCx, LLVMBackend, ModuleLlvm};
 use ndatable::nda_arrays;
 use salsa::ParallelDatabase;
-use sim_back::{CompiledModule, ModuleInfo, NeverEnds};
+use sim_back::{CompiledModule, ModuleInfo, NotCompiled};
 use stdx::{impl_debug_display, impl_idx_from};
 use target::spec::Target;
 use typed_indexmap::TiSet;
@@ -85,8 +85,14 @@ fn initialize_llvm() {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileError {
     /// The analog block of the module has no end: a loop in it is never left, and every
-    /// evaluation comes to that loop (see [`NeverEnds`])
+    /// evaluation comes to that loop (see [`sim_back::NeverEnds`])
     NeverEnds { module: String },
+    /// The range of a parameter, or the value of a local parameter, runs `$fatal` whatever
+    /// the parameters are (see [`NotCompiled::AlwaysFatal`]). `param` is its name, for an
+    /// element of an array that of the element.
+    AlwaysFatal { module: String, param: String },
+    /// The same for a loop that is never left (see [`NotCompiled::ParamNeverEnds`])
+    ParamNeverEnds { module: String, param: String },
     /// An object file of the library cannot be written: the folder of the library is
     /// read-only, the disk is full, a folder has the name of the file. `reason` is what the
     /// system says. No object file is left behind.
@@ -99,6 +105,14 @@ impl std::fmt::Display for CompileError {
             CompileError::NeverEnds { module } => {
                 write!(f, "the analog block of module '{module}' never ends")
             }
+            CompileError::AlwaysFatal { module, param } => write!(
+                f,
+                "the value or the range of parameter '{param}' of module '{module}' always runs $fatal"
+            ),
+            CompileError::ParamNeverEnds { module, param } => write!(
+                f,
+                "the value or the range of parameter '{param}' of module '{module}' never ends"
+            ),
             CompileError::NotWritten { file, reason } => {
                 write!(f, "the object file {file} cannot be written: {reason}")
             }
@@ -112,6 +126,14 @@ impl CompileError {
         match self {
             CompileError::NeverEnds { .. } => vec![
                 "a loop that every evaluation comes to is never left: its condition is always true, and no break statement that is reached leaves it"
+                    .to_owned(),
+            ],
+            CompileError::AlwaysFatal { .. } => vec![
+                "an analog function that it calls runs $fatal whatever the parameters are: the set-up of the model would end there"
+                    .to_owned(),
+            ],
+            CompileError::ParamNeverEnds { .. } => vec![
+                "a loop of an analog function that it calls is never left whatever the parameters are: the set-up of the model would not end"
                     .to_owned(),
             ],
             CompileError::NotWritten { .. } => Vec::new(),
@@ -162,8 +184,17 @@ pub fn compile<'a>(
                 compact,
                 dump_hs,
             )
-            .map_err(|NeverEnds| CompileError::NeverEnds {
-                module: module.module.name(db).to_string(),
+            .map_err(|err| {
+                let module = module.module.name(db).to_string();
+                match err {
+                    NotCompiled::NeverEnds => CompileError::NeverEnds { module },
+                    NotCompiled::AlwaysFatal(param) => {
+                        CompileError::AlwaysFatal { module, param: param.name(db) }
+                    }
+                    NotCompiled::ParamNeverEnds(param) => {
+                        CompileError::ParamNeverEnds { module, param: param.name(db) }
+                    }
+                }
             })?;
             for cb in mir.intern.callbacks.iter() {
                 if let CallBackKind::BuiltinLimit { name, num_args } = *cb {

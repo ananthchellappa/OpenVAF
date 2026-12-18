@@ -3,7 +3,7 @@ use std::sync::Arc;
 use basedb::BaseDB;
 use hir_def::db::HirDefDB;
 pub use hir_def::expr::{Event, GlobalEvent, MonitoredEvent};
-use hir_def::nameres::ArrayElems;
+use hir_def::nameres::{function_vars, ArrayElems};
 use hir_def::DefWithBodyId;
 pub use hir_def::{/*expr::CaseCond,*/ BuiltIn, Case, ExprId, Literal, ParamSysFun, StmtId, Type,};
 use hir_ty::db::HirTyDB;
@@ -87,8 +87,12 @@ impl Body {
                         if !functions.contains(&func) =>
                     {
                         functions.push(func);
-                        let id = DefWithBodyId::from(func);
-                        bodies.push((db.body(id), db.inference_result(id)))
+                        // with the initial values of its variables, which a call starts
+                        // with (`Function::variables`)
+                        let vars = function_vars(db, func).into_iter().map(DefWithBodyId::from);
+                        for id in vars.chain([DefWithBodyId::from(func)]) {
+                            bodies.push((db.body(id), db.inference_result(id)))
+                        }
                     }
                     _ => (),
                 }

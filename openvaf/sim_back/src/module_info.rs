@@ -191,6 +191,7 @@ impl ModuleInfo {
                             is_instance: is_instance || is_local,
                             is_local,
                             follows_instance: false,
+                            of_model_only: false,
                         },
                     );
                 }
@@ -284,6 +285,7 @@ impl ModuleInfo {
                 info.is_instance = true;
                 info.follows_instance = true;
             }
+            info.of_model_only = info.is_local && !follows;
         }
     }
 }
@@ -380,6 +382,13 @@ pub struct ParamInfo {
     /// `is_instance` is set for it, and it has its place in the data of the instance. In
     /// the descriptor it is one of the model, as its declaration says.
     pub follows_instance: bool,
+    /// A local parameter (`is_local`) whose value and range read nothing that has a value
+    /// for each instance, directly or through what they read: it has one value for the
+    /// model and all of its instances, and a parameter of the model that reads it does
+    /// not follow the instance. The set-up of the model works it out as it does a
+    /// parameter of the model, with its system tasks and ended by its `$fatal`, before
+    /// what reads it there; the set-up of each instance works it out again.
+    pub of_model_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

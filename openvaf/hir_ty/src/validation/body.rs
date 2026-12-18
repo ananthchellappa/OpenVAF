@@ -3,7 +3,7 @@ use std::mem::replace;
 use ahash::{HashMap, HashSet};
 use hir_def::body::Body;
 use hir_def::expr::{CaseCond, Event};
-use hir_def::nameres::{ArrayElems, ScopeDefItem};
+use hir_def::nameres::{function_vars, var_function, ArrayElems, DefMapSource, ScopeDefItem};
 use hir_def::{
     BranchId, BuiltIn, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId, Literal, Lookup,
     NamedEventId, NatureId, NodeId, ParamId, Path, Stmt, StmtId, Type, VarId,
@@ -44,6 +44,9 @@ pub enum IllegalCtxAccessKind {
     // `AnalysisFun`
     AnalysisFunInFunction { name: Name, via: Vec<FunctionId> },
     Var(VarId),
+    // An array of variables that is read as a whole (`fsum(w)`): its first element. The
+    // label names the array (`w`) and not that element (`w[0]`)
+    VarArray(VarId),
 }
 
 #[derive(PartialEq, Eq, Clone, Debug)]
@@ -186,6 +189,18 @@ pub enum BodyValidationDiagnostic {
         expr: ExprId,
         fun: FunctionId,
         via: Vec<FunctionId>,
+    },
+
+    /// The initial value of the variable `var` of the analog function `fun` reads at `expr`
+    /// the argument `arg` of the function (for an argument that is an array: an element of
+    /// it, or the array), or without `arg` the value of the function. "real_identifier =
+    /// constant_expression" (Verilog-AMS 2023, Syntax 3-1): the initial value is worked out
+    /// once, where no call has given the arguments a value.
+    InitReadsFunction {
+        expr: ExprId,
+        var: VarId,
+        fun: FunctionId,
+        arg: Option<Name>,
     },
 
     /// Illegal `$random`/`$arandom` call. If `fun` is set, `expr` is a call of
@@ -1048,14 +1063,20 @@ impl ExprValidator<'_, '_> {
                             (!self.parent.ctx.allow_var_ref()).then_some(self.parent.ctx),
                         );
                     }
-                    _ => (),
+                    // an array that is read as a whole
+                    _ => self.validate_init_element(expr),
                 };
                 self.validate_param_read(expr);
+                self.validate_init_read(expr);
                 return;
             }
 
             // an element of an array: the indices are looked at below
-            Expr::BitSelect { port: false, .. } => self.validate_param_read(expr),
+            Expr::BitSelect { port: false, .. } => {
+                self.validate_param_read(expr);
+                self.validate_init_read(expr);
+                self.validate_init_element(expr)
+            }
 
             _ => (),
         }
@@ -1077,6 +1098,53 @@ impl ExprValidator<'_, '_> {
                 whole,
                 via: Vec::new(),
             })
+        }
+    }
+
+    /// `expr` in the initial value of a variable of an analog function reads an argument of
+    /// the function or the value of the function ([`init_read`])
+    fn validate_init_read(&mut self, expr: ExprId) {
+        let DefWithBodyId::VarId(var) = self.parent.owner else { return };
+        if let Some((fun, arg)) = init_read(self.parent.db, self.parent.infer, expr) {
+            self.report(BodyValidationDiagnostic::InitReadsFunction { expr, var, fun, arg })
+        }
+    }
+
+    /// `expr`, an element of an array or an array as a whole, in the initial value of a
+    /// variable of an analog function reads a variable of that function (`real w[0:1];
+    /// real t = w[0];`, by a number or by an index, and `real t = fsum(w);`): no constant,
+    /// as the name of a variable is none. An element of an argument and an argument as a
+    /// whole have their own error ([`Self::validate_init_read`]); an array parameter is
+    /// none of these.
+    fn validate_init_element(&mut self, expr: ExprId) {
+        let DefWithBodyId::VarId(owner) = self.parent.owner else { return };
+        let (db, infer) = (self.parent.db, self.parent.infer);
+        if var_function(db.upcast(), owner).is_none() || init_read(db, infer, expr).is_some() {
+            return;
+        }
+        // an array that is read as a whole is named as the array
+        let mut whole = false;
+        let elem = match infer.expr_types.get(expr) {
+            Some(&Ty::Var(_, var)) => Some(var),
+            _ => {
+                let elems = match infer.array_selects.get(&expr) {
+                    Some(select) => Some(&select.elems),
+                    None => {
+                        whole = true;
+                        infer.array_refs.get(&expr)
+                    }
+                };
+                elems.and_then(|elems| elems.vars().first().copied())
+            }
+        };
+        if let Some(elem) = elem {
+            let ctx = self.parent.ctx;
+            let kind = if whole {
+                IllegalCtxAccessKind::VarArray(elem)
+            } else {
+                IllegalCtxAccessKind::Var(elem)
+            };
+            self.check_access(|_| kind, expr, (!ctx.allow_var_ref()).then_some(ctx));
         }
     }
 
@@ -1133,8 +1201,14 @@ impl ExprValidator<'_, '_> {
     /// untyped `$random`/`$arandom` calls (initializers allow a constant seed).
     fn validate_user_call(&mut self, expr: ExprId, fun: FunctionId) {
         // A call is compiled in place, with the statements of the function: one that leads
-        // back to the function it stands in would never end.
-        if let DefWithBodyId::FunctionId(owner) = self.parent.owner {
+        // back to the function it stands in would never end. The initial value of a variable
+        // of a function is of that function.
+        let owner = match self.parent.owner {
+            DefWithBodyId::FunctionId(owner) => Some(owner),
+            DefWithBodyId::VarId(var) => var_function(self.parent.db.upcast(), var),
+            _ => None,
+        };
+        if let Some(owner) = owner {
             let mut visited = HashSet::default();
             if let Some(via) = call_path(self.parent.db, fun, owner, &mut visited) {
                 self.report(BodyValidationDiagnostic::RecursiveFunction { expr, fun: owner, via })
@@ -1572,7 +1646,8 @@ impl ExprValidator<'_, '_> {
 
 /// The functions from `from` to one that calls `target`, each called by the one before it;
 /// `None` if no call that `from` makes, itself or through the functions it calls, reaches
-/// `target`.
+/// `target`. The calls of a function are those of its statements and, behind them, those
+/// of the initial values of its variables.
 fn call_path(
     db: &dyn HirTyDB,
     from: FunctionId,
@@ -1585,22 +1660,56 @@ fn call_path(
     if !visited.insert(from) {
         return None;
     }
-    let infer = db.inference_result(DefWithBodyId::FunctionId(from));
-    // in the order of the source, so that the same path is reported in every run
-    let mut callees: Vec<_> = infer
-        .resolved_calls
-        .iter()
-        .filter_map(|(&expr, call)| match *call {
-            ResolvedFun::User { func, .. } => Some((expr, func)),
-            _ => None,
+    let vars = function_vars(db.upcast(), from).into_iter().map(DefWithBodyId::VarId);
+    [DefWithBodyId::FunctionId(from)].into_iter().chain(vars).find_map(|owner| {
+        let infer = db.inference_result(owner);
+        // in the order of the source, so that the same path is reported in every run
+        let mut callees: Vec<_> = infer
+            .resolved_calls
+            .iter()
+            .filter_map(|(&expr, call)| match *call {
+                ResolvedFun::User { func, .. } => Some((expr, func)),
+                _ => None,
+            })
+            .collect();
+        callees.sort_unstable_by_key(|&(expr, _)| expr);
+        callees.into_iter().find_map(|(_, callee)| {
+            let mut path = call_path(db, callee, target, visited)?;
+            path.insert(0, from);
+            Some(path)
         })
-        .collect();
-    callees.sort_unstable_by_key(|&(expr, _)| expr);
-    callees.into_iter().find_map(|(_, callee)| {
-        let mut path = call_path(db, callee, target, visited)?;
-        path.insert(0, from);
-        Some(path)
     })
+}
+
+/// What `expr`, in the initial value of a variable of an analog function, reads of that
+/// function: an argument (its name: `expr` names it, or it is an element of an argument
+/// that is an array, by a number or by an index, or such an array as a whole), or the
+/// value of the function (no name). `None` if it reads neither.
+fn init_read(
+    db: &dyn HirTyDB,
+    infer: &InferenceResult,
+    expr: ExprId,
+) -> Option<(FunctionId, Option<Name>)> {
+    // an element of an array that is an argument: a variable of the function
+    let of_argument = |var: VarId| {
+        let DefMapSource::Function(fun) = var.lookup(db.upcast()).scope.src else { return None };
+        let array = db.var_data(var).array.clone()?;
+        let is_arg = db.function_data(fun).args.iter().any(|arg| arg.is_array && arg.name == array);
+        is_arg.then_some((fun, Some(array)))
+    };
+    match infer.expr_types.get(expr) {
+        Some(&Ty::FunctionVar { fun, arg, .. }) => {
+            let name = arg.map(|arg| db.function_data(fun).args[arg].name.clone());
+            return Some((fun, name));
+        }
+        Some(&Ty::Var(_, var)) => return of_argument(var),
+        _ => (),
+    }
+    let elems = match infer.array_selects.get(&expr) {
+        Some(select) => &select.elems,
+        None => infer.array_refs.get(&expr)?,
+    };
+    of_argument(*elems.vars().first()?)
 }
 
 /// Whether `call` with `args` is a value of the simulation that the set-up of a model does
@@ -1676,6 +1785,10 @@ fn later_param(
 /// counts like any other. Not a read: `$param_given(p)`, which names a parameter, and
 /// `def` itself. (An analog function has no ports to ask `$port_connected` for: that is an
 /// error of the function.)
+///
+/// The initial values of the variables of the function are of its text: a call that
+/// stands in the value of a parameter starts with them, so they come before the
+/// statements.
 fn const_read(
     db: &dyn HirTyDB,
     fun: FunctionId,
@@ -1685,7 +1798,20 @@ fn const_read(
     if !visited.insert(fun) {
         return None;
     }
-    let owner = DefWithBodyId::FunctionId(fun);
+    let vars = function_vars(db.upcast(), fun).into_iter().map(DefWithBodyId::VarId);
+    vars.chain([DefWithBodyId::FunctionId(fun)])
+        .find_map(|owner| const_read_in(db, fun, owner, def, visited))
+}
+
+/// [`const_read`] in one body of `fun`: `owner` is the function, for its statements, or one
+/// of its variables, for the initial value.
+fn const_read_in(
+    db: &dyn HirTyDB,
+    fun: FunctionId,
+    owner: DefWithBodyId,
+    def: Option<ParamId>,
+    visited: &mut HashSet<FunctionId>,
+) -> Option<(ConstRead, Vec<FunctionId>)> {
     let (body, infer) = (db.body(owner), db.inference_result(owner));
     let given: Vec<ExprId> = infer
         .resolved_calls

@@ -102,7 +102,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
             Expr::Read(Ref::ParamSysFun(param)) => {
                 self.ctx.use_param(ParamKind::ParamSysFun(param))
             }
-            Expr::Read(Ref::Parameter(param)) => self.ctx.use_param(ParamKind::Param(param)),
+            Expr::Read(Ref::Parameter(param)) => self.ctx.read_parameter(param),
             Expr::Read(Ref::FunctionReturn(fun)) => {
                 self.ctx.use_place(PlaceKind::FunctionReturn(fun))
             }
@@ -426,14 +426,23 @@ impl BodyLoweringCtx<'_, '_, '_> {
                         vars.iter().map(|&var| self.ctx.read_variable(var)).collect(),
                     ),
                     Some((_, ArrayArgSrc::Params(params))) => ArgInit::Elements(
-                        params
-                            .iter()
-                            .map(|&param| self.ctx.use_param(ParamKind::Param(param)))
-                            .collect(),
+                        params.iter().map(|&param| self.ctx.read_parameter(param)).collect(),
                     ),
                 }
             })
             .collect();
+        // The call of a parameter's value starts with the initial values of the variables
+        // of the function, behind the values of its arguments (a call among them has its
+        // own) and in front of the elements of an argument that is an array. An initial
+        // value that calls back into the function is not followed a second time.
+        if self.ctx.param_value && !self.ctx.var_inits.contains(&fun) {
+            self.ctx.var_inits.push(fun);
+            for var in fun.variables(db) {
+                let init = self.ctx.lower_expr_body(var.init(db).borrow(), 0);
+                self.ctx.def_place(PlaceKind::Var(var), init);
+            }
+            self.ctx.var_inits.pop();
+        }
         for (arg, init) in lim_args {
             self.ctx.def_place(PlaceKind::FunctionArg(arg), init);
         }
@@ -712,14 +721,26 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
             BuiltIn::fatal => {
                 self.ins_display(DisplayKind::Fatal, true, args);
-                // the values of a statement of the set-up are computed as if the run went
-                // on: it ends where the system tasks of the statement run
-                if !self.ctx.leaves_out_system_task() {
+                let ends = if self.ctx.model_copy {
+                    // The model's copy of a value that is kept with the instance: its
+                    // working out ends here and the set-up of the model goes on
+                    // (`LoweringCtx::join_abandoned`). The set-up of the instance is the
+                    // one that ends with the `$fatal`.
+                    let abandon = self.ctx.abandon_block();
+                    self.ctx.ins().jump(abandon);
+                    true
+                } else if !self.ctx.leaves_out_system_task() {
+                    // the values of a statement of the set-up are computed as if the run
+                    // went on: it ends where the system tasks of the statement run
                     // Fatal code is 0 (used for translation MIR->IR)
                     let call_args = vec![];
                     self.ctx.call(CallBackKind::SetRetFlag(RetFlag::Abort), &call_args);
                     self.ctx.ins().exit();
-
+                    true
+                } else {
+                    false
+                };
+                if ends {
                     // Create unreachable block for the remainder of iftrue (after $fatal).
                     // Seal it (it is the replacement of the original iftrue block).
                     // Because it has no incoming edges it will be removed from MIR.
