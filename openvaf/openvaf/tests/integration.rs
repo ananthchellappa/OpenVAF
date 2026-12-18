@@ -3051,6 +3051,10 @@ harness! {
         Test::new("vector_branch_bit_index_at_a_port_of_a_loop", &vector_branch::bit_index_at_a_port_of_a_loop),
         Test::new("vector_branch_replication_constant_by_operators", &vector_branch::replication_constant_by_operators),
         Test::new("vector_branch_declaration_forms", &vector_branch::declaration_forms),
-        Test::new("vector_branch_port_branch_of_a_bus_port", &vector_branch::port_branch_of_a_bus_port)
+        Test::new("vector_branch_port_branch_of_a_bus_port", &vector_branch::port_branch_of_a_bus_port),
+        Test::new("vector_branch_mfactor", &vector_branch::mfactor),
+        Test::new("vector_branch_ddt", &vector_branch::ddt_on_an_element),
+        Test::new("vector_branch_potential_of_zero", &vector_branch::potential_of_zero),
+        Test::new("vector_branch_noise_in_an_instance", &vector_branch::noise_in_an_instance)
     ]
 }

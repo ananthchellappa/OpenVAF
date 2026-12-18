@@ -51,6 +51,11 @@
 //!   An element across the two nets of a tie is a branch from a net to itself: a source of
 //!   potential there has its flow as an unknown ([`in_an_instance_across_a_tie`]).
 //!
+//! - What an element is as any branch between two nets, by hand and beside a twin: in
+//!   `$mfactor` devices in parallel ([`mfactor`]), with a `ddt` ([`ddt_on_an_element`]), as a
+//!   potential of zero without a condition ([`potential_of_zero`]), and with a noise source
+//!   in the module of an instance ([`noise_in_an_instance`]).
+//!
 //! What is not supported is refused: [`not_supported`].
 
 use std::collections::BTreeMap;
@@ -58,7 +63,7 @@ use std::collections::BTreeMap;
 use camino::Utf8PathBuf;
 use mini_harness::Result;
 
-use crate::load::{osdi_str, EvalFlags, OsdiDescriptor};
+use crate::load::{osdi_str, EvalFlags, OsdiDescriptor, OsdiModel, OsdiNodePair};
 use crate::{compile_and_load_modules, refusal};
 
 /// The modules of `src`, compiled from a file of its own
@@ -112,7 +117,17 @@ impl Numbers {
 
     /// The numbers at the operating point `point` (see [`potential_at`])
     fn at(desc: &'static OsdiDescriptor, point: usize) -> Result<Numbers> {
+        Numbers::with(desc, point, &|_| ())
+    }
+
+    /// The same for an instance of a model whose parameters `set` has set
+    fn with(
+        desc: &'static OsdiDescriptor,
+        point: usize,
+        set: &dyn Fn(&OsdiModel),
+    ) -> Result<Numbers> {
         let model = desc.new_model();
+        set(&model);
         model.process_params()?;
         let mut instance = model.new_instance();
         let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
@@ -3532,6 +3547,717 @@ endmodule
     {
         // the terminals, the net of the bit behind the branch, and the flow of that branch
         assert_eq!(numbers.nodes.len(), 1 + desc.num_terminals as usize + 2, "{what}");
+    }
+    Ok(())
+}
+
+/// `val` is `expected`: within 1e-12 of it, and exactly zero where it is zero
+fn near(val: f64, expected: f64) -> bool {
+    (val - expected).abs() <= 1e-12 * expected.abs()
+}
+
+/// Holds the residuals and the matrix of `numbers` against those by hand: `rows` has the
+/// residual of every unknown, resistive and reactive (the ground first), `entries` every
+/// matrix entry that is not zero, and `zero` the entries that are zero whether the module
+/// has them or not
+fn holds_by_hand(
+    what: &str,
+    numbers: &Numbers,
+    rows: &[(f64, f64)],
+    entries: &BTreeMap<(usize, usize), (f64, f64)>,
+    zero: &[(usize, usize)],
+) {
+    assert_eq!(rows.len(), numbers.nodes.len(), "{what}: {:?}", numbers.nodes);
+    for (k, node) in numbers.nodes.iter().enumerate().skip(1) {
+        let (found, by_hand) = (numbers.residual(k), rows[k]);
+        assert!(
+            near(found.0, by_hand.0) && near(found.1, by_hand.1),
+            "{what}: the residual of {node} is {found:?}, by hand {by_hand:?}"
+        );
+    }
+    let mut matrix = numbers.matrix();
+    let name = |&(row, column): &(usize, usize)| {
+        format!("({}, {})", numbers.nodes[row], numbers.nodes[column])
+    };
+    for (entry, by_hand) in entries {
+        let found =
+            matrix.remove(entry).unwrap_or_else(|| panic!("{what}: no entry {}", name(entry)));
+        assert!(
+            near(found.0, by_hand.0) && near(found.1, by_hand.1),
+            "{what}: {} is {found:?}, by hand {by_hand:?}",
+            name(entry)
+        );
+    }
+    for entry in zero {
+        let found = matrix.remove(entry).unwrap_or((0.0, 0.0));
+        assert_eq!(found, (0.0, 0.0), "{what}: {}", name(entry));
+    }
+    let more: Vec<String> = matrix.keys().map(name).collect();
+    assert!(more.is_empty(), "{what}: more matrix entries than those by hand: {more:?}");
+}
+
+/// The pairs of nodes that the descriptor has for the simulator, by the names of their
+/// nodes (a flow whose unknown can be taken away is a pair with `gnd`), and those of them
+/// that the set-up of an instance marks, of a model whose parameters `set` has set: both
+/// sorted
+fn pairs(
+    desc: &'static OsdiDescriptor,
+    set: &dyn Fn(&OsdiModel),
+) -> Result<(Vec<String>, Vec<String>)> {
+    let names: Vec<&str> = desc.nodes().iter().map(|node| unsafe { osdi_str(node.name) }).collect();
+    let name = |&OsdiNodePair { node_1, node_2 }: &OsdiNodePair| {
+        let lo = if node_2 == u32::MAX { "gnd" } else { names[node_2 as usize] };
+        format!("({}, {lo})", names[node_1 as usize])
+    };
+    let model = desc.new_model();
+    set(&model);
+    model.process_params()?;
+    let mut instance = model.new_instance();
+    instance.process_params(&model, desc.num_terminals, 300.0)?;
+    let mut all: Vec<String> = desc.collapsible().iter().map(name).collect();
+    let on = desc.collapsible().iter().zip(instance.collapsed());
+    let mut marked: Vec<String> = on.filter(|(_, on)| **on).map(|(pair, _)| name(pair)).collect();
+    all.sort_unstable();
+    marked.sort_unstable();
+    Ok((all, marked))
+}
+
+// `$mfactor` with a vector branch between two buses: m devices in parallel as one instance.
+// `br[0]` and `br[1]` are a conductance with a source of current (1 mS and 1 uA, 2 mS and
+// 2 uA), `br[2]` is a source of potential (0.25 V behind 2 kOhm) whose flow is an unknown,
+// and five times that flow enters at `c`. The rows of the nets, their residuals and their
+// matrix entries, are m times those of one device; the row of the flow is that of one
+// device, and so is the flow: "The value returned by any branch flow probe in the analog
+// block, including those used in indirect assignments, shall be divided by $mfactor"
+// (6.3.6). With 1, 3 and 250 devices, at two operating points, by hand, and beside the
+// twin with the elements written out.
+pub fn mfactor() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const TWIN: &str = r#"
+module vb_mult_ref(a, b, c);
+    inout [0:2] a, b;
+    inout c;
+    electrical [0:2] a, b;
+    electrical c;
+    branch (a[0], b[0]) \br[0] ;
+    branch (a[1], b[1]) \br[1] ;
+    branch (a[2], b[2]) \br[2] ;
+    analog begin
+        I(\br[0] ) <+ 1m*V(\br[0] ) + 1u;
+        I(\br[1] ) <+ 2m*V(\br[1] ) + 2u;
+        V(\br[2] ) <+ 0.25 + 2k*I(\br[2] );
+        I(c) <+ 5*I(\br[2] );
+    end
+endmodule
+"#;
+    const SRC: &str = r#"
+module vb_mult(a, b, c);
+    inout [0:2] a, b;
+    inout c;
+    electrical [0:2] a, b;
+    electrical c;
+    branch (a, b) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]) + 1u;
+        I(br[1]) <+ 2m*V(br[1]) + 2u;
+        V(br[2]) <+ 0.25 + 2k*I(br[2]);
+        I(c) <+ 5*I(br[2]);
+    end
+endmodule
+"#;
+    const NODES: [&str; 9] =
+        ["gnd", "a[0]", "a[1]", "a[2]", "b[0]", "b[1]", "b[2]", "c", "flow(br[2])"];
+    // at the first operating point: the residuals of a[0], a[1], a[2] and c for 1, 3 and
+    // 250 devices, and that of the flow for each of them
+    const FIRST: [(f64, [f64; 4]); 3] = [
+        (1.0, [-9.365e-4, -2.623e-3, 4.0, 20.0]),
+        (3.0, [-2.8095e-3, -7.869e-3, 12.0, 60.0]),
+        (250.0, [-0.234125, -0.65575, 1000.0, 5000.0]),
+    ];
+    const FIRST_FLOW: f64 = 8001.9375;
+
+    for compact in [false, true] {
+        let twin = module(compile("mult_ref", TWIN, compact)?, "vb_mult_ref");
+        let desc = module(compile("mult", SRC, compact)?, "vb_mult");
+        // nodes, matrix entries and their flags
+        assert_eq!(format!("{desc:?}"), format!("{twin:?}"), "compact={compact}");
+        assert_eq!((desc.num_terminals, desc.num_nodes), (7, 8), "compact={compact}");
+        for (m, first) in FIRST {
+            for point in [0, 1] {
+                let what = format!("vb_mult compact={compact} $mfactor={m} point {point}");
+                let devices = |desc: &'static OsdiDescriptor| {
+                    let set = |model: &OsdiModel| {
+                        model.set_real_param(desc.param_id("$mfactor"), m);
+                    };
+                    Numbers::with(desc, point, &set)
+                };
+                let numbers = devices(desc)?;
+                assert_eq!(numbers, devices(twin)?, "{what}: the numbers of the twin");
+                assert_eq!(numbers.nodes, NODES, "{what}");
+
+                let v = |k: usize| potential_at(k, point);
+                let (f0, f1) = (1e-3 * (v(1) - v(4)) + 1e-6, 2e-3 * (v(2) - v(5)) + 2e-6);
+                let flow = v(8);
+                let equation = 0.25 + 2e3 * flow - (v(3) - v(6));
+                let rows = [
+                    0.0,
+                    m * f0,
+                    m * f1,
+                    m * flow,
+                    -m * f0,
+                    -m * f1,
+                    -m * flow,
+                    5.0 * m * flow,
+                    equation,
+                ]
+                .map(|resist| (resist, 0.0));
+                let entries: BTreeMap<(usize, usize), (f64, f64)> = [
+                    (1, 1, m * 1e-3),
+                    (1, 4, -m * 1e-3),
+                    (4, 1, -m * 1e-3),
+                    (4, 4, m * 1e-3),
+                    (2, 2, m * 2e-3),
+                    (2, 5, -m * 2e-3),
+                    (5, 2, -m * 2e-3),
+                    (5, 5, m * 2e-3),
+                    (3, 8, m),
+                    (6, 8, -m),
+                    (7, 8, 5.0 * m),
+                    (8, 3, -1.0),
+                    (8, 6, 1.0),
+                    (8, 8, 2e3),
+                ]
+                .into_iter()
+                .map(|(row, column, resist)| ((row, column), (resist, 0.0)))
+                .collect();
+                holds_by_hand(&what, &numbers, &rows, &entries, &[]);
+
+                if point == 0 {
+                    for (k, by_hand) in [1, 2, 3, 7].into_iter().zip(first) {
+                        let found = numbers.residual(k).0;
+                        assert!(close(found, by_hand), "{what}: {} has {found:e}", NODES[k]);
+                    }
+                    assert_eq!(numbers.residual(8), (FIRST_FLOW, 0.0), "{what}: the flow");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// `ddt` on the elements of vector branches: 1, 2 and 3 mS beside 1, 2 and 3 nF between
+// `a[i]` and `b[i]`, 1, 2 and 3 pF from `a[i]` to the scalar net `c`, and on one element of
+// the branch from the bus `b` to the ground a source of potential with the time derivative
+// of its own flow (1 kOhm and 1 uH). Each element has its charge in the reactive residuals
+// of its two nets and its capacitance in the reactive parts of its four matrix entries, and
+// no other: by hand at two operating points, and beside the twin with the elements written
+// out.
+pub fn ddt_on_an_element() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const TWIN: &str = r#"
+module vb_cap_ref(a, b, c);
+    inout [0:2] a, b;
+    inout c;
+    electrical [0:2] a, b;
+    electrical c;
+    branch (a[0], b[0]) \br[0] ;
+    branch (a[1], b[1]) \br[1] ;
+    branch (a[2], b[2]) \br[2] ;
+    branch (a[0], c) \bs[0] ;
+    branch (a[1], c) \bs[1] ;
+    branch (a[2], c) \bs[2] ;
+    branch (b[0]) \bl[0] ;
+    branch (b[1]) \bl[1] ;
+    branch (b[2]) \bl[2] ;
+    analog begin
+        I(\br[0] ) <+ 1m*1*V(\br[0] ) + ddt(1n*1*V(\br[0] ));
+        I(\bs[0] ) <+ ddt(1p*1*V(\bs[0] ));
+        I(\br[1] ) <+ 1m*2*V(\br[1] ) + ddt(1n*2*V(\br[1] ));
+        I(\bs[1] ) <+ ddt(1p*2*V(\bs[1] ));
+        I(\br[2] ) <+ 1m*3*V(\br[2] ) + ddt(1n*3*V(\br[2] ));
+        I(\bs[2] ) <+ ddt(1p*3*V(\bs[2] ));
+        V(\bl[1] ) <+ 1k*I(\bl[1] ) + ddt(1u*I(\bl[1] ));
+    end
+endmodule
+"#;
+    const SRC: &str = r#"
+module vb_cap(a, b, c);
+    inout [0:2] a, b;
+    inout c;
+    electrical [0:2] a, b;
+    electrical c;
+    genvar i;
+    branch (a, b) br;
+    branch (a, c) bs;
+    branch (b) bl;
+    analog begin
+        for (i = 0; i < 3; i = i + 1) begin
+            I(br[i]) <+ 1m*(i + 1)*V(br[i]) + ddt(1n*(i + 1)*V(br[i]));
+            I(bs[i]) <+ ddt(1p*(i + 1)*V(bs[i]));
+        end
+        V(bl[1]) <+ 1k*I(bl[1]) + ddt(1u*I(bl[1]));
+    end
+endmodule
+"#;
+    const NODES: [&str; 9] =
+        ["gnd", "a[0]", "a[1]", "a[2]", "b[0]", "b[1]", "b[2]", "c", "flow(bl[1])"];
+    // at the first operating point, in the order of the unknowns
+    const FIRST: [(f64, f64); 8] = [
+        (-9.375e-4, -9.405e-10),
+        (-2.625e-3, -2.630625e-9),
+        (-5.0625e-3, -5.07e-9),
+        (9.375e-4, 9.375e-10),
+        (4.002625, 2.625e-9),
+        (5.0625e-3, 5.0625e-9),
+        (0.0, 1.6125e-11),
+        (3998.4375, 4e-6),
+    ];
+
+    let check = |what: &str, desc: &'static OsdiDescriptor, numbers: &Numbers, point: usize| {
+        assert_eq!((desc.num_terminals, desc.num_nodes), (7, 8), "{what}");
+        assert_eq!(numbers.nodes, NODES, "{what}");
+        let v = |k: usize| potential_at(k, point);
+        let (c, flow) = (7, 8);
+        let mut rows = vec![(0.0, 0.0); NODES.len()];
+        let mut entries: BTreeMap<(usize, usize), (f64, f64)> = BTreeMap::new();
+        let mut add = |row: usize, column: usize, resist: f64, react: f64| {
+            let entry = entries.entry((row, column)).or_insert((0.0, 0.0));
+            *entry = (entry.0 + resist, entry.1 + react);
+        };
+        for i in 0..3 {
+            let (a, b, weight) = (1 + i, 4 + i, (i + 1) as f64);
+            let (g, cap, stray) = (1e-3 * weight, 1e-9 * weight, 1e-12 * weight);
+            // br[i] from a[i] to b[i], bs[i] from a[i] to c
+            let (across, to_c) = (v(a) - v(b), v(a) - v(c));
+            rows[a] = (g * across, cap * across + stray * to_c);
+            rows[b] = (-g * across, -cap * across);
+            rows[c].1 -= stray * to_c;
+            for (row, column, sign) in [(a, a, 1.0), (a, b, -1.0), (b, a, -1.0), (b, b, 1.0)] {
+                add(row, column, sign * g, sign * cap);
+            }
+            for (row, column, sign) in [(a, a, 1.0), (a, c, -1.0), (c, a, -1.0), (c, c, 1.0)] {
+                add(row, column, 0.0, sign * stray);
+            }
+        }
+        // bl[1] from b[1] to the ground: its flow leaves b[1], and its equation is
+        // 1 kOhm * I + ddt(1 uH * I) - V(b[1])
+        let (b1, current) = (5, v(flow));
+        rows[b1].0 += current;
+        rows[flow] = (1e3 * current - v(b1), 1e-6 * current);
+        add(b1, flow, 1.0, 0.0);
+        add(flow, b1, -1.0, 0.0);
+        add(flow, flow, 1e3, 1e-6);
+        assert_eq!(entries.len(), 22, "{what}");
+        holds_by_hand(what, numbers, &rows, &entries, &[]);
+        if point == 0 {
+            for (k, by_hand) in FIRST.into_iter().enumerate() {
+                let found = numbers.residual(k + 1);
+                assert!(
+                    close(found.0, by_hand.0) && near(found.1, by_hand.1),
+                    "{what}: {} has {found:?}, by hand {by_hand:?}",
+                    NODES[k + 1]
+                );
+            }
+        }
+    };
+
+    for compact in [false, true] {
+        let twin = module(compile("cap_ref", TWIN, compact)?, "vb_cap_ref");
+        let desc = module(compile("cap", SRC, compact)?, "vb_cap");
+        // nodes, matrix entries and their flags
+        assert_eq!(format!("{desc:?}"), format!("{twin:?}"), "compact={compact}");
+        for point in [0, 1] {
+            let twin_numbers = Numbers::at(twin, point)?;
+            check(
+                &format!("vb_cap_ref compact={compact} point {point}"),
+                twin,
+                &twin_numbers,
+                point,
+            );
+            let numbers = Numbers::at(desc, point)?;
+            check(&format!("vb_cap compact={compact} point {point}"), desc, &numbers, point);
+            assert_eq!(numbers, twin_numbers, "compact={compact} point {point}");
+        }
+    }
+    Ok(())
+}
+
+// `V(br[i]) <+ 0;` in a loop, without a condition: every element is a potential of zero.
+// The descriptor has the pair of the two nets of an element, and the set-up of an instance
+// marks it; what the flow of such an element is depends on who reads it (see "The flow of a
+// potential of zero" in Verilog-A.md): an element whose flow no statement of the instance
+// reads is one node; one whose flow is read stays a branch, a source of 0 V with its flow as
+// an unknown, and has no pair where every instance reads it; one whose flow is read under a
+// parameter has the pair of its nets and the pair of its flow with the ground, which the
+// set-up marks in the instances that do not read it.
+// `vb_zero`: from the bus port `a` to a bus `n` of the module, with a conductance and a
+// source of current from `n[i]` to `b[i]`; the flow of `br[1]` is read in every instance,
+// that of `br[2]` under the parameter `sense`. By hand at two operating points: the unknowns
+// of the instance, the residual of each and every matrix entry.
+// `vb_zero_ports`: between the two bus ports. The simulator of these tests makes no node of
+// two terminals: the pairs, the marks, and the rows of the flows that are unknowns.
+// Each beside the twin with the elements written out.
+pub fn potential_of_zero() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const TWIN: &str = r#"
+module vb_zero_ref(a, b, c);
+    inout [0:2] a, b;
+    inout c;
+    electrical [0:2] a, b;
+    electrical c;
+    electrical [0:2] n;
+    parameter integer sense = 0;
+    branch (a[0], n[0]) \br[0] ;
+    branch (a[1], n[1]) \br[1] ;
+    branch (a[2], n[2]) \br[2] ;
+    analog begin
+        V(\br[0] ) <+ 0;
+        I(n[0], b[0]) <+ 1m*1*V(n[0], b[0]) + 1u*1;
+        V(\br[1] ) <+ 0;
+        I(n[1], b[1]) <+ 1m*2*V(n[1], b[1]) + 1u*2;
+        V(\br[2] ) <+ 0;
+        I(n[2], b[2]) <+ 1m*3*V(n[2], b[2]) + 1u*3;
+        I(c) <+ 2*I(\br[1] );
+        if (sense > 0)
+            I(c) <+ 5*I(\br[2] );
+    end
+endmodule
+
+module vb_zero_ports_ref(a, b, c);
+    inout [0:2] a, b;
+    inout c;
+    electrical [0:2] a, b;
+    electrical c;
+    parameter integer sense = 0;
+    branch (a[0], b[0]) \br[0] ;
+    branch (a[1], b[1]) \br[1] ;
+    branch (a[2], b[2]) \br[2] ;
+    analog begin
+        V(\br[0] ) <+ 0;
+        V(\br[1] ) <+ 0;
+        V(\br[2] ) <+ 0;
+        if (sense > 0)
+            I(c) <+ 5*I(\br[1] );
+        I(c) <+ 2*I(\br[2] );
+    end
+endmodule
+"#;
+    const SRC: &str = r#"
+module vb_zero(a, b, c);
+    inout [0:2] a, b;
+    inout c;
+    electrical [0:2] a, b;
+    electrical c;
+    electrical [0:2] n;
+    parameter integer sense = 0;
+    genvar i;
+    branch (a, n) br;
+    analog begin
+        for (i = 0; i < 3; i = i + 1) begin
+            V(br[i]) <+ 0;
+            I(n[i], b[i]) <+ 1m*(i + 1)*V(n[i], b[i]) + 1u*(i + 1);
+        end
+        I(c) <+ 2*I(br[1]);
+        if (sense > 0)
+            I(c) <+ 5*I(br[2]);
+    end
+endmodule
+
+module vb_zero_ports(a, b, c);
+    inout [0:2] a, b;
+    inout c;
+    electrical [0:2] a, b;
+    electrical c;
+    parameter integer sense = 0;
+    genvar i;
+    branch (a, b) br;
+    analog begin
+        for (i = 0; i < 3; i = i + 1)
+            V(br[i]) <+ 0;
+        if (sense > 0)
+            I(c) <+ 5*I(br[1]);
+        I(c) <+ 2*I(br[2]);
+    end
+endmodule
+"#;
+    // A module, the bus of the module behind its elements (none: the elements join the two
+    // bus ports), and for each element who reads its flow: what enters at `c` for it, and
+    // whether that is under the parameter
+    type Reads = [Option<(f64, bool)>; 3];
+    let cases: [(&str, Option<&str>, Reads); 2] = [
+        ("vb_zero", Some("n"), [None, Some((2.0, false)), Some((5.0, true))]),
+        ("vb_zero_ports", None, [None, Some((5.0, true)), Some((2.0, false))]),
+    ];
+    const TERMINALS: [&str; 8] = ["gnd", "a[0]", "a[1]", "a[2]", "b[0]", "b[1]", "b[2]", "c"];
+
+    let check = |what: &str,
+                 desc: &'static OsdiDescriptor,
+                 inner: Option<&str>,
+                 reads: &Reads|
+     -> Result<()> {
+        // the terminals, the nets of the bus of the module, and the flows that are read
+        let nodes = 7 + if inner.is_some() { 3 } else { 0 } + 2;
+        assert_eq!((desc.num_terminals, desc.num_nodes), (7, nodes), "{what}");
+        let far = |i: usize| bit(inner.unwrap_or("b"), i as i32);
+        for sense in [0, 1] {
+            let what = format!("{what} sense={sense}");
+            let set = |model: &OsdiModel| model.set_int_param(desc.param_id("sense"), sense);
+            // an element stays a branch where its flow is read
+            let kept =
+                |i: usize| reads[i].is_some_and(|(_, by_parameter)| !by_parameter || sense > 0);
+
+            let mut all = Vec::new();
+            let mut marked = Vec::new();
+            for (i, read) in reads.iter().enumerate() {
+                let own = [format!("(a[{i}], {})", far(i)), format!("(flow(br[{i}]), gnd)")];
+                match read {
+                    // read nowhere: the pair of the nets, in every instance
+                    None => {
+                        all.push(own[0].clone());
+                        marked.push(own[0].clone());
+                    }
+                    // read under the parameter: both pairs, in the instances that do not read
+                    Some((_, true)) => {
+                        all.extend(own.clone());
+                        if sense == 0 {
+                            marked.extend(own);
+                        }
+                    }
+                    // read in every instance: no pair
+                    Some((_, false)) => (),
+                }
+            }
+            all.sort_unstable();
+            marked.sort_unstable();
+            let found = pairs(desc, &set)?;
+            assert_eq!(found.0, all, "{what}: the pairs of the descriptor");
+            assert_eq!(found.1, marked, "{what}: the pairs that the set-up marks");
+
+            for point in [0, 1] {
+                let what = format!("{what} point {point}");
+                let numbers = Numbers::with(desc, point, &set)?;
+                assert_eq!(numbers.nodes[..8], TERMINALS, "{what}");
+                // behind the terminals: the net behind an element that stays a branch, and
+                // its flow
+                let mut behind: Vec<String> = Vec::new();
+                for i in (0..3).filter(|i| kept(*i)) {
+                    behind.extend(inner.map(|bus| bit(bus, i as i32)));
+                    behind.push(format!("flow(br[{i}])"));
+                }
+                behind.sort_unstable();
+                let mut found = numbers.nodes[8..].to_vec();
+                found.sort_unstable();
+                assert_eq!(found, behind, "{what}: the unknowns behind the terminals");
+
+                let v = |k: usize| potential_at(k, point);
+                let c = 7;
+                let mut rows = vec![(0.0, 0.0); numbers.nodes.len()];
+                let mut entries: BTreeMap<(usize, usize), (f64, f64)> = BTreeMap::new();
+                let mut zero = Vec::new();
+                for i in 0..3 {
+                    let (a, b) = (1 + i, 4 + i);
+                    // where the element is one node, the net of the module is its port
+                    let n = match (inner, kept(i)) {
+                        (Some(bus), true) => numbers.index(&bit(bus, i as i32)),
+                        (Some(_), false) => a,
+                        (None, _) => b,
+                    };
+                    if inner.is_some() {
+                        // (i + 1) mS and (i + 1) uA from the net of the module to b[i]
+                        let (g, j) = (1e-3 * (i + 1) as f64, 1e-6 * (i + 1) as f64);
+                        let through = g * (v(n) - v(b)) + j;
+                        rows[n].0 += through;
+                        rows[b].0 -= through;
+                        for (row, column, sign) in
+                            [(n, n, 1.0), (n, b, -1.0), (b, n, -1.0), (b, b, 1.0)]
+                        {
+                            entries.entry((row, column)).or_insert((0.0, 0.0)).0 += sign * g;
+                        }
+                    }
+                    if let (true, Some((read, _))) = (kept(i), reads[i]) {
+                        // a source of 0 V from a[i] to that net: its flow leaves a[i], and
+                        // `read` times the flow enters at c
+                        let flow = numbers.index(&format!("flow(br[{i}])"));
+                        let current = v(flow);
+                        rows[a].0 += current;
+                        rows[n].0 -= current;
+                        rows[c].0 += read * current;
+                        rows[flow].0 = -(v(a) - v(n));
+                        for (row, column, by_hand) in [
+                            (a, flow, 1.0),
+                            (n, flow, -1.0),
+                            (c, flow, read),
+                            (flow, a, -1.0),
+                            (flow, n, 1.0),
+                        ] {
+                            entries.insert((row, column), (by_hand, 0.0));
+                        }
+                        zero.push((flow, flow));
+                    }
+                }
+                let kept_elements = (0..3).filter(|i| kept(*i)).count();
+                let by_hand =
+                    if inner.is_some() { 12 + 5 * kept_elements } else { 5 * kept_elements };
+                assert_eq!(entries.len(), by_hand, "{what}");
+                holds_by_hand(&what, &numbers, &rows, &entries, &zero);
+            }
+        }
+        Ok(())
+    };
+
+    for compact in [false, true] {
+        let twin_libs = compile("zero_ref", TWIN, compact)?;
+        let libs = compile("zero", SRC, compact)?;
+        assert_eq!((twin_libs.len(), libs.len()), (2, 2), "compact={compact}");
+        for (name, inner, reads) in &cases {
+            let twin = module(twin_libs, &format!("{name}_ref"));
+            let desc = module(libs, name);
+            // nodes, matrix entries and their flags, pairs
+            assert_eq!(format!("{desc:?}"), format!("{twin:?}"), "{name} compact={compact}");
+            check(&format!("{name}_ref compact={compact}"), twin, *inner, reads)?;
+            check(&format!("{name} compact={compact}"), desc, *inner, reads)?;
+            for sense in [0, 1] {
+                let set = |model: &OsdiModel| model.set_int_param(desc.param_id("sense"), sense);
+                for point in [0, 1] {
+                    assert_eq!(
+                        Numbers::with(desc, point, &set)?,
+                        Numbers::with(twin, point, &set)?,
+                        "{name} compact={compact} sense={sense} point {point}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// Noise sources on the elements of a vector branch in the module of an instance. `vb_hiss`
+// has white noise on `br[0]` beside 1 mS and flicker noise on `br[1]` beside 2 mS.
+// `vb_at_hiss`: both bus ports in place, at parts of two buses (`br[0]` joins `p[2]` and
+// `q[0]`). `vb_tied_hiss`: the port `a` at `{d, p[0]}`, tied (`br[0]` joins `d` and `q[1]`).
+// Each has the library of the text written by hand, byte for byte. The descriptor has the
+// two sources under the names that the module of the instance gives them, between the
+// nodes of their elements; in the simulation each is between the two nets that its element
+// joins (a net of the bus of the instance is one node with the net that it is tied to); and
+// its power is 4e-21 A^2/Hz and 1e-12 A^2/Hz over the frequency, times `$mfactor`.
+pub fn noise_in_an_instance() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const LEAF: &str = r#"
+module vb_hiss(a, b);
+    inout [0:1] a, b;
+    electrical [0:1] a, b;
+    branch (a, b) br;
+    analog begin
+        I(br[0]) <+ 1m*V(br[0]) + white_noise(4e-21, "thermal0");
+        I(br[1]) <+ 2m*V(br[1]) + flicker_noise(1e-12, 1.0, "fl1");
+    end
+endmodule
+"#;
+    let flat = |a: &str, b: &str| {
+        format!(
+            "    branch ({a}, {b}) x1__br;\n    analog begin\n        I(x1__br[0]) <+ \
+             1m*V(x1__br[0]) + white_noise(4e-21, \"thermal0\");\n        I(x1__br[1]) <+ \
+             2m*V(x1__br[1]) + flicker_noise(1e-12, 1.0, \"fl1\");\n    end\n"
+        )
+    };
+    let src = host("vb_at_hiss", "    vb_hiss x1(p[2:1], q[0:1]);\n")
+        + &host("vb_tied_hiss", "    vb_hiss x1({d, p[0]}, q[1:2]);\n");
+    let twin = host("vb_at_hiss", &flat("p[2:1]", "q[0:1]"))
+        + &host(
+            "vb_tied_hiss",
+            &(flat("x1__a", "q[1:2]") + &ties("x1__a", "[0:1]", 0, &nets(&["d", "p[0]"]))),
+        );
+    // the two nets of each element: 1 mS between those of br[0], 2 mS between those of br[1]
+    let joined = |name: &str| {
+        if name.starts_with("vb_tied_hiss") {
+            [("d", "q[1]"), ("p[0]", "q[2]")]
+        } else {
+            [("p[2]", "q[0]"), ("p[1]", "q[1]")]
+        }
+    };
+    let elements = |name: &str| -> Vec<Element> {
+        let [first, second] = joined(name);
+        vec![
+            (first.0.to_owned(), Some(first.1.to_owned()), 1e-3, 0.0),
+            (second.0.to_owned(), Some(second.1.to_owned()), 2e-3, 0.0),
+        ]
+    };
+    let cases =
+        [("vb_at_hiss", elements("vb_at_hiss")), ("vb_tied_hiss", elements("vb_tied_hiss"))];
+    for (what, desc, numbers) in
+        instance_twins_of_elements("inst_hiss", [LEAF, LEAF], &src, &twin, None, &cases)?
+    {
+        // no unknown behind the terminals
+        assert_eq!(numbers.nodes.len(), 1 + desc.num_terminals as usize, "{what}");
+        // the sources of the descriptor, by name, between the nodes of their elements
+        let text = format!("{desc:?}");
+        let sources = if what.starts_with("vb_tied_hiss") {
+            ["noise \"thermal0\" (x1__a[0], q[1])", "noise \"fl1\" (x1__a[1], q[2])"]
+        } else {
+            ["noise \"thermal0\" (p[2], q[0])", "noise \"fl1\" (p[1], q[1])"]
+        };
+        for source in sources {
+            assert_eq!(text.matches(source).count(), 1, "{what} {source}: {text}");
+        }
+        assert_eq!(text.matches("noise \"").count(), 2, "{what}: {text}");
+
+        let [thermal, flicker] = joined(&what);
+        for m in [1.0, 3.0] {
+            let what = format!("{what} $mfactor={m}");
+            let model = desc.new_model();
+            model.set_real_param(desc.param_id("$mfactor"), m);
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            instance.eval(&model, &mut sim, EvalFlags::ANALYSIS_NOISE);
+            // the rows of each source: the unknowns that its two nodes are in the simulation
+            let rows: Vec<(&str, &str, &str)> = desc
+                .noise()
+                .iter()
+                .map(|source| {
+                    let at = |node: u32| {
+                        let unknown = match node {
+                            u32::MAX => 0,
+                            node => instance.node_mapping()[node as usize].get() as usize,
+                        };
+                        *sim.nodes.get_index(unknown).unwrap()
+                    };
+                    let name = unsafe { osdi_str(source.name) };
+                    (name, at(source.nodes.node_1), at(source.nodes.node_2))
+                })
+                .collect();
+            let index = |name: &str| {
+                rows.iter()
+                    .position(|row| row.0 == name)
+                    .unwrap_or_else(|| panic!("{what}: no source {name}: {rows:?}"))
+            };
+            let (white, pink) = (index("thermal0"), index("fl1"));
+            assert_eq!(rows[white], ("thermal0", thermal.0, thermal.1), "{what}");
+            assert_eq!(rows[pink], ("fl1", flicker.0, flicker.1), "{what}");
+            for freq in [1.0, 1e3, 1e6] {
+                instance.load_noise(&model, &mut sim, freq);
+                for (source, by_hand) in [(white, m * 4e-21), (pink, m * 1e-12 / freq)] {
+                    let power = sim.noise_dense[source];
+                    assert!(
+                        near(power, by_hand),
+                        "{what}: the power of {} at {freq:e} Hz is {power:e}, by hand {by_hand:e}",
+                        rows[source].0
+                    );
+                }
+            }
+        }
     }
     Ok(())
 }
