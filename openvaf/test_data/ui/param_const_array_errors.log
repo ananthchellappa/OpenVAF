@@ -1,0 +1,879 @@
+error: definition of 'w_model' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:116:30
+    |
+116 |     parameter real w_model = farg(1.0); // error: definition of 'w_model' references parameter 'late_arr' defined afterwards
+    |                    ----------^^^^^^^^^
+    |                    |         |
+    |                    |         illegal reference
+    |                    help: 'w_model' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_inst' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:117:53
+    |
+117 |     (* type = "instance" *) parameter real w_inst = farg(1.0); // error: definition of 'w_inst' references parameter 'late_arr' defined afterwards
+    |                                            ---------^^^^^^^^^
+    |                                            |        |
+    |                                            |        illegal reference
+    |                                            help: 'w_inst' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_int' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:118:31
+    |
+118 |     parameter integer w_int = farg(1.0); // error: definition of 'w_int' references parameter 'late_arr' defined afterwards
+    |                       --------^^^^^^^^^
+    |                       |       |
+    |                       |       illegal reference
+    |                       help: 'w_int' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_arr[0]' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:119:35
+    |
+119 |     parameter real w_arr[0:1] = '{farg(1.0), 1.0}; // error: definition of 'w_arr[0]' references parameter 'late_arr' defined afterwards
+    |                    ---------------^^^^^^^^^------
+    |                    |              |
+    |                    |              illegal reference
+    |                    help: 'w_arr[0]' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_lower' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:120:40
+    |
+120 |     parameter real w_lower = 1.0 from [farg(0.25):inf); // error: definition of 'w_lower' references parameter 'late_arr' defined afterwards
+    |                    --------------------^^^^^^^^^^-----
+    |                    |                   |
+    |                    |                   illegal reference
+    |                    help: 'w_lower' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_upper' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:121:45
+    |
+121 |     parameter real w_upper = 1.0 from (-inf:farg(4.0)]; // error: definition of 'w_upper' references parameter 'late_arr' defined afterwards
+    |                    -------------------------^^^^^^^^^-
+    |                    |                        |
+    |                    |                        illegal reference
+    |                    help: 'w_upper' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_value' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:122:42
+    |
+122 |     parameter real w_value = 1.0 exclude farg(3.0); // error: definition of 'w_value' references parameter 'late_arr' defined afterwards
+    |                    ----------------------^^^^^^^^^
+    |                    |                     |
+    |                    |                     illegal reference
+    |                    help: 'w_value' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_range' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:123:43
+    |
+123 |     parameter real w_range = 1.0 exclude [farg(3.0):1k]; // error: definition of 'w_range' references parameter 'late_arr' defined afterwards
+    |                    -----------------------^^^^^^^^^----
+    |                    |                      |
+    |                    |                      illegal reference
+    |                    help: 'w_range' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_local' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:124:31
+    |
+124 |     localparam real w_local = farg(1.0); // error: definition of 'w_local' references parameter 'late_arr' defined afterwards
+    |                     ----------^^^^^^^^^
+    |                     |         |
+    |                     |         illegal reference
+    |                     help: 'w_local' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_cond' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:125:45
+    |
+125 |     parameter real w_cond = (q > 0) ? 1.0 : farg(1.0); // error: definition of 'w_cond' references parameter 'late_arr' defined afterwards
+    |                    -------------------------^^^^^^^^^
+    |                    |                        |
+    |                    |                        illegal reference
+    |                    help: 'w_cond' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_arg' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:126:32
+    |
+126 |     parameter real w_arg = exp(farg(1.0)); // error: definition of 'w_arg' references parameter 'late_arr' defined afterwards
+    |                    ------------^^^^^^^^^-
+    |                    |           |
+    |                    |           illegal reference
+    |                    help: 'w_arg' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_fun2' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:127:29
+    |
+127 |     parameter real w_fun2 = farg2(1.0); // error: definition of 'w_fun2' references parameter 'late_arr' defined afterwards
+    |                    ---------^^^^^^^^^^
+    |                    |        |
+    |                    |        illegal reference
+    |                    help: 'w_fun2' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg2' calls 'farg', which reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_fun3' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:128:29
+    |
+128 |     parameter real w_fun3 = farg3(1.0); // error: definition of 'w_fun3' references parameter 'late_arr' defined afterwards
+    |                    ---------^^^^^^^^^^
+    |                    |        |
+    |                    |        illegal reference
+    |                    help: 'w_fun3' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg3' calls 'farg2', which calls 'farg', which reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_assign' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:129:31
+    |
+129 |     parameter real w_assign = fassign(1.0); // error: definition of 'w_assign' references parameter 'late_arr' defined afterwards
+    |                    -----------^^^^^^^^^^^^
+    |                    |          |
+    |                    |          illegal reference
+    |                    help: 'w_assign' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'fassign' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_assign_inst' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:130:60
+    |
+130 |     (* type = "instance" *) parameter real w_assign_inst = fassign(1.0); // error: definition of 'w_assign_inst' references parameter 'late_arr' defined afterwards
+    |                                            ----------------^^^^^^^^^^^^
+    |                                            |               |
+    |                                            |               illegal reference
+    |                                            help: 'w_assign_inst' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'fassign' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_assign_lower' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:131:47
+    |
+131 |     parameter real w_assign_lower = 1.0 from [fassign(0.25):inf); // error: definition of 'w_assign_lower' references parameter 'late_arr' defined afterwards
+    |                    ---------------------------^^^^^^^^^^^^^-----
+    |                    |                          |
+    |                    |                          illegal reference
+    |                    help: 'w_assign_lower' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'fassign' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_assign_local' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:132:38
+    |
+132 |     localparam real w_assign_local = fassign(1.0); // error: definition of 'w_assign_local' references parameter 'late_arr' defined afterwards
+    |                     -----------------^^^^^^^^^^^^
+    |                     |                |
+    |                     |                illegal reference
+    |                     help: 'w_assign_local' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'fassign' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_of_local' references parameter 'late_local' defined afterwards
+    --> /param_const_array_errors.va:133:33
+    |
+133 |     parameter real w_of_local = flocal(1.0); // error: definition of 'w_of_local' references parameter 'late_local' defined afterwards
+    |                    -------------^^^^^^^^^^^
+    |                    |            |
+    |                    |            illegal reference
+    |                    help: 'w_of_local' is defined here
+    .
+199 |     localparam real late_local[0:1] = '{1.0, 2.0};
+    |                     ----------------------------- .. to parameter 'late_local' defined here
+    |
+    = note: 'flocal' reads 'late_local'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_two' references parameter 'late_two' defined afterwards
+    --> /param_const_array_errors.va:134:28
+    |
+134 |     parameter real w_two = ftwo(1.0); // error: definition of 'w_two' references parameter 'late_two' defined afterwards
+    |                    --------^^^^^^^^^
+    |                    |       |
+    |                    |       illegal reference
+    |                    help: 'w_two' is defined here
+    .
+202 |     parameter real late_two[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}};
+    |                    ------------------------------------------------ .. to parameter 'late_two' defined here
+    |
+    = note: 'ftwo' reads 'late_two'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_unused' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:135:31
+    |
+135 |     parameter real w_unused = funused(1.0); // error: definition of 'w_unused' references parameter 'late_arr' defined afterwards
+    |                    -----------^^^^^^^^^^^^
+    |                    |          |
+    |                    |          illegal reference
+    |                    help: 'w_unused' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'funused' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_out' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:136:28
+    |
+136 |     parameter real w_out = fwrap(1.0); // error: definition of 'w_out' references parameter 'late_arr' defined afterwards
+    |                    --------^^^^^^^^^^
+    |                    |       |
+    |                    |       illegal reference
+    |                    help: 'w_out' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'fwrap' calls 'fout', which reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_arr_range[0]' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:138:62
+    |
+138 |     parameter real w_arr_range[0:2] = '{1.0, 2.0, 3.0} from [farg(0.25):inf); // error: definition of 'w_arr_range[0]' references parameter 'late_arr' defined afterwards
+    |                    ------------------------------------------^^^^^^^^^^-----
+    |                    |                                         |
+    |                    |                                         illegal reference
+    |                    help: 'w_arr_range[0]' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'w_arr_all[0]' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:139:41
+    |
+139 |     parameter real w_arr_all[0:2] = '{3{farg(1.0)}}; // error: definition of 'w_arr_all[0]' references parameter 'late_arr' defined afterwards
+    |                    ---------------------^^^^^^^^^--
+    |                    |                    |
+    |                    |                    illegal reference
+    |                    help: 'w_arr_all[0]' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'farg' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_model' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:145:30
+    |
+145 |     parameter real d_model = late_arr[1]; // error: definition of 'd_model' references parameter 'late_arr[1]' defined afterwards
+    |                    ----------^^^^^^^^^^^
+    |                    |         |
+    |                    |         illegal reference
+    |                    help: 'd_model' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_inst' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:146:53
+    |
+146 |     (* type = "instance" *) parameter real d_inst = late_arr[1]; // error: definition of 'd_inst' references parameter 'late_arr[1]' defined afterwards
+    |                                            ---------^^^^^^^^^^^
+    |                                            |        |
+    |                                            |        illegal reference
+    |                                            help: 'd_inst' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_int' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:147:31
+    |
+147 |     parameter integer d_int = late_arr[1]; // error: definition of 'd_int' references parameter 'late_arr[1]' defined afterwards
+    |                       --------^^^^^^^^^^^
+    |                       |       |
+    |                       |       illegal reference
+    |                       help: 'd_int' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_arr[0]' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:148:35
+    |
+148 |     parameter real d_arr[0:1] = '{late_arr[1], 1.0}; // error: definition of 'd_arr[0]' references parameter 'late_arr[1]' defined afterwards
+    |                    ---------------^^^^^^^^^^^------
+    |                    |              |
+    |                    |              illegal reference
+    |                    help: 'd_arr[0]' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_lower' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_array_errors.va:149:40
+    |
+149 |     parameter real d_lower = 1.0 from [late_arr[0]:inf); // error: definition of 'd_lower' references parameter 'late_arr[0]' defined afterwards
+    |                    --------------------^^^^^^^^^^^-----
+    |                    |                   |
+    |                    |                   illegal reference
+    |                    help: 'd_lower' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_upper' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:150:45
+    |
+150 |     parameter real d_upper = 1.0 from (-inf:late_arr[1]]; // error: definition of 'd_upper' references parameter 'late_arr[1]' defined afterwards
+    |                    -------------------------^^^^^^^^^^^-
+    |                    |                        |
+    |                    |                        illegal reference
+    |                    help: 'd_upper' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_value' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:151:42
+    |
+151 |     parameter real d_value = 1.0 exclude late_arr[1]; // error: definition of 'd_value' references parameter 'late_arr[1]' defined afterwards
+    |                    ----------------------^^^^^^^^^^^
+    |                    |                     |
+    |                    |                     illegal reference
+    |                    help: 'd_value' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_range' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_array_errors.va:152:43
+    |
+152 |     parameter real d_range = 1.0 exclude [late_arr[0]:1k]; // error: definition of 'd_range' references parameter 'late_arr[0]' defined afterwards
+    |                    -----------------------^^^^^^^^^^^----
+    |                    |                      |
+    |                    |                      illegal reference
+    |                    help: 'd_range' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_local' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:153:31
+    |
+153 |     localparam real d_local = late_arr[1]; // error: definition of 'd_local' references parameter 'late_arr[1]' defined afterwards
+    |                     ----------^^^^^^^^^^^
+    |                     |         |
+    |                     |         illegal reference
+    |                     help: 'd_local' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_cond' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:154:45
+    |
+154 |     parameter real d_cond = (q > 0) ? 1.0 : late_arr[1]; // error: definition of 'd_cond' references parameter 'late_arr[1]' defined afterwards
+    |                    -------------------------^^^^^^^^^^^
+    |                    |                        |
+    |                    |                        illegal reference
+    |                    help: 'd_cond' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_arg' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:155:32
+    |
+155 |     parameter real d_arg = exp(late_arr[1]); // error: definition of 'd_arg' references parameter 'late_arr[1]' defined afterwards
+    |                    ------------^^^^^^^^^^^-
+    |                    |           |
+    |                    |           illegal reference
+    |                    help: 'd_arg' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_reads' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:157:30
+    |  
+157 |       parameter real d_reads = late_arr[1] // error: definition of 'd_reads' references parameter 'late_arr[1]' defined afterwards
+    |                                ^^^^^^^^^^^ illegal reference
+    | /--------------------'
+158 | |         + late_arr[0] // error: definition of 'd_reads' references parameter 'late_arr[0]' defined afterwards
+159 | |         + late_arr[1]; // error: definition of 'd_reads' references parameter 'late_arr[1]' defined afterwards
+    | \---------------------' help: 'd_reads' is defined here
+    .  
+198 |       parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                      --------------------------- .. to parameter 'late_arr[1]' defined here
+    |  
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_reads' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_array_errors.va:158:11
+    |  
+157 |       parameter real d_reads = late_arr[1] // error: definition of 'd_reads' references parameter 'late_arr[1]' defined afterwards
+    | /--------------------'
+158 | |         + late_arr[0] // error: definition of 'd_reads' references parameter 'late_arr[0]' defined afterwards
+    | |           ^^^^^^^^^^^ illegal reference
+159 | |         + late_arr[1]; // error: definition of 'd_reads' references parameter 'late_arr[1]' defined afterwards
+    | \---------------------' help: 'd_reads' is defined here
+    .  
+198 |       parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                      --------------------------- .. to parameter 'late_arr[0]' defined here
+    |  
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_reads' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:159:11
+    |  
+157 |       parameter real d_reads = late_arr[1] // error: definition of 'd_reads' references parameter 'late_arr[1]' defined afterwards
+    | /--------------------'
+158 | |         + late_arr[0] // error: definition of 'd_reads' references parameter 'late_arr[0]' defined afterwards
+159 | |         + late_arr[1]; // error: definition of 'd_reads' references parameter 'late_arr[1]' defined afterwards
+    | |           ^^^^^^^^^^^ illegal reference
+    | \---------------------' help: 'd_reads' is defined here
+    .  
+198 |       parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                      --------------------------- .. to parameter 'late_arr[1]' defined here
+    |  
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_of_local' references parameter 'late_local[0]' defined afterwards
+    --> /param_const_array_errors.va:161:33
+    |
+161 |     parameter real d_of_local = late_local[0]; // error: definition of 'd_of_local' references parameter 'late_local[0]' defined afterwards
+    |                    -------------^^^^^^^^^^^^^
+    |                    |            |
+    |                    |            illegal reference
+    |                    help: 'd_of_local' is defined here
+    .
+199 |     localparam real late_local[0:1] = '{1.0, 2.0};
+    |                     ----------------------------- .. to parameter 'late_local[0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_of_int' references parameter 'late_int[1]' defined afterwards
+    --> /param_const_array_errors.va:162:34
+    |
+162 |     parameter integer d_of_int = late_int[1]; // error: definition of 'd_of_int' references parameter 'late_int[1]' defined afterwards
+    |                       -----------^^^^^^^^^^^
+    |                       |          |
+    |                       |          illegal reference
+    |                       help: 'd_of_int' is defined here
+    .
+200 |     parameter integer late_int[0:1] = '{1, 2};
+    |                       ----------------------- .. to parameter 'late_int[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_of_str' references parameter 'late_str[1]' defined afterwards
+    --> /param_const_array_errors.va:163:33
+    |
+163 |     parameter string d_of_str = late_str[1]; // error: definition of 'd_of_str' references parameter 'late_str[1]' defined afterwards
+    |                      -----------^^^^^^^^^^^
+    |                      |          |
+    |                      |          illegal reference
+    |                      help: 'd_of_str' is defined here
+    .
+201 |     parameter string late_str[0:1] = '{"a", "b"};
+    |                      --------------------------- .. to parameter 'late_str[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_of_two' references parameter 'late_two[1][0]' defined afterwards
+    --> /param_const_array_errors.va:164:31
+    |
+164 |     parameter real d_of_two = late_two[1][0]; // error: definition of 'd_of_two' references parameter 'late_two[1][0]' defined afterwards
+    |                    -----------^^^^^^^^^^^^^^
+    |                    |          |
+    |                    |          illegal reference
+    |                    help: 'd_of_two' is defined here
+    .
+202 |     parameter real late_two[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}};
+    |                    ------------------------------------------------ .. to parameter 'late_two[1][0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'd_own[0]' references parameter 'd_own[1]' defined afterwards
+    --> /param_const_array_errors.va:166:35
+    |
+166 |     parameter real d_own[0:1] = '{d_own[1], 1.0}; // error: definition of 'd_own[0]' references parameter 'd_own[1]' defined afterwards
+    |                    ---------------^^^^^^^^------
+    |                    |              |
+    |                    |              illegal reference
+    |                    help: 'd_own[0]' is defined here
+    |                    .. to parameter 'd_own[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_model' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:170:35
+    |
+170 |     parameter real a_model = fsum(late_arr); // error: definition of 'a_model' references parameter 'late_arr' defined afterwards
+    |                    ---------------^^^^^^^^-
+    |                    |              |
+    |                    |              illegal reference
+    |                    help: 'a_model' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_inst' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:171:58
+    |
+171 |     (* type = "instance" *) parameter real a_inst = fsum(late_arr); // error: definition of 'a_inst' references parameter 'late_arr' defined afterwards
+    |                                            --------------^^^^^^^^-
+    |                                            |             |
+    |                                            |             illegal reference
+    |                                            help: 'a_inst' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_int' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:172:36
+    |
+172 |     parameter integer a_int = fsum(late_arr); // error: definition of 'a_int' references parameter 'late_arr' defined afterwards
+    |                       -------------^^^^^^^^-
+    |                       |            |
+    |                       |            illegal reference
+    |                       help: 'a_int' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_arr[0]' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:173:40
+    |
+173 |     parameter real a_arr[0:1] = '{fsum(late_arr), 1.0}; // error: definition of 'a_arr[0]' references parameter 'late_arr' defined afterwards
+    |                    --------------------^^^^^^^^-------
+    |                    |                   |
+    |                    |                   illegal reference
+    |                    help: 'a_arr[0]' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_lower' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:174:45
+    |
+174 |     parameter real a_lower = 1.0 from [fsum(late_arr):inf); // error: definition of 'a_lower' references parameter 'late_arr' defined afterwards
+    |                    -------------------------^^^^^^^^------
+    |                    |                        |
+    |                    |                        illegal reference
+    |                    help: 'a_lower' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_value' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:175:47
+    |
+175 |     parameter real a_value = 1.0 exclude fsum(late_arr); // error: definition of 'a_value' references parameter 'late_arr' defined afterwards
+    |                    ---------------------------^^^^^^^^-
+    |                    |                          |
+    |                    |                          illegal reference
+    |                    help: 'a_value' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_local' references parameter 'late_arr' defined afterwards
+    --> /param_const_array_errors.va:176:36
+    |
+176 |     localparam real a_local = fsum(late_arr); // error: definition of 'a_local' references parameter 'late_arr' defined afterwards
+    |                     ---------------^^^^^^^^-
+    |                     |              |
+    |                     |              illegal reference
+    |                     help: 'a_local' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_of_local' references parameter 'late_local' defined afterwards
+    --> /param_const_array_errors.va:177:38
+    |
+177 |     parameter real a_of_local = fsum(late_local); // error: definition of 'a_of_local' references parameter 'late_local' defined afterwards
+    |                    ------------------^^^^^^^^^^-
+    |                    |                 |
+    |                    |                 illegal reference
+    |                    help: 'a_of_local' is defined here
+    .
+199 |     localparam real late_local[0:1] = '{1.0, 2.0};
+    |                     ----------------------------- .. to parameter 'late_local' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_pattern' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_array_errors.va:179:39
+    |  
+179 |       parameter real a_pattern = fsum('{late_arr[0], // error: definition of 'a_pattern' references parameter 'late_arr[0]' defined afterwards
+    |                                         ^^^^^^^^^^^ illegal reference
+    | /--------------------'
+180 | |         late_arr[1]}); // error: definition of 'a_pattern' references parameter 'late_arr[1]' defined afterwards
+    | \---------------------' help: 'a_pattern' is defined here
+    .  
+198 |       parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                      --------------------------- .. to parameter 'late_arr[0]' defined here
+    |  
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a_pattern' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:180:9
+    |  
+179 |       parameter real a_pattern = fsum('{late_arr[0], // error: definition of 'a_pattern' references parameter 'late_arr[0]' defined afterwards
+    | /--------------------'
+180 | |         late_arr[1]}); // error: definition of 'a_pattern' references parameter 'late_arr[1]' defined afterwards
+    | |         ^^^^^^^^^^^ illegal reference
+    | \---------------------' help: 'a_pattern' is defined here
+    .  
+198 |       parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                      --------------------------- .. to parameter 'late_arr[1]' defined here
+    |  
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'i_model' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_array_errors.va:183:30
+    |
+183 |     parameter real i_model = late_arr[k]; // error: definition of 'i_model' references parameter 'late_arr[0]' defined afterwards
+    |                    ----------^^^^^^^^^^^
+    |                    |         |
+    |                    |         illegal reference
+    |                    help: 'i_model' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'i_inst' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_array_errors.va:184:53
+    |
+184 |     (* type = "instance" *) parameter real i_inst = late_arr[k]; // error: definition of 'i_inst' references parameter 'late_arr[0]' defined afterwards
+    |                                            ---------^^^^^^^^^^^
+    |                                            |        |
+    |                                            |        illegal reference
+    |                                            help: 'i_inst' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'i_expr' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_array_errors.va:185:29
+    |
+185 |     parameter real i_expr = late_arr[k - 1]; // error: definition of 'i_expr' references parameter 'late_arr[0]' defined afterwards
+    |                    ---------^^^^^^^^^^^^^^^
+    |                    |        |
+    |                    |        illegal reference
+    |                    help: 'i_expr' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'i_lower' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_array_errors.va:186:40
+    |
+186 |     parameter real i_lower = 1.0 from [late_arr[k]:inf); // error: definition of 'i_lower' references parameter 'late_arr[0]' defined afterwards
+    |                    --------------------^^^^^^^^^^^-----
+    |                    |                   |
+    |                    |                   illegal reference
+    |                    help: 'i_lower' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'i_local' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_array_errors.va:187:31
+    |
+187 |     localparam real i_local = late_arr[k]; // error: definition of 'i_local' references parameter 'late_arr[0]' defined afterwards
+    |                     ----------^^^^^^^^^^^
+    |                     |         |
+    |                     |         illegal reference
+    |                     help: 'i_local' is defined here
+    .
+198 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'i_two' references parameter 'late_two[1][0]' defined afterwards
+    --> /param_const_array_errors.va:188:28
+    |
+188 |     parameter real i_two = late_two[1][k]; // error: definition of 'i_two' references parameter 'late_two[1][0]' defined afterwards
+    |                    --------^^^^^^^^^^^^^^
+    |                    |       |
+    |                    |       illegal reference
+    |                    help: 'i_two' is defined here
+    .
+202 |     parameter real late_two[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}};
+    |                    ------------------------------------------------ .. to parameter 'late_two[1][0]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'pb_fun' references parameter 'tail_arr' defined afterwards
+    --> /param_const_array_errors.va:223:37
+    |
+223 |             parameter real pb_fun = ftail(1.0); // error: definition of 'pb_fun' references parameter 'tail_arr' defined afterwards
+    |                            ---------^^^^^^^^^^
+    |                            |        |
+    |                            |        illegal reference
+    |                            help: 'pb_fun' is defined here
+    .
+232 |     parameter real tail_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'tail_arr' defined here
+    |
+    = note: 'ftail' reads 'tail_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'pb_elem' references parameter 'tail_arr[1]' defined afterwards
+    --> /param_const_array_errors.va:224:38
+    |
+224 |             parameter real pb_elem = tail_arr[1]; // error: definition of 'pb_elem' references parameter 'tail_arr[1]' defined afterwards
+    |                            ----------^^^^^^^^^^^
+    |                            |         |
+    |                            |         illegal reference
+    |                            help: 'pb_elem' is defined here
+    .
+232 |     parameter real tail_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'tail_arr[1]' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'pb_whole' references parameter 'tail_arr' defined afterwards
+    --> /param_const_array_errors.va:225:44
+    |
+225 |             parameter real pb_whole = fsum(tail_arr); // error: definition of 'pb_whole' references parameter 'tail_arr' defined afterwards
+    |                            ----------------^^^^^^^^-
+    |                            |               |
+    |                            |               illegal reference
+    |                            help: 'pb_whole' is defined here
+    .
+232 |     parameter real tail_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'tail_arr' defined here
+    |
+    = help: parameters may only refer to parameters (textually) defined before them
+

@@ -1,0 +1,374 @@
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:113:30
+    |
+113 |     parameter real w_model = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                              ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:114:53
+    |
+114 |     (* type = "instance" *) parameter real w_inst = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                                                     ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:115:31
+    |
+115 |     parameter integer w_int = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                               ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:116:35
+    |
+116 |     parameter real w_arr[0:1] = '{fwn(1.0), 1.0}; // error: analysis function 'white_noise' is not allowed in constants
+    |                                   ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:117:40
+    |
+117 |     parameter real w_lower = 1.0 from [fwn(0.25):inf); // error: analysis function 'white_noise' is not allowed in constants
+    |                                        ^^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:118:45
+    |
+118 |     parameter real w_upper = 1.0 from (-inf:fwn(4.0)]; // error: analysis function 'white_noise' is not allowed in constants
+    |                                             ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:119:42
+    |
+119 |     parameter real w_value = 1.0 exclude fwn(3.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                                          ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:120:43
+    |
+120 |     parameter real w_range = 1.0 exclude [fwn(3.0):1k]; // error: analysis function 'white_noise' is not allowed in constants
+    |                                           ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:121:31
+    |
+121 |     localparam real w_local = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                               ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:122:45
+    |
+122 |     parameter real w_cond = (q > 0) ? 1.0 : fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                                             ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:123:32
+    |
+123 |     parameter real w_arg = exp(fwn(1.0)); // error: analysis function 'white_noise' is not allowed in constants
+    |                                ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:124:29
+    |
+124 |     parameter real w_fun2 = fwn2(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                             ^^^^^^^^^ not allowed here
+    |
+    = note: 'fwn2' calls 'fwn', which reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:125:29
+    |
+125 |     parameter real w_fun3 = fwn3(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                             ^^^^^^^^^ not allowed here
+    |
+    = note: 'fwn3' calls 'fwn2', which calls 'fwn', which reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:126:28
+    |
+126 |     parameter real w_far = ffar(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                            ^^^^^^^^^ not allowed here
+    |
+    = note: 'ffar' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:127:28
+    |
+127 |     parameter real w_out = fwrap(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                            ^^^^^^^^^^ not allowed here
+    |
+    = note: 'fwrap' calls 'fout', which reads 'white_noise'
+
+error: analysis function 'ac_stim' is not allowed in constants
+    --> /param_const_function_noise.va:130:27
+    |
+130 |     parameter real s_ac = fac(1.0); // error: analysis function 'ac_stim' is not allowed in constants
+    |                           ^^^^^^^^ not allowed here
+    |
+    = note: 'fac' reads 'ac_stim'
+
+error: analysis function 'flicker_noise' is not allowed in constants
+    --> /param_const_function_noise.va:131:27
+    |
+131 |     parameter real s_fn = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    |                           ^^^^^^^^ not allowed here
+    |
+    = note: 'ffn' reads 'flicker_noise'
+
+error: analysis function 'noise_table' is not allowed in constants
+    --> /param_const_function_noise.va:132:27
+    |
+132 |     parameter real s_nt = fnt(1.0); // error: analysis function 'noise_table' is not allowed in constants
+    |                           ^^^^^^^^ not allowed here
+    |
+    = note: 'fnt' reads 'noise_table'
+
+error: analysis function 'noise_table_log' is not allowed in constants
+    --> /param_const_function_noise.va:133:28
+    |
+133 |     parameter real s_ntl = fntl(1.0); // error: analysis function 'noise_table_log' is not allowed in constants
+    |                            ^^^^^^^^^ not allowed here
+    |
+    = note: 'fntl' reads 'noise_table_log'
+
+error: analysis function 'ac_stim' is not allowed in constants
+    --> /param_const_function_noise.va:134:37
+    |
+134 |     parameter real b_ac = 1.0 from [fac(0.25):inf); // error: analysis function 'ac_stim' is not allowed in constants
+    |                                     ^^^^^^^^^ not allowed here
+    |
+    = note: 'fac' reads 'ac_stim'
+
+error: analysis function 'flicker_noise' is not allowed in constants
+    --> /param_const_function_noise.va:135:37
+    |
+135 |     parameter real b_fn = 1.0 from [ffn(0.25):inf); // error: analysis function 'flicker_noise' is not allowed in constants
+    |                                     ^^^^^^^^^ not allowed here
+    |
+    = note: 'ffn' reads 'flicker_noise'
+
+error: analysis function 'noise_table' is not allowed in constants
+    --> /param_const_function_noise.va:136:39
+    |
+136 |     parameter real b_nt = 1.0 exclude fnt(3.0); // error: analysis function 'noise_table' is not allowed in constants
+    |                                       ^^^^^^^^ not allowed here
+    |
+    = note: 'fnt' reads 'noise_table'
+
+error: analysis function 'noise_table_log' is not allowed in constants
+    --> /param_const_function_noise.va:137:41
+    |
+137 |     parameter real b_ntl = 1.0 exclude [fntl(3.0):1k]; // error: analysis function 'noise_table_log' is not allowed in constants
+    |                                         ^^^^^^^^^ not allowed here
+    |
+    = note: 'fntl' reads 'noise_table_log'
+
+error: analysis function 'ac_stim' is not allowed in constants
+    --> /param_const_function_noise.va:138:28
+    |
+138 |     localparam real l_ac = fac(1.0); // error: analysis function 'ac_stim' is not allowed in constants
+    |                            ^^^^^^^^ not allowed here
+    |
+    = note: 'fac' reads 'ac_stim'
+
+error: analysis function 'flicker_noise' is not allowed in constants
+    --> /param_const_function_noise.va:139:28
+    |
+139 |     localparam real l_fn = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    |                            ^^^^^^^^ not allowed here
+    |
+    = note: 'ffn' reads 'flicker_noise'
+
+error: analysis function 'noise_table' is not allowed in constants
+    --> /param_const_function_noise.va:140:28
+    |
+140 |     localparam real l_nt = fnt(1.0); // error: analysis function 'noise_table' is not allowed in constants
+    |                            ^^^^^^^^ not allowed here
+    |
+    = note: 'fnt' reads 'noise_table'
+
+error: analysis function 'noise_table_log' is not allowed in constants
+    --> /param_const_function_noise.va:141:29
+    |
+141 |     localparam real l_ntl = fntl(1.0); // error: analysis function 'noise_table_log' is not allowed in constants
+    |                             ^^^^^^^^^ not allowed here
+    |
+    = note: 'fntl' reads 'noise_table_log'
+
+error: analysis function 'flicker_noise' is not allowed in constants
+    --> /param_const_function_noise.va:142:51
+    |
+142 |     (* type = "instance" *) parameter real i_fn = funused(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    |                                                   ^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'funused' reads 'flicker_noise'
+
+error: definition of 'f_of_late' references parameter 'late' defined afterwards
+    --> /param_const_function_noise.va:145:32
+    |
+145 |     parameter real f_of_late = fwn_of_late(1.0); // error: definition of 'f_of_late' references parameter 'late' defined afterwards
+    |                    ------------^^^^^^^^^^^^^^^^
+    |                    |           |
+    |                    |           illegal reference
+    |                    help: 'f_of_late' is defined here
+    .
+164 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'fwn_of_late' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'f_of_arr' references parameter 'late_arr' defined afterwards
+    --> /param_const_function_noise.va:146:31
+    |
+146 |     parameter real f_of_arr = fnt_of_late(1.0); // error: definition of 'f_of_arr' references parameter 'late_arr' defined afterwards
+    |                    -----------^^^^^^^^^^^^^^^^
+    |                    |          |
+    |                    |          illegal reference
+    |                    help: 'f_of_arr' is defined here
+    .
+165 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr' defined here
+    |
+    = note: 'fnt_of_late' reads 'late_arr'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:147:29
+    |
+147 |     parameter real f_late = fwn_late(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                             ^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'fwn_late' reads 'white_noise'
+
+error: analysis function 'ac_stim' is not allowed in constants
+    --> /param_const_function_noise.va:150:17
+    |
+150 |     real v_ac = fac(1.0); // error: analysis function 'ac_stim' is not allowed in constants
+    |                 ^^^^^^^^ not allowed here
+    |
+    = note: 'fac' reads 'ac_stim'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:151:17
+    |
+151 |     real v_wn = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                 ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'flicker_noise' is not allowed in constants
+    --> /param_const_function_noise.va:152:17
+    |
+152 |     real v_fn = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    |                 ^^^^^^^^ not allowed here
+    |
+    = note: 'ffn' reads 'flicker_noise'
+
+error: analysis function 'noise_table' is not allowed in constants
+    --> /param_const_function_noise.va:153:17
+    |
+153 |     real v_nt = fnt(1.0); // error: analysis function 'noise_table' is not allowed in constants
+    |                 ^^^^^^^^ not allowed here
+    |
+    = note: 'fnt' reads 'noise_table'
+
+error: analysis function 'noise_table_log' is not allowed in constants
+    --> /param_const_function_noise.va:154:18
+    |
+154 |     real v_ntl = fntl(1.0); // error: analysis function 'noise_table_log' is not allowed in constants
+    |                  ^^^^^^^^^ not allowed here
+    |
+    = note: 'fntl' reads 'noise_table_log'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:155:18
+    |
+155 |     real v_wn3 = fwn3(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                  ^^^^^^^^^ not allowed here
+    |
+    = note: 'fwn3' calls 'fwn2', which calls 'fwn', which reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:156:18
+    |
+156 |     real v_far = ffar(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                  ^^^^^^^^^ not allowed here
+    |
+    = note: 'ffar' reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:157:18
+    |
+157 |     real v_out = fwrap(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                  ^^^^^^^^^^ not allowed here
+    |
+    = note: 'fwrap' calls 'fout', which reads 'white_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:158:25
+    |
+158 |     real v_arr[0:1] = '{fwn(1.0), 2.0}; // error: analysis function 'white_noise' is not allowed in constants
+    |                         ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'flicker_noise' is not allowed in constants
+    --> /param_const_function_noise.va:159:21
+    |
+159 |     integer v_int = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    |                     ^^^^^^^^ not allowed here
+    |
+    = note: 'ffn' reads 'flicker_noise'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:160:22
+    |
+160 |     real v_of_late = fwn_of_late(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                      ^^^^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'fwn_of_late' reads 'white_noise'
+
+error: analysis function 'noise_table' is not allowed in constants
+    --> /param_const_function_noise.va:161:21
+    |
+161 |     real v_of_arr = fnt_of_late(1.0); // error: analysis function 'noise_table' is not allowed in constants
+    |                     ^^^^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'fnt_of_late' reads 'noise_table'
+
+error: analysis function 'white_noise' is not allowed in constants
+    --> /param_const_function_noise.va:179:33
+    |
+179 |             parameter real pb = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    |                                 ^^^^^^^^ not allowed here
+    |
+    = note: 'fwn' reads 'white_noise'
+
+error: analysis function 'flicker_noise' is not allowed in constants
+    --> /param_const_function_noise.va:180:23
+    |
+180 |             real tb = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    |                       ^^^^^^^^ not allowed here
+    |
+    = note: 'ffn' reads 'flicker_noise'
+

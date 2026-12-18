@@ -1,0 +1,181 @@
+// The compiler of record (commit e2c111d3) compiled this file: it removed each of these
+// reads before it built the set-up of the model or of the instance. Decision G5 refuses
+// them like the reads of `param_const_function_errors.va`: the rule goes by the text of the
+// function, as it does for `$temperature` (`param_const_removed.va`).
+
+`define USE_IT 0
+`include "disciplines.vams"
+
+module param_const_function_removed(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+
+    // a read in a branch that the argument of the call does not take
+    analog function real an_far;
+        input x;
+        real x;
+        begin
+            if (x > 100.0)
+                an_far = analysis("dc");
+            else
+                an_far = x;
+        end
+    endfunction
+    analog function real tab_far;
+        input x;
+        real x;
+        begin
+            if (x > 100.0)
+                tab_far = $table_model(x, "t.tbl", "1L");
+            else
+                tab_far = x;
+        end
+    endfunction
+    analog function real late_far;
+        input x;
+        real x;
+        begin
+            if (x > 100.0)
+                late_far = late;
+            else
+                late_far = x;
+        end
+    endfunction
+    // in a branch that nothing takes
+    analog function real an_never;
+        input x;
+        real x;
+        begin
+            if (0)
+                an_never = analysis("dc");
+            else
+                an_never = x;
+        end
+    endfunction
+    analog function real tab_never;
+        input x;
+        real x;
+        begin
+            if (0)
+                tab_never = $table_model(x, "t.tbl", "1L");
+            else
+                tab_never = x;
+        end
+    endfunction
+    analog function real late_never;
+        input x;
+        real x;
+        begin
+            if (0)
+                late_never = late;
+            else
+                late_never = x;
+        end
+    endfunction
+    // in the arm of ?: that is not taken
+    analog function real an_arm;
+        input x;
+        real x;
+        an_arm = 1 ? x : analysis("dc");
+    endfunction
+    analog function real tab_arm;
+        input x;
+        real x;
+        tab_arm = 1 ? x : $table_model(x, "t.tbl", "1L");
+    endfunction
+    analog function real late_arm;
+        input x;
+        real x;
+        late_arm = 1 ? x : late;
+    endfunction
+    // a product with zero
+    analog function real an_zero;
+        input x;
+        real x;
+        an_zero = x + 0 * analysis("dc");
+    endfunction
+    analog function real late_zero;
+        input x;
+        real x;
+        late_zero = x + 0.0 * late;
+    endfunction
+    // a read for a variable that the function does not use
+    analog function real an_unused;
+        input x;
+        real x;
+        integer k;
+        begin
+            k = analysis("dc");
+            an_unused = x;
+        end
+    endfunction
+    analog function real late_unused;
+        input x;
+        real x;
+        real t;
+        begin
+            t = late;
+            late_unused = x;
+        end
+    endfunction
+    // in a branch that a macro switches off
+    analog function real an_macro;
+        input x;
+        real x;
+        begin
+            if (`USE_IT)
+                an_macro = analysis("dc");
+            else
+                an_macro = x;
+        end
+    endfunction
+    analog function real late_macro;
+        input x;
+        real x;
+        begin
+            if (`USE_IT)
+                late_macro = x * late;
+            else
+                late_macro = x;
+        end
+    endfunction
+    // through another function
+    analog function real an_far2;
+        input x;
+        real x;
+        an_far2 = an_far(x) + 1.0;
+    endfunction
+
+    parameter real p_an_far = an_far(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real p_tab_far = tab_far(1.0); // error: '$table_model' is not allowed in constants
+    parameter real p_late_far = late_far(1.0); // error: definition of 'p_late_far' references parameter 'late' defined afterwards
+    parameter real p_an_never = an_never(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real p_tab_never = tab_never(1.0); // error: '$table_model' is not allowed in constants
+    parameter real p_late_never = late_never(1.0); // error: definition of 'p_late_never' references parameter 'late' defined afterwards
+    parameter real p_an_arm = an_arm(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real p_tab_arm = tab_arm(1.0); // error: '$table_model' is not allowed in constants
+    parameter real p_late_arm = late_arm(1.0); // error: definition of 'p_late_arm' references parameter 'late' defined afterwards
+    parameter real p_an_zero = an_zero(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real p_late_zero = late_zero(1.0); // error: definition of 'p_late_zero' references parameter 'late' defined afterwards
+    parameter real p_an_unused = an_unused(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real p_late_unused = late_unused(1.0); // error: definition of 'p_late_unused' references parameter 'late' defined afterwards
+    parameter real p_an_macro = an_macro(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real p_late_macro = late_macro(1.0); // error: definition of 'p_late_macro' references parameter 'late' defined afterwards
+    parameter real p_an_far2 = an_far2(1.0); // error: analysis function 'analysis' is not allowed in constants
+    // in a bound of a range, in a value that is excluded and in a local parameter
+    parameter real b_an_far = 1.0 from [an_far(0.25):inf); // error: analysis function 'analysis' is not allowed in constants
+    parameter real e_tab_far = 1.0 exclude tab_far(3.0); // error: '$table_model' is not allowed in constants
+    localparam real l_late_far = late_far(1.0); // error: definition of 'l_late_far' references parameter 'late' defined afterwards
+    // the initial value of a variable
+    real v_an_far = an_far(1.0); // error: analysis function 'analysis' is not allowed in constants
+    real v_an_never = an_never(1.0); // error: analysis function 'analysis' is not allowed in constants
+
+    parameter real late = 4.0;
+
+    analog begin
+        I(a, b) <+ (p_an_far + p_tab_far + p_late_far + p_an_never + p_tab_never + p_late_never
+            + p_an_arm + p_tab_arm + p_late_arm + p_an_zero + p_late_zero + p_an_unused
+            + p_late_unused + p_an_macro + p_late_macro + p_an_far2) * V(a, b);
+        I(c, b) <+ (b_an_far + e_tab_far + l_late_far + v_an_far + v_an_never) * V(c, b);
+    end
+endmodule

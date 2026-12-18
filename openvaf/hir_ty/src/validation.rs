@@ -10,8 +10,8 @@ use hir_def::body::BodySourceMap;
 use hir_def::db::HirDefDB;
 use hir_def::nameres::ScopeDefItem;
 use hir_def::{
-    DisciplineAttr, ExprId, ItemLoc, ItemTree, ItemTreeNode, Lookup, NatureAttr, NodeId,
-    NodeTypeDecl, StmtId,
+    DisciplineAttr, ExprId, FunctionId, ItemLoc, ItemTree, ItemTreeNode, Lookup, NatureAttr,
+    NodeId, NodeTypeDecl, StmtId,
 };
 use syntax::name::Name;
 use syntax::sourcemap::{FileSpan, SourceMap};
@@ -133,6 +133,21 @@ impl BodyValidationDiagnosticWrapped<'_> {
         let loc = id.lookup(self.db.upcast());
         let src = loc.ast_ptr(self.db.upcast()).range();
         (loc.name(self.db.upcast()), self.parse.to_file_span(src, self.sm))
+    }
+
+    /// The note of an error at a call of an analog function that reads what the place of
+    /// the call does not have, `name`: the functions `via`, each called by the one before
+    /// it, of which the last makes the read. "note: 'f' calls 'g', which reads
+    /// '$temperature'"
+    fn reads_note(&self, via: &[FunctionId], name: &dyn std::fmt::Display) -> String {
+        let name_of = |fun| format!("'{}'", self.db.function_data(fun).name);
+        let mut chain = name_of(via[0]);
+        for (i, &fun) in via[1..].iter().enumerate() {
+            chain.push_str(if i == 0 { " calls " } else { ", which calls " });
+            chain.push_str(&name_of(fun));
+        }
+        chain.push_str(if via.len() == 1 { " reads" } else { ", which reads" });
+        format!("note: {chain} '{name}'")
     }
 
     /// The place of `expr` in the source. `None` for an expression that the compiler made
@@ -571,10 +586,23 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     }])
                     .with_notes(vec![format!("help: change direction of '{}' to inout", arg_name)])
             }
-            BodyValidationDiagnostic::IllegalParamAccess { def, expr, param } => {
+            BodyValidationDiagnostic::IllegalParamAccess { def, expr, param, whole, ref via } => {
                 let FileSpan { range, file } = self.expr_src(expr);
                 let (def_name, def_src) = self.lookup(def);
-                let (ref_name, ref_src) = self.lookup(param);
+                let (mut ref_name, ref_src) = self.lookup(param);
+                // an array that is read as a whole is named by its name
+                if whole {
+                    ref_name = self.db.param_data(param).declared_name().clone();
+                }
+                // the functions through which the call at `expr` reads the parameter
+                let mut notes = Vec::new();
+                if !via.is_empty() {
+                    notes.push(self.reads_note(via, &ref_name));
+                }
+                notes.push(
+                    "help: parameters may only refer to parameters (textually) defined before them"
+                        .to_owned(),
+                );
 
                 Report::error()
                     .with_message(format!(
@@ -599,10 +627,7 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                         range: ref_src.range.into(),
                         message: format!(".. to parameter '{}' defined here", ref_name),
                     }])
-                    .with_notes(vec![
-                            "help: parameters may only refer to parameters (textually) defined before them"
-                            .to_owned(),
-                    ])
+                    .with_notes(notes)
             }
             BodyValidationDiagnostic::IllegalCtxAccess(IllegalCtxAccess {
                 ref kind,
@@ -698,18 +723,15 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     IllegalCtxAccessKind::Builtin { name } => {
                         res.with_message(format!("'{}' is not allowed in {}", name, ctx))
                     }
-                    IllegalCtxAccessKind::BuiltinInFunction { name, via } => {
-                        // "'f' calls 'g', which reads '$temperature'"
-                        let name_of = |fun| format!("'{}'", self.db.function_data(fun).name);
-                        let mut chain = name_of(via[0]);
-                        for (i, &fun) in via[1..].iter().enumerate() {
-                            chain.push_str(if i == 0 { " calls " } else { ", which calls " });
-                            chain.push_str(&name_of(fun));
-                        }
-                        chain.push_str(if via.len() == 1 { " reads" } else { ", which reads" });
-                        res.with_message(format!("'{}' is not allowed in {}", name, ctx))
-                            .with_notes(vec![format!("note: {chain} '{name}'")])
-                    }
+                    IllegalCtxAccessKind::BuiltinInFunction { name, via } => res
+                        .with_message(format!("'{}' is not allowed in {}", name, ctx))
+                        .with_notes(vec![self.reads_note(via, name)]),
+                    IllegalCtxAccessKind::AnalysisFunInFunction { name, via } => res
+                        .with_message(format!(
+                            "analysis function '{}' is not allowed in constants",
+                            name
+                        ))
+                        .with_notes(vec![self.reads_note(via, name)]),
                     IllegalCtxAccessKind::Var(var) => {
                         let name = var.lookup(self.db.upcast()).name(self.db.upcast());
                         let def = var.lookup(self.db.upcast()).ast_ptr(self.db.upcast()).range();

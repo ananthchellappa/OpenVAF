@@ -1,0 +1,68 @@
+// `$port_connected`, `$simparam` and `$simparam$str` that are written without an argument:
+// the error is the argument count, and it is the only message (decision G4): nothing is
+// said about a port that is not named and about a parameter of the simulator that is not
+// named. The compiler of record (commit e2c111d3) ended with a panic for `$port_connected()`
+// in every place, and for `$simparam()` and `$simparam$str()` in a parameter and in the
+// initial value of a variable.
+
+`include "disciplines.vams"
+
+module param_const_noarg(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+
+    analog function real fc;
+        input x;
+        real x;
+        fc = x * $port_connected(); // error: invalid argument count: expected 1 arguments but found 0
+    endfunction
+    analog function real fs;
+        input x;
+        real x;
+        fs = x * $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+    endfunction
+
+    // $port_connected
+    parameter real c_model = $port_connected() ? 1.0 : 2.0; // error: invalid argument count: expected 1 arguments but found 0
+    (* type = "instance" *) parameter real c_inst = $port_connected() ? 1.0 : 2.0; // error: invalid argument count: expected 1 arguments but found 0
+    parameter integer c_int = $port_connected(); // error: invalid argument count: expected 1 arguments but found 0
+    parameter real c_lower = 1.0 from [$port_connected():inf); // error: invalid argument count: expected 1 arguments but found 0
+    parameter real c_upper = 1.0 from (-inf:$port_connected()]; // error: invalid argument count: expected 1 arguments but found 0
+    parameter real c_value = 1.0 exclude $port_connected(); // error: invalid argument count: expected 1 arguments but found 0
+    localparam real c_local = $port_connected() ? 1.0 : 2.0; // error: invalid argument count: expected 1 arguments but found 0
+    parameter real c_arg = exp($port_connected()); // error: invalid argument count: expected 1 arguments but found 0
+    real c_var = $port_connected() ? 1.0 : 2.0; // error: invalid argument count: expected 1 arguments but found 0
+
+    // $simparam
+    parameter real s_model = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+    (* type = "instance" *) parameter real s_inst = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+    parameter integer s_int = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+    parameter real s_lower = 1.0 from [$simparam():inf); // error: invalid argument count: expected at least 1 arguments but found 0
+    parameter real s_upper = 1.0 from (-inf:$simparam()]; // error: invalid argument count: expected at least 1 arguments but found 0
+    parameter real s_value = 1.0 exclude $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+    localparam real s_local = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+    parameter real s_arg = exp($simparam()); // error: invalid argument count: expected at least 1 arguments but found 0
+    real s_var = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+
+    // $simparam$str
+    parameter string t_model = $simparam$str(); // error: invalid argument count: expected 1 arguments but found 0
+    localparam string t_local = $simparam$str(); // error: invalid argument count: expected 1 arguments but found 0
+    string t_var = $simparam$str(); // error: invalid argument count: expected 1 arguments but found 0
+
+    // a call of a function that has such a call: the error is the one of the function
+    parameter real c_fun = fc(1.0);
+    parameter real s_fun = fs(1.0);
+    real v_fun = fc(1.0) + fs(1.0);
+
+    analog begin
+        I(a, b) <+ ($port_connected() ? 1.0 : 2.0) * V(a, b); // error: invalid argument count: expected 1 arguments but found 0
+        I(a, b) <+ $simparam() * V(a, b); // error: invalid argument count: expected at least 1 arguments but found 0
+        if ($simparam$str() == "x") // error: invalid argument count: expected 1 arguments but found 0
+            I(c, b) <+ V(c, b);
+        I(a, b) <+ (c_model + c_inst + c_int + c_lower + c_upper + c_value + c_local + c_arg
+            + c_var + s_model + s_inst + s_int + s_lower + s_upper + s_value + s_local + s_arg
+            + s_var + c_fun + s_fun + v_fun) * V(a, b);
+        if (t_model == t_local || t_var == "x")
+            I(c, b) <+ (fc(1.0) + fs(1.0)) * V(c, b);
+    end
+endmodule

@@ -188,6 +188,151 @@ fn params_follow_the_instance() {
     assert_eq!(names(&|info| !info.is_instance), expected);
 }
 
+// A parameter of the model that calls an analog function follows the instance if the
+// function reads, itself or through the functions it calls, what makes a parameter follow
+// that reads it in its own value: a parameter of the instance (by its name, an element or
+// the whole of an array, the argument of `$param_given`) or a parameter that follows. A
+// function that reads parameters of the model only does not make it follow.
+#[test]
+fn params_follow_the_instance_through_functions() {
+    let src = indoc! {r#"
+        module test;
+            analog function real fi;
+                input x;
+                real x;
+                fi = x * w;
+            endfunction
+            analog function real fm;
+                input x;
+                real x;
+                fm = x * g;
+            endfunction
+            analog function real fi2;
+                input x;
+                real x;
+                fi2 = 1.0 + fi(x);
+            endfunction
+            analog function real fgiven;
+                input x;
+                real x;
+                fgiven = $param_given(w) ? x : 2.0 * x;
+            endfunction
+            analog function real fsum;
+                input v;
+                real v[0:1];
+                fsum = v[0] + v[1];
+            endfunction
+            analog function real felem;
+                input x;
+                real x;
+                felem = x * ai[1];
+            endfunction
+            analog function real fwhole;
+                input x;
+                real x;
+                fwhole = x * fsum(ai);
+            endfunction
+            analog function real farea;
+                input x;
+                real x;
+                farea = x * area;
+            endfunction
+            analog function real fmixed;
+                input x;
+                real x;
+                fmixed = fm(x) + fi(x);
+            endfunction
+            (* type="instance" *) parameter real w=1.0;
+            (* type="instance" *) parameter real ai[0:1]='{1.0, 2.0};
+            parameter real g=1m;
+            parameter real area=fi(2.0);
+            parameter real kept=fm(5.0);
+            parameter real two=fi2(1.0);
+            parameter real seen=fgiven(1.0);
+            parameter real elem=felem(1.0);
+            parameter real whole=fwhole(1.0);
+            parameter real lim=0.5 from [0:fi(1.0));
+            parameter real excl=0.5 exclude fi(1.0);
+            parameter real bound=0.5 from [0:fm(1.0));
+            localparam real half=fi(0.5);
+            parameter real quarter=half/2;
+            localparam real twice=fm(2.0);
+            parameter real last=10*twice;
+            parameter real c[0:1]='{7.0, fi(1.0)};
+            parameter real d[0:1]='{7.0, fm(1.0)};
+            parameter real through=farea(1.0);
+            parameter real mixed=fmixed(1.0);
+            parameter real direct=2*w;
+        endmodule
+    "#};
+    let db = CompilationDB::new_virtual(src).unwrap();
+    let mut buf = Buffer::no_color();
+    let modules = {
+        let mut sink = ConsoleSink::buffer(&db, &mut buf);
+        sink.annonymize_paths();
+        super::collect_modules(&db, false, &mut sink).unwrap()
+    };
+    assert_eq!(String::from_utf8(buf.into_inner()).unwrap(), "");
+    assert_eq!(modules.len(), 1);
+    let names = |select: &dyn Fn(&super::ParamInfo) -> bool| -> Vec<String> {
+        let params = modules[0].params.iter().filter(|(_, info)| select(info));
+        params.map(|(param, _)| param.name(&db).to_string()).collect()
+    };
+    let expected = [
+        "area", "two", "seen", "elem", "whole", "lim", "excl", "quarter", "c[0]", "c[1]",
+        "through", "mixed", "direct",
+    ];
+    assert_eq!(names(&|info| info.follows_instance), expected);
+    let expected = ["w", "ai[0]", "ai[1]", "half", "twice"];
+    assert_eq!(names(&|info| info.is_instance && !info.follows_instance), expected);
+    assert_eq!(names(&|info| info.is_local), ["half", "twice"]);
+    // of the model, with one value: what reads the parameters of the model only
+    let expected = ["g", "kept", "bound", "last", "d[0]", "d[1]"];
+    assert_eq!(names(&|info| !info.is_instance), expected);
+}
+
+// Functions that call each other, which is an error of theirs that is reported before the
+// parameters are looked at: the reads of each function are taken once, and the walk ends.
+#[test]
+fn params_follow_through_functions_in_a_ring() {
+    let src = indoc! {r#"
+        module test;
+            analog function real ring;
+                input x;
+                real x;
+                ring = gnir(x) + g;
+            endfunction
+            analog function real gnir;
+                input x;
+                real x;
+                gnir = ring(x) * w;
+            endfunction
+            analog function real lone;
+                input x;
+                real x;
+                lone = lone(x) + g;
+            endfunction
+            (* type="instance" *) parameter real w=1.0;
+            parameter real g=1m;
+            parameter real p=ring(1.0);
+            parameter real q=gnir(1.0);
+            parameter real r=lone(1.0);
+        endmodule
+    "#};
+    let db = CompilationDB::new_virtual(src).unwrap();
+    let cu = db.compilation_unit();
+    let modules = cu.modules(&db);
+    assert_eq!(modules.len(), 1);
+    let mut buf = Buffer::no_color();
+    let info = {
+        let mut sink = ConsoleSink::buffer(&db, &mut buf);
+        super::ModuleInfo::collect(&db, cu, modules[0], &mut sink, false)
+    };
+    let follows = info.params.iter().filter(|(_, info)| info.follows_instance);
+    let follows: Vec<String> = follows.map(|(param, _)| param.name(&db).to_string()).collect();
+    assert_eq!(follows, ["p", "q"]);
+}
+
 // "Units and descriptions specified for block-level variables shall be ignored by the
 // simulator, but can be used for documentation purposes." (3.2.1)
 #[test]

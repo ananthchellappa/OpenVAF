@@ -1,0 +1,156 @@
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:58:21
+   |
+58 |         I(a, b) <+ ($port_connected() ? 1.0 : 2.0) * V(a, b); // error: invalid argument count: expected 1 arguments but found 0
+   |                     ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:59:20
+   |
+59 |         I(a, b) <+ $simparam() * V(a, b); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                    ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:60:13
+   |
+60 |         if ($simparam$str() == "x") // error: invalid argument count: expected 1 arguments but found 0
+   |             ^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:17:18
+   |
+17 |         fc = x * $port_connected(); // error: invalid argument count: expected 1 arguments but found 0
+   |                  ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:22:18
+   |
+22 |         fs = x * $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                  ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:26:30
+   |
+26 |     parameter real c_model = $port_connected() ? 1.0 : 2.0; // error: invalid argument count: expected 1 arguments but found 0
+   |                              ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:27:53
+   |
+27 |     (* type = "instance" *) parameter real c_inst = $port_connected() ? 1.0 : 2.0; // error: invalid argument count: expected 1 arguments but found 0
+   |                                                     ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:28:31
+   |
+28 |     parameter integer c_int = $port_connected(); // error: invalid argument count: expected 1 arguments but found 0
+   |                               ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:29:40
+   |
+29 |     parameter real c_lower = 1.0 from [$port_connected():inf); // error: invalid argument count: expected 1 arguments but found 0
+   |                                        ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:30:45
+   |
+30 |     parameter real c_upper = 1.0 from (-inf:$port_connected()]; // error: invalid argument count: expected 1 arguments but found 0
+   |                                             ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:31:42
+   |
+31 |     parameter real c_value = 1.0 exclude $port_connected(); // error: invalid argument count: expected 1 arguments but found 0
+   |                                          ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:32:31
+   |
+32 |     localparam real c_local = $port_connected() ? 1.0 : 2.0; // error: invalid argument count: expected 1 arguments but found 0
+   |                               ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:33:32
+   |
+33 |     parameter real c_arg = exp($port_connected()); // error: invalid argument count: expected 1 arguments but found 0
+   |                                ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:34:18
+   |
+34 |     real c_var = $port_connected() ? 1.0 : 2.0; // error: invalid argument count: expected 1 arguments but found 0
+   |                  ^^^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:37:30
+   |
+37 |     parameter real s_model = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                              ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:38:53
+   |
+38 |     (* type = "instance" *) parameter real s_inst = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                                                     ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:39:31
+   |
+39 |     parameter integer s_int = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                               ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:40:40
+   |
+40 |     parameter real s_lower = 1.0 from [$simparam():inf); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                                        ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:41:45
+   |
+41 |     parameter real s_upper = 1.0 from (-inf:$simparam()]; // error: invalid argument count: expected at least 1 arguments but found 0
+   |                                             ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:42:42
+   |
+42 |     parameter real s_value = 1.0 exclude $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                                          ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:43:31
+   |
+43 |     localparam real s_local = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                               ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:44:32
+   |
+44 |     parameter real s_arg = exp($simparam()); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                                ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /param_const_noarg.va:45:18
+   |
+45 |     real s_var = $simparam(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |                  ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:48:32
+   |
+48 |     parameter string t_model = $simparam$str(); // error: invalid argument count: expected 1 arguments but found 0
+   |                                ^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:49:33
+   |
+49 |     localparam string t_local = $simparam$str(); // error: invalid argument count: expected 1 arguments but found 0
+   |                                 ^^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /param_const_noarg.va:50:20
+   |
+50 |     string t_var = $simparam$str(); // error: invalid argument count: expected 1 arguments but found 0
+   |                    ^^^^^^^^^^^^^^^ expected 1 arguments
+

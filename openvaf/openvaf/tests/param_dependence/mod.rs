@@ -1081,6 +1081,33 @@ module pc(a, b, c);
         real x;
         ft = x * $temperature;
     endfunction
+    // what the analog block may call and the value of a parameter may not
+    analog function real fan;
+        input x;
+        real x;
+        fan = analysis("dc") ? x : 2.0 * x;
+    endfunction
+    analog function real fnames;
+        input x;
+        real x;
+        fnames = analysis("ac", "noise") ? x : 2.0 * x;
+    endfunction
+    // a parameter that is declared before the function, and one after it
+    analog function real fq;
+        input x;
+        real x;
+        fq = x * q;
+    endfunction
+    analog function real fpost;
+        input x;
+        real x;
+        fpost = x * post;
+    endfunction
+    analog function real given_post;
+        input x;
+        real x;
+        given_post = $param_given(post) ? x : 2.0 * x;
+    endfunction
     // the thermal voltage at a temperature that is given
     parameter real vt_300 = $vt(300);
     (* type = "instance" *) parameter real vt_inst = $vt(300.0);
@@ -1111,7 +1138,15 @@ module pc(a, b, c);
     parameter real lower = 1.0 from [$vt(300):inf);
     parameter real value = 1.0 exclude $vt(300);
     parameter real given_lower = 3.0 from [($param_given(q) ? 1.0 : 2.0):inf);
+    // a function that reads a parameter that is declared before the one with the call, and
+    // one that asks whether a later one is given
+    parameter real of_fq = fq(2.0);
+    parameter real of_given_post = given_post(1.0);
+    parameter real post = 4.0;
+    parameter real after_post = fpost(1.0);
+    localparam real local_post = fpost(2.0);
     // variables
+    real x_post = fpost(1.0);
     real x_t = $temperature;
     real x_v = $vt;
     real x_a = $abstime;
@@ -1121,7 +1156,7 @@ module pc(a, b, c);
 
 /// What an instance of the module of [`const_accepted`] reads: the name of the output
 /// variable `o_<name>` that holds a value, and the value
-const CONST_READS: [(&str, &str); 29] = [
+const CONST_READS: [(&str, &str); 37] = [
     ("vt_300", "vt_300"),
     ("vt_inst", "vt_inst"),
     ("vt_q", "vt_q"),
@@ -1151,10 +1186,21 @@ const CONST_READS: [(&str, &str); 29] = [
     ("x_v", "x_v"),
     ("x_c", "x_c"),
     ("x_f", "x_f"),
+    ("of_fq", "of_fq"),
+    ("of_given_post", "of_given_post"),
+    ("after_post", "after_post"),
+    ("local_post", "local_post"),
+    ("x_post", "x_post"),
+    ("an_dc", "fan(1.0)"),
+    ("an_ac", "fnames(1.0)"),
+    ("chain40", "chain40"),
 ];
 
 fn const_source() -> String {
     let mut src = String::from(CONST_DECLS);
+    // a function that calls a function, 40 deep, none of which reads anything but its argument
+    src += &function_chain(40, "f1 = 2.0 * x;");
+    src += "    parameter real chain40 = f40(1.0);\n";
     for (name, _) in CONST_READS {
         src += &format!("    (* desc = \"{name}\" *) real o_{name};\n");
     }
@@ -1204,6 +1250,14 @@ impl ConstSet {
             "x_c" if self.ports == 3 => 1.0,
             "x_c" => 2.0,
             "x_f" => 2.0 * self.temperature,
+            "of_fq" => 2.0 * q,
+            // `post` is not given; the instance is evaluated for an operating point
+            "of_given_post" | "an_ac" => 2.0,
+            "after_post" | "x_post" => 4.0,
+            "local_post" => 8.0,
+            "an_dc" => 1.0,
+            // 2 from the first function and 1 from each of the 39 above it
+            "chain40" => 41.0,
             _ => unreachable!("{name}"),
         }
     }
@@ -1216,6 +1270,13 @@ impl ConstSet {
 /// another parameter, a local parameter and an alias. And a variable is no parameter: its
 /// initial value reads `$temperature`, `$vt`, `$abstime` and `$port_connected` of the
 /// instance, as it did.
+///
+/// And what stays as it was where a function is refused for what it reads
+/// ([`const_function_refused`]): a function that reads a parameter that is declared before
+/// the parameter with the call (also where the function stands above both), one that asks
+/// with `$param_given` for a parameter that is declared after it, a chain of 40 functions
+/// that read their argument only, a function that reads any parameter in the initial value
+/// of a variable, and `analysis()` in a function that the analog block calls.
 pub fn const_accepted() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -1553,10 +1614,19 @@ fn reported_errors(
     root_file: &camino::Utf8Path,
     compact: bool,
 ) -> Result<Vec<(String, String, String)>> {
+    Ok(errors_of(&reported_diagnostics(root_file, compact)?))
+}
+
+/// The diagnostics that the compiler reports for `root_file`, as the UI tests record them
+fn reported_diagnostics(root_file: &camino::Utf8Path, compact: bool) -> Result<String> {
     let path = openvaf::AbsPathBuf::assert(root_file.canonicalize()?);
     let mut db = hir::CompilationDB::new_fs(path, &[], &[], &[])?;
     db.set_full_semantics_flag(!compact)?;
-    let diagnostics = db.compilation_unit().test_diagnostics(&db);
+    Ok(db.compilation_unit().test_diagnostics(&db))
+}
+
+/// The errors of `diagnostics`, see [`reported_errors`]
+fn errors_of(diagnostics: &str) -> Vec<(String, String, String)> {
     let mut errors = Vec::new();
     let mut lines = diagnostics.lines();
     while let Some(line) = lines.next() {
@@ -1566,7 +1636,7 @@ fn reported_errors(
         let text = lines.nth(1).and_then(|line| line.split_once(" | ")).map_or("", |it| it.1);
         errors.push((message.to_owned(), place.to_owned(), text.trim().to_owned()));
     }
-    Ok(errors)
+    errors
 }
 
 /// Where the error is reported if the read is not written in the declaration of the
@@ -1578,14 +1648,20 @@ fn reported_errors(
 /// refused as any source that is not Verilog-A is, with `-s` and without: the compiler
 /// does not panic and leaves no file beside the source.
 pub fn const_reported_at() -> Result<()> {
+    reported_at("openvaf_param_const_reported_at", &CONST_REPORTED_AT)
+}
+
+/// The sources `cases` are refused with their errors, each at its place; `prefix` starts
+/// the names of the files. See [`const_reported_at`].
+fn reported_at(prefix: &str, cases: &[ReportedAt]) -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
     }
 
     let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
     for compact in [true, false] {
-        for case in &CONST_REPORTED_AT {
-            let stem = format!("openvaf_param_const_reported_at_{}_{compact}", case.name);
+        for case in cases {
+            let stem = format!("{prefix}_{}_{compact}", case.name);
             let root_file = dir.join(format!("{stem}.va"));
             std::fs::write(&root_file, case.source)?;
             let outcome = not_refused(&root_file, compact);
@@ -1628,4 +1704,1617 @@ pub fn const_reported_at() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The analog functions `f1` to `f<len>`: `f1` has the statement `body`, and each of the
+/// others calls the one before it
+fn function_chain(len: usize, body: &str) -> String {
+    let mut functions = format!(
+        "    analog function real f1;\n        input x;\n        real x;\n        {body}\n    endfunction\n"
+    );
+    for k in 2..=len {
+        functions += &format!(
+            "    analog function real f{k};\n        input x;\n        real x;\n        f{k} = f{}(x) + 1.0;\n    endfunction\n",
+            k - 1
+        );
+    }
+    functions
+}
+
+/// The note of the error at a call of `f<len>` of [`function_chain`] whose `f1` reads
+/// `name`: "note: 'f3' calls 'f2', which calls 'f1', which reads 'analysis'"
+fn chain_note(len: usize, name: &str) -> String {
+    let mut note = format!("note: 'f{len}'");
+    for k in (1..len).rev() {
+        note += if k == len - 1 { " calls " } else { ", which calls " };
+        note += &format!("'f{k}'");
+    }
+    note += if len == 1 { " reads " } else { ", which reads " };
+    note + &format!("'{name}'")
+}
+
+/// What the compiler does with the source `src`, written to `<dir>/<stem>.va`: `None` if
+/// it refuses it with its diagnostics, else what it does instead ([`not_refused`]); the
+/// diagnostics; and the files that it has left beside the source. All of them are removed.
+fn outcome_of(
+    dir: &camino::Utf8Path,
+    stem: &str,
+    src: &str,
+    compact: bool,
+) -> Result<(Option<String>, String, Vec<String>)> {
+    let root_file = dir.join(format!("{stem}.va"));
+    std::fs::write(&root_file, src)?;
+    let outcome = not_refused(&root_file, compact);
+    // a source that the compiler panics for has no diagnostics to ask for
+    let diagnostics = match &outcome {
+        Some(outcome) if outcome.starts_with("panic") => String::new(),
+        _ => reported_diagnostics(&root_file, compact)?,
+    };
+    std::fs::remove_file(&root_file)?;
+    let prefix = format!("{stem}.");
+    let mut left = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&prefix) {
+            std::fs::remove_file(entry.path())?;
+            left.push(name);
+        }
+    }
+    Ok((outcome, diagnostics, left))
+}
+
+/// The line and the column of the first `text` in `src`, both counted from 1
+fn place_of(src: &str, text: &str) -> (usize, usize) {
+    let at = src.find(text).unwrap_or_else(|| panic!("{text} is in the source"));
+    place_at(src, at)
+}
+
+/// The line and the column of the byte `at` of `src`, both counted from 1
+fn place_at(src: &str, at: usize) -> (usize, usize) {
+    let line_start = src[..at].rfind('\n').map_or(0, |nl| nl + 1);
+    (src[..at].matches('\n').count() + 1, at - line_start + 1)
+}
+
+/// What is wrong with the diagnostics of a source that has the errors `expected` (the
+/// message and the place of each, in their order) and nothing else, no note among them.
+/// `None` if nothing is.
+fn not_these_errors(diagnostics: &str, expected: &[(String, String)]) -> Option<String> {
+    let found: Vec<(String, String)> =
+        errors_of(diagnostics).into_iter().map(|(message, at, _)| (message, at)).collect();
+    let notes =
+        diagnostics.lines().filter(|line| line.trim_start().starts_with("= note: ")).count();
+    let warnings = diagnostics.lines().filter(|line| line.starts_with("warning")).count();
+    if found == expected && notes == 0 && warnings == 0 {
+        return None;
+    }
+    Some(format!("reported {found:?}, notes: {notes}, warnings: {warnings}"))
+}
+
+/// What is wrong with the diagnostics of a source that has one error and nothing else:
+/// `message` at `place`, with the notes `notes` in their order. `None` if nothing is.
+fn not_the_one_error(
+    diagnostics: &str,
+    message: &str,
+    place: &str,
+    notes: &[String],
+) -> Option<String> {
+    let errors = errors_of(diagnostics);
+    let found: Vec<&str> = diagnostics
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("= "))
+        .filter(|note| note.starts_with("note: "))
+        .collect();
+    let one = matches!(&errors[..], [(error, at, _)] if error == message && at == place);
+    let only = diagnostics.lines().filter(|line| line.starts_with("warning")).count() == 0;
+    if one && only && found.iter().eq(notes.iter()) {
+        return None;
+    }
+    let reported: Vec<_> =
+        errors.iter().map(|(message, at, _)| format!("{at} {message}")).collect();
+    Some(format!("reported {reported:?} with the notes {found:?}, warnings: {}", !only))
+}
+
+/// A read that a function makes, for which the value of a parameter that calls the
+/// function is refused
+struct FunctionRead {
+    /// The functions that stand above `f1`, for `f1` to call
+    helpers: &'static str,
+    /// The statement of the function `f1`, which makes the read
+    body: &'static str,
+    /// What is declared after the parameter with the call
+    after: &'static str,
+    /// The error at the call; `'P'` stands for the name of the parameter
+    message: &'static str,
+    /// What is read, as the note of the error names it
+    name: &'static str,
+    /// Whether the initial value of a variable is refused for it as well
+    variable: bool,
+}
+
+const ANALYSIS_REFUSED: &str = "analysis function 'analysis' is not allowed in constants";
+const TABLE_REFUSED: &str = "'$table_model' is not allowed in constants";
+const LATER_REFUSED: &str = "definition of 'P' references parameter 'q2' defined afterwards";
+
+/// A function that takes an array
+const FSUM: &str =
+    "    analog function real fsum;\n        input v;\n        real v[0:1];\n        fsum = v[0] + v[1];\n    endfunction\n";
+/// An array parameter that is declared after the parameter with the call
+const LATER_ARRAY: &str = "    parameter real q2[0:1] = '{1.0, 2.0};\n";
+
+/// The reads of [`const_function_refused`]: `analysis()` with one name and with two,
+/// `$table_model` and a parameter and a local parameter that are declared after the
+/// parameter with the call (the compiler of record, commit e2c111d3, ended with a panic for
+/// each); and reads that it removed and compiled, which are refused as well: in an arm that
+/// the argument of the call does not take, in an arm that nothing takes, in the arm of `?:`
+/// that is not taken, and for a variable that the function does not use.
+///
+/// The other functions that the compiler calls analysis functions, `ac_stim`,
+/// `white_noise`, `flicker_noise`, `noise_table` and `noise_table_log` (the compiler of
+/// record compiled the four noise functions and refused `ac_stim` with another message),
+/// also in an arm that the argument does not take. And an array parameter that is declared
+/// after the parameter with the call, read as a whole: as an argument, assigned to an
+/// array of the function, a local array, one with two ranges, and one that the function
+/// does not use (a panic of the compiler of record for each).
+const FUNCTION_READS: [FunctionRead; 20] = [
+    FunctionRead {
+        helpers: "",
+        body: "f1 = analysis(\"dc\") ? x : 2.0 * x;",
+        after: "",
+        message: ANALYSIS_REFUSED,
+        name: "analysis",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = analysis(\"ac\", \"noise\") ? x : 2.0 * x;",
+        after: "",
+        message: ANALYSIS_REFUSED,
+        name: "analysis",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = $table_model(x, \"t.tbl\", \"1L\");",
+        after: "",
+        message: TABLE_REFUSED,
+        name: "$table_model",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = x * q2;",
+        after: "    parameter real q2 = 4.0;\n",
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = x * q2;",
+        after: "    localparam real q2 = 4.0;\n",
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "begin if (x > 100.0) f1 = analysis(\"dc\"); else f1 = x; end",
+        after: "",
+        message: ANALYSIS_REFUSED,
+        name: "analysis",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "begin if (0) f1 = q2; else f1 = x; end",
+        after: "    parameter real q2 = 4.0;\n",
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = 1 ? x : $table_model(x, \"t.tbl\", \"1L\");",
+        after: "",
+        message: TABLE_REFUSED,
+        name: "$table_model",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "integer k;\n        begin k = analysis(\"dc\"); f1 = x; end",
+        after: "",
+        message: ANALYSIS_REFUSED,
+        name: "analysis",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = x + ac_stim(\"ac\", 1.0);",
+        after: "",
+        message: "analysis function 'ac_stim' is not allowed in constants",
+        name: "ac_stim",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = x + white_noise(1.0, \"n\");",
+        after: "",
+        message: "analysis function 'white_noise' is not allowed in constants",
+        name: "white_noise",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = x + flicker_noise(1.0, 1.0, \"n\");",
+        after: "",
+        message: "analysis function 'flicker_noise' is not allowed in constants",
+        name: "flicker_noise",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = x + noise_table('{1.0, 2.0}, \"n\");",
+        after: "",
+        message: "analysis function 'noise_table' is not allowed in constants",
+        name: "noise_table",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "f1 = x + noise_table_log('{1.0, 2.0}, \"n\");",
+        after: "",
+        message: "analysis function 'noise_table_log' is not allowed in constants",
+        name: "noise_table_log",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "begin if (x > 100.0) f1 = white_noise(1.0, \"n\"); else f1 = x; end",
+        after: "",
+        message: "analysis function 'white_noise' is not allowed in constants",
+        name: "white_noise",
+        variable: true,
+    },
+    FunctionRead {
+        helpers: FSUM,
+        body: "f1 = x * fsum(q2);",
+        after: LATER_ARRAY,
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "real t[0:1];\n        begin t = q2; f1 = x * t[1]; end",
+        after: LATER_ARRAY,
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: FSUM,
+        body: "f1 = x * fsum(q2);",
+        after: "    localparam real q2[0:1] = '{1.0, 2.0};\n",
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "real t[0:1][0:1];\n        begin t = q2; f1 = x * t[1][0]; end",
+        after: "    parameter real q2[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}};\n",
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+    FunctionRead {
+        helpers: "",
+        body: "real t[0:1];\n        begin t = q2; f1 = x; end",
+        after: LATER_ARRAY,
+        message: LATER_REFUSED,
+        name: "q2",
+        variable: false,
+    },
+];
+
+/// The places of a call in the initial value of a variable, as [`CONST_REFUSED_PLACES`] has
+/// them for a parameter
+const VAR_REFUSED_PLACES: [(&str, &str); 3] =
+    [("real pp = E;", "pp"), ("integer pp = E;", "pp"), ("real pp[0:1] = '{E, 1.0};", "pp[0]")];
+
+/// A parameter whose default value or range, and a local parameter whose value, calls an
+/// analog function that calls `analysis()`, another analysis function or `$table_model` or
+/// reads a parameter that is declared after it (a scalar, or an array as a whole), itself
+/// or through 1 and 39 further functions, is refused as any
+/// source that is not Verilog-A is, with `-s` and without, in every place of
+/// [`CONST_REFUSED_PLACES`]: with one error at the call, whose note names the functions,
+/// without a panic and without a file beside the source. So is a variable whose initial
+/// value calls a function that calls an analysis function ([`VAR_REFUSED_PLACES`]). The rule goes
+/// by the text of the function: a read that is never used or never reached is refused as
+/// well ([`FUNCTION_READS`]). (The messages in every place of one module are in the UI
+/// tests `param_const_function_errors` and `param_const_function_removed`.)
+pub fn const_function_refused() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    // the sources that are not refused with the one error: what happened instead
+    let mut wrong: Vec<(String, String)> = Vec::new();
+    let mut count = 0;
+    for compact in [true, false] {
+        for (n, read) in FUNCTION_READS.iter().enumerate() {
+            for len in [1, 2, 40] {
+                let call = format!("f{len}(1.0)");
+                let head = format!(
+                    "`include \"disciplines.vams\"\nmodule m(a, b, c);\n    inout a, b, c;\n    electrical a, b, c;\n    parameter real q = 3.0;\n{}{}",
+                    read.helpers,
+                    function_chain(len, read.body)
+                );
+                // a variable is refused for an analysis function only
+                let vars = VAR_REFUSED_PLACES.iter().filter(|_| read.variable);
+                let places = CONST_REFUSED_PLACES.iter().chain(vars);
+                for (m, &(decl, used)) in places.enumerate() {
+                    let decl = decl.replace('E', &call);
+                    let src = format!(
+                        "{head}    {decl}\n{}    analog begin\n        I(a, b) <+ {used} * V(a, b);\n        I(c, b) <+ V(c, b);\n    end\nendmodule\n",
+                        read.after
+                    );
+                    let stem =
+                        format!("openvaf_param_const_function_refused_{n}_{len}_{m}_{compact}");
+                    let (mut outcome, diagnostics, left) = outcome_of(&dir, &stem, &src, compact)?;
+                    if outcome.is_none() {
+                        // the call is the first one in the source that has an argument of 1.0
+                        let (line, column) = place_of(&src, &call);
+                        let place = format!("/{stem}.va:{line}:{column}");
+                        let name = if decl.contains("pp[0:1]") { "pp[0]" } else { "pp" };
+                        let message = read.message.replace("'P'", &format!("'{name}'"));
+                        let notes = [chain_note(len, read.name)];
+                        outcome = not_the_one_error(&diagnostics, &message, &place, &notes);
+                    }
+                    if !left.is_empty() {
+                        let outcome = outcome.get_or_insert_with(|| "refused".to_owned());
+                        outcome.push_str(&format!(", left {}", left.join(" ")));
+                    }
+                    count += 1;
+                    if let Some(outcome) = outcome {
+                        let mode = if compact { "" } else { " (-s)" };
+                        let what = format!("`{}` `{decl}` through {len}{mode}", read.body);
+                        wrong.push((what, outcome));
+                    }
+                }
+            }
+        }
+    }
+    // how often each outcome was seen, and the first sources of the list
+    let mut outcomes: Vec<(&str, usize)> = Vec::new();
+    for (_, outcome) in &wrong {
+        let kind = outcome.split(", left").next().unwrap_or(outcome);
+        match outcomes.iter_mut().find(|(seen, _)| *seen == kind) {
+            Some((_, times)) => *times += 1,
+            None => outcomes.push((kind, 1)),
+        }
+    }
+    let list: Vec<_> =
+        wrong.iter().take(30).map(|(what, outcome)| format!("{what}: {outcome}")).collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} sources are not refused with the one error:\n{outcomes:#?}\nthe first of them:\n{}",
+        wrong.len(),
+        list.join("\n")
+    );
+    Ok(())
+}
+
+/// The sources of [`const_function_accepted`]: a name, the declarations and what the
+/// contribution of the analog block is multiplied with
+const FUNCTION_ACCEPTED: [(&str, &str, &str); 16] = [
+    // analysis() in a function that the analog block calls
+    (
+        "analysis_analog",
+        "    analog function real g; input x; real x; g = analysis(\"dc\") ? x : 2.0 * x; endfunction\n    parameter real pp = 1.0;\n",
+        "pp * g(1.0)",
+    ),
+    // $table_model in a function that the analog block calls, and that the initial value of
+    // a variable calls
+    (
+        "table_analog",
+        "    analog function real g; input x; real x; g = $table_model(x, \"t.tbl\", \"1L\"); endfunction\n    parameter real pp = 1.0;\n",
+        "pp * g(1.0)",
+    ),
+    (
+        "table_variable",
+        "    analog function real g; input x; real x; g = $table_model(x, \"t.tbl\", \"1L\"); endfunction\n    parameter real pp = 1.0;\n    real xv = g(1.0);\n",
+        "pp * xv",
+    ),
+    // a parameter that is declared after the function, which the analog block calls and
+    // which the initial value of a variable calls, above the parameter and below it
+    (
+        "later_analog",
+        "    analog function real g; input x; real x; g = x * q2; endfunction\n    parameter real pp = 1.0;\n    parameter real q2 = 4.0;\n",
+        "pp * g(1.0)",
+    ),
+    (
+        "later_variable",
+        "    analog function real g; input x; real x; g = x * q2; endfunction\n    parameter real pp = 1.0;\n    parameter real q2 = 4.0;\n    real xv = g(1.0);\n",
+        "pp * xv",
+    ),
+    (
+        "variable_above",
+        "    analog function real g; input x; real x; g = x * q2; endfunction\n    parameter real pp = 1.0;\n    real xv = g(1.0);\n    parameter real q2 = 4.0;\n",
+        "pp * xv",
+    ),
+    // a parameter that is declared before the one with the call
+    (
+        "earlier",
+        "    parameter real q2 = 4.0;\n    analog function real g; input x; real x; g = x * q2; endfunction\n    parameter real pp = g(1.0);\n",
+        "pp",
+    ),
+    // whether a parameter that is declared afterwards is given
+    (
+        "given_later",
+        "    analog function real g; input x; real x; g = $param_given(q2) ? x : 2.0 * x; endfunction\n    parameter real pp = g(1.0);\n    parameter real q2 = 4.0;\n",
+        "pp",
+    ),
+    // functions that read nothing but their argument
+    (
+        "plain",
+        "    analog function real g; input x; real x; g = 2.0 * x; endfunction\n    parameter real pp = g(1.0);\n",
+        "pp",
+    ),
+    (
+        "plain_two",
+        "    analog function real g; input x; real x; g = 2.0 * x; endfunction\n    analog function real h; input x; real x; h = g(x) + 1.0; endfunction\n    parameter real pp = h(1.0) from [g(0.25):inf);\n",
+        "pp",
+    ),
+    // an array that is declared after the function and read as a whole, which the analog
+    // block calls and which the initial value of a variable calls, above the array
+    (
+        "later_array_analog",
+        "    analog function real fsum; input v; real v[0:1]; fsum = v[0] + v[1]; endfunction\n    analog function real g; input x; real x; g = x * fsum(q2); endfunction\n    parameter real pp = 1.0;\n    parameter real q2[0:1] = '{1.0, 2.0};\n",
+        "pp * g(1.0)",
+    ),
+    (
+        "later_array_variable",
+        "    analog function real fsum; input v; real v[0:1]; fsum = v[0] + v[1]; endfunction\n    analog function real g; input x; real x; g = x * fsum(q2); endfunction\n    parameter real pp = 1.0;\n    real xv = g(1.0);\n    parameter real q2[0:1] = '{1.0, 2.0};\n",
+        "pp * xv",
+    ),
+    // an element and the whole of a later array in the initial value of a variable itself
+    (
+        "later_array_variable_direct",
+        "    analog function real fsum; input v; real v[0:1]; fsum = v[0] + v[1]; endfunction\n    parameter real pp = 1.0;\n    real xv = q2[1] + fsum(q2);\n    parameter real q2[0:1] = '{1.0, 2.0};\n",
+        "pp * xv",
+    ),
+    // an array that is declared before the parameter with the call
+    (
+        "earlier_array",
+        "    analog function real fsum; input v; real v[0:1]; fsum = v[0] + v[1]; endfunction\n    analog function real g; input x; real x; g = x * fsum(q2); endfunction\n    parameter real q2[0:1] = '{1.0, 2.0};\n    parameter real pp = g(1.0) + fsum(q2) + q2[1];\n",
+        "pp",
+    ),
+    // whether a later array is given, asked in a function, and for an element of it in the
+    // parameter itself
+    (
+        "given_later_array",
+        "    analog function real g; input x; real x; g = $param_given(q2) ? x : 2.0 * x; endfunction\n    parameter real pp = g(1.0);\n    parameter real q2[0:1] = '{1.0, 2.0};\n",
+        "pp",
+    ),
+    (
+        "given_later_element",
+        "    parameter real pp = $param_given(q2[1]) ? 1.0 : 2.0;\n    parameter real q2[0:1] = '{1.0, 2.0};\n",
+        "pp",
+    ),
+];
+
+/// What is compiled as before, without a message, with `-s` and without: `analysis()`,
+/// `$table_model` and a parameter that is declared afterwards in a function that the
+/// analog block calls; `$table_model` and any parameter in a function that the initial
+/// value of a variable calls; for the value of a parameter a function that reads a
+/// parameter declared before it, one that asks whether a later one is given, and functions
+/// that read nothing but their argument, also 40 of them that call each other. (The values
+/// of those that a test can set up are in [`const_accepted`].) And with an array
+/// parameter: one that is declared afterwards and read as a whole in a function that the
+/// analog block or the initial value of a variable calls, or in that initial value
+/// itself; one that is declared before the parameter; and `$param_given` of a later array
+/// in a function and of an element of it in the parameter. (The values are in
+/// [`const_array_accepted`].)
+pub fn const_function_accepted() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let chain = function_chain(40, "f1 = 2.0 * x;") + "    parameter real pp = f40(1.0);\n";
+    let sources = FUNCTION_ACCEPTED.iter().copied().chain([("plain_chain", &*chain, "pp")]);
+    let mut wrong = Vec::new();
+    for compact in [true, false] {
+        for (name, decls, used) in sources.clone() {
+            let src = format!(
+                "`include \"disciplines.vams\"\nmodule m(a, b);\n    inout a, b;\n    electrical a, b;\n{decls}    analog I(a, b) <+ {used} * V(a, b);\nendmodule\n"
+            );
+            let stem = format!("openvaf_param_const_function_accepted_{name}_{compact}");
+            let (outcome, diagnostics, left) = outcome_of(&dir, &stem, &src, compact)?;
+            let library = format!("{stem}.osdi");
+            let compiled = outcome.as_deref() == Some("compiled");
+            if !compiled || !diagnostics.is_empty() || left != [library] {
+                let outcome = outcome.unwrap_or_else(|| "refused".to_owned());
+                wrong.push(format!(
+                    "{name} compact={compact}: {outcome}, left {left:?}, diagnostics:\n{diagnostics}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "not compiled as before:\n{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// The calls of [`const_noarg`] and the error of each
+const NOARG_CALLS: [(&str, &str); 3] = [
+    ("$port_connected()", "invalid argument count: expected 1 arguments but found 0"),
+    ("$simparam()", "invalid argument count: expected at least 1 arguments but found 0"),
+    ("$simparam$str()", "invalid argument count: expected 1 arguments but found 0"),
+];
+
+const NOARG_FUNCTION: &str =
+    "analog function real f1;\n        input x;\n        real x;\n        f1 = x * E;\n    endfunction\n    ";
+
+/// The places of a call of [`NOARG_CALLS`] that gives a number, which stands for `E`: the
+/// declarations, a statement of the analog block, and whether [`NOARG_FUNCTION`] stands
+/// above them: a parameter of the model and of the instance, an integer, a local
+/// parameter, a bound, an excluded value, the initial value of a variable, the analog
+/// block, and a function that the analog block, a parameter and a variable call
+const NOARG_PLACES: [(&str, &str, bool); 11] = [
+    ("parameter real pp = E;", "I(a, b) <+ pp * V(a, b);", false),
+    ("(* type = \"instance\" *) parameter real pp = E;", "I(a, b) <+ pp * V(a, b);", false),
+    ("parameter integer pp = E;", "I(a, b) <+ pp * V(a, b);", false),
+    ("localparam real pp = E;", "I(a, b) <+ pp * V(a, b);", false),
+    ("parameter real pp = 1.0 from [E:inf);", "I(a, b) <+ pp * V(a, b);", false),
+    ("parameter real pp = 1.0 exclude E;", "I(a, b) <+ pp * V(a, b);", false),
+    ("real pp = E;", "I(a, b) <+ pp * V(a, b);", false),
+    ("parameter real pp = 1.0;", "I(a, b) <+ pp * E * V(a, b);", false),
+    ("parameter real pp = 1.0;", "I(a, b) <+ pp * f1(1.0) * V(a, b);", true),
+    ("parameter real pp = f1(1.0);", "I(a, b) <+ pp * V(a, b);", true),
+    ("real pp = f1(1.0);", "I(a, b) <+ pp * V(a, b);", true),
+];
+
+/// The places of `$simparam$str()`, which gives a string
+const NOARG_STRING_PLACES: [(&str, &str, bool); 4] = [
+    ("parameter string pp = E;", "if (pp == \"x\") I(a, b) <+ V(a, b);", false),
+    ("localparam string pp = E;", "if (pp == \"x\") I(a, b) <+ V(a, b);", false),
+    ("string pp = E;", "if (pp == \"x\") I(a, b) <+ V(a, b);", false),
+    ("parameter real pp = 1.0;", "if (E == \"x\") I(a, b) <+ pp * V(a, b);", false),
+];
+
+/// `$port_connected()`, `$simparam()` and `$simparam$str()`, written without an argument,
+/// are refused as any source that is not Verilog-A is, with `-s` and without, in every
+/// place of [`NOARG_PLACES`] and [`NOARG_STRING_PLACES`]: with the error of the argument
+/// count at the call and no other message, without a panic and without a file beside the
+/// source. (The compiler of record, commit e2c111d3, ended with a panic for
+/// `$port_connected()` in every place and for the other two in a parameter and in the
+/// initial value of a variable.)
+pub fn const_noarg() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    let mut wrong: Vec<String> = Vec::new();
+    let mut count = 0;
+    for compact in [true, false] {
+        for (n, (call, message)) in NOARG_CALLS.iter().enumerate() {
+            let places: &[_] =
+                if *call == "$simparam$str()" { &NOARG_STRING_PLACES } else { &NOARG_PLACES };
+            for (m, (decl, stmt, function)) in places.iter().enumerate() {
+                let function = if *function { NOARG_FUNCTION } else { "" };
+                let src = format!(
+                    "`include \"disciplines.vams\"\nmodule m(a, b, c);\n    inout a, b, c;\n    electrical a, b, c;\n    {function}{decl}\n    analog begin\n        {stmt}\n        I(c, b) <+ V(c, b);\n    end\nendmodule\n"
+                )
+                .replace('E', call);
+                let stem = format!("openvaf_param_const_noarg_{n}_{m}_{compact}");
+                let (mut outcome, diagnostics, left) = outcome_of(&dir, &stem, &src, compact)?;
+                if outcome.is_none() {
+                    let (line, column) = place_of(&src, call);
+                    let place = format!("/{stem}.va:{line}:{column}");
+                    outcome = not_the_one_error(&diagnostics, message, &place, &[]);
+                }
+                if !left.is_empty() {
+                    let outcome = outcome.get_or_insert_with(|| "refused".to_owned());
+                    outcome.push_str(&format!(", left {}", left.join(" ")));
+                }
+                count += 1;
+                if let Some(outcome) = outcome {
+                    let mode = if compact { "" } else { " (-s)" };
+                    wrong.push(format!("`{call}` in `{decl}` / `{stmt}`{mode}: {outcome}"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} sources are not refused with the one error:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+/// A read of an array parameter in the value of the parameter itself, which stands for `E`
+/// in a place of [`CONST_REFUSED_PLACES`]: the expression, and the parameter that each of
+/// its errors names, in the order of the text (the n-th error is at the n-th `q2`). An
+/// element, two of them, the array as a whole, an assignment pattern of its elements, an
+/// index that is an expression (the first element is named), in an arm of `?:` and in the
+/// argument of a function of the language.
+const ARRAY_READS: [(&str, &[&str]); 8] = [
+    ("q2[1]", &["q2[1]"]),
+    ("q2[0] + q2[1]", &["q2[0]", "q2[1]"]),
+    ("fsum(q2)", &["q2"]),
+    ("fsum('{q2[1], q2[0]})", &["q2[1]", "q2[0]"]),
+    ("q2[k]", &["q2[0]"]),
+    ("q2[1 - k]", &["q2[0]"]),
+    ("((q > 0) ? 1.0 : q2[1])", &["q2[1]"]),
+    ("exp(q2[1])", &["q2[1]"]),
+];
+
+/// A parameter whose default value or range, and a local parameter whose value, reads an
+/// array parameter that is declared after it ([`ARRAY_READS`]) is refused as any source
+/// that is not Verilog-A is, with `-s` and without, in every place of
+/// [`CONST_REFUSED_PLACES`]: with the error "definition of 'pp' references parameter
+/// 'q2[1]' defined afterwards" at each read, as a scalar parameter that is declared
+/// afterwards has it, without a panic and without a file beside the source. A whole array
+/// is named by its name. (The compiler of record, commit e2c111d3, ended with a panic for
+/// each.) The range of an array parameter is that of each of its elements: one error for
+/// each, with a later array as with a later scalar parameter.
+pub fn const_array_refused() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    // the sources that are not refused with their errors: what happened instead
+    let mut wrong: Vec<(String, String)> = Vec::new();
+    let mut count = 0;
+    let later = |pp: &str, name: &str| {
+        format!("definition of '{pp}' references parameter '{name}' defined afterwards")
+    };
+    for compact in [true, false] {
+        let mode = if compact { "" } else { " (-s)" };
+        for (n, (read, names)) in ARRAY_READS.iter().enumerate() {
+            for (m, &(decl, used)) in CONST_REFUSED_PLACES.iter().enumerate() {
+                let decl = decl.replace('E', read);
+                let src = format!(
+                    "`include \"disciplines.vams\"\nmodule m(a, b, c);\n    inout a, b, c;\n    electrical a, b, c;\n    parameter real q = 3.0;\n    parameter integer k = 1;\n{FSUM}    {decl}\n{LATER_ARRAY}    analog begin\n        I(a, b) <+ {used} * V(a, b);\n        I(c, b) <+ V(c, b);\n    end\nendmodule\n"
+                );
+                let stem = format!("openvaf_param_const_array_refused_{n}_{m}_{compact}");
+                let (mut outcome, diagnostics, left) = outcome_of(&dir, &stem, &src, compact)?;
+                if outcome.is_none() {
+                    let pp = if decl.contains("pp[0:1]") { "pp[0]" } else { "pp" };
+                    // the reads are the first names `q2` of the source
+                    let mut from = 0;
+                    let expected: Vec<_> = names
+                        .iter()
+                        .map(|name| {
+                            let at = from + src[from..].find("q2").expect("a read of q2");
+                            from = at + 2;
+                            let (line, column) = place_at(&src, at);
+                            (later(pp, *name), format!("/{stem}.va:{line}:{column}"))
+                        })
+                        .collect();
+                    outcome = not_these_errors(&diagnostics, &expected);
+                }
+                if !left.is_empty() {
+                    let outcome = outcome.get_or_insert_with(|| "refused".to_owned());
+                    outcome.push_str(&format!(", left {}", left.join(" ")));
+                }
+                count += 1;
+                if let Some(outcome) = outcome {
+                    wrong.push((format!("`{decl}`{mode}"), outcome));
+                }
+            }
+        }
+
+        // the range of an array: an error for each element, for a later scalar parameter
+        // (as before) and for an element of a later array
+        for (n, (read, after)) in [("q2", "    parameter real q2 = 4.0;\n"), ("q2[0]", LATER_ARRAY)]
+            .into_iter()
+            .enumerate()
+        {
+            let decl = format!("parameter real pp[0:2] = '{{1.0, 2.0, 3.0}} from [{read}:inf);");
+            let src = format!(
+                "`include \"disciplines.vams\"\nmodule m(a, b, c);\n    inout a, b, c;\n    electrical a, b, c;\n    {decl}\n{after}    analog begin\n        I(a, b) <+ pp[0] * V(a, b);\n        I(c, b) <+ V(c, b);\n    end\nendmodule\n"
+            );
+            let stem = format!("openvaf_param_const_array_refused_range_{n}_{compact}");
+            let (mut outcome, diagnostics, left) = outcome_of(&dir, &stem, &src, compact)?;
+            if outcome.is_none() {
+                let (line, column) = place_of(&src, "q2");
+                let place = format!("/{stem}.va:{line}:{column}");
+                let expected: Vec<_> = ["pp[0]", "pp[1]", "pp[2]"]
+                    .into_iter()
+                    .map(|pp| (later(pp, read), place.clone()))
+                    .collect();
+                outcome = not_these_errors(&diagnostics, &expected);
+            }
+            if !left.is_empty() {
+                let outcome = outcome.get_or_insert_with(|| "refused".to_owned());
+                outcome.push_str(&format!(", left {}", left.join(" ")));
+            }
+            count += 1;
+            if let Some(outcome) = outcome {
+                wrong.push((format!("`{decl}`{mode}"), outcome));
+            }
+        }
+    }
+    // how often each outcome was seen, and the first sources of the list
+    let mut outcomes: Vec<(&str, usize)> = Vec::new();
+    for (_, outcome) in &wrong {
+        let kind = outcome.split(", left").next().unwrap_or(outcome);
+        let kind = if kind.starts_with("reported") { "refused with other errors" } else { kind };
+        match outcomes.iter_mut().find(|(seen, _)| *seen == kind) {
+            Some((_, times)) => *times += 1,
+            None => outcomes.push((kind, 1)),
+        }
+    }
+    let list: Vec<_> =
+        wrong.iter().take(30).map(|(what, outcome)| format!("{what}: {outcome}")).collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} sources are not refused with their errors:\n{outcomes:#?}\nthe first of them:\n{}",
+        wrong.len(),
+        list.join("\n")
+    );
+    Ok(())
+}
+
+/// The functions of the module of [`const_array_accepted`], above the 40 functions
+/// `f1 = x * fsum(arr);`, `f2 = f1(x) + 1.0;` and so on
+const ARRAY_FUNCTIONS: &str = r#"`include "disciplines.vams"
+module pca(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real q = 3.0;
+    parameter integer k = 1;
+    analog function real fsum;
+        input v;
+        real v[0:1];
+        fsum = v[0] + v[1];
+    endfunction
+    analog function real fweigh;
+        input v;
+        real v[0:1];
+        fweigh = v[0] + 10.0 * v[1];
+    endfunction
+    analog function real fassign;
+        input x;
+        real x;
+        real t[0:1];
+        begin
+            t = arr;
+            fassign = x * t[1];
+        end
+    endfunction
+    analog function real farg;
+        input x;
+        real x;
+        farg = x * fweigh(arr);
+    endfunction
+    analog function real flate;
+        input x;
+        real x;
+        flate = x * fweigh(late);
+    endfunction
+"#;
+
+/// The declarations of the module of [`const_array_accepted`]: an array parameter and the
+/// parameters below it that read it, in the parameter itself (`d_`) and through a function
+/// (`w_`), and variables whose initial value reads an array that is declared below them
+const ARRAY_DECLS: &str = r#"    parameter real arr[0:1] = '{1.0, 2.0};
+    parameter real d_elem = arr[1];
+    (* type = "instance" *) parameter real d_inst = arr[1];
+    parameter integer d_int = arr[1];
+    parameter real d_arr[0:1] = '{arr[1], 1.0};
+    parameter real d_lower = 1.5 from [arr[0]:inf);
+    parameter real d_value = 1.5 exclude arr[1];
+    localparam real d_local = arr[1];
+    parameter real d_whole = fweigh(arr);
+    parameter real d_pattern = fweigh('{arr[1], arr[0]});
+    parameter real d_index = arr[k];
+    parameter real d_index_expr = arr[1 - k];
+    parameter real d_cond = (q > 0) ? arr[1] : arr[0];
+    parameter real w_assign = fassign(1.0);
+    parameter real w_sum = f1(1.0);
+    parameter real w_arg = farg(1.0);
+    (* type = "instance" *) parameter real w_inst = farg(2.0);
+    parameter integer w_int = farg(1.0);
+    parameter real w_arr[0:1] = '{farg(1.0), 1.0};
+    parameter real w_lower = 100.0 from [farg(1.0):inf);
+    parameter real w_value = 1.5 exclude fassign(1.0);
+    localparam real w_local = fassign(3.0);
+    parameter real w_chain2 = f2(1.0);
+    parameter real w_chain40 = f40(1.0);
+    real x_elem = late[1];
+    real x_whole = fweigh(late);
+    real x_fun = flate(1.0);
+    parameter real late[0:1] = '{3.0, 4.0};
+"#;
+
+/// What an instance of the module of [`const_array_accepted`] reads: the name of the
+/// output variable `o_<name>` that holds a value, and the value
+const ARRAY_VALUES: [(&str, &str); 28] = [
+    ("d_elem", "d_elem"),
+    ("d_inst", "d_inst"),
+    ("d_int", "d_int"),
+    ("d_arr0", "d_arr[0]"),
+    ("d_arr1", "d_arr[1]"),
+    ("d_lower", "d_lower"),
+    ("d_value", "d_value"),
+    ("d_local", "d_local"),
+    ("d_whole", "d_whole"),
+    ("d_pattern", "d_pattern"),
+    ("d_index", "d_index"),
+    ("d_index_expr", "d_index_expr"),
+    ("d_cond", "d_cond"),
+    ("w_assign", "w_assign"),
+    ("w_sum", "w_sum"),
+    ("w_arg", "w_arg"),
+    ("w_inst", "w_inst"),
+    ("w_int", "w_int"),
+    ("w_arr0", "w_arr[0]"),
+    ("w_arr1", "w_arr[1]"),
+    ("w_lower", "w_lower"),
+    ("w_value", "w_value"),
+    ("w_local", "w_local"),
+    ("w_chain2", "w_chain2"),
+    ("w_chain40", "w_chain40"),
+    ("x_elem", "x_elem"),
+    ("x_whole", "x_whole"),
+    ("x_fun", "x_fun"),
+];
+
+fn array_source() -> String {
+    let mut src = String::from(ARRAY_FUNCTIONS);
+    src += &function_chain(40, "f1 = x * fsum(arr);");
+    src += ARRAY_DECLS;
+    for (name, _) in ARRAY_VALUES {
+        src += &format!("    (* desc = \"{name}\" *) real o_{name};\n");
+    }
+    src += "    analog begin\n";
+    for (name, read) in ARRAY_VALUES {
+        src += &format!("        o_{name} = {read};\n");
+    }
+    src + "        I(a, b) <+ q * V(a, b);\n    end\nendmodule\n"
+}
+
+/// What is given on the line of the model of [`const_array_accepted`]
+#[derive(Clone, Copy, Default)]
+struct ArraySet {
+    arr: Option<[f64; 2]>,
+    q: Option<f64>,
+    k: Option<i32>,
+}
+
+impl ArraySet {
+    /// The value that `name` of [`ARRAY_VALUES`] has for an instance of the model
+    fn value(&self, name: &str) -> f64 {
+        let [first, second] = self.arr.unwrap_or([1.0, 2.0]);
+        let (q, k) = (self.q.unwrap_or(3.0), self.k.unwrap_or(1));
+        match name {
+            "d_elem" | "d_inst" | "d_int" | "d_arr0" | "d_local" | "w_assign" => second,
+            "d_arr1" | "w_arr1" => 1.0,
+            "d_lower" | "d_value" | "w_value" => 1.5,
+            "w_lower" => 100.0,
+            "d_whole" | "w_arg" | "w_arr0" => first + 10.0 * second,
+            // the integer that is next to the value
+            "w_int" => (first + 10.0 * second).round(),
+            "d_pattern" => second + 10.0 * first,
+            "d_index" if k == 1 => second,
+            "d_index" => first,
+            "d_index_expr" if k == 1 => first,
+            "d_index_expr" => second,
+            "d_cond" if q > 0.0 => second,
+            "d_cond" => first,
+            "w_sum" => first + second,
+            "w_inst" => 2.0 * (first + 10.0 * second),
+            "w_local" => 3.0 * second,
+            // 1 from each of the functions above the first one
+            "w_chain2" => first + second + 1.0,
+            "w_chain40" => first + second + 39.0,
+            "x_elem" => 4.0,
+            "x_whole" | "x_fun" => 43.0,
+            _ => unreachable!("{name}"),
+        }
+    }
+}
+
+/// An array parameter that is declared before the parameters that read it: an element, the
+/// array as a whole, an assignment pattern of its elements and an element that an index
+/// selects, in the default value of a parameter of the model and of the instance, of an
+/// integer and of an array, in a bound, as a value that is excluded and in a local
+/// parameter, read in the parameter itself and through 1, 2 and 40 analog functions; and
+/// the initial value of a variable, which reads an array that is declared below it. The
+/// values are those of the array as the model has it (the default `'{1.0, 2.0}` and
+/// `'{0.25, 8.0}` on the model line), with `-s` and without: what
+/// [`const_array_refused`] and [`const_function_refused`] refuse for an array that is
+/// declared afterwards works as before with one that is declared before.
+pub fn const_array_accepted() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let base = ArraySet::default();
+    let given = ArraySet { arr: Some([0.25, 8.0]), ..base };
+    let sets = [
+        base,
+        given,
+        ArraySet { q: Some(-1.0), ..base },
+        ArraySet { k: Some(0), ..base },
+        ArraySet { q: Some(-1.0), k: Some(0), ..given },
+    ];
+
+    for compact in [true, false] {
+        let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
+            .join(format!("openvaf_param_const_array_accepted_{compact}.va"));
+        std::fs::write(&root_file, array_source())?;
+        let desc = module(compile_and_load_modules(&root_file, compact), "pca");
+
+        // a model with `set` and `given` on its line, and an instance of it, evaluated once
+        let instance_of = |set: &ArraySet, given: &[(&str, f64)]| {
+            let model = desc.new_model();
+            if let Some(arr) = set.arr {
+                model.set_real_array_param(desc.param_id("arr"), &arr);
+            }
+            if let Some(q) = set.q {
+                model.set_real_param(desc.param_id("q"), q);
+            }
+            if let Some(k) = set.k {
+                model.set_int_param(desc.param_id("k"), k);
+            }
+            for &(name, val) in given {
+                model.set_real_param(desc.param_id(name), val);
+            }
+            model.process_params()?;
+            let mut instance = model.new_instance();
+            let mut sim = instance.mock_simulation(&model, desc.num_terminals, 300.0)?;
+            sim.set_voltage("a", 1.0);
+            sim.set_voltage("b", 0.0);
+            instance.eval(&model, &mut sim, OP);
+            Ok::<_, anyhow::Error>((model, instance))
+        };
+
+        for (n, set) in sets.iter().enumerate() {
+            let (model, instance) = instance_of(set, &[])?;
+            for (name, _) in ARRAY_VALUES {
+                let val = instance.real_opvar(&model, desc.opvar_id(&format!("o_{name}")));
+                let exp = set.value(name);
+                assert_eq!(val, exp, "compact={compact} set {n}: {name}");
+            }
+        }
+        // the numbers of the default array '{1.0, 2.0}
+        let (model, instance) = instance_of(&base, &[])?;
+        for (name, expected) in [
+            ("d_elem", 2.0),
+            ("d_whole", 21.0),
+            ("d_pattern", 12.0),
+            ("w_assign", 2.0),
+            ("w_sum", 3.0),
+            ("w_arg", 21.0),
+            ("w_inst", 42.0),
+            ("w_int", 21.0),
+            ("w_local", 6.0),
+            ("w_chain2", 4.0),
+            ("w_chain40", 42.0),
+        ] {
+            let val = instance.real_opvar(&model, desc.opvar_id(&format!("o_{name}")));
+            assert_eq!(val, expected, "compact={compact}: {name}");
+        }
+
+        // The ranges: d_lower from [arr[0]:inf), d_value exclude arr[1], w_lower from
+        // [arr[0] + 10 * arr[1]:inf) and w_value exclude arr[1].
+        let refused = |set: &ArraySet, name: &str, val: f64| {
+            let Err(err) = instance_of(set, &[(name, val)]) else { return false };
+            let expected = format!("value supplied for parameter '{name}' is out of bounds");
+            assert_eq!(format!("{err}"), expected, "compact={compact} {name}={val:e}");
+            true
+        };
+        for (set, name, val, expected) in [
+            (base, "d_lower", 0.5, true),
+            (base, "d_lower", 1.0, false),
+            (base, "d_value", 2.0, true),
+            (base, "d_value", 2.5, false),
+            (base, "w_lower", 20.5, true),
+            (base, "w_lower", 21.0, false),
+            (base, "w_value", 2.0, true),
+            (base, "w_value", 8.0, false),
+            (given, "d_lower", 0.2, true),
+            (given, "d_lower", 0.5, false),
+            (given, "d_value", 8.0, true),
+            (given, "d_value", 2.0, false),
+            (given, "w_lower", 80.0, true),
+            (given, "w_lower", 80.25, false),
+            (given, "w_value", 8.0, true),
+            (given, "w_value", 2.0, false),
+        ] {
+            assert_eq!(
+                refused(&set, name, val),
+                expected,
+                "compact={compact} arr given={}: {name}={val:e} is refused",
+                set.arr.is_some()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The functions of the module `pf` of [`follows_function`], above the 40 functions
+/// `f1 = x * qi;`, `f2 = f1(x) + 1.0;` and so on: `fe`, `fe2`, `fg`, `fel` and `fwh` read
+/// a parameter of the instance, `farea` one of the model that follows the instance, `fm`
+/// one of the model
+const FOLLOW_FUNCTIONS: &str = r#"`include "disciplines.vams"
+module pf(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function real fe;
+        input x;
+        real x;
+        fe = x * qi;
+    endfunction
+    analog function real fe2;
+        input x;
+        real x;
+        fe2 = 1.0 + fe(x);
+    endfunction
+    analog function real fg;
+        input x;
+        real x;
+        fg = $param_given(qi) ? x : 2.0 * x;
+    endfunction
+    analog function real farea;
+        input x;
+        real x;
+        farea = x * area;
+    endfunction
+    analog function real fm;
+        input x;
+        real x;
+        fm = x * g;
+    endfunction
+    analog function real fweigh;
+        input v;
+        real v[0:1];
+        fweigh = v[0] + 10.0 * v[1];
+    endfunction
+    analog function real fel;
+        input x;
+        real x;
+        fel = x * ai[1];
+    endfunction
+    analog function real fwh;
+        input x;
+        real x;
+        fwh = x * fweigh(ai);
+    endfunction
+"#;
+
+/// The declarations of the module `pf` of [`follows_function`]: pairs of parameters of the
+/// model, `d_<case>` with a read written in the parameter itself and `f_<case>` with the
+/// same read in an analog function that the parameter calls. And the modules `pfr_d` and
+/// `pfr_f`, in which a range makes the read.
+const FOLLOW_DECLS: &str = r#"    (* type = "instance" *) parameter real qi = 2.0;
+    (* type = "instance" *) parameter real ai[0:1] = '{1.0, 2.0};
+    parameter real g = 0.5;
+    parameter real area = 3.0 * qi;
+    parameter real d_mul = 3.0 * qi;
+    parameter real f_mul = fe(3.0);
+    parameter real d_given = $param_given(qi) ? 1.0 : 2.0;
+    parameter real f_given = fg(1.0);
+    localparam real half_d = 0.5 * qi;
+    parameter real d_local = half_d * 2.0;
+    localparam real half_f = fe(0.5);
+    parameter real f_local = half_f * 2.0;
+    parameter real d_two = 1.0 + 3.0 * qi;
+    parameter real f_two = fe2(3.0);
+    parameter real d_arr[0:1] = '{3.0 * qi, 1.0};
+    parameter real f_arr[0:1] = '{fe(3.0), 1.0};
+    parameter real d_area = 1.0 * area;
+    parameter real f_area = farea(1.0);
+    (* type = "instance" *) parameter real d_inst = 1.0 * area;
+    (* type = "instance" *) parameter real f_inst = farea(1.0);
+    parameter real d_chain = 3.0 * qi + 39.0;
+    parameter real f_chain = f40(3.0);
+    parameter real d_elem = 3.0 * ai[1];
+    parameter real f_elem = fel(3.0);
+    parameter real d_whole = 3.0 * fweigh(ai);
+    parameter real f_whole = fwh(3.0);
+    parameter integer d_int = 3.0 * qi;
+    parameter integer f_int = fe(3.0);
+    parameter real d_model = 3.0 * g;
+    parameter real f_model = fm(3.0);
+"#;
+
+const FOLLOW_RANGE: &str = r#"
+module pfr_d(a, b);
+    inout a, b;
+    electrical a, b;
+    (* type = "instance" *) parameter real qi = 2.0;
+    parameter real lim = 0.5 from [0:qi);
+    parameter real ex = 7.5 exclude 3.0 * qi;
+    analog I(a, b) <+ (lim + ex) * V(a, b);
+endmodule
+
+module pfr_f(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function real fe;
+        input x;
+        real x;
+        fe = x * qi;
+    endfunction
+    (* type = "instance" *) parameter real qi = 2.0;
+    parameter real lim = 0.5 from [0:fe(1.0));
+    parameter real ex = 7.5 exclude fe(3.0);
+    analog I(a, b) <+ (lim + ex) * V(a, b);
+endmodule
+"#;
+
+/// The cases of [`FOLLOW_DECLS`] whose parameters are real and follow the instance
+const FOLLOW_CASES: [&str; 10] =
+    ["mul", "given", "local", "two", "arr", "area", "inst", "chain", "elem", "whole"];
+
+fn follow_source() -> String {
+    let mut src = String::from(FOLLOW_FUNCTIONS);
+    src += &function_chain(40, "f1 = x * qi;");
+    src += FOLLOW_DECLS;
+    let names: Vec<String> = FOLLOW_CASES
+        .iter()
+        .chain(&["model"])
+        .flat_map(|case| [format!("d_{case}"), format!("f_{case}")])
+        .collect();
+    for name in &names {
+        src += &format!("    (* desc = \"{name}\" *) real o_{name};\n");
+    }
+    src += "    (* desc = \"d_int\" *) integer o_d_int;\n    (* desc = \"f_int\" *) integer o_f_int;\n";
+    src += "    analog begin\n";
+    for name in &names {
+        let index = if name.ends_with("_arr") { "[0]" } else { "" };
+        src += &format!("        o_{name} = {name}{index};\n");
+    }
+    src += "        o_d_int = d_int;\n        o_f_int = f_int;\n";
+    src + "        I(a, b) <+ g * V(a, b);\n    end\nendmodule\n" + FOLLOW_RANGE
+}
+
+/// What a netlist gives an instance of `pf`: `qi` on the line of the model and on that of
+/// the instance, and the array `ai` on the line of the instance
+#[derive(Clone, Copy, Default)]
+struct FollowSet {
+    model_qi: Option<f64>,
+    qi: Option<f64>,
+    ai: Option<[f64; 2]>,
+}
+
+impl FollowSet {
+    /// `qi` as the instance has it
+    fn qi(&self) -> f64 {
+        self.qi.or(self.model_qi).unwrap_or(2.0)
+    }
+
+    /// The value that the parameters `d_<case>` and `f_<case>` have for the instance
+    fn value(&self, case: &str) -> f64 {
+        let [first, second] = self.ai.unwrap_or([1.0, 2.0]);
+        match case {
+            "mul" | "arr" | "area" | "inst" => 3.0 * self.qi(),
+            // given for the instance: on its line or on the line of its model
+            "given" if self.qi.or(self.model_qi).is_some() => 1.0,
+            "given" => 2.0,
+            "local" => self.qi(),
+            "two" => 1.0 + 3.0 * self.qi(),
+            "chain" => 3.0 * self.qi() + 39.0,
+            "elem" => 3.0 * second,
+            "whole" => 3.0 * (first + 10.0 * second),
+            // 3 * g, with g of the model
+            "model" => 1.5,
+            _ => unreachable!("{case}"),
+        }
+    }
+}
+
+/// "Since gate_cap depends on the value of gate_width and gate_length, a modification of
+/// gate_width or gate_length changes the value of gate_cap." (Verilog-AMS 2023, 6.3.4) A
+/// parameter of the model whose default value or range calls an analog function that
+/// reads a parameter of the instance, itself or through the functions it calls, follows
+/// the instance exactly as the parameter with the same read written in it does
+/// ([`follows`]): each `f_<case>` beside its `d_<case>`, for instances of one model with
+/// `qi` of 5, of 0.25 and without one, and with `qi` on the line of the model, with `-s`
+/// and without. The read is a parameter of the instance, `$param_given` of one, a local
+/// parameter that calls the function, through 2 and through 40 functions, in an element of
+/// an array parameter, a parameter of the model that itself follows, an element and the
+/// whole of an array parameter of the instance, and in an integer. A function that reads
+/// parameters of the model only does not make the parameter follow. A range that calls
+/// such a function is that of the instance. (Before, the value of such a parameter was
+/// worked out once for the model: `f_mul` was 6 for an instance with `qi = 5`.)
+///
+/// An analog function has no hierarchical system parameter to read: `$mfactor` and the
+/// other five are not found in it, as before. And a function that calls itself is its own
+/// error: the reads of the functions are collected once each.
+pub fn follows_function() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
+    for compact in [true, false] {
+        let root_file = dir.join(format!("openvaf_param_dependence_follows_function_{compact}.va"));
+        std::fs::write(&root_file, follow_source())?;
+        let libs = compile_and_load_modules(&root_file, compact);
+        let desc = module(libs, "pf");
+
+        // for the simulator each is a parameter of the model, as its declaration says
+        for param in desc.params() {
+            let name = unsafe { osdi_str(*param.name) };
+            let instance = ["$mfactor", "qi", "ai", "d_inst", "f_inst"].contains(&name);
+            let kind = if instance { PARA_KIND_INST } else { PARA_KIND_MODEL };
+            assert_eq!(param.flags & PARA_KIND_MASK, kind, "compact={compact}: {name}");
+        }
+
+        // an instance of `model` under `set`, set up and evaluated once
+        let instance_of = |model: &OsdiModel, set: &FollowSet| {
+            let mut instance = model.new_instance();
+            if let Some(qi) = set.qi {
+                instance.set_real_param(desc.param_id("qi"), qi);
+            }
+            if let Some(ai) = set.ai {
+                instance.set_real_array_param(desc.param_id("ai"), &ai);
+            }
+            let mut sim = instance.mock_simulation(model, desc.num_terminals, 300.0)?;
+            sim.set_voltage("a", 1.0);
+            sim.set_voltage("b", 0.0);
+            instance.eval(model, &mut sim, OP);
+            Ok::<_, anyhow::Error>(instance)
+        };
+        // the parameters of `instance` are those of `set`
+        let check = |what: &str, model: &OsdiModel, instance: &OsdiInstance, set: &FollowSet| {
+            for case in FOLLOW_CASES {
+                let expected = set.value(case);
+                for param in [format!("d_{case}"), format!("f_{case}")] {
+                    // the value first: what the evaluation of the instance read
+                    let read = instance.real_opvar(model, desc.opvar_id(&format!("o_{param}")));
+                    assert_eq!(read, expected, "{what}: {param}");
+                    assert_real(what, instance, model, &param, expected);
+                }
+            }
+            let expected = (3.0 * set.qi()).round() as i32;
+            for param in ["d_int", "f_int"] {
+                let read = instance.int_opvar(model, desc.opvar_id(&format!("o_{param}")));
+                assert_eq!(read, expected, "{what}: {param}");
+                assert_int(what, instance, model, param, expected);
+            }
+            // of the model: one value, and none of the instance
+            for param in ["d_model", "f_model"] {
+                let read = instance.real_opvar(model, desc.opvar_id(&format!("o_{param}")));
+                assert_eq!(read, set.value("model"), "{what}: {param}");
+                assert_eq!(
+                    instance.real_param(model, desc.param_id(param)),
+                    None,
+                    "{what}: {param}"
+                );
+            }
+        };
+
+        // three instances of one model: each has its own values
+        let model = model_with(desc, &[])?;
+        let sets = [
+            FollowSet { qi: Some(5.0), ..Default::default() },
+            FollowSet { qi: Some(0.25), ai: Some([3.0, 4.0]), ..Default::default() },
+            FollowSet::default(),
+        ];
+        let instances = sets
+            .iter()
+            .map(|set| instance_of(&model, set))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (n, (set, instance)) in sets.iter().zip(&instances).enumerate() {
+            check(&format!("compact={compact}, instance {n} of one model"), &model, instance, set);
+        }
+        // the numbers of the instance with qi = 5, and of the one without
+        for (instance, mul, two, chain, whole) in
+            [(&instances[0], 15.0, 16.0, 54.0, 63.0), (&instances[2], 6.0, 7.0, 45.0, 63.0)]
+        {
+            let read =
+                |name: &str| instance.real_opvar(&model, desc.opvar_id(&format!("o_{name}")));
+            assert_eq!(
+                [read("f_mul"), read("f_two"), read("f_chain"), read("f_whole")],
+                [mul, two, chain, whole],
+                "compact={compact}"
+            );
+        }
+        // the model has what its own qi gives
+        assert_eq!(model.real_param(desc.param_id("f_mul")), 6.0, "compact={compact}");
+
+        // qi on the line of the model: an instance without one has that
+        let model = model_with(desc, &[("qi", Real(4.0))])?;
+        for (n, qi) in [None, Some(7.0)].into_iter().enumerate() {
+            let set = FollowSet { model_qi: Some(4.0), qi, ai: None };
+            let instance = instance_of(&model, &set)?;
+            check(
+                &format!("compact={compact}, qi=4 on the model, instance {n}"),
+                &model,
+                &instance,
+                &set,
+            );
+        }
+
+        // such a parameter given on the line of the model: that value, for every instance
+        let model = model_with(desc, &[("f_mul", Real(100.0)), ("d_mul", Real(100.0))])?;
+        let instance = instance_of(&model, &FollowSet { qi: Some(5.0), ..Default::default() })?;
+        for param in ["d_mul", "f_mul"] {
+            assert_real(&format!("compact={compact}, given"), &instance, &model, param, 100.0);
+        }
+
+        // The ranges of pfr_d and pfr_f, lim = 0.5 from [0:qi) and ex = 7.5 exclude 3 * qi:
+        // those of the instance. The name of the parameter that an instance is refused for.
+        for name in ["pfr_d", "pfr_f"] {
+            let desc = module(libs, name);
+            let refused = |lim: Option<f64>, qi: Option<f64>| -> Result<Option<&'static str>> {
+                let given: Vec<_> = lim.iter().map(|&lim| ("lim", Real(lim))).collect();
+                let model = model_with(desc, &given)?;
+                let given: Vec<_> = qi.iter().map(|&qi| ("qi", Real(qi))).collect();
+                let Err(err) = instance_with(&model, &given) else { return Ok(None) };
+                let msg = format!("{err:?}");
+                let param = ["lim", "ex"].into_iter().find(|param| {
+                    msg.contains(&format!(
+                        "value supplied for parameter '{param}' is out of bounds"
+                    ))
+                });
+                Ok(Some(param.unwrap_or_else(|| panic!("{name} compact={compact}: {msg}"))))
+            };
+            for (lim, qi, expected) in [
+                (None, None, None),
+                (None, Some(4.0), None),
+                (None, Some(0.25), Some("lim")),
+                (None, Some(0.5), Some("lim")),
+                (None, Some(2.5), Some("ex")),
+                (Some(2.5), Some(3.0), None),
+                (Some(2.5), None, Some("lim")),
+                (Some(2.5), Some(2.5), Some("lim")),
+            ] {
+                assert_eq!(
+                    refused(lim, qi)?,
+                    expected,
+                    "{name} compact={compact}: lim={lim:?} on the model, qi={qi:?} on the instance"
+                );
+            }
+        }
+
+        // an analog function has no hierarchical system parameter to read
+        for (n, name) in ["$mfactor", "$xposition", "$yposition", "$angle", "$hflip", "$vflip"]
+            .iter()
+            .enumerate()
+        {
+            let src = format!(
+                "`include \"disciplines.vams\"\nmodule m(a, b);\n    inout a, b;\n    electrical a, b;\n    analog function real fe;\n        input x;\n        real x;\n        fe = x + {name};\n    endfunction\n    parameter real pp = fe(3.0);\n    analog I(a, b) <+ pp * V(a, b);\nendmodule\n"
+            );
+            let stem = format!("openvaf_param_dependence_follows_function_sys_{n}_{compact}");
+            let (outcome, diagnostics, left) = outcome_of(&dir, &stem, &src, compact)?;
+            let (line, column) = place_of(&src, name);
+            let message = format!("'{name}' was not found in the current scope");
+            let place = format!("/{stem}.va:{line}:{column}");
+            let wrong = not_the_one_error(&diagnostics, &message, &place, &[]);
+            assert_eq!(
+                (outcome, wrong, left),
+                (None, None, Vec::new()),
+                "{name} compact={compact}"
+            );
+        }
+
+        // functions that call each other and read a parameter of the instance: their error,
+        // one for each, and nothing else
+        let src = "`include \"disciplines.vams\"\nmodule m(a, b);\n    inout a, b;\n    electrical a, b;\n    analog function real ring;\n        input x;\n        real x;\n        ring = gnir(x) + qi;\n    endfunction\n    analog function real gnir;\n        input x;\n        real x;\n        gnir = ring(x) * qi;\n    endfunction\n    (* type = \"instance\" *) parameter real qi = 2.0;\n    parameter real pp = ring(3.0);\n    analog I(a, b) <+ pp * V(a, b);\nendmodule\n";
+        let stem = format!("openvaf_param_dependence_follows_function_ring_{compact}");
+        let (outcome, diagnostics, left) = outcome_of(&dir, &stem, src, compact)?;
+        let errors: Vec<_> =
+            errors_of(&diagnostics).into_iter().map(|(message, _, _)| message).collect();
+        let expected =
+            ["the analog function 'ring' calls itself", "the analog function 'gnir' calls itself"];
+        assert_eq!((outcome, left), (None, Vec::new()), "compact={compact}: functions in a ring");
+        assert_eq!(errors, expected, "compact={compact}: functions in a ring");
+    }
+    Ok(())
+}
+
+/// The sources of [`const_function_reported_at`]: the reads of [`CONST_REPORTED_AT`] made
+/// by an analog function that the value calls (an analysis function, an array that is
+/// declared afterwards), and an element of such an array in a value of an instantiation
+const CONST_FUNCTION_REPORTED_AT: [ReportedAt; 7] = [
+    // a call in the module of an instance: an array that is declared afterwards
+    ReportedAt {
+        name: "module_array",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    analog function real fsum; input v; real v[0:1]; fsum = v[0] + v[1]; endfunction
+    analog function real farg; input x; real x; farg = x * fsum(arr); endfunction
+    parameter real g = farg(1.0);
+    parameter real arr[0:1] = '{1.0, 2.0};
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real pp = 1.0;
+    leaf x1(a, b);
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[(
+            "definition of 'g' references parameter 'arr' defined afterwards",
+            "parameter real g = farg(1.0);",
+            Some((7, 24)),
+        )],
+    },
+    // a noise function, in a parameter and in a variable of the module of an instance
+    ReportedAt {
+        name: "module_noise",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    analog function real fwn; input x; real x; fwn = x + white_noise(1.0, "n"); endfunction
+    parameter real g = fwn(1.0);
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real pp = 1.0;
+    leaf x1(a, b);
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[(
+            "analysis function 'white_noise' is not allowed in constants",
+            "parameter real g = fwn(1.0);",
+            Some((6, 24)),
+        )],
+    },
+    ReportedAt {
+        name: "module_variable",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    analog function real ffn; input x; real x; ffn = x + flicker_noise(1.0, 1.0, "n"); endfunction
+    real g = ffn(1.0);
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real pp = 1.0;
+    leaf x1(a, b);
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[(
+            "analysis function 'flicker_noise' is not allowed in constants",
+            "real g = ffn(1.0);",
+            Some((6, 14)),
+        )],
+    },
+    // a value in an instantiation
+    ReportedAt {
+        name: "value_noise",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog function real fwn; input x; real x; fwn = x + white_noise(1.0, "n"); endfunction
+    parameter real pp = 1.0;
+    leaf #(.g(fwn(1.0))) x1(a, b);
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[(
+            "analysis function 'white_noise' is not allowed in constants",
+            "parameter real x1__g = fwn(1.0);",
+            None,
+        )],
+    },
+    // a value in the instantiation of an array of two instances: one call
+    ReportedAt {
+        name: "array_noise",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog function real fwn; input x; real x; fwn = x + white_noise(1.0, "n"); endfunction
+    parameter real pp = 1.0;
+    leaf #(.g(fwn(1.0))) x1[0:1] (a, b);
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[
+            (
+                "analysis function 'white_noise' is not allowed in constants",
+                "parameter real x1_0__g = fwn(1.0);",
+                None,
+            ),
+            (
+                "analysis function 'white_noise' is not allowed in constants",
+                "parameter real x1_1__g = fwn(1.0);",
+                None,
+            ),
+        ],
+    },
+    // an array that is declared after the instantiation: through a function, and an element
+    ReportedAt {
+        name: "value_array",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    analog function real fsum; input v; real v[0:1]; fsum = v[0] + v[1]; endfunction
+    analog function real farg; input x; real x; farg = x * fsum(arr); endfunction
+    parameter real pp = 1.0;
+    leaf #(.g(farg(1.0))) x1(a, b);
+    parameter real arr[0:1] = '{1.0, 2.0};
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[(
+            "definition of 'x1__g' references parameter 'arr' defined afterwards",
+            "parameter real x1__g = farg(1.0);",
+            None,
+        )],
+    },
+    ReportedAt {
+        name: "value_element",
+        source: r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module m(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real pp = 1.0;
+    leaf #(.g(arr[1])) x1(a, b);
+    parameter real arr[0:1] = '{1.0, 2.0};
+    analog begin I(a, b) <+ pp * V(a, b); I(c, b) <+ V(c, b); end
+endmodule
+"#,
+        errors: &[(
+            "definition of 'x1__g' references parameter 'arr[1]' defined afterwards",
+            "parameter real x1__g = arr[1];",
+            None,
+        )],
+    },
+];
+
+/// Where the errors of [`const_function_refused`] and [`const_array_refused`] are reported
+/// if the call or the read is not written in the declaration of a parameter of the module
+/// that is compiled, as [`const_reported_at`] has it for a read of `$temperature`: in the
+/// module of an instance at the declaration there, for a parameter and for a variable, and
+/// for a value in an instantiation in the text that the instantiations of the file are
+/// flattened to, once for each instance of an array. Each source is refused, with `-s` and
+/// without: the compiler does not panic and leaves no file beside the source.
+pub fn const_function_reported_at() -> Result<()> {
+    reported_at("openvaf_param_const_function_reported_at", &CONST_FUNCTION_REPORTED_AT)
 }

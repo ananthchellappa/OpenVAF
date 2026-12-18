@@ -225,13 +225,13 @@ impl ModuleInfo {
     /// 6.3.4, Parameter dependence)
     ///
     /// The simulator sets a parameter of the instance for each instance. A parameter of
-    /// the model whose default value or range reads such a parameter, directly or through
-    /// other parameters, or one of the hierarchical system parameters (`$mfactor`, 6.3.6),
-    /// has a value for each instance too (`ParamInfo::follows_instance`): where it is not
-    /// given, the value of its expression with the parameters as the instance has them,
-    /// and its range is that of the instance. Worked out once for the model, it had the
-    /// value and the range that the model's values of those parameters give, for every
-    /// instance.
+    /// the model whose default value or range reads such a parameter, directly, through
+    /// other parameters or in an analog function that it calls, or one of the hierarchical
+    /// system parameters (`$mfactor`, 6.3.6), has a value for each instance too
+    /// (`ParamInfo::follows_instance`): where it is not given, the value of its expression
+    /// with the parameters as the instance has them, and its range is that of the
+    /// instance. Worked out once for the model, it had the value and the range that the
+    /// model's values of those parameters give, for every instance.
     ///
     /// It stays one of the model for the simulator: the kind of a parameter in the
     /// descriptor is what its declaration says.
@@ -243,7 +243,7 @@ impl ModuleInfo {
         db: &CompilationDB,
         params: &mut IndexMap<Parameter, ParamInfo, BuildHasherDefault<FxHasher>>,
     ) {
-        let reads: Vec<_> = params.keys().map(|param| param.init(db).params_read()).collect();
+        let reads: Vec<_> = params.keys().map(|param| param.init(db).params_read(db)).collect();
         // the parameters whose value the instance decides
         let mut follows: Vec<bool> =
             params.values().map(|info| info.is_instance && !info.is_local).collect();

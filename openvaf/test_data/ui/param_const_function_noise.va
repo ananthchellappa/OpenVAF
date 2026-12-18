@@ -1,0 +1,184 @@
+// The functions that the compiler calls analysis functions, in an analog function that the
+// value of a parameter or the initial value of a variable calls: `ac_stim`, `white_noise`,
+// `flicker_noise`, `noise_table` and `noise_table_log`, as `analysis()` in
+// `param_const_function_errors.va`. Written in the parameter or in the variable itself each
+// is "analysis function '<name>' is not allowed in constants"; through a function it is the
+// same error at the call, with a note that names the functions. The rule goes by the text
+// of the function. The compiler of record (commit e2c111d3) compiled the four noise
+// functions there: the parameter had the value of the function without the noise, and the
+// module had no noise source of it.
+
+`include "disciplines.vams"
+
+module param_const_function_noise(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real q = 3.0;
+
+    analog function real fac;
+        input x;
+        real x;
+        fac = x + ac_stim("ac", 1.0);
+    endfunction
+    analog function real fwn;
+        input x;
+        real x;
+        fwn = x + white_noise(1.0, "n");
+    endfunction
+    analog function real ffn;
+        input x;
+        real x;
+        ffn = x + flicker_noise(1.0, 1.0, "n");
+    endfunction
+    analog function real fnt;
+        input x;
+        real x;
+        fnt = x + noise_table('{1.0, 2.0}, "n");
+    endfunction
+    analog function real fntl;
+        input x;
+        real x;
+        fntl = x + noise_table_log('{1.0, 2.0}, "n");
+    endfunction
+    // through another function, and through two
+    analog function real fwn2;
+        input x;
+        real x;
+        fwn2 = 2.0 * fwn(x);
+    endfunction
+    analog function real fwn3;
+        input x;
+        real x;
+        fwn3 = 1.0 + fwn2(x);
+    endfunction
+    // in a branch that the argument of the call does not take, and for a variable that the
+    // function does not use
+    analog function real ffar;
+        input x;
+        real x;
+        begin
+            if (x > 100.0)
+                ffar = white_noise(1.0, "n");
+            else
+                ffar = x;
+        end
+    endfunction
+    analog function real funused;
+        input x;
+        real x;
+        real t;
+        begin
+            t = flicker_noise(1.0, 1.0, "n");
+            funused = x;
+        end
+    endfunction
+    // through an output argument
+    analog function real fout;
+        input x;
+        output y;
+        real x, y;
+        begin
+            y = white_noise(1.0, "n");
+            fout = x;
+        end
+    endfunction
+    analog function real fwrap;
+        input x;
+        real x;
+        real t;
+        begin
+            t = 0.0;
+            fwrap = fout(x, t) + t;
+        end
+    endfunction
+    // with a parameter that is declared afterwards: the arguments of a call are looked at
+    // before the call
+    analog function real fwn_of_late;
+        input x;
+        real x;
+        fwn_of_late = x + white_noise(late, "n");
+    endfunction
+    analog function real fnt_of_late;
+        input x;
+        real x;
+        fnt_of_late = x + noise_table(late_arr, "n");
+    endfunction
+    analog function real fwn_late;
+        input x;
+        real x;
+        fwn_late = white_noise(1.0, "n") + late;
+    endfunction
+
+    // white_noise
+    parameter real w_model = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    (* type = "instance" *) parameter real w_inst = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    parameter integer w_int = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_arr[0:1] = '{fwn(1.0), 1.0}; // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_lower = 1.0 from [fwn(0.25):inf); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_upper = 1.0 from (-inf:fwn(4.0)]; // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_value = 1.0 exclude fwn(3.0); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_range = 1.0 exclude [fwn(3.0):1k]; // error: analysis function 'white_noise' is not allowed in constants
+    localparam real w_local = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_cond = (q > 0) ? 1.0 : fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_arg = exp(fwn(1.0)); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_fun2 = fwn2(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_fun3 = fwn3(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_far = ffar(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    parameter real w_out = fwrap(1.0); // error: analysis function 'white_noise' is not allowed in constants
+
+    // the others, in a default value, in a bound and in a local parameter
+    parameter real s_ac = fac(1.0); // error: analysis function 'ac_stim' is not allowed in constants
+    parameter real s_fn = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    parameter real s_nt = fnt(1.0); // error: analysis function 'noise_table' is not allowed in constants
+    parameter real s_ntl = fntl(1.0); // error: analysis function 'noise_table_log' is not allowed in constants
+    parameter real b_ac = 1.0 from [fac(0.25):inf); // error: analysis function 'ac_stim' is not allowed in constants
+    parameter real b_fn = 1.0 from [ffn(0.25):inf); // error: analysis function 'flicker_noise' is not allowed in constants
+    parameter real b_nt = 1.0 exclude fnt(3.0); // error: analysis function 'noise_table' is not allowed in constants
+    parameter real b_ntl = 1.0 exclude [fntl(3.0):1k]; // error: analysis function 'noise_table_log' is not allowed in constants
+    localparam real l_ac = fac(1.0); // error: analysis function 'ac_stim' is not allowed in constants
+    localparam real l_fn = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    localparam real l_nt = fnt(1.0); // error: analysis function 'noise_table' is not allowed in constants
+    localparam real l_ntl = fntl(1.0); // error: analysis function 'noise_table_log' is not allowed in constants
+    (* type = "instance" *) parameter real i_fn = funused(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+
+    // one error for a call: the read that is looked at first is named
+    parameter real f_of_late = fwn_of_late(1.0); // error: definition of 'f_of_late' references parameter 'late' defined afterwards
+    parameter real f_of_arr = fnt_of_late(1.0); // error: definition of 'f_of_arr' references parameter 'late_arr' defined afterwards
+    parameter real f_late = fwn_late(1.0); // error: analysis function 'white_noise' is not allowed in constants
+
+    // the initial value of a variable, which reads any parameter
+    real v_ac = fac(1.0); // error: analysis function 'ac_stim' is not allowed in constants
+    real v_wn = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    real v_fn = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    real v_nt = fnt(1.0); // error: analysis function 'noise_table' is not allowed in constants
+    real v_ntl = fntl(1.0); // error: analysis function 'noise_table_log' is not allowed in constants
+    real v_wn3 = fwn3(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    real v_far = ffar(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    real v_out = fwrap(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    real v_arr[0:1] = '{fwn(1.0), 2.0}; // error: analysis function 'white_noise' is not allowed in constants
+    integer v_int = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+    real v_of_late = fwn_of_late(1.0); // error: analysis function 'white_noise' is not allowed in constants
+    real v_of_arr = fnt_of_late(1.0); // error: analysis function 'noise_table' is not allowed in constants
+
+    // what the functions read
+    parameter real late = 4.0;
+    parameter real late_arr[0:1] = '{1.0, 2.0};
+
+    analog begin
+        I(a, b) <+ (w_model + w_inst + w_int + w_arr[0] + w_lower + w_upper + w_value + w_range
+            + w_local + w_cond + w_arg + w_fun2 + w_fun3 + w_far + w_out) * V(a, b);
+        I(a, b) <+ (s_ac + s_fn + s_nt + s_ntl + b_ac + b_fn + b_nt + b_ntl + l_ac + l_fn + l_nt
+            + l_ntl + i_fn + f_of_late + f_of_arr + f_late) * V(a, b);
+        I(c, b) <+ (v_ac + v_wn + v_fn + v_nt + v_ntl + v_wn3 + v_far + v_out + v_arr[0] + v_int
+            + v_of_late + v_of_arr) * V(c, b);
+        // the noise functions are legal in a function that the analog block calls
+        I(c, b) <+ fwn3(1.0) + ffn(1.0) + fnt(1.0) + fntl(1.0) + ffar(1.0) + funused(1.0)
+            + fwrap(1.0) + fwn_of_late(1.0) + fnt_of_late(1.0) + fwn_late(1.0);
+        // a parameter and a variable of a named block
+        begin : blk
+            parameter real pb = fwn(1.0); // error: analysis function 'white_noise' is not allowed in constants
+            real tb = ffn(1.0); // error: analysis function 'flicker_noise' is not allowed in constants
+            I(c, b) <+ (pb + tb) * V(c, b);
+        end
+    end
+endmodule

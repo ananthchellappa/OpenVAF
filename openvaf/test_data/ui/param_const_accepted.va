@@ -5,6 +5,13 @@
 // read outside of a parameter: the initial value of a variable is that of the instance.
 // No diagnostic. The values are in `openvaf/tests/param_dependence` (`const_accepted`),
 // what is refused in `param_const_errors.va`.
+//
+// And what `param_const_function_errors.va` refuses in a function that the value of a
+// parameter calls, where it is read as before: `analysis()`, `$table_model` and any
+// parameter in a function that the analog block calls, `$table_model` and any parameter
+// in one that the initial value of a variable calls. For a parameter: a function that
+// reads a parameter that is declared before the one with the call, and `$param_given` of
+// one that is declared after it, which asks whether it is given and does not read it.
 
 `include "disciplines.vams"
 
@@ -42,6 +49,35 @@ module param_const_accepted(a, b, c);
         ft = x * $temperature + $vt + $abstime;
     endfunction
 
+    // read by the analog block
+    analog function real fan;
+        input x;
+        real x;
+        fan = analysis("dc") ? x : 2.0 * x;
+    endfunction
+    // by the analog block and by a variable
+    analog function real ftab;
+        input x;
+        real x;
+        ftab = $table_model(x, "t.tbl", "1L");
+    endfunction
+    // a parameter that is declared before the function, and one after it
+    analog function real fq;
+        input x;
+        real x;
+        fq = x * q;
+    endfunction
+    analog function real fpost;
+        input x;
+        real x;
+        fpost = x * post;
+    endfunction
+    analog function real given_post;
+        input x;
+        real x;
+        given_post = $param_given(post) ? x : 2.0 * x;
+    endfunction
+
     // the thermal voltage at a temperature that is given
     parameter real vt_300 = $vt(300);
     (* type = "instance" *) parameter real vt_inst = $vt(300.0);
@@ -73,7 +109,17 @@ module param_const_accepted(a, b, c);
     parameter real of_qa = qa * 2;
     parameter real arr[0:1] = '{$vt(300), twice(q)} from [0:inf);
 
+    // a function that reads a parameter: one that is declared before the parameter with the
+    // call, also where the function stands above it, and whether a later one is given
+    parameter real of_fq = fq(2.0);
+    parameter real of_given_post = given_post(1.0);
+    parameter real post = 4.0;
+    parameter real after_post = fpost(1.0) from [fpost(0.0):inf);
+    localparam real local_post = fpost(2.0);
+
     // a variable is no parameter
+    real x_tab = ftab(1.0);
+    real x_post = fpost(1.0);
     real x_t = $temperature;
     real x_v = $vt;
     real x_a = $abstime;
@@ -89,5 +135,7 @@ module param_const_accepted(a, b, c);
             I(c, b) <+ V(c, b);
         I(c, b) <+ (x_t + x_v + x_a + x_c + x_f + ft(2.0)) * V(c, b);
         I(c, b) <+ ($temperature + $vt + $abstime + $port_connected(c)) * V(c, b);
+        I(c, b) <+ (of_fq + of_given_post + after_post + local_post + x_tab + x_post) * V(c, b);
+        I(c, b) <+ (fan(1.0) + ftab(2.0) + fpost(1.0)) * V(c, b);
     end
 endmodule

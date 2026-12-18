@@ -1,0 +1,253 @@
+// What an analog function must not contain if the default value or the range of a parameter
+// or the value of a local parameter calls it, itself or through the functions it calls:
+// `analysis()`, `$table_model` and a read of a parameter that is declared after the
+// parameter with the call. The value of a parameter is computed where the model is set up:
+// no analysis runs there, the samples of a table are those of an instance, and a parameter
+// that is declared afterwards has no value yet ("[...] constant numbers and previously
+// defined parameters.", Verilog-AMS 2023, 3.4). Each call is one error at the call in the
+// parameter, with a note that names the functions: the function is legal in the analog
+// block. The initial value of a variable must not call a function that calls `analysis()`
+// either; `$table_model` and any parameter are read there. The compiler of record (commit
+// e2c111d3) ended with a panic for each of these parameters and variables.
+
+`include "disciplines.vams"
+
+module param_const_function_errors(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    parameter real q = 3.0;
+
+    analog function real fan;
+        input x;
+        real x;
+        fan = analysis("dc") ? x : 2.0 * x;
+    endfunction
+    analog function real fnames;
+        input x;
+        real x;
+        fnames = analysis("ac", "noise") ? x : 2.0 * x;
+    endfunction
+    analog function real ftab;
+        input x;
+        real x;
+        ftab = $table_model(x, "t.tbl", "1L");
+    endfunction
+    analog function real flate;
+        input x;
+        real x;
+        flate = x * late;
+    endfunction
+    // a local parameter, an element of an array, and one that an index selects
+    analog function real flocal;
+        input x;
+        real x;
+        flocal = x * late_local;
+    endfunction
+    analog function real felem;
+        input x;
+        real x;
+        felem = x * late_arr[1];
+    endfunction
+    analog function real findex;
+        input x, i;
+        real x;
+        integer i;
+        findex = x * late_arr[i];
+    endfunction
+    // through another function
+    analog function real fan2;
+        input x;
+        real x;
+        fan2 = 2.0 * fan(x);
+    endfunction
+    analog function real ftab2;
+        input x;
+        real x;
+        ftab2 = 2.0 * ftab(x);
+    endfunction
+    analog function real flate2;
+        input x;
+        real x;
+        flate2 = 2.0 * flate(x);
+    endfunction
+    // through two
+    analog function real fan3;
+        input x;
+        real x;
+        fan3 = 1.0 + fan2(x);
+    endfunction
+    analog function real ftab3;
+        input x;
+        real x;
+        ftab3 = 1.0 + ftab2(x);
+    endfunction
+    analog function real flate3;
+        input x;
+        real x;
+        flate3 = 1.0 + flate2(x);
+    endfunction
+    // functions that read two of them
+    analog function real fan_late;
+        input x;
+        real x;
+        fan_late = analysis("dc") ? late : x;
+    endfunction
+    analog function real flate_an;
+        input x;
+        real x;
+        flate_an = late * analysis("dc");
+    endfunction
+    analog function real ftemp_tab;
+        input x;
+        real x;
+        ftemp_tab = $temperature + $table_model(x, "t.tbl", "1L");
+    endfunction
+    analog function real ftab_temp;
+        input x;
+        real x;
+        ftab_temp = $table_model(x, "t.tbl", "1L") + $temperature;
+    endfunction
+    // the parameter with the call, and one that is declared after it
+    analog function real fown;
+        input x;
+        real x;
+        fown = x * l_own + late;
+    endfunction
+    // two parameters, each read by the function that the other one calls
+    analog function real feach_a;
+        input x;
+        real x;
+        feach_a = x * each_a;
+    endfunction
+    analog function real feach_b;
+        input x;
+        real x;
+        feach_b = x * each_b;
+    endfunction
+    // two functions that call each other, which is an error of theirs
+    analog function real ring;
+        input x;
+        real x;
+        ring = gnir(x) + analysis("dc"); // error: the analog function 'ring' calls itself
+    endfunction
+    analog function real gnir;
+        input x;
+        real x;
+        gnir = ring(x); // error: the analog function 'gnir' calls itself
+    endfunction
+
+    // analysis()
+    parameter real n_model = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    (* type = "instance" *) parameter real n_inst = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter integer n_int = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_arr[0:1] = '{fan(1.0), 1.0}; // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_lower = 1.0 from [fan(0.25):inf); // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_upper = 1.0 from (-inf:fan(4.0)]; // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_value = 1.0 exclude fan(3.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_range = 1.0 exclude [fan(3.0):1k]; // error: analysis function 'analysis' is not allowed in constants
+    localparam real n_local = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_cond = (q > 0) ? 1.0 : fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_arg = exp(fan(1.0)); // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_fun2 = fan2(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_fun3 = fan3(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_names = fnames(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real n_unused = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+
+    // $table_model
+    parameter real m_model = ftab(1.0); // error: '$table_model' is not allowed in constants
+    (* type = "instance" *) parameter real m_inst = ftab(1.0); // error: '$table_model' is not allowed in constants
+    parameter integer m_int = ftab(1.0); // error: '$table_model' is not allowed in constants
+    parameter real m_arr[0:1] = '{ftab(1.0), 1.0}; // error: '$table_model' is not allowed in constants
+    parameter real m_lower = 1.0 from [ftab(0.25):inf); // error: '$table_model' is not allowed in constants
+    parameter real m_upper = 1.0 from (-inf:ftab(4.0)]; // error: '$table_model' is not allowed in constants
+    parameter real m_value = 1.0 exclude ftab(3.0); // error: '$table_model' is not allowed in constants
+    parameter real m_range = 1.0 exclude [ftab(3.0):1k]; // error: '$table_model' is not allowed in constants
+    localparam real m_local = ftab(1.0); // error: '$table_model' is not allowed in constants
+    parameter real m_cond = (q > 0) ? 1.0 : ftab(1.0); // error: '$table_model' is not allowed in constants
+    parameter real m_arg = exp(ftab(1.0)); // error: '$table_model' is not allowed in constants
+    parameter real m_fun2 = ftab2(1.0); // error: '$table_model' is not allowed in constants
+    parameter real m_fun3 = ftab3(1.0); // error: '$table_model' is not allowed in constants
+    parameter real m_unused = ftab(1.0); // error: '$table_model' is not allowed in constants
+
+    // a parameter that is declared afterwards
+    parameter real l_model = flate(1.0); // error: definition of 'l_model' references parameter 'late' defined afterwards
+    (* type = "instance" *) parameter real l_inst = flate(1.0); // error: definition of 'l_inst' references parameter 'late' defined afterwards
+    parameter integer l_int = flate(1.0); // error: definition of 'l_int' references parameter 'late' defined afterwards
+    parameter real l_arr[0:1] = '{flate(1.0), 1.0}; // error: definition of 'l_arr[0]' references parameter 'late' defined afterwards
+    parameter real l_lower = 1.0 from [flate(0.25):inf); // error: definition of 'l_lower' references parameter 'late' defined afterwards
+    parameter real l_upper = 1.0 from (-inf:flate(4.0)]; // error: definition of 'l_upper' references parameter 'late' defined afterwards
+    parameter real l_value = 1.0 exclude flate(3.0); // error: definition of 'l_value' references parameter 'late' defined afterwards
+    parameter real l_range = 1.0 exclude [flate(3.0):1k]; // error: definition of 'l_range' references parameter 'late' defined afterwards
+    localparam real l_local = flate(1.0); // error: definition of 'l_local' references parameter 'late' defined afterwards
+    parameter real l_cond = (q > 0) ? 1.0 : flate(1.0); // error: definition of 'l_cond' references parameter 'late' defined afterwards
+    parameter real l_arg = exp(flate(1.0)); // error: definition of 'l_arg' references parameter 'late' defined afterwards
+    parameter real l_fun2 = flate2(1.0); // error: definition of 'l_fun2' references parameter 'late' defined afterwards
+    parameter real l_fun3 = flate3(1.0); // error: definition of 'l_fun3' references parameter 'late' defined afterwards
+    parameter real l_unused = flate(1.0); // error: definition of 'l_unused' references parameter 'late' defined afterwards
+    // a local parameter, an element of an array, and one that an index selects: its first
+    parameter real l_of_local = flocal(1.0); // error: definition of 'l_of_local' references parameter 'late_local' defined afterwards
+    parameter real l_elem = felem(1.0); // error: definition of 'l_elem' references parameter 'late_arr[1]' defined afterwards
+    parameter real l_index = findex(1.0, 1); // error: definition of 'l_index' references parameter 'late_arr[0]' defined afterwards
+    // the parameter with the call is none that is declared after it
+    parameter real l_own = fown(1.0); // error: definition of 'l_own' references parameter 'late' defined afterwards
+    // two parameters that read each other: the one above reads one that is declared after it
+    parameter real each_a = feach_b(1.0); // error: definition of 'each_a' references parameter 'each_b' defined afterwards
+    parameter real each_b = feach_a(1.0);
+
+    // one error for each call
+    parameter real calls = fan(1.0) // error: analysis function 'analysis' is not allowed in constants
+        + ftab(2.0); // error: '$table_model' is not allowed in constants
+    parameter real nested = fan( // error: analysis function 'analysis' is not allowed in constants
+        flate(1.0)); // error: definition of 'nested' references parameter 'late' defined afterwards
+    parameter real both = 1.0 from [ftab(0.25): // error: '$table_model' is not allowed in constants
+        flate(8.0)]; // error: definition of 'both' references parameter 'late' defined afterwards
+    // and one for a call of a function, whatever the function reads: the first read is named
+    parameter real first_an = fan_late(1.0); // error: analysis function 'analysis' is not allowed in constants
+    parameter real first_late = flate_an(1.0); // error: definition of 'first_late' references parameter 'late' defined afterwards
+    parameter real first_temp = ftemp_tab(1.0); // error: '$temperature' is not allowed in constants
+    parameter real first_tab = ftab_temp(1.0); // error: '$table_model' is not allowed in constants
+    // the range of an array is one error, not one for each element, and so is a value that
+    // a replication repeats
+    parameter real arr_range[0:2] = '{1.0, 2.0, 3.0} from [fan(0.25):inf); // error: analysis function 'analysis' is not allowed in constants
+    parameter real arr_late[0:2] = '{1.0, 2.0, 3.0} exclude flate(1.0); // error: definition of 'arr_late[0]' references parameter 'late' defined afterwards
+    parameter real arr_all[0:2] = '{3{ftab(1.0)}}; // error: '$table_model' is not allowed in constants
+    // a string
+    parameter string s_cond = (fan(1.0) > 0.5) ? "dc" : "other"; // error: analysis function 'analysis' is not allowed in constants
+    // through functions that call each other: the read is found, once
+    parameter real in_ring = gnir(1.0); // error: analysis function 'analysis' is not allowed in constants
+
+    // the initial value of a variable: analysis() only
+    real v_an = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    real v_an2 = fan2(1.0); // error: analysis function 'analysis' is not allowed in constants
+    real v_first = fan_late(1.0); // error: analysis function 'analysis' is not allowed in constants
+    real v_arr[0:1] = '{fan(1.0), 2.0}; // error: analysis function 'analysis' is not allowed in constants
+    real v_all[0:1] = '{2{fan(1.0)}}; // error: analysis function 'analysis' is not allowed in constants
+    real v_tab = ftab(1.0);
+    real v_late = flate(1.0);
+    real v_temp_tab = ftemp_tab(1.0);
+
+    // what the functions read
+    parameter real late = 4.0;
+    localparam real late_local = 2.0;
+    parameter real late_arr[0:1] = '{1.0, 2.0};
+
+    analog begin
+        I(a, b) <+ (n_model + n_inst + n_int + n_arr[0] + n_lower + n_upper + n_value + n_range
+            + n_local + n_cond + n_arg + n_fun2 + n_fun3 + n_names) * V(a, b);
+        I(a, b) <+ (m_model + m_inst + m_int + m_arr[0] + m_lower + m_upper + m_value + m_range
+            + m_local + m_cond + m_arg + m_fun2 + m_fun3) * V(a, b);
+        I(a, b) <+ (l_model + l_inst + l_int + l_arr[0] + l_lower + l_upper + l_value + l_range
+            + l_local + l_cond + l_arg + l_fun2 + l_fun3 + l_of_local + l_elem + l_index + l_own
+            + each_a + each_b) * V(a, b);
+        I(a, b) <+ (calls + nested + both + first_an + first_late + first_temp + first_tab
+            + arr_range[1] + arr_late[2] + arr_all[1] + in_ring) * V(a, b);
+        if (s_cond == "dc")
+            I(c, b) <+ V(c, b);
+        I(c, b) <+ (v_an + v_an2 + v_first + v_arr[0] + v_all[1] + v_tab + v_late + v_temp_tab)
+            * V(c, b);
+        // the functions are legal here
+        I(c, b) <+ (fan3(1.0) + fnames(1.0) + ftab3(1.0) + flate3(1.0) + flocal(1.0) + felem(1.0)
+            + findex(1.0, 0) + fan_late(1.0) + flate_an(1.0) + ftemp_tab(1.0) + ftab_temp(1.0)
+            + fown(1.0) + feach_a(1.0) + feach_b(1.0)) * V(c, b);
+    end
+endmodule

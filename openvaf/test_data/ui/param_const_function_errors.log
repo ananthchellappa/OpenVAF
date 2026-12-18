@@ -1,0 +1,724 @@
+error: the analog function 'ring' calls itself
+    --> /param_const_function_errors.va:131:16
+    |
+131 |         ring = gnir(x) + analysis("dc"); // error: the analog function 'ring' calls itself
+    |                ^^^^^^^ this call leads back to 'ring'
+    |
+    = note: 'ring' calls 'gnir', which calls 'ring'
+    = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: the analog function 'gnir' calls itself
+    --> /param_const_function_errors.va:136:16
+    |
+136 |         gnir = ring(x); // error: the analog function 'gnir' calls itself
+    |                ^^^^^^^ this call leads back to 'gnir'
+    |
+    = note: 'gnir' calls 'ring', which calls 'gnir'
+    = help: an analog function shall not call itself directly or indirectly (Verilog-AMS 2023, 4.7.3); the compiler puts the statements of a function in the place of every call of it
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:140:30
+    |
+140 |     parameter real n_model = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                              ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:141:53
+    |
+141 |     (* type = "instance" *) parameter real n_inst = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                                                     ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:142:31
+    |
+142 |     parameter integer n_int = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                               ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:143:35
+    |
+143 |     parameter real n_arr[0:1] = '{fan(1.0), 1.0}; // error: analysis function 'analysis' is not allowed in constants
+    |                                   ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:144:40
+    |
+144 |     parameter real n_lower = 1.0 from [fan(0.25):inf); // error: analysis function 'analysis' is not allowed in constants
+    |                                        ^^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:145:45
+    |
+145 |     parameter real n_upper = 1.0 from (-inf:fan(4.0)]; // error: analysis function 'analysis' is not allowed in constants
+    |                                             ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:146:42
+    |
+146 |     parameter real n_value = 1.0 exclude fan(3.0); // error: analysis function 'analysis' is not allowed in constants
+    |                                          ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:147:43
+    |
+147 |     parameter real n_range = 1.0 exclude [fan(3.0):1k]; // error: analysis function 'analysis' is not allowed in constants
+    |                                           ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:148:31
+    |
+148 |     localparam real n_local = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                               ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:149:45
+    |
+149 |     parameter real n_cond = (q > 0) ? 1.0 : fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                                             ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:150:32
+    |
+150 |     parameter real n_arg = exp(fan(1.0)); // error: analysis function 'analysis' is not allowed in constants
+    |                                ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:151:29
+    |
+151 |     parameter real n_fun2 = fan2(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                             ^^^^^^^^^ not allowed here
+    |
+    = note: 'fan2' calls 'fan', which reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:152:29
+    |
+152 |     parameter real n_fun3 = fan3(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                             ^^^^^^^^^ not allowed here
+    |
+    = note: 'fan3' calls 'fan2', which calls 'fan', which reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:153:30
+    |
+153 |     parameter real n_names = fnames(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                              ^^^^^^^^^^^ not allowed here
+    |
+    = note: 'fnames' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:154:31
+    |
+154 |     parameter real n_unused = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                               ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:157:30
+    |
+157 |     parameter real m_model = ftab(1.0); // error: '$table_model' is not allowed in constants
+    |                              ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:158:53
+    |
+158 |     (* type = "instance" *) parameter real m_inst = ftab(1.0); // error: '$table_model' is not allowed in constants
+    |                                                     ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:159:31
+    |
+159 |     parameter integer m_int = ftab(1.0); // error: '$table_model' is not allowed in constants
+    |                               ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:160:35
+    |
+160 |     parameter real m_arr[0:1] = '{ftab(1.0), 1.0}; // error: '$table_model' is not allowed in constants
+    |                                   ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:161:40
+    |
+161 |     parameter real m_lower = 1.0 from [ftab(0.25):inf); // error: '$table_model' is not allowed in constants
+    |                                        ^^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:162:45
+    |
+162 |     parameter real m_upper = 1.0 from (-inf:ftab(4.0)]; // error: '$table_model' is not allowed in constants
+    |                                             ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:163:42
+    |
+163 |     parameter real m_value = 1.0 exclude ftab(3.0); // error: '$table_model' is not allowed in constants
+    |                                          ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:164:43
+    |
+164 |     parameter real m_range = 1.0 exclude [ftab(3.0):1k]; // error: '$table_model' is not allowed in constants
+    |                                           ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:165:31
+    |
+165 |     localparam real m_local = ftab(1.0); // error: '$table_model' is not allowed in constants
+    |                               ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:166:45
+    |
+166 |     parameter real m_cond = (q > 0) ? 1.0 : ftab(1.0); // error: '$table_model' is not allowed in constants
+    |                                             ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:167:32
+    |
+167 |     parameter real m_arg = exp(ftab(1.0)); // error: '$table_model' is not allowed in constants
+    |                                ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:168:29
+    |
+168 |     parameter real m_fun2 = ftab2(1.0); // error: '$table_model' is not allowed in constants
+    |                             ^^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab2' calls 'ftab', which reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:169:29
+    |
+169 |     parameter real m_fun3 = ftab3(1.0); // error: '$table_model' is not allowed in constants
+    |                             ^^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab3' calls 'ftab2', which calls 'ftab', which reads '$table_model'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:170:31
+    |
+170 |     parameter real m_unused = ftab(1.0); // error: '$table_model' is not allowed in constants
+    |                               ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: definition of 'l_model' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:173:30
+    |
+173 |     parameter real l_model = flate(1.0); // error: definition of 'l_model' references parameter 'late' defined afterwards
+    |                    ----------^^^^^^^^^^
+    |                    |         |
+    |                    |         illegal reference
+    |                    help: 'l_model' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_inst' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:174:53
+    |
+174 |     (* type = "instance" *) parameter real l_inst = flate(1.0); // error: definition of 'l_inst' references parameter 'late' defined afterwards
+    |                                            ---------^^^^^^^^^^
+    |                                            |        |
+    |                                            |        illegal reference
+    |                                            help: 'l_inst' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_int' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:175:31
+    |
+175 |     parameter integer l_int = flate(1.0); // error: definition of 'l_int' references parameter 'late' defined afterwards
+    |                       --------^^^^^^^^^^
+    |                       |       |
+    |                       |       illegal reference
+    |                       help: 'l_int' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_arr[0]' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:176:35
+    |
+176 |     parameter real l_arr[0:1] = '{flate(1.0), 1.0}; // error: definition of 'l_arr[0]' references parameter 'late' defined afterwards
+    |                    ---------------^^^^^^^^^^------
+    |                    |              |
+    |                    |              illegal reference
+    |                    help: 'l_arr[0]' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_lower' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:177:40
+    |
+177 |     parameter real l_lower = 1.0 from [flate(0.25):inf); // error: definition of 'l_lower' references parameter 'late' defined afterwards
+    |                    --------------------^^^^^^^^^^^-----
+    |                    |                   |
+    |                    |                   illegal reference
+    |                    help: 'l_lower' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_upper' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:178:45
+    |
+178 |     parameter real l_upper = 1.0 from (-inf:flate(4.0)]; // error: definition of 'l_upper' references parameter 'late' defined afterwards
+    |                    -------------------------^^^^^^^^^^-
+    |                    |                        |
+    |                    |                        illegal reference
+    |                    help: 'l_upper' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_value' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:179:42
+    |
+179 |     parameter real l_value = 1.0 exclude flate(3.0); // error: definition of 'l_value' references parameter 'late' defined afterwards
+    |                    ----------------------^^^^^^^^^^
+    |                    |                     |
+    |                    |                     illegal reference
+    |                    help: 'l_value' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_range' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:180:43
+    |
+180 |     parameter real l_range = 1.0 exclude [flate(3.0):1k]; // error: definition of 'l_range' references parameter 'late' defined afterwards
+    |                    -----------------------^^^^^^^^^^----
+    |                    |                      |
+    |                    |                      illegal reference
+    |                    help: 'l_range' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_local' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:181:31
+    |
+181 |     localparam real l_local = flate(1.0); // error: definition of 'l_local' references parameter 'late' defined afterwards
+    |                     ----------^^^^^^^^^^
+    |                     |         |
+    |                     |         illegal reference
+    |                     help: 'l_local' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_cond' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:182:45
+    |
+182 |     parameter real l_cond = (q > 0) ? 1.0 : flate(1.0); // error: definition of 'l_cond' references parameter 'late' defined afterwards
+    |                    -------------------------^^^^^^^^^^
+    |                    |                        |
+    |                    |                        illegal reference
+    |                    help: 'l_cond' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_arg' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:183:32
+    |
+183 |     parameter real l_arg = exp(flate(1.0)); // error: definition of 'l_arg' references parameter 'late' defined afterwards
+    |                    ------------^^^^^^^^^^-
+    |                    |           |
+    |                    |           illegal reference
+    |                    help: 'l_arg' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_fun2' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:184:29
+    |
+184 |     parameter real l_fun2 = flate2(1.0); // error: definition of 'l_fun2' references parameter 'late' defined afterwards
+    |                    ---------^^^^^^^^^^^
+    |                    |        |
+    |                    |        illegal reference
+    |                    help: 'l_fun2' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate2' calls 'flate', which reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_fun3' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:185:29
+    |
+185 |     parameter real l_fun3 = flate3(1.0); // error: definition of 'l_fun3' references parameter 'late' defined afterwards
+    |                    ---------^^^^^^^^^^^
+    |                    |        |
+    |                    |        illegal reference
+    |                    help: 'l_fun3' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate3' calls 'flate2', which calls 'flate', which reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_unused' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:186:31
+    |
+186 |     parameter real l_unused = flate(1.0); // error: definition of 'l_unused' references parameter 'late' defined afterwards
+    |                    -----------^^^^^^^^^^
+    |                    |          |
+    |                    |          illegal reference
+    |                    help: 'l_unused' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_of_local' references parameter 'late_local' defined afterwards
+    --> /param_const_function_errors.va:188:33
+    |
+188 |     parameter real l_of_local = flocal(1.0); // error: definition of 'l_of_local' references parameter 'late_local' defined afterwards
+    |                    -------------^^^^^^^^^^^
+    |                    |            |
+    |                    |            illegal reference
+    |                    help: 'l_of_local' is defined here
+    .
+231 |     localparam real late_local = 2.0;
+    |                     ---------------- .. to parameter 'late_local' defined here
+    |
+    = note: 'flocal' reads 'late_local'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_elem' references parameter 'late_arr[1]' defined afterwards
+    --> /param_const_function_errors.va:189:29
+    |
+189 |     parameter real l_elem = felem(1.0); // error: definition of 'l_elem' references parameter 'late_arr[1]' defined afterwards
+    |                    ---------^^^^^^^^^^
+    |                    |        |
+    |                    |        illegal reference
+    |                    help: 'l_elem' is defined here
+    .
+232 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[1]' defined here
+    |
+    = note: 'felem' reads 'late_arr[1]'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_index' references parameter 'late_arr[0]' defined afterwards
+    --> /param_const_function_errors.va:190:30
+    |
+190 |     parameter real l_index = findex(1.0, 1); // error: definition of 'l_index' references parameter 'late_arr[0]' defined afterwards
+    |                    ----------^^^^^^^^^^^^^^
+    |                    |         |
+    |                    |         illegal reference
+    |                    help: 'l_index' is defined here
+    .
+232 |     parameter real late_arr[0:1] = '{1.0, 2.0};
+    |                    --------------------------- .. to parameter 'late_arr[0]' defined here
+    |
+    = note: 'findex' reads 'late_arr[0]'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'l_own' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:192:28
+    |
+192 |     parameter real l_own = fown(1.0); // error: definition of 'l_own' references parameter 'late' defined afterwards
+    |                    --------^^^^^^^^^
+    |                    |       |
+    |                    |       illegal reference
+    |                    help: 'l_own' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'fown' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'each_a' references parameter 'each_b' defined afterwards
+    --> /param_const_function_errors.va:194:29
+    |
+194 |     parameter real each_a = feach_b(1.0); // error: definition of 'each_a' references parameter 'each_b' defined afterwards
+    |                    ---------^^^^^^^^^^^^
+    |                    |        |
+    |                    |        illegal reference
+    |                    help: 'each_a' is defined here
+195 |     parameter real each_b = feach_a(1.0);
+    |                    --------------------- .. to parameter 'each_b' defined here
+    |
+    = note: 'feach_b' reads 'each_b'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:198:28
+    |
+198 |     parameter real calls = fan(1.0) // error: analysis function 'analysis' is not allowed in constants
+    |                            ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:199:11
+    |
+199 |         + ftab(2.0); // error: '$table_model' is not allowed in constants
+    |           ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:200:29
+    |  
+200 |       parameter real nested = fan( // error: analysis function 'analysis' is not allowed in constants
+    | /-----------------------------^
+201 | |         flate(1.0)); // error: definition of 'nested' references parameter 'late' defined afterwards
+    | \-------------------^ not allowed here
+    |  
+    = note: 'fan' reads 'analysis'
+
+error: definition of 'nested' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:201:9
+    |  
+200 |       parameter real nested = fan( // error: analysis function 'analysis' is not allowed in constants
+    | /--------------------'
+201 | |         flate(1.0)); // error: definition of 'nested' references parameter 'late' defined afterwards
+    | |         ^^^^^^^^^^ illegal reference
+    | \-------------------' help: 'nested' is defined here
+    .  
+230 |       parameter real late = 4.0;
+    |                      ---------- .. to parameter 'late' defined here
+    |  
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:202:37
+    |
+202 |     parameter real both = 1.0 from [ftab(0.25): // error: '$table_model' is not allowed in constants
+    |                                     ^^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: definition of 'both' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:203:9
+    |  
+202 |       parameter real both = 1.0 from [ftab(0.25): // error: '$table_model' is not allowed in constants
+    | /--------------------'
+203 | |         flate(8.0)]; // error: definition of 'both' references parameter 'late' defined afterwards
+    | |         ^^^^^^^^^^ illegal reference
+    | \-------------------' help: 'both' is defined here
+    .  
+230 |       parameter real late = 4.0;
+    |                      ---------- .. to parameter 'late' defined here
+    |  
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:205:31
+    |
+205 |     parameter real first_an = fan_late(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                               ^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'fan_late' reads 'analysis'
+
+error: definition of 'first_late' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:206:33
+    |
+206 |     parameter real first_late = flate_an(1.0); // error: definition of 'first_late' references parameter 'late' defined afterwards
+    |                    -------------^^^^^^^^^^^^^
+    |                    |            |
+    |                    |            illegal reference
+    |                    help: 'first_late' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate_an' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: '$temperature' is not allowed in constants
+    --> /param_const_function_errors.va:207:33
+    |
+207 |     parameter real first_temp = ftemp_tab(1.0); // error: '$temperature' is not allowed in constants
+    |                                 ^^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'ftemp_tab' reads '$temperature'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:208:32
+    |
+208 |     parameter real first_tab = ftab_temp(1.0); // error: '$table_model' is not allowed in constants
+    |                                ^^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab_temp' reads '$table_model'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:211:60
+    |
+211 |     parameter real arr_range[0:2] = '{1.0, 2.0, 3.0} from [fan(0.25):inf); // error: analysis function 'analysis' is not allowed in constants
+    |                                                            ^^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: definition of 'arr_late[0]' references parameter 'late' defined afterwards
+    --> /param_const_function_errors.va:212:61
+    |
+212 |     parameter real arr_late[0:2] = '{1.0, 2.0, 3.0} exclude flate(1.0); // error: definition of 'arr_late[0]' references parameter 'late' defined afterwards
+    |                    -----------------------------------------^^^^^^^^^^
+    |                    |                                        |
+    |                    |                                        illegal reference
+    |                    help: 'arr_late[0]' is defined here
+    .
+230 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'flate' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_errors.va:213:39
+    |
+213 |     parameter real arr_all[0:2] = '{3{ftab(1.0)}}; // error: '$table_model' is not allowed in constants
+    |                                       ^^^^^^^^^ not allowed here
+    |
+    = note: 'ftab' reads '$table_model'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:215:32
+    |
+215 |     parameter string s_cond = (fan(1.0) > 0.5) ? "dc" : "other"; // error: analysis function 'analysis' is not allowed in constants
+    |                                ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:217:30
+    |
+217 |     parameter real in_ring = gnir(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                              ^^^^^^^^^ not allowed here
+    |
+    = note: 'gnir' calls 'ring', which reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:220:17
+    |
+220 |     real v_an = fan(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                 ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:221:18
+    |
+221 |     real v_an2 = fan2(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                  ^^^^^^^^^ not allowed here
+    |
+    = note: 'fan2' calls 'fan', which reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:222:20
+    |
+222 |     real v_first = fan_late(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                    ^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'fan_late' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:223:25
+    |
+223 |     real v_arr[0:1] = '{fan(1.0), 2.0}; // error: analysis function 'analysis' is not allowed in constants
+    |                         ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_errors.va:224:27
+    |
+224 |     real v_all[0:1] = '{2{fan(1.0)}}; // error: analysis function 'analysis' is not allowed in constants
+    |                           ^^^^^^^^ not allowed here
+    |
+    = note: 'fan' reads 'analysis'
+

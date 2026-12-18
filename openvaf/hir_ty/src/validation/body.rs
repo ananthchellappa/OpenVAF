@@ -3,7 +3,7 @@ use std::mem::replace;
 use ahash::{HashMap, HashSet};
 use hir_def::body::Body;
 use hir_def::expr::{CaseCond, Event};
-use hir_def::nameres::ScopeDefItem;
+use hir_def::nameres::{ArrayElems, ScopeDefItem};
 use hir_def::{
     BranchId, BuiltIn, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId, Literal, Lookup,
     NamedEventId, NatureId, NodeId, ParamId, Path, Stmt, StmtId, Type, VarId,
@@ -22,7 +22,7 @@ use crate::builtin::{
     RDIST_UNIFORM_TYPED, TRANSITION_DELAY_RISET_FALLT_TOL,
 };
 use crate::db::HirTyDB;
-use crate::inference::{AssignDst, BranchWrite, InferenceResult, ResolvedFun};
+use crate::inference::{ArraySelect, AssignDst, BranchWrite, InferenceResult, ResolvedFun};
 use crate::lower::{nets_slot_ok, BranchKind, DisciplineSlot, DisciplineTy, NatureKey};
 use crate::types::{Signature, Ty};
 use crate::validation::contribution_discarded;
@@ -40,6 +40,9 @@ pub enum IllegalCtxAccessKind {
     // allowed where the call stands: `via` are the functions from the one that is called
     // on, each called by the one before it, of which the last reads `name`
     BuiltinInFunction { name: Name, via: Vec<FunctionId> },
+    // The same for the analysis function `name` (`analysis`), with the message of
+    // `AnalysisFun`
+    AnalysisFunInFunction { name: Name, via: Vec<FunctionId> },
     Var(VarId),
 }
 
@@ -130,10 +133,17 @@ pub enum BodyValidationDiagnostic {
         arg: FunctionArgLoc,
     },
 
+    /// `expr` in the value of the parameter `def` reads the parameter `param`, which is
+    /// declared after `def`. With `whole` it is an array that is read as a whole (`fsum(arr)`),
+    /// of which `param` is an element. `via` is empty if `expr` names `param`. Else `expr`
+    /// is a call of an analog function, and `via` are the functions from that one on, each
+    /// called by the one before it, of which the last reads `param`.
     IllegalParamAccess {
         def: ParamId,
         expr: ExprId,
         param: ParamId,
+        whole: bool,
+        via: Vec<FunctionId>,
     },
 
     IllegalCtxAccess(IllegalCtxAccess),
@@ -1038,28 +1048,36 @@ impl ExprValidator<'_, '_> {
                             (!self.parent.ctx.allow_var_ref()).then_some(self.parent.ctx),
                         );
                     }
-                    Ty::Param(_, param) => {
-                        if let DefWithBodyId::ParamId(def) = self.parent.owner {
-                            if def.lookup(self.parent.db.upcast()).id
-                                < param.lookup(self.parent.db.upcast()).id
-                            {
-                                self.report(BodyValidationDiagnostic::IllegalParamAccess {
-                                    def,
-                                    expr,
-                                    param,
-                                })
-                            }
-                        }
-                    }
                     _ => (),
                 };
+                self.validate_param_read(expr);
                 return;
             }
+
+            // an element of an array: the indices are looked at below
+            Expr::BitSelect { port: false, .. } => self.validate_param_read(expr),
 
             _ => (),
         }
 
         self.parent.body.exprs[expr].walk_child_exprs(|child| self.validate_expr(child))
+    }
+
+    /// "[...] constant numbers and previously defined parameters." (Verilog-AMS 2023, 3.4)
+    /// `expr` in the value of a parameter reads a parameter that is declared after it
+    /// ([`later_param`]): by its name, as an element of an array (`arr[1]`, `arr[i]`) or
+    /// as an array that is read as a whole (`fsum(arr)`).
+    fn validate_param_read(&mut self, expr: ExprId) {
+        let DefWithBodyId::ParamId(def) = self.parent.owner else { return };
+        if let Some((param, whole)) = later_param(self.parent.db, self.parent.infer, def, expr) {
+            self.report(BodyValidationDiagnostic::IllegalParamAccess {
+                def,
+                expr,
+                param,
+                whole,
+                via: Vec::new(),
+            })
+        }
     }
 
     /// Checks a `$random`/`$arandom`/`$dist_*`/`$rdist_*` call. Typed calls
@@ -1123,12 +1141,35 @@ impl ExprValidator<'_, '_> {
             }
         }
 
-        // a function that reads what the set-up of the model does not have
-        if self.is_param_value() {
+        // A function that reads what the place of the call does not have: the value of a
+        // parameter is computed where the model is set up, the initial value of a variable
+        // where the instance is.
+        let def = match self.parent.owner {
+            DefWithBodyId::ParamId(def) if self.is_param_value() => Some(Some(def)),
+            DefWithBodyId::VarId(_) => Some(None),
+            _ => None,
+        };
+        if let Some(def) = def {
             let mut visited = HashSet::default();
-            if let Some((name, via)) = reads_simulation_value(self.parent.db, fun, &mut visited) {
-                let kind = IllegalCtxAccessKind::BuiltinInFunction { name, via };
-                self.report_illegal_access(kind, expr)
+            match const_read(self.parent.db, fun, def, &mut visited) {
+                Some((ConstRead::Builtin(name), via)) => {
+                    let kind = IllegalCtxAccessKind::BuiltinInFunction { name, via };
+                    self.report_illegal_access(kind, expr)
+                }
+                Some((ConstRead::AnalysisFun(name), via)) => {
+                    let kind = IllegalCtxAccessKind::AnalysisFunInFunction { name, via };
+                    self.report_illegal_access(kind, expr)
+                }
+                Some((ConstRead::LaterParam { def, param, whole }, via)) => {
+                    self.report(BodyValidationDiagnostic::IllegalParamAccess {
+                        def,
+                        expr,
+                        param,
+                        whole,
+                        via,
+                    })
+                }
+                None => (),
             }
         }
 
@@ -1366,8 +1407,10 @@ impl ExprValidator<'_, '_> {
             }
 
             (BuiltIn::port_connected, _) => {
-                // inference has reported an argument that is not a net (a named event)
-                if let Ty::Node(node) = self.parent.infer.expr_types[args[0]] {
+                // inference has reported an argument that is not a net (a named event), and
+                // a call without an argument
+                let port = args.first().map(|&arg| &self.parent.infer.expr_types[arg]);
+                if let Some(&Ty::Node(node)) = port {
                     let node_data = self.parent.db.node_data(node);
                     if !(node_data.is_input | node_data.is_output) {
                         self.report(BodyValidationDiagnostic::ExpectedPort { node, expr })
@@ -1380,10 +1423,23 @@ impl ExprValidator<'_, '_> {
                 Some(NOISE_TABLE_INLINE | NOISE_TABLE_INLINE_NAME),
             ) => self.validate_const_expr(args[0]),
             (BuiltIn::discontinuity, _) if !args.is_empty() => self.validate_const_expr(args[0]),
+            // `$param_given(arr[1])` asks whether the array is given, which is no read of
+            // the element: its indices are looked at, as before
+            (BuiltIn::param_given, _) => {
+                let arg = args.first().map(|&arg| &self.parent.body.exprs[arg]);
+                if let Some(Expr::BitSelect { indices, .. }) = arg {
+                    for &index in indices {
+                        self.validate_expr(index)
+                    }
+                    args = &[];
+                }
+            }
             (func @ (BuiltIn::simparam | BuiltIn::simparam_str), _) => {
-                if self.parent.ctx == BodyCtx::Const {
+                // a call without the name of the parameter: inference has reported it, and
+                // that is all there is to say about it
+                if let (BodyCtx::Const, Some(&param)) = (self.parent.ctx, args.first()) {
                     let known = if let Expr::Literal(Literal::String(name)) =
-                        &self.parent.body.exprs[args[0]]
+                        &self.parent.body.exprs[param]
                     {
                         matches!(
                             (func, &**name),
@@ -1549,46 +1605,127 @@ fn call_path(
 
 /// Whether `call` with `args` is a value of the simulation that the set-up of a model does
 /// not have: the temperature (`$temperature`, and `$vt` without an argument, the thermal
-/// voltage at it), the time (`$abstime`) and the ports of an instance (`$port_connected`)
+/// voltage at it), the time (`$abstime`) and the ports of an instance (`$port_connected`
+/// of a port: written without its argument it asks for none, and the argument count is
+/// its error)
 fn is_simulation_value(call: BuiltIn, args: &[ExprId]) -> bool {
     match call {
-        BuiltIn::temperature | BuiltIn::abstime | BuiltIn::port_connected => true,
+        BuiltIn::temperature | BuiltIn::abstime => true,
+        BuiltIn::port_connected => !args.is_empty(),
         BuiltIn::vt => args.is_empty(),
         _ => false,
     }
 }
 
-/// The first call of [`is_simulation_value`] in `fun` or in a function it calls: the name
-/// of the system function, and the functions from `fun` to the one that reads it, each
-/// called by the one before it. `None` if there is none. (An analog function has no ports
-/// to ask `$port_connected` for: that is an error of the function.)
-fn reads_simulation_value(
+/// What an analog function reads that the place of a call of it does not have
+enum ConstRead {
+    /// The system function `name`: a value of the simulation ([`is_simulation_value`]), or
+    /// `$table_model`, whose samples are those of an instance
+    Builtin(Name),
+    /// The analysis function `name` (`analysis`, `ac_stim`, a noise function): no analysis
+    /// runs where a constant is computed
+    AnalysisFun(Name),
+    /// The parameter `param`, which is declared after the parameter `def`, whose value
+    /// calls the function; with `whole` an array that is read as a whole, of which `param`
+    /// is an element
+    LaterParam { def: ParamId, param: ParamId, whole: bool },
+}
+
+/// The parameter that `expr` reads and that is declared after the parameter `def`: `expr`
+/// is the name of a parameter, an element of an array of parameters (`arr[1]`), the
+/// elements that an index selects when the module runs (`arr[i]`), or the name of an array
+/// that is read as a whole (`t = arr;`, `fsum(arr)`), for which the flag is set. Of several
+/// elements it is the first that is declared after `def`.
+fn later_param(
+    db: &dyn HirTyDB,
+    infer: &InferenceResult,
+    def: ParamId,
+    expr: ExprId,
+) -> Option<(ParamId, bool)> {
+    let is_later = |param: &ParamId| def.lookup(db.upcast()).id < param.lookup(db.upcast()).id;
+    if let Some(&Ty::Param(_, param)) = infer.expr_types.get(expr) {
+        return is_later(&param).then_some((param, false));
+    }
+    if let Some(ArraySelect { elems: ArrayElems::Params(elems), .. }) =
+        infer.array_selects.get(&expr)
+    {
+        return elems.iter().copied().find(is_later).map(|param| (param, false));
+    }
+    match infer.array_refs.get(&expr) {
+        Some(ArrayElems::Params(elems)) => {
+            elems.iter().copied().find(is_later).map(|param| (param, true))
+        }
+        _ => None,
+    }
+}
+
+/// The first read in `fun` or in a function it calls that the place of the call does not
+/// have, and the functions from `fun` to the one that makes it, each called by the one
+/// before it. `None` if there is none.
+///
+/// `def` is the parameter whose default value or range (for a local parameter: whose
+/// value) calls `fun`. It is computed where the model is set up: without the values of the
+/// simulation, without the samples of a table, without an analysis and without the
+/// parameters that are declared after `def` ("[...] constant numbers and previously
+/// defined parameters.", Verilog-AMS 2023, 3.4; [`later_param`]). Without `def` the call
+/// stands in the initial value of a variable, which is computed for an instance: of these
+/// it lacks the analysis, which is what the functions that are refused there when they
+/// are written in the value itself ask for (`BuiltIn::is_analysis_var`).
+///
+/// The rule goes by the text of the function: a read that the call does not reach or use
+/// counts like any other. Not a read: `$param_given(p)`, which names a parameter, and
+/// `def` itself. (An analog function has no ports to ask `$port_connected` for: that is an
+/// error of the function.)
+fn const_read(
     db: &dyn HirTyDB,
     fun: FunctionId,
+    def: Option<ParamId>,
     visited: &mut HashSet<FunctionId>,
-) -> Option<(Name, Vec<FunctionId>)> {
+) -> Option<(ConstRead, Vec<FunctionId>)> {
     if !visited.insert(fun) {
         return None;
     }
-    let def = DefWithBodyId::FunctionId(fun);
-    let (body, infer) = (db.body(def), db.inference_result(def));
+    let owner = DefWithBodyId::FunctionId(fun);
+    let (body, infer) = (db.body(owner), db.inference_result(owner));
+    let given: Vec<ExprId> = infer
+        .resolved_calls
+        .iter()
+        .filter_map(|(&call, resolved)| match (resolved, &body.exprs[call]) {
+            (ResolvedFun::BuiltIn(BuiltIn::param_given), Expr::Call { args, .. }) => {
+                args.first().copied()
+            }
+            _ => None,
+        })
+        .collect();
     // in the order of the source, so that the same read is named in every run
-    let mut calls: Vec<_> = infer.resolved_calls.iter().collect();
-    calls.sort_unstable_by_key(|&(&expr, _)| expr);
-    calls.into_iter().find_map(|(&expr, call)| match *call {
-        ResolvedFun::BuiltIn(builtin) if builtin != BuiltIn::port_connected => {
-            let Expr::Call { fun: Some(ref name), ref args, .. } = body.exprs[expr] else {
-                return None;
-            };
-            is_simulation_value(builtin, args)
-                .then(|| name.as_ident().map(|name| (name, vec![fun])))?
-        }
-        ResolvedFun::User { func, .. } => {
-            let (name, mut via) = reads_simulation_value(db, func, visited)?;
-            via.insert(0, fun);
-            Some((name, via))
-        }
-        _ => None,
+    body.exprs.iter_enumerated().find_map(|(expr, data)| {
+        let read = match infer.resolved_calls.get(&expr) {
+            Some(&ResolvedFun::User { func, .. }) => {
+                let (read, mut via) = const_read(db, func, def, visited)?;
+                via.insert(0, fun);
+                return Some((read, via));
+            }
+            Some(&ResolvedFun::BuiltIn(builtin)) => {
+                let Expr::Call { fun: Some(name), args, .. } = data else { return None };
+                let name = name.as_ident()?;
+                match builtin {
+                    _ if builtin.is_analysis_var() => ConstRead::AnalysisFun(name),
+                    BuiltIn::port_connected => return None,
+                    BuiltIn::table_model if def.is_some() => ConstRead::Builtin(name),
+                    _ if def.is_some() && is_simulation_value(builtin, args) => {
+                        ConstRead::Builtin(name)
+                    }
+                    _ => return None,
+                }
+            }
+            _ if given.contains(&expr) => return None,
+            _ => {
+                let def = def?;
+                let (param, whole) = later_param(db, &infer, def, expr)?;
+                ConstRead::LaterParam { def, param, whole }
+            }
+        };
+        Some((read, vec![fun]))
     })
 }
 

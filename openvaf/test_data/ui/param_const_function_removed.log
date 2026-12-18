@@ -1,0 +1,217 @@
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:149:31
+    |
+149 |     parameter real p_an_far = an_far(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                               ^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_far' reads 'analysis'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_removed.va:150:32
+    |
+150 |     parameter real p_tab_far = tab_far(1.0); // error: '$table_model' is not allowed in constants
+    |                                ^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'tab_far' reads '$table_model'
+
+error: definition of 'p_late_far' references parameter 'late' defined afterwards
+    --> /param_const_function_removed.va:151:33
+    |
+151 |     parameter real p_late_far = late_far(1.0); // error: definition of 'p_late_far' references parameter 'late' defined afterwards
+    |                    -------------^^^^^^^^^^^^^
+    |                    |            |
+    |                    |            illegal reference
+    |                    help: 'p_late_far' is defined here
+    .
+173 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'late_far' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:152:33
+    |
+152 |     parameter real p_an_never = an_never(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                                 ^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_never' reads 'analysis'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_removed.va:153:34
+    |
+153 |     parameter real p_tab_never = tab_never(1.0); // error: '$table_model' is not allowed in constants
+    |                                  ^^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'tab_never' reads '$table_model'
+
+error: definition of 'p_late_never' references parameter 'late' defined afterwards
+    --> /param_const_function_removed.va:154:35
+    |
+154 |     parameter real p_late_never = late_never(1.0); // error: definition of 'p_late_never' references parameter 'late' defined afterwards
+    |                    ---------------^^^^^^^^^^^^^^^
+    |                    |              |
+    |                    |              illegal reference
+    |                    help: 'p_late_never' is defined here
+    .
+173 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'late_never' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:155:31
+    |
+155 |     parameter real p_an_arm = an_arm(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                               ^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_arm' reads 'analysis'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_removed.va:156:32
+    |
+156 |     parameter real p_tab_arm = tab_arm(1.0); // error: '$table_model' is not allowed in constants
+    |                                ^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'tab_arm' reads '$table_model'
+
+error: definition of 'p_late_arm' references parameter 'late' defined afterwards
+    --> /param_const_function_removed.va:157:33
+    |
+157 |     parameter real p_late_arm = late_arm(1.0); // error: definition of 'p_late_arm' references parameter 'late' defined afterwards
+    |                    -------------^^^^^^^^^^^^^
+    |                    |            |
+    |                    |            illegal reference
+    |                    help: 'p_late_arm' is defined here
+    .
+173 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'late_arm' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:158:32
+    |
+158 |     parameter real p_an_zero = an_zero(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                                ^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_zero' reads 'analysis'
+
+error: definition of 'p_late_zero' references parameter 'late' defined afterwards
+    --> /param_const_function_removed.va:159:34
+    |
+159 |     parameter real p_late_zero = late_zero(1.0); // error: definition of 'p_late_zero' references parameter 'late' defined afterwards
+    |                    --------------^^^^^^^^^^^^^^
+    |                    |             |
+    |                    |             illegal reference
+    |                    help: 'p_late_zero' is defined here
+    .
+173 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'late_zero' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:160:34
+    |
+160 |     parameter real p_an_unused = an_unused(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                                  ^^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_unused' reads 'analysis'
+
+error: definition of 'p_late_unused' references parameter 'late' defined afterwards
+    --> /param_const_function_removed.va:161:36
+    |
+161 |     parameter real p_late_unused = late_unused(1.0); // error: definition of 'p_late_unused' references parameter 'late' defined afterwards
+    |                    ----------------^^^^^^^^^^^^^^^^
+    |                    |               |
+    |                    |               illegal reference
+    |                    help: 'p_late_unused' is defined here
+    .
+173 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'late_unused' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:162:33
+    |
+162 |     parameter real p_an_macro = an_macro(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                                 ^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_macro' reads 'analysis'
+
+error: definition of 'p_late_macro' references parameter 'late' defined afterwards
+    --> /param_const_function_removed.va:163:35
+    |
+163 |     parameter real p_late_macro = late_macro(1.0); // error: definition of 'p_late_macro' references parameter 'late' defined afterwards
+    |                    ---------------^^^^^^^^^^^^^^^
+    |                    |              |
+    |                    |              illegal reference
+    |                    help: 'p_late_macro' is defined here
+    .
+173 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'late_macro' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:164:32
+    |
+164 |     parameter real p_an_far2 = an_far2(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                                ^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_far2' calls 'an_far', which reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:166:41
+    |
+166 |     parameter real b_an_far = 1.0 from [an_far(0.25):inf); // error: analysis function 'analysis' is not allowed in constants
+    |                                         ^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_far' reads 'analysis'
+
+error: '$table_model' is not allowed in constants
+    --> /param_const_function_removed.va:167:44
+    |
+167 |     parameter real e_tab_far = 1.0 exclude tab_far(3.0); // error: '$table_model' is not allowed in constants
+    |                                            ^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'tab_far' reads '$table_model'
+
+error: definition of 'l_late_far' references parameter 'late' defined afterwards
+    --> /param_const_function_removed.va:168:34
+    |
+168 |     localparam real l_late_far = late_far(1.0); // error: definition of 'l_late_far' references parameter 'late' defined afterwards
+    |                     -------------^^^^^^^^^^^^^
+    |                     |            |
+    |                     |            illegal reference
+    |                     help: 'l_late_far' is defined here
+    .
+173 |     parameter real late = 4.0;
+    |                    ---------- .. to parameter 'late' defined here
+    |
+    = note: 'late_far' reads 'late'
+    = help: parameters may only refer to parameters (textually) defined before them
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:170:21
+    |
+170 |     real v_an_far = an_far(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                     ^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_far' reads 'analysis'
+
+error: analysis function 'analysis' is not allowed in constants
+    --> /param_const_function_removed.va:171:23
+    |
+171 |     real v_an_never = an_never(1.0); // error: analysis function 'analysis' is not allowed in constants
+    |                       ^^^^^^^^^^^^^ not allowed here
+    |
+    = note: 'an_never' reads 'analysis'
+
