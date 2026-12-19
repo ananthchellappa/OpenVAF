@@ -1,0 +1,123 @@
+`include "disciplines.vams"
+
+// An array parameter of an instantiated module (Verilog-AMS 2023, 3.4.4): "It requires these
+// arrays be initialized in their definitions and allows overriding their values, as with other
+// parameter types." "An array assigned to an instance of a module to override the default value
+// of an array parameter shall be of the exact size of the parameter array, as determined by its
+// declaration." An assignment pattern is allowed in a "Parameter array assignment in an
+// instantiation" (4.2.14). By order an array takes one place, as it is one parameter.
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+// A file with such an error is not flattened: what is refused where the instances are
+// flattened (a name that two items get, a port at the name of an array parameter) is in the
+// tests of hir/src/elaborate.rs.
+
+module leaf(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real arr[0:1] = '{1.0, 2.0};
+    aliasparam coef = arr;
+    analog I(a, b) <+ (arr[0] + 10.0 * arr[1]) * V(a, b);
+endmodule
+
+module three(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1.0;
+    parameter real arr[0:2] = '{1.0, 2.0, 3.0};
+    parameter real h = 1.0;
+    analog I(a, b) <+ (1000.0 * g + 100.0 * h + arr[0] + 10.0 * arr[1] + 0.1 * arr[2]) * V(a, b);
+endmodule
+
+module two(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:1][0:2] = '{'{1.0, 2.0, 3.0}, '{4.0, 5.0, 6.0}};
+    analog I(a, b) <+ (c[0][1] + 10.0 * c[1][0]) * V(a, b);
+endmodule
+
+module loc(a, b);
+    inout a, b;
+    electrical a, b;
+    localparam real arr[0:1] = '{1.0, 2.0};
+    parameter real h = 1.0;
+    analog I(a, b) <+ (100.0 * h + arr[0] + 10.0 * arr[1]) * V(a, b);
+endmodule
+
+module scal(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1.0;
+    analog I(a, b) <+ g * V(a, b);
+endmodule
+
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real k = 2.0;
+    parameter integer n = 1;
+    parameter real parr[0:1] = '{7.0, 8.0};
+
+    // what is right: by name, by order, by the alias, elements that read the module above, a
+    // name without a value, a replication, an array between two scalars, two ranges, a local
+    // array that takes no place, and an element by a path
+    leaf ok1(a, b);
+    leaf #(.arr('{3.0, 4.0})) ok2(a, b);
+    leaf #('{3.0, 4.0}) ok3(a, b);
+    leaf #(.coef('{k, 2.0 * parr[1]})) ok4(a, b);
+    leaf #(.arr()) ok5(a, b);
+    leaf #(.arr('{2{3.0}})) ok6(a, b);
+    three #(5.0, '{7.0, 8.0, 9.0}, 6.0) ok7(a, b);
+    two #(.c('{'{5.0, 6.0, 7.0}, '{8.0, 9.0, 10.0}})) ok8(a, b);
+    loc #(5.0) ok9(a, b);
+    analog I(a, b) <+ ok1.arr[1] * V(a, b);
+
+    // the number of values is that of the elements
+    leaf #(.arr('{1.0})) e1(a, b); // error: the array parameter 'arr' of module 'leaf' has 2 elements and is assigned 1 value (instance 'e1')
+    leaf #('{1.0, 2.0, 3.0}) e2(a, b); // error: the array parameter 'arr' of module 'leaf' has 2 elements and is assigned 3 values (instance 'e2')
+    leaf #(.coef('{3{1.0}})) e3(a, b); // error: the array parameter 'arr' of module 'leaf' has 2 elements and is assigned 3 values (instance 'e3')
+    two #(.c('{'{1.0, 2.0, 3.0}})) e4(a, b); // error: the array parameter 'c' of module 'two' has 2 elements in its first range and is assigned 1 value there (instance 'e4')
+    two #(.c('{'{1.0, 2.0, 3.0}, '{4.0, 5.0}})) e5(a, b); // error: the array parameter 'c' of module 'two' has 3 elements in its second range and is assigned 2 values there (instance 'e5')
+    two #(.c('{1.0, 2.0})) e6(a, b); // error: a value for an element of the first range of the array parameter 'c' of module 'two' is not an assignment pattern (instance 'e6')
+    // the number of values of a pattern is fixed when the module is compiled
+    leaf #(.arr('{n{3.0}})) e7(a, b); // error: the replication count of the pattern that is assigned to the array parameter 'arr' of module 'leaf' is not a positive integer constant (instance 'e7')
+    // the value of an array is an assignment pattern: a number, an array of the module that
+    // has the instance and an element of one are none
+    leaf #(.arr(3.0)) e8(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e8')
+    leaf #(.arr(parr)) e9(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e9')
+    leaf #(parr[0]) e10(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e10')
+    two #(.c(3.0)) e11(a, b); // error: the array parameter 'c' of module 'two' is assigned a value that is not an assignment pattern (instance 'e11')
+    // by order an array takes one place: numbers at the places of its elements
+    three #(5.0, 6.0) e12(a, b); // error: the array parameter 'arr' of module 'three' is assigned a value that is not an assignment pattern (instance 'e12')
+    three #(5.0, 6.0, 7.0, 8.0) e13(a, b); // error: instance 'e13' of module 'three' has 4 positional parameter override(s), but 'three' only declares 3
+    leaf #(1.0, 2.0) e14(a, b); // error: instance 'e14' of module 'leaf' has 2 positional parameter override(s), but 'leaf' only declares 1
+    // a pattern is the value of an array only
+    scal #(.g('{1.0, 2.0})) e15(a, b); // error: parameter 'g' of module 'scal' is not an array and is assigned an assignment pattern (instance 'e15')
+    three #('{5.0}) e16(a, b); // error: parameter 'g' of module 'three' is not an array and is assigned an assignment pattern (instance 'e16')
+    // a local array is not set, and takes no place by order
+    loc #(.arr('{3.0, 4.0})) e17(a, b); // error: 'arr' is a local parameter of module 'loc' and cannot be set (instance 'e17')
+    loc #(5.0, '{3.0, 4.0}) e18(a, b); // error: instance 'e18' of module 'loc' has 2 positional parameter override(s), but 'loc' only declares 1
+    // an element by a path: an index outside of the range, and one that is a parameter
+    analog I(a, b) <+ ok1.arr[2] * V(a, b); // error: 'arr[2]' was not found in 'ok1'
+    analog I(a, b) <+ ok1.arr[n] * V(a, b); // error: bus bit-select index must be a constant
+    // A pattern in parentheses, however many there are: for a parameter that is no array it is
+    // said at the instantiation as without them (before, it was a type mismatch at a line of
+    // the flattened text); for an array it is no assignment pattern, as in the declaration of
+    // an array, whatever is in the parentheses
+    scal #(.g(('{1.0, 2.0}))) e19(a, b); // error: parameter 'g' of module 'scal' is not an array and is assigned an assignment pattern (instance 'e19')
+    three #(((('{5.0})))) e20(a, b); // error: parameter 'g' of module 'three' is not an array and is assigned an assignment pattern (instance 'e20')
+    leaf #(.arr(('{3.0, 4.0}))) e21(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e21')
+    leaf #(((('{3.0, 4.0})))) e22(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e22')
+    leaf #(.arr(('{1.0}))) e23(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e23')
+    leaf #(.arr((3.0))) e24(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e24')
+    // an element by a path with an index that is known where it is written: an expression of
+    // integer literals and a genvar are, a variable is not
+    genvar i;
+    integer j;
+    analog I(a, b) <+ ok1.arr[1-1] * V(a, b);
+    analog for (i = 0; i < 2; i = i + 1) I(a, b) <+ ok1.arr[i] * V(a, b);
+    analog begin
+        j = 1;
+        I(a, b) <+ ok1.arr[j] * V(a, b); // error: bus bit-select index must be a constant
+    end
+endmodule

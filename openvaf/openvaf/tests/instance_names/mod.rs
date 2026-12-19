@@ -178,11 +178,6 @@ fn cases() -> Vec<(&'static str, Vec<Branch>)> {
         // and in the module of an instance that has an instance
         ("midm x1(a, b);\nmidm x2(a, c);", vec![(17.5, "a", "b"), (17.5, "a", "c")]),
         ("midm x1(a, b);\nleaf y(a, c);", vec![(17.5, "a", "b"), (6.5, "a", "c")]),
-        // a name in a block of the module is no name of the module
-        (
-            "leaf x1(a, b);\nanalog begin : own real x1__seen; x1__seen = 3.0; I(a, c) <+ x1__seen * V(a, c); end",
-            vec![(6.5, "a", "b"), (3.0, "a", "c")],
-        ),
         // the net of a port that is left open: the module has a net `open__q` itself
         (
             "tap x1(a, b);",
@@ -393,6 +388,14 @@ fn collide() -> Vec<(&'static str, &'static str, [&'static str; 3])> {
             "real x1__arr[0:3];\nkinds x1(a, b);",
             "kinds x1(a, b);",
             ["array variable 'arr' of instance 'x1' (module 'kinds')", "array variable 'x1__arr' of module 'top'", "'x1__arr'"],
+        ),
+        // a name in a named block of the module: a path into the instance is written with
+        // the name that its item has in the module, and inside of the block that was the
+        // variable of the block
+        (
+            "leaf x1(a, b);\nanalog begin : own real x1__seen; x1__seen = 3.0; I(a, c) <+ x1__seen * V(a, c); end",
+            "leaf x1(a, b);",
+            ["variable 'seen' of instance 'x1' (module 'leaf')", "variable 'x1__seen' of block 'own' of module 'top'", "'x1__seen'"],
         ),
         // items of two kinds
         (

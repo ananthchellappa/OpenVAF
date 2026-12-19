@@ -1,0 +1,80 @@
+error: multiple discipline declarations for net 'arr[0]'
+   --> /array_element_name_held.va:43:5
+   |
+42 |     electrical \arr[0] ;
+   |     -------------------- first declared here
+43 |     electrical [0:1] arr; // error: multiple discipline declarations for net 'arr[0]'
+   |     ^^^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: multiple discipline declarations for net 'arr[0]'
+   --> /array_element_name_held.va:51:5
+   |
+50 |     electrical [0:1] arr;
+   |     --------------------- first declared here
+51 |     electrical \arr[0] ; // error: multiple discipline declarations for net 'arr[0]'
+   |     ^^^^^^^^^^^^^^^^^^^^ redeclared here
+
+error: 'arr[0]' was already declared in this scope
+   --> /array_element_name_held.va:27:5
+   |
+26 |     parameter real \arr[0]  = 3.0;
+   |                    -------------- help 'arr[0]' was first declared here
+27 |     electrical [0:1] arr; // error: 'arr[0]' was already declared in this scope
+   |     ^^^^^^^^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'arr[0]' was already declared in this scope
+   --> /array_element_name_held.va:35:20
+   |
+34 |     electrical [0:1] arr;
+   |     --------------------- help 'arr[0]' was first declared here
+35 |     parameter real \arr[0]  = 3.0; // error: 'arr[0]' was already declared in this scope
+   |                    ^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'arr[0]' was already declared in this scope
+   --> /array_element_name_held.va:60:19
+   |
+59 |     parameter real \arr[0]  = 3.0;
+   |                    -------------- help 'arr[0]' was first declared here
+60 |     branch (w, u) arr; // error: 'arr[0]' was already declared in this scope
+   |                   ^^^ already declared in this scope
+
+error: 'arr[0]' was already declared in this scope
+   --> /array_element_name_held.va:69:20
+   |
+68 |     branch (w, u) arr;
+   |                   --- help 'arr[0]' was first declared here
+69 |     parameter real \arr[0]  = 3.0; // error: 'arr[0]' was already declared in this scope
+   |                    ^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'arr[0]' was already declared in this scope
+   --> /array_element_name_held.va:78:19
+   |
+77 |     branch (a, b) \arr[0] ;
+   |                   ------- help 'arr[0]' was first declared here
+78 |     branch (w, u) arr; // error: 'arr[0]' was already declared in this scope
+   |                   ^^^ already declared in this scope
+
+error: 'arr[0]' was already declared in this scope
+   --> /array_element_name_held.va:86:9
+   |
+85 |     parameter real \arr[0]  = 3.0;
+   |                    -------------- help 'arr[0]' was first declared here
+86 |     sub arr[0:1](a, b); // error: 'arr[0]' was already declared in this scope
+   |         ^^^ already declared in this scope
+
+error: 'arr[0]' was already declared in this scope
+   --> /array_element_name_held.va:93:20
+   |
+92 |     sub arr[0:1](a, b);
+   |         --- help 'arr[0]' was first declared here
+93 |     parameter real \arr[0]  = 3.0; // error: 'arr[0]' was already declared in this scope
+   |                    ^^^^^^^^^^^^^^ already declared in this scope
+
+error: 'arr[0]' was already declared in this scope
+    --> /array_element_name_held.va:100:9
+    |
+ 99 |     sub arr[0:1](a, b);
+    |         --- help 'arr[0]' was first declared here
+100 |     sub \arr[0] (a, b); // error: 'arr[0]' was already declared in this scope
+    |         ^^^^^^^ already declared in this scope
+

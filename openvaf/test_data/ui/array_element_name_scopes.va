@@ -1,0 +1,217 @@
+`include "disciplines.vams"
+
+// A name that is spelled like an element of an array, where the two are declared in two
+// scopes of one module and the inner scope sees the outer one, or where the name is itself
+// the name of an array.
+//
+// "Neither the leading backslash character nor the terminating white space is considered to
+// be part of the identifier." (Verilog-AMS 2023, 2.8.1): `\arr[0] ` is the identifier `arr[0]`,
+// and this compiler knows an element of an array by the name of the array and its index. A
+// named block sees every name of the scopes around it, an analog function the parameters and
+// the functions of its module: inside the inner scope the name was the element (a block that
+// read `arr[0]` of its module read its own variable `\arr[0] `), or the element was the name.
+// It is one error, at the declaration in the inner scope, whichever of the two is declared
+// there, whatever the order of the two is, and whether or not either is used; no other error
+// follows where the block reads the name. An array with such a name (`\arr[0] [0:1]`), two
+// arrays whose elements are spelled alike (`\c[0] [0:1]` beside `c[0:1][0:1]`) and an argument
+// of a function beside a local array are the same error in one scope.
+//
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs). The scopes that do
+// not see each other and the values are in openvaf/tests/instance_arrays.
+
+module array_named_nf(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real \arr[0] [0:1] = '{5.0, 6.0}; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    parameter real arr[0:1] = '{1.0, 2.0};
+    analog I(a, b) <+ (arr[1] + \arr[0] [1]) * V(a, b);
+endmodule
+
+module array_named_af(a, b);
+    inout a, b;
+    electrical a, b;
+    real arr[0:1];
+    real \arr[0] [0:1]; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module alike_nf(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real \c[0] [0:1] = '{5.0, 6.0}; // error: the element 'c[0][0]' of the array 'c[0]' is spelled like an element of the array 'c', which is declared in the same scope
+    parameter real c[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}};
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module alike_af(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real c[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}};
+    parameter real \c[0] [0:1] = '{5.0, 6.0}; // error: the element 'c[0][0]' of the array 'c[0]' is spelled like an element of the array 'c', which is declared in the same scope
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module block_name(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real arr[0:1] = '{1.0, 2.0};
+    analog begin : blk
+        real \arr[0] ; // error: the name 'arr[0]' of block 'blk' is spelled like an element of the array 'arr', which is declared in module 'block_name'
+        \arr[0]  = 7.0;
+        I(a, b) <+ (arr[0] + 10.0 * arr[1] + 100.0 * \arr[0] ) * V(a, b);
+    end
+endmodule
+
+module block_array(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real \arr[0]  = 7.0;
+    analog begin : blk
+        real arr[0:1]; // error: the name 'arr[0]' of module 'block_array' is spelled like an element of the array 'arr', which is declared in block 'blk'
+        arr[0] = 1.0;
+        arr[1] = 2.0;
+        I(a, b) <+ (arr[0] + 10.0 * arr[1] + 100.0 * \arr[0] ) * V(a, b);
+    end
+endmodule
+
+module nested_name(a, b);
+    inout a, b;
+    electrical a, b;
+    analog begin : blk
+        parameter real arr[0:1] = '{1.0, 2.0};
+        begin : inner
+            localparam real \arr[0]  = 7.0; // error: the name 'arr[0]' of block 'inner' is spelled like an element of the array 'arr', which is declared in block 'blk'
+            I(a, b) <+ (arr[0] + 10.0 * arr[1] + 100.0 * \arr[0] ) * V(a, b);
+        end
+    end
+endmodule
+
+module function_name(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function real f;
+        input x;
+        real x;
+        real \arr[0] ; // error: the name 'arr[0]' of function 'f' is spelled like an element of the array 'arr', which is declared in module 'function_name'
+        begin
+            \arr[0]  = 7.0;
+            f = (arr[0] + 10.0 * arr[1] + 100.0 * \arr[0] ) * x;
+        end
+    endfunction
+    localparam real arr[0:1] = '{1.0, 2.0};
+    analog I(a, b) <+ f(V(a, b));
+endmodule
+
+module function_array(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real \arr[0]  = 7.0;
+    analog function real f;
+        input x;
+        real x;
+        real arr[0:1]; // error: the name 'arr[0]' of module 'function_array' is spelled like an element of the array 'arr', which is declared in function 'f'
+        begin
+            arr[0] = 1.0;
+            arr[1] = 2.0;
+            f = (arr[0] + 10.0 * arr[1] + 100.0 * \arr[0] ) * x;
+        end
+    endfunction
+    analog I(a, b) <+ f(V(a, b));
+endmodule
+
+module function_argument_nf(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function real f;
+        input x, \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+        real x, \arr[0] ;
+        real arr[0:1];
+        begin
+            arr[1] = 2.0;
+            f = (arr[1] + \arr[0] ) * x;
+        end
+    endfunction
+    analog I(a, b) <+ f(V(a, b), 3.0);
+endmodule
+
+module function_argument_af(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function real f;
+        real arr[0:1];
+        input x, \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+        real x, \arr[0] ;
+        begin
+            arr[1] = 2.0;
+            f = (arr[1] + \arr[0] ) * x;
+        end
+    endfunction
+    analog I(a, b) <+ f(V(a, b), 3.0);
+endmodule
+
+module net_read_inside(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical \arr[0] ;
+    analog begin : blk
+        real arr[0:1]; // error: the name 'arr[0]' of module 'net_read_inside' is spelled like an element of the array 'arr', which is declared in block 'blk'
+        arr[0] = 1.0;
+        arr[1] = 2.0;
+        I(a, \arr[0] ) <+ (arr[0] + 10.0 * arr[1]) * V(a, \arr[0] );
+        I(\arr[0] , b) <+ V(\arr[0] , b);
+    end
+endmodule
+
+module loop_block_name(a, b);
+    inout a, b;
+    electrical a, b;
+    real arr[0:1];
+    genvar i;
+    analog begin
+        arr[0] = 1.0;
+        arr[1] = 2.0;
+        for (i = 0; i < 1; i = i + 1) begin : lp
+            parameter real \arr[0]  = 7.0; // error: the name 'arr[0]' of block 'lp' is spelled like an element of the array 'arr', which is declared in module 'loop_block_name'
+            I(a, b) <+ (arr[i] + 10.0 * arr[1] + 100.0 * \arr[0] ) * V(a, b);
+        end
+    end
+endmodule
+
+// Two blocks beside each other do not see each other, and a function does not see the
+// variables of its module: no error.
+module beside(a, b);
+    inout a, b;
+    electrical a, b;
+    analog begin : blk1
+        real arr[0:1];
+        arr[0] = 1.0;
+        arr[1] = 2.0;
+        I(a, b) <+ (arr[0] + 10.0 * arr[1]) * V(a, b);
+    end
+    analog begin : blk2
+        real \arr[0] ;
+        \arr[0]  = 7.0;
+        I(a, b) <+ 100.0 * \arr[0]  * V(a, b);
+    end
+endmodule
+
+module function_unseen(a, b);
+    inout a, b;
+    electrical a, b;
+    real arr[0:1];
+    analog function real f;
+        input x;
+        real x;
+        real \arr[0] ;
+        begin
+            \arr[0]  = 7.0;
+            f = 100.0 * \arr[0]  * x;
+        end
+    endfunction
+    analog begin
+        arr[0] = 1.0;
+        arr[1] = 2.0;
+        I(a, b) <+ (arr[0] + 10.0 * arr[1]) * V(a, b) + f(V(a, b));
+    end
+endmodule

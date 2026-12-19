@@ -555,7 +555,7 @@ impl Diagnostic for ItemTreeDiagnosticWrapped<'_> {
 }
 
 /// "first", "second", ... for the range `range` of an array (0 is the first).
-fn ordinal(range: usize) -> String {
+pub(crate) fn ordinal(range: usize) -> String {
     match range {
         0 => "first".to_owned(),
         1 => "second".to_owned(),

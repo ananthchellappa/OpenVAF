@@ -95,7 +95,8 @@ use basedb::lints::{self, Lint, LintSrc};
 use basedb::{AstId, AstIdMap, BaseDB, FileId, VfsStorage};
 use hir_def::db::HirDefDB;
 use hir_def::item_tree::{
-    bus_bit_name, not_one_index, BusDecl, BusPart, ItemTree, Module as TreeModule, ModuleItem, Node,
+    bus_bit_name, not_one_index, BlockScopeItem, BusDecl, BusPart, FunctionItem, ItemTree,
+    Module as TreeModule, ModuleItem, Node,
 };
 use hir_def::{genvar_expr, DisciplineId, ItemTreeId, NatureId};
 use hir_ty::db::HirTyDB;
@@ -220,6 +221,7 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         at: None,
         at_instantiation: None,
         reported: HashSet::new(),
+        inner: Vec::new(),
         untied: HashSet::new(),
         scopes: HashMap::new(),
         path_elements: HashMap::new(),
@@ -351,6 +353,10 @@ struct ElabCtx<'a> {
     at_instantiation: Option<TextRange>,
     /// What has a name that an item of that instance gets, once a message has said so
     reported: HashSet<String>,
+    /// The names of the inner scopes of the modules of the instances that are being
+    /// written, from the first of [`ElabCtx::path`] down to the last (see
+    /// [`ElabCtx::held_inside`])
+    inner: Vec<InnerNames>,
     /// The bus ports that cannot be tied to their nets (see
     /// [`ElabCtx::render_instance_content`]), once a message has said so: by the place of
     /// the first instance and by the beginning of the message, which is that of every
@@ -387,6 +393,17 @@ impl Origin {
             format!("instance '{}' (module '{}')", self.path.join("."), self.module)
         }
     }
+}
+
+/// The names that the inner scopes of the module of an instance declare, each with the item
+/// that has it as a message names it (`variable 'x1__g' of block 'lb'`)
+struct InnerNames {
+    /// The module of the instance
+    module: String,
+    /// The names of its named blocks, see [`block_names`]
+    blocks: HashMap<String, String>,
+    /// The names of its analog functions, see [`function_names`]
+    functions: HashMap<String, String>,
 }
 
 /// A binding for one syntactic port: either a single resolved net
@@ -1587,7 +1604,12 @@ fn declared(tree: &ItemTree, module: &TreeModule, name: &Name) -> Option<Option<
         .items
         .iter()
         .find_map(|item| match *item {
-            ModuleItem::Parameter(id) if is(&tree[id].name) => Some("a parameter"),
+            // an array parameter by its name: its elements are the items of the tree
+            ModuleItem::Parameter(id)
+                if is(&tree[id].name) || tree[id].declared_name().is_some_and(is) =>
+            {
+                Some("a parameter")
+            }
             ModuleItem::AliasParameter(id) if is(&tree[id].name) => Some("an alias parameter"),
             ModuleItem::Variable(id) if is(&tree[id].name) => Some("a variable"),
             ModuleItem::Branch(id) if is(&tree[id].name) => Some("a branch"),
@@ -1613,8 +1635,9 @@ fn declared(tree: &ItemTree, module: &TreeModule, name: &Name) -> Option<Option<
 }
 
 /// The names that `module` declares for itself, each with the kind of the item that has
-/// it. A bit of a bus has no name of its own, nor has an element of a vector branch, and an
-/// instance is none: nothing has its name where the instances are flattened.
+/// it. A bit of a bus has no name of its own, nor has an element of a vector branch or of
+/// an array parameter, and an instance is none: nothing has its name where the instances
+/// are flattened.
 fn declared_names(tree: &ItemTree, module: &TreeModule) -> Vec<(String, &'static str)> {
     let bits: HashSet<Name> = module
         .buses
@@ -1639,7 +1662,15 @@ fn declared_names(tree: &ItemTree, module: &TreeModule) -> Vec<(String, &'static
     );
     for item in &module.items {
         let (name, kind) = match *item {
-            ModuleItem::Parameter(id) => (&tree[id].name, "parameter"),
+            // An array parameter is taken apart in the item tree like an array variable,
+            // and has no list of its own there: it is named once, by its first element.
+            // Before, its elements were named (`arr[0]`), which no token of the text is:
+            // the array kept its name in the module that has the instance.
+            ModuleItem::Parameter(id) => match (tree[id].declared_name(), &tree[id].elem) {
+                (Some(name), None) => (name, "parameter"),
+                (Some(name), Some(_)) => (name, "array parameter"),
+                (None, _) => continue,
+            },
             ModuleItem::AliasParameter(id) => (&tree[id].name, "alias parameter"),
             ModuleItem::Variable(id) => (&tree[id].name, "variable"),
             ModuleItem::Branch(id) => (&tree[id].name, "branch"),
@@ -1655,6 +1686,113 @@ fn declared_names(tree: &ItemTree, module: &TreeModule) -> Vec<(String, &'static
         if !bits.contains(name) {
             names.push((name.to_string(), kind));
         }
+    }
+    names
+}
+
+/// The elements of the array parameters and of the array variables of `module`, by the
+/// names that the compiler knows them by (`arr[0]`), each with the kind of item that it is.
+/// No token of the text of the module is such a name, and [`declared_names`] has none of
+/// them. An escaped identifier is one (`\x1__arr[0] ` in the module that has the instance
+/// `x1`): where the instances are flattened it would be the element, or declared twice at
+/// a line of the flattened text.
+fn element_names(tree: &ItemTree, module: &TreeModule) -> Vec<(String, &'static str)> {
+    let names = module.items.iter().filter_map(|item| match *item {
+        ModuleItem::Parameter(id) if tree[id].elem.is_some() => Some((&tree[id].name, "parameter")),
+        ModuleItem::Variable(id) if tree[id].elem.is_some() => Some((&tree[id].name, "variable")),
+        _ => None,
+    });
+    names.map(|(name, kind)| (name.to_string(), kind)).collect()
+}
+
+/// The names that the named blocks of `module` declare, at any depth (a block of a block,
+/// the named block of a genvar loop), each with the item that has it as a message names
+/// it: `variable 'x1__g' of block 'tb'`. With the elements of their arrays, as
+/// [`element_names`] has those of the module. A path into an instance is written with the
+/// name that its item has in the module (`x1.g` is `x1__g`, `x1.arr[0]` is `x1__arr[0]`):
+/// inside a block that declares that name it was the item of the block, without a word.
+/// The blocks of an analog function are none of them: a path is refused in a function.
+fn block_names(tree: &ItemTree, module: &TreeModule) -> Vec<(String, String)> {
+    let mut names = Vec::new();
+    for item in &module.items {
+        if let ModuleItem::Scope(block) = *item {
+            block_scope_names(tree, block, &mut names);
+        }
+    }
+    names
+}
+
+/// The names that the named block `block` declares, and those of the blocks in it
+fn block_scope_names(
+    tree: &ItemTree,
+    block: AstId<ast::BlockStmt>,
+    names: &mut Vec<(String, String)>,
+) {
+    let block = tree.block_scope(block);
+    let of = block.name.as_ref().map_or(String::new(), |name| name.to_string());
+    scope_names(tree, &format!("block '{of}'"), &block.scope_items, names)
+}
+
+/// The names that the scope `of` (`block 'tb'`, `function 'f'`) declares with `items`, and
+/// those of the named blocks in it
+fn scope_names(
+    tree: &ItemTree,
+    of: &str,
+    items: &[BlockScopeItem],
+    names: &mut Vec<(String, String)>,
+) {
+    let mut add = |name: &Name, kind: &str| {
+        names.push((name.to_string(), format!("{kind} '{name}' of {of}")))
+    };
+    let mut blocks = Vec::new();
+    for item in items {
+        match *item {
+            BlockScopeItem::Scope(inner) => {
+                if let Some(name) = &tree.block_scope(inner).name {
+                    add(name, "block");
+                }
+                blocks.push(inner);
+            }
+            BlockScopeItem::Parameter(id) => match (tree[id].declared_name(), &tree[id].elem) {
+                (Some(name), None) => add(name, "parameter"),
+                (name, _) => {
+                    name.into_iter().for_each(|name| add(name, "array parameter"));
+                    add(&tree[id].name, "parameter")
+                }
+            },
+            BlockScopeItem::Variable(id) => {
+                if let Some(elem) = tree[id].elem.as_ref().filter(|elem| elem.pos == 0) {
+                    add(&elem.array, "array variable");
+                }
+                add(&tree[id].name, "variable")
+            }
+        }
+    }
+    blocks.into_iter().for_each(|inner| block_scope_names(tree, inner, names));
+}
+
+/// The names that the analog functions of `module` declare: their arguments, their
+/// variables and their named blocks with what those declare, as [`block_names`] has those
+/// of the named blocks of the module. An analog function sees the parameters and the
+/// functions of its module, and nothing else of it.
+fn function_names(tree: &ItemTree, module: &TreeModule) -> Vec<(String, String)> {
+    let mut names = Vec::new();
+    for item in &module.items {
+        let ModuleItem::Function(id) = *item else { continue };
+        let of = format!("function '{}'", tree[id].name);
+        let mut items = Vec::new();
+        for item in &tree[id].items {
+            match *item {
+                FunctionItem::Scope(block) => items.push(BlockScopeItem::Scope(block)),
+                FunctionItem::Parameter(param) => items.push(BlockScopeItem::Parameter(param)),
+                FunctionItem::Variable(var) => items.push(BlockScopeItem::Variable(var)),
+                FunctionItem::FunctionArg(arg) => {
+                    let name = &tree[id].args[arg].name;
+                    names.push((name.to_string(), format!("argument '{name}' of {of}")))
+                }
+            }
+        }
+        scope_names(tree, &of, &items, &mut names);
     }
     names
 }
@@ -2469,13 +2607,17 @@ impl ElabCtx<'_> {
         let assigns: Vec<_> = overrides.param_assigns().collect();
         // without the local parameters: they are not counted in an assignment by order and
         // not set by one by name (Verilog-AMS 2023, 6.3.2 and 3.4.5), which is an error
-        // that the collection of the names reports (`DefDiagnostic::LocalInstanceParam`)
+        // that the collection of the names reports (`DefDiagnostic::LocalInstanceParam`).
+        // An array is one parameter: it takes one place by order, and its value is the
+        // assignment pattern that is the default value of its declaration in the instance
+        // (the collection of the names holds the pattern against the size of the array,
+        // `DefDiagnostic::InstanceParamValue`).
         let param_names: Vec<Name> = target
             .items
             .iter()
             .filter_map(|it| match it {
                 ModuleItem::Parameter(p) if !self.tree[*p].is_local => {
-                    Some(self.tree[*p].name.clone())
+                    self.tree[*p].declared_name().cloned()
                 }
                 _ => None,
             })
@@ -2899,6 +3041,8 @@ impl ElabCtx<'_> {
     /// module is flattened, which every module of the file is.
     fn claim(&mut self, target: &TreeModule, prefix: &str, name: &str, kind: &str) {
         let flat = format!("{prefix}{name}");
+        let by_function = matches!(kind, "parameter" | "array parameter" | "function");
+        self.held_inside(target, &flat, &format!("{kind} '{name}'"), by_function);
         let Some(other) = self.names.get(&flat) else {
             let origin = Origin {
                 item: format!("{kind} '{name}'"),
@@ -2924,6 +3068,35 @@ impl ElabCtx<'_> {
                 self.path.join("."),
                 target.name,
                 other.item,
+            );
+            self.errors.push((self.at, error));
+        }
+    }
+
+    /// The item `item` of the instance that is being written gets the name `flat` in the
+    /// module that is being flattened, and its text is written with that name. A name of
+    /// an INNER SCOPE of the module of that instance, or of the module of an instance
+    /// around it, can be that name (`real x1__g;` in a named block of the module of `x1`,
+    /// beside its parameter `g`; `real x1__y__g;` in a block of the module of `x1`, which
+    /// reads `y.g`): inside that scope it was the item of the scope, without a word (707 S
+    /// where the text says 702 S). A named block sees every name around it. An analog
+    /// function sees the parameters and the functions of its module (`by_function`) and no
+    /// item of an instance of its module: a path is refused in a function. That is said
+    /// at the instantiation, once for the module that declares the scope.
+    fn held_inside(&mut self, target: &TreeModule, flat: &str, item: &str, by_function: bool) {
+        let last = self.inner.len().saturating_sub(1);
+        let found = self.inner.iter().enumerate().find_map(|(depth, inner)| {
+            let of_function = inner.functions.get(flat).filter(|_| by_function && depth == last);
+            Some((inner.blocks.get(flat).or(of_function)?.clone(), inner.module.clone()))
+        });
+        let Some((other, module)) = found else { return };
+        if self.reported.insert(format!("a scope of module '{module}'")) {
+            let error = format!(
+                "{item} of instance '{}' (module '{}') and {other} of module '{module}' both have \
+                 the name '{flat}' where the instances are flattened: rename the instance or that \
+                 item of the module",
+                self.path.join("."),
+                target.name,
             );
             self.errors.push((self.at, error));
         }
@@ -2964,6 +3137,7 @@ impl ElabCtx<'_> {
             }
             own.push('_');
         }
+        self.held_inside(target, &format!("{prefix}{own}"), &item, false);
         let origin = Origin { item, path: self.path.clone(), module: target.name.to_string() };
         self.names.insert(format!("{prefix}{own}"), origin);
         ident(&format!("{prefix}{own}"))
@@ -3005,6 +3179,26 @@ impl ElabCtx<'_> {
         param_binding: &HashMap<Name, String>,
     ) -> String {
         let target = self.tree[target_id].clone();
+        // The names of the inner scopes of the module, see `held_inside`. One that the
+        // module has itself is none of them: it is written with the name of that item of
+        // the module wherever it stands.
+        let declared = declared_names(self.tree, &target);
+        let implicit = self.implicit.get(&target_id).into_iter().flat_map(|nets| nets.keys());
+        let own: HashSet<&str> =
+            declared.iter().map(|(name, _)| name).chain(implicit).map(String::as_str).collect();
+        let inner = |names: Vec<(String, String)>| {
+            let mut inner = HashMap::new();
+            for (name, item) in names.into_iter().filter(|(name, _)| !own.contains(&**name)) {
+                inner.entry(name).or_insert(item);
+            }
+            inner
+        };
+        let inner = InnerNames {
+            module: target.name.to_string(),
+            blocks: inner(block_names(self.tree, &target)),
+            functions: inner(function_names(self.tree, &target)),
+        };
+        self.inner.push(inner);
         let mut scope = Scope::default();
         scope.given = param_binding.keys().map(|param| param.to_string()).collect();
         let mut extra_decls = Vec::new();
@@ -3428,7 +3622,7 @@ impl ElabCtx<'_> {
         // A named block of the module is an item of the instance as its variables are:
         // "each module instance and named begin-end block define a new branch of the
         // hierarchy" (Verilog-AMS 2023, 6.7). Two instances of the module are two blocks.
-        for (name, kind) in declared_names(self.tree, &target) {
+        for (name, kind) in declared {
             let is_net = matches!(kind, "net" | "bus");
             let is_port = port_names.iter().any(|port| **port == *name);
             if is_port || (is_net && scope.subst.contains_key(&name)) {
@@ -3439,6 +3633,11 @@ impl ElabCtx<'_> {
                 continue;
             }
             scope.subst.entry(name.clone()).or_insert_with(|| ident(&format!("{prefix}{name}")));
+            self.claim(&target, prefix, &name, kind);
+        }
+        // An element of an array of the instance has a name as well where the instances are
+        // flattened (`x1__arr[0]`), which an item of the module can be written with.
+        for (name, kind) in element_names(self.tree, &target) {
             self.claim(&target, prefix, &name, kind);
         }
 
@@ -3466,6 +3665,7 @@ impl ElabCtx<'_> {
         }
         out.push_str(&body);
         out.push_str(&self.implicit_declarations(target_id, prefix));
+        self.inner.pop();
         out
     }
 
@@ -3493,12 +3693,21 @@ impl ElabCtx<'_> {
         self.path_elements.clear();
         let implicit = self.implicit.get(&module_id).into_iter().flat_map(|nets| nets.keys());
         let implicit: Vec<_> = implicit.map(|name| (name.clone(), "net")).collect();
-        for (name, kind) in declared_names(self.tree, module).into_iter().chain(implicit) {
+        // with the elements of its arrays: an item of an instance can get the name of one
+        let elements = element_names(self.tree, module);
+        let names = declared_names(self.tree, module).into_iter().chain(implicit).chain(elements);
+        for (name, kind) in names {
             let origin = Origin {
                 item: format!("{kind} '{name}'"),
                 path: Vec::new(),
                 module: module.name.to_string(),
             };
+            self.names.entry(name).or_insert(origin);
+        }
+        // with the names of its named blocks: a path into an instance is written with a
+        // name of the module, and inside a block that declares it it was that of the block
+        for (name, item) in block_names(self.tree, module) {
+            let origin = Origin { item, path: Vec::new(), module: module.name.to_string() };
             self.names.entry(name).or_insert(origin);
         }
 
@@ -6177,6 +6386,687 @@ endmodule
             let given =
                 if assigned { "(1 ? 1m : 0.0)" } else { "($param_given(x1__g) ? 1m : 0.0)" };
             assert!(module_of(&out, "top").contains(given), "{inst}: {out}");
+        }
+    }
+
+    /// Modules with an array parameter, `top(a, b)` with the items `items`, and behind it a
+    /// module with an array variable and a variable `\w[1] `, and one with a parameter `\q[0] `
+    fn array_params(items: &str) -> String {
+        format!(
+            r#"`include "disciplines.vams"
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    (* type = "instance" *) parameter real arr[0:1] = '{{1.0, 2.0}} from [0:inf);
+    aliasparam coef = arr;
+    localparam integer loc[1:0] = '{{4, 2}};
+    parameter real pp = arr[1];
+    analog I(p, n) <+ (($param_given(arr) ? 50.0 : 70.0) + arr[0] + loc[1] * pp) * V(p, n);
+endmodule
+module mid(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real q[0:1] = '{{5.0, 6.0}};
+    leaf #(.coef('{{q[1], 2.0 * q[0]}})) y(p, n);
+endmodule
+module three(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    parameter real arr[0:2] = '{{1.0, 2.0, 3.0}};
+    parameter real h = 1.0;
+    analog I(p, n) <+ (g + h + arr[0] + arr[1] + arr[2]) * V(p, n);
+endmodule
+module two(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real c[0:1][0:2] = '{{'{{1.0, 2.0, 3.0}}, '{{4.0, 5.0, 6.0}}}};
+    analog I(p, n) <+ (c[0][1] + c[1][0]) * V(p, n);
+endmodule
+module scal(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real k = 2.0;
+    parameter integer n = 2;
+    parameter real arr[0:1] = '{{7.0, 8.0}};
+    {items}
+endmodule
+module vars(p, n);
+    inout p, n;
+    electrical p, n;
+    real v[0:1];
+    real \w[1] ;
+    analog begin
+        v[0] = V(p, n);
+        v[1] = 2.0 * v[0];
+        \w[1]  = 3.0 * v[1];
+        I(p, n) <+ v[0] + \w[1] ;
+    end
+endmodule
+module esc(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real \q[0]  = 3.0;
+    analog I(p, n) <+ \q[0]  * V(p, n);
+endmodule
+"#
+        )
+    }
+
+    // "It requires these arrays be initialized in their definitions and allows overriding
+    // their values, as with other parameter types." (Verilog-AMS 2023, 3.4.4) An array
+    // parameter of an instance is an array of the module that has the instance, with the
+    // name of the instance in front of its own as every other item of it has, and the
+    // assignment pattern of the instantiation is its default value. Before, it kept its
+    // name (`parameter real arr[0:1]` for each of two instances: "'arr' was already
+    // declared in this scope"), by name it was "no parameter" of its module, and by order
+    // each element took a place: the pattern was dropped without a word.
+    #[test]
+    fn an_array_parameter_of_an_instance() {
+        let out = flattened(&array_params(
+            "leaf x1(a, b);
+    leaf #('{k, arr[1]}) x2(a, b);
+    mid #(.q('{3.0, 4.0})) x3(a, b);
+    analog I(a, b) <+ (arr[0] + x1.arr[1] + x3.y.arr[0]) * V(a, b);",
+        ));
+        let top = module_of(&out, "top");
+        for text in [
+            r#"(* type = "instance" *) parameter real x1__arr[0:1] = '{1.0, 2.0} from [0:inf);"#,
+            "aliasparam x1__coef = x1__arr;",
+            "localparam integer x1__loc[1:0] = '{4, 2};",
+            "parameter real x1__pp = x1__arr[1];",
+            "analog I(a, b) <+ (($param_given(x1__arr) ? 50.0 : 70.0) + x1__arr[0] + x1__loc[1] * \
+             x1__pp) * V(a, b);",
+            // by order: the array takes one place, and the function knows that it is given
+            r#"(* type = "instance" *) parameter real x2__arr[0:1] = '{k, arr[1]} from [0:inf);"#,
+            "analog I(a, b) <+ ((1 ? 50.0 : 70.0) + x2__arr[0] + x2__loc[1] * x2__pp) * V(a, b);",
+            // through two levels, by the alias: the elements read the array of `mid`
+            "parameter real x3__q[0:1] = '{3.0, 4.0};",
+            "(* type = \"instance\" *) parameter real x3__y__arr[0:1] = '{x3__q[1], 2.0 * x3__q[0]} \
+             from [0:inf);",
+            "analog I(a, b) <+ ((1 ? 50.0 : 70.0) + x3__y__arr[0] + x3__y__loc[1] * x3__y__pp) * \
+             V(a, b);",
+            // the array of `top` itself, and the elements by a path
+            "parameter real arr[0:1] = '{7.0, 8.0};",
+            "analog I(a, b) <+ (arr[0] + x1__arr[1] + x3__y__arr[0]) * V(a, b);",
+        ] {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+        // no array of an instance under its bare name
+        assert!(!top.contains("real arr[0:1] = '{1.0, 2.0}"), "{top}");
+        assert_eq!(top.matches(" arr[0:1] = ").count(), 1, "{top}");
+    }
+
+    // "An array assigned to an instance of a module to override the default value of an
+    // array parameter shall be of the exact size of the parameter array, as determined by
+    // its declaration." (Verilog-AMS 2023, 3.4.4) An assignment pattern is the value of an
+    // array ("Parameter array assignment in an instantiation", 4.2.14) and of nothing else,
+    // and by order an array takes one place. Each is said once, at the instantiation. So is
+    // a pattern in parentheses, however many there are: for a parameter that is no array it
+    // was a type mismatch at a line of the flattened text; for an array it is no pattern.
+    #[test]
+    fn array_parameter_assignment_errors_are_reported() {
+        let size = "the array parameter 'arr' of module 'leaf' has 2 elements and is assigned";
+        let no_pattern = "is assigned a value that is not an assignment pattern (instance 'x1')";
+        let wrong = [
+            ("leaf #(.arr('{1.0})) x1(a, b);", format!("{size} 1 value (instance 'x1')")),
+            ("leaf #('{1.0, 2.0, 3.0}) x1(a, b);", format!("{size} 3 values (instance 'x1')")),
+            ("leaf #(.coef('{3{1.0}})) x1(a, b);", format!("{size} 3 values (instance 'x1')")),
+            (
+                "two #(.c('{'{1.0, 2.0, 3.0}})) x1(a, b);",
+                "the array parameter 'c' of module 'two' has 2 elements in its first range and is \
+                 assigned 1 value there (instance 'x1')"
+                    .to_owned(),
+            ),
+            (
+                "two #(.c('{'{1.0, 2.0, 3.0}, '{4.0, 5.0}})) x1(a, b);",
+                "the array parameter 'c' of module 'two' has 3 elements in its second range and is \
+                 assigned 2 values there (instance 'x1')"
+                    .to_owned(),
+            ),
+            (
+                "two #(.c('{1.0, 2.0})) x1(a, b);",
+                "a value for an element of the first range of the array parameter 'c' of module \
+                 'two' is not an assignment pattern (instance 'x1')"
+                    .to_owned(),
+            ),
+            (
+                "leaf #(.arr('{n{3.0}})) x1(a, b);",
+                "the replication count of the pattern that is assigned to the array parameter \
+                 'arr' of module 'leaf' is not a positive integer constant (instance 'x1')"
+                    .to_owned(),
+            ),
+            // a value that is no pattern: a number, an array of the module, an element of it
+            (
+                "leaf #(.arr(3.0)) x1(a, b);",
+                format!("the array parameter 'arr' of module 'leaf' {no_pattern}"),
+            ),
+            (
+                "leaf #(.arr(arr)) x1(a, b);",
+                format!("the array parameter 'arr' of module 'leaf' {no_pattern}"),
+            ),
+            (
+                "leaf #(arr[0]) x1(a, b);",
+                format!("the array parameter 'arr' of module 'leaf' {no_pattern}"),
+            ),
+            (
+                "two #(.c(3.0)) x1(a, b);",
+                format!("the array parameter 'c' of module 'two' {no_pattern}"),
+            ),
+            // by order an array takes one place
+            (
+                "three #(5.0, 6.0) x1(a, b);",
+                format!("the array parameter 'arr' of module 'three' {no_pattern}"),
+            ),
+            (
+                "three #(5.0, 6.0, 7.0, 8.0) x1(a, b);",
+                "instance 'x1' of module 'three' has 4 positional parameter override(s), but \
+                 'three' only declares 3"
+                    .to_owned(),
+            ),
+            (
+                "leaf #(1.0, 2.0) x1(a, b);",
+                format!("the array parameter 'arr' of module 'leaf' {no_pattern}"),
+            ),
+            (
+                "leaf #(1.0, 2.0, 3.0) x1(a, b);",
+                "instance 'x1' of module 'leaf' has 3 positional parameter override(s), but 'leaf' \
+                 only declares 2"
+                    .to_owned(),
+            ),
+            // a pattern for a parameter that is no array
+            (
+                "scal #(.g('{1.0, 2.0})) x1(a, b);",
+                "parameter 'g' of module 'scal' is not an array and is assigned an assignment \
+                 pattern (instance 'x1')"
+                    .to_owned(),
+            ),
+            (
+                "three #('{5.0}) x1(a, b);",
+                "parameter 'g' of module 'three' is not an array and is assigned an assignment \
+                 pattern (instance 'x1')"
+                    .to_owned(),
+            ),
+            // a pattern in parentheses: one pair and three, by name and by order
+            (
+                "scal #(.g(('{1.0, 2.0}))) x1(a, b);",
+                "parameter 'g' of module 'scal' is not an array and is assigned an assignment \
+                 pattern (instance 'x1')"
+                    .to_owned(),
+            ),
+            (
+                "scal #(.g(((('{1.0, 2.0}))))) x1(a, b);",
+                "parameter 'g' of module 'scal' is not an array and is assigned an assignment \
+                 pattern (instance 'x1')"
+                    .to_owned(),
+            ),
+            (
+                "three #(((('{5.0})))) x1(a, b);",
+                "parameter 'g' of module 'three' is not an array and is assigned an assignment \
+                 pattern (instance 'x1')"
+                    .to_owned(),
+            ),
+            (
+                "leaf #(.arr(('{3.0, 4.0}))) x1(a, b);",
+                format!("the array parameter 'arr' of module 'leaf' {no_pattern}"),
+            ),
+            (
+                "leaf #(((('{3.0, 4.0})))) x1(a, b);",
+                format!("the array parameter 'arr' of module 'leaf' {no_pattern}"),
+            ),
+            // a local array
+            (
+                "leaf #(.loc('{1, 2})) x1(a, b);",
+                "'loc' is a local parameter of module 'leaf' and cannot be set (instance 'x1')"
+                    .to_owned(),
+            ),
+        ];
+        for (inst, message) in &wrong {
+            let db = CompilationDB::new_virtual(&array_params(inst)).unwrap();
+            let (diagnostics, was_flattened) = diagnosed(&db);
+            assert!(!was_flattened, "{inst} was flattened");
+            assert_eq!(diagnostics.matches("error: ").count(), 1, "{inst}: {diagnostics}");
+            assert!(diagnostics.contains(&format!("error: {message}\n")), "{inst}: {diagnostics}");
+            assert!(diagnostics.contains("--> /root.va:43:5"), "{inst}: {diagnostics}");
+        }
+        // two instances of one statement: each is told
+        let db =
+            CompilationDB::new_virtual(&array_params("leaf #(.arr('{1.0})) x1(a, b), x2(a, b);"))
+                .unwrap();
+        let (diagnostics, was_flattened) = diagnosed(&db);
+        assert!(!was_flattened);
+        assert_eq!(diagnostics.matches("error: ").count(), 2, "{diagnostics}");
+        for instance in ["x1", "x2"] {
+            let message = format!("{size} 1 value (instance '{instance}')");
+            assert_eq!(diagnostics.matches(&message).count(), 1, "{diagnostics}");
+        }
+        // what is right, with the default value that the array of the instance has
+        let right = [
+            ("leaf #(.arr('{3.0, 4.0})) x1(a, b);", "x1__arr[0:1] = '{3.0, 4.0} from"),
+            ("leaf #('{3.0, 4.0}, 5.0) x1(a, b);", "x1__arr[0:1] = '{3.0, 4.0} from"),
+            (
+                "leaf #(.coef('{k, 2.0 * arr[1]})) x1(a, b);",
+                "x1__arr[0:1] = '{k, 2.0 * arr[1]} from",
+            ),
+            ("leaf #(.arr('{2{3.0}})) x1(a, b);", "x1__arr[0:1] = '{2{3.0}} from"),
+            ("leaf #(.arr()) x1(a, b);", "x1__arr[0:1] = '{1.0, 2.0} from"),
+            // the elements of a pattern in parentheses, and a number in parentheses
+            ("leaf #(.arr('{(3.0), ((4.0))})) x1(a, b);", "x1__arr[0:1] = '{(3.0), ((4.0))} from"),
+            ("scal #(.g(((3.0)))) x1(a, b);", "parameter real x1__g = ((3.0));"),
+            ("three #(5.0, '{7.0, 8.0, 9.0}, 6.0) x1(a, b);", "x1__arr[0:2] = '{7.0, 8.0, 9.0};"),
+            (
+                "two #(.c('{'{5.0, 6.0, 7.0}, '{8.0, 9.0, 10.0}})) x1(a, b);",
+                "x1__c[0:1][0:2] = '{'{5.0, 6.0, 7.0}, '{8.0, 9.0, 10.0}};",
+            ),
+        ];
+        for (inst, default) in right {
+            let out = flattened(&array_params(inst));
+            assert_eq!(module_of(&out, "top").matches(default).count(), 1, "{inst}: {out}");
+        }
+        let out = flattened(&array_params("leaf #('{3.0, 4.0}, 5.0) x1(a, b);"));
+        assert!(module_of(&out, "top").contains("parameter real x1__pp = 5.0;"), "{out}");
+        let out = flattened(&array_params("three #(5.0, '{7.0, 8.0, 9.0}, 6.0) x1(a, b);"));
+        assert!(module_of(&out, "top").contains("parameter real x1__g = 5.0;"), "{out}");
+        assert!(module_of(&out, "top").contains("parameter real x1__h = 6.0;"), "{out}");
+    }
+
+    // The array of an instance has the name of the instance in front of its own where the
+    // instances are flattened, and an item of the module that has the instance can have
+    // that name: it is said at the instantiation, as for a parameter that is no array, and
+    // so is an array of the module with the name that an item of an instance gets. A name
+    // `arr` of the module beside the array `arr` of an instance is no such thing. A port
+    // that is connected to the name of an array parameter is connected to no net.
+    //
+    // A name that is spelled like an element of an array of an instance where the instances
+    // are flattened (`\x1__arr[0] ` beside the array `arr` of `x1`) is refused at the
+    // instantiation as well: an element of an array is known by the name of the array and
+    // its index, so that such a name was the element (the module compiled without the
+    // parameter that the name declares), or "'x1__arr[0]' was already declared in this
+    // scope" at a line of the flattened text. For an array parameter, a local array and an
+    // array variable of the instance, through two levels, in an array of instances, with
+    // two ranges, and the other way round: a name of the instance beside an array of the
+    // module. An index outside of the range is no element.
+    #[test]
+    fn the_name_of_an_array_parameter_of_an_instance() {
+        let module_item = "where the instances are flattened: rename the instance or that item \
+                           of the module";
+        // the items of `top`, the line of them that is refused and the column of what is
+        // marked there, and the message
+        let wrong = [
+            (
+                "parameter real x1__arr = 3.0;\n    leaf x1(a, b);",
+                ("leaf x1(a, b);", 10),
+                format!(
+                    "array parameter 'arr' of instance 'x1' (module 'leaf') and parameter \
+                     'x1__arr' of module 'top' both have the name 'x1__arr' {module_item}"
+                ),
+            ),
+            (
+                "parameter real x1__g[0:1] = '{1.0, 2.0};\n    scal x1(a, b);",
+                ("scal x1(a, b);", 10),
+                format!(
+                    "parameter 'g' of instance 'x1' (module 'scal') and array parameter 'x1__g' \
+                     of module 'top' both have the name 'x1__g' {module_item}"
+                ),
+            ),
+            (
+                "leaf x1(a, b);\n    real x1__arr[0:1];",
+                ("leaf x1(a, b);", 10),
+                format!(
+                    "array parameter 'arr' of instance 'x1' (module 'leaf') and array variable \
+                     'x1__arr' of module 'top' both have the name 'x1__arr' {module_item}"
+                ),
+            ),
+            (
+                "leaf x_0(a, b);\n    leaf x[0:1](a, b);",
+                ("leaf x[0:1](a, b);", 10),
+                "array parameter 'arr' of instance 'x[0]' (module 'leaf') and array parameter \
+                 'arr' of instance 'x_0' (module 'leaf') both have the name 'x_0__arr' where the \
+                 instances are flattened: rename one of the two instances"
+                    .to_owned(),
+            ),
+            (
+                "scal x1(a, arr);",
+                ("scal x1(a, arr);", 16),
+                "'arr' is a parameter of module 'top', not a net".to_owned(),
+            ),
+            // a name that is spelled like an element
+            (
+                "parameter real \\x1__arr[0]  = 3.0;\n    leaf x1(a, b);",
+                ("leaf x1(a, b);", 10),
+                format!(
+                    "parameter 'arr[0]' of instance 'x1' (module 'leaf') and parameter \
+                     'x1__arr[0]' of module 'top' both have the name 'x1__arr[0]' {module_item}"
+                ),
+            ),
+            (
+                "leaf x1(a, b);\n    real \\x1__arr[1] ;",
+                ("leaf x1(a, b);", 10),
+                format!(
+                    "parameter 'arr[1]' of instance 'x1' (module 'leaf') and variable \
+                     'x1__arr[1]' of module 'top' both have the name 'x1__arr[1]' {module_item}"
+                ),
+            ),
+            (
+                "localparam real \\x1__loc[1]  = 3.0;\n    leaf x1(a, b);",
+                ("leaf x1(a, b);", 10),
+                format!(
+                    "parameter 'loc[1]' of instance 'x1' (module 'leaf') and parameter \
+                     'x1__loc[1]' of module 'top' both have the name 'x1__loc[1]' {module_item}"
+                ),
+            ),
+            (
+                "real \\x1__v[0] ;\n    vars x1(a, b);",
+                ("vars x1(a, b);", 10),
+                format!(
+                    "variable 'v[0]' of instance 'x1' (module 'vars') and variable 'x1__v[0]' of \
+                     module 'top' both have the name 'x1__v[0]' {module_item}"
+                ),
+            ),
+            (
+                "parameter real \\x3__y__arr[1]  = 3.0;\n    mid x3(a, b);",
+                ("mid x3(a, b);", 9),
+                format!(
+                    "parameter 'arr[1]' of instance 'x3.y' (module 'leaf') and parameter \
+                     'x3__y__arr[1]' of module 'top' both have the name 'x3__y__arr[1]' \
+                     {module_item}"
+                ),
+            ),
+            (
+                "parameter real \\x_0__arr[1]  = 3.0;\n    leaf x[0:1](a, b);",
+                ("leaf x[0:1](a, b);", 10),
+                format!(
+                    "parameter 'arr[1]' of instance 'x[0]' (module 'leaf') and parameter \
+                     'x_0__arr[1]' of module 'top' both have the name 'x_0__arr[1]' {module_item}"
+                ),
+            ),
+            (
+                "parameter real \\x1__c[1][2]  = 3.0;\n    two x1(a, b);",
+                ("two x1(a, b);", 9),
+                format!(
+                    "parameter 'c[1][2]' of instance 'x1' (module 'two') and parameter \
+                     'x1__c[1][2]' of module 'top' both have the name 'x1__c[1][2]' {module_item}"
+                ),
+            ),
+            // the other way round: the name is in the instance, the array in `top`
+            (
+                "parameter real x1__q[0:1] = '{1.0, 2.0};\n    esc x1(a, b);",
+                ("esc x1(a, b);", 9),
+                format!(
+                    "parameter 'q[0]' of instance 'x1' (module 'esc') and parameter 'x1__q[0]' \
+                     of module 'top' both have the name 'x1__q[0]' {module_item}"
+                ),
+            ),
+            (
+                "vars x1(a, b);\n    real x1__w[0:1];",
+                ("vars x1(a, b);", 10),
+                format!(
+                    "variable 'w[1]' of instance 'x1' (module 'vars') and variable 'x1__w[1]' of \
+                     module 'top' both have the name 'x1__w[1]' {module_item}"
+                ),
+            ),
+        ];
+        for (items, (at, column), message) in &wrong {
+            let source = array_params(items);
+            let error = match CompilationDB::new_virtual(&source) {
+                Ok(_) => panic!("{items} was accepted"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.starts_with(&format!("{message}\n")), "{items}: {error}");
+            assert_eq!(error.matches("-->").count(), 1, "{items}: {error}");
+            assert_eq!(error.matches("error: ").count(), 0, "{items}: {error}");
+            let line = 1 + source.lines().position(|line| line.trim() == *at).unwrap();
+            assert!(error.contains(&format!("--> /root.va:{line}:{column}\n")), "{items}: {error}");
+        }
+
+        // the names `arr` and `coef` of `top` beside those of an instance, and a name of
+        // `top` that is no element of the array of the instance: its index is outside of
+        // the range
+        let out = flattened(&array_params(
+            "real coef;\n    parameter real \\x1__arr[2]  = 3.0;\n    leaf x1(a, b);\n    analog \
+             begin\n        coef = arr[0] + \\x1__arr[2]  + x1.arr[1];\n        I(a, b) <+ coef * \
+             V(a, b);\n    end",
+        ));
+        let top = module_of(&out, "top");
+        for text in [
+            "parameter real arr[0:1] = '{7.0, 8.0};",
+            "real coef;",
+            "aliasparam x1__coef = x1__arr;",
+            "parameter real x1__arr[0:1] = '{1.0, 2.0} from [0:inf);",
+            "parameter real \\x1__arr[2]  = 3.0;",
+        ] {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+    }
+
+    // A name of a named block of the module that has the instance is refused in the same
+    // way: inside the block a path into the instance (`x1.g`, `x1.arr[0]`) is written with
+    // the name that the item of the instance has in the module, and was the item of the
+    // block (`real x1__g;`, `real \x1__arr[0] ;`). At any depth, for every kind of item
+    // that a block declares, through two levels, and whether or not the block reads a path.
+    // A variable of an analog function of the module is none: a path is refused there.
+    #[test]
+    fn the_name_of_an_item_of_a_named_block_beside_an_instance() {
+        let module_item = "where the instances are flattened: rename the instance or that item \
+                           of the module";
+        let wrong = [
+            (
+                "leaf x1(a, b);\n    analog begin : tb\n        real \\x1__arr[0] ;\n        \
+                 \\x1__arr[0]  = x1.arr[0];\n        I(a, b) <+ \\x1__arr[0]  * V(a, b);\n    end",
+                ("leaf x1(a, b);", 10),
+                format!(
+                    "parameter 'arr[0]' of instance 'x1' (module 'leaf') and variable \
+                     'x1__arr[0]' of block 'tb' of module 'top' both have the name 'x1__arr[0]' \
+                     {module_item}"
+                ),
+            ),
+            (
+                "analog begin : tb\n        begin : inner\n            parameter real x1__g = \
+                 3.0;\n            I(a, b) <+ x1__g * V(a, b);\n        end\n    end\n    scal x1(a, b);",
+                ("scal x1(a, b);", 10),
+                format!(
+                    "parameter 'g' of instance 'x1' (module 'scal') and parameter 'x1__g' of \
+                     block 'inner' of module 'top' both have the name 'x1__g' {module_item}"
+                ),
+            ),
+            (
+                "mid x3(a, b);\n    analog begin : tb\n        real x3__y__arr[0:1];\n        \
+                 x3__y__arr[0] = 1.0;\n        I(a, b) <+ x3__y__arr[0] * V(a, b);\n    end",
+                ("mid x3(a, b);", 9),
+                format!(
+                    "array parameter 'arr' of instance 'x3.y' (module 'leaf') and array variable \
+                     'x3__y__arr' of block 'tb' of module 'top' both have the name 'x3__y__arr' \
+                     {module_item}"
+                ),
+            ),
+            (
+                "scal x1(a, b);\n    analog begin : tb\n        I(a, b) <+ V(a, b);\n        begin : \
+                 x1__g\n            I(a, b) <+ V(a, b);\n        end\n    end",
+                ("scal x1(a, b);", 10),
+                format!(
+                    "parameter 'g' of instance 'x1' (module 'scal') and block 'x1__g' of block \
+                     'tb' of module 'top' both have the name 'x1__g' {module_item}"
+                ),
+            ),
+        ];
+        for (items, (at, column), message) in &wrong {
+            let source = array_params(items);
+            let error = match CompilationDB::new_virtual(&source) {
+                Ok(_) => panic!("{items} was accepted"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.starts_with(&format!("{message}\n")), "{items}: {error}");
+            assert_eq!(error.matches("-->").count(), 1, "{items}: {error}");
+            let line = 1 + source.lines().position(|line| line.trim() == *at).unwrap();
+            assert!(error.contains(&format!("--> /root.va:{line}:{column}\n")), "{items}: {error}");
+        }
+
+        // a variable of a function of `top`, and a name of a block that is no element
+        let out = flattened(&array_params(
+            "leaf x1(a, b);\n    analog function real f;\n        input x;\n        real x;\n        \
+             real \\x1__arr[0] ;\n        begin\n            \\x1__arr[0]  = x;\n            f = \
+             \\x1__arr[0] ;\n        end\n    endfunction\n    analog begin : tb\n        real \
+             \\x1__arr[2] ;\n        \\x1__arr[2]  = f(x1.arr[0]);\n        I(a, b) <+ \\x1__arr[2]  * \
+             V(a, b);\n    end",
+        ));
+        let top = module_of(&out, "top");
+        for text in ["real \\x1__arr[0] ;", "real \\x1__arr[2] ;"] {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+    }
+
+    // A name of an inner scope of the module of an INSTANCE is refused in the same way where
+    // it is the name that an item of that instance gets: the text of the instance is written
+    // with those names (`g` is `x1__g`), and inside a block or a function of the instance
+    // that declares `x1__g` it was the item of that scope. For a named block at any depth and
+    // for an analog function (its variables, its arguments, its blocks), against the items
+    // of the instance itself and, for a block, of the instances below it; at the
+    // instantiation in the module that is flattened. A function sees the parameters and the
+    // functions of its module alone.
+    #[test]
+    fn the_name_of_an_item_of_an_inner_scope_of_an_instance() {
+        let module_item = "where the instances are flattened: rename the instance or that item \
+                           of the module";
+        // the module `inner` with `items`, the module `between` with an instance `y` of it
+        // and `more`, and `top` with `inst`
+        let source = |items: &str, more: &str, inst: &str| {
+            format!(
+                r#"`include "disciplines.vams"
+module inner(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    parameter real arr[0:1] = '{{1.0, 2.0}};
+    real v;
+    {items}
+endmodule
+module between(p, n);
+    inout p, n;
+    electrical p, n;
+    inner y(p, n);
+    {more}
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    {inst}
+endmodule
+"#
+            )
+        };
+        let block = |name: &str, decl: &str| {
+            format!(
+                "analog begin : {name}\n        {decl}\n        I(p, n) <+ g * V(p, n);\n    end"
+            )
+        };
+        let function = |args: &str, decl: &str| {
+            format!(
+                "analog function real f;\n        input x{args};\n        real x;\n        {decl}\n        \
+                 f = g * x;\n    endfunction\n    analog I(p, n) <+ f(V(p, n){});",
+                if args.is_empty() { "" } else { ", 1.0" }
+            )
+        };
+        // the items of `inner`, those of `between`, the instantiation of `top` and the
+        // column of its instance, and the message
+        let wrong = [
+            (
+                block("lb", "real \\x1__arr[0] ;"),
+                String::new(),
+                ("inner x1(a, b);", 11),
+                format!(
+                    "parameter 'arr[0]' of instance 'x1' (module 'inner') and variable \
+                     'x1__arr[0]' of block 'lb' of module 'inner' both have the name 'x1__arr[0]' \
+                     {module_item}"
+                ),
+            ),
+            (
+                "analog begin : lb\n        begin : x1__v\n            I(p, n) <+ g * V(p, n);\n        \
+                 end\n    end"
+                    .to_owned(),
+                String::new(),
+                ("inner x1(a, b);", 11),
+                format!(
+                    "variable 'v' of instance 'x1' (module 'inner') and block 'x1__v' of block \
+                     'lb' of module 'inner' both have the name 'x1__v' {module_item}"
+                ),
+            ),
+            (
+                function(", x3__y__g", "real x3__y__g;"),
+                String::new(),
+                ("between x3(a, b);", 13),
+                format!(
+                    "parameter 'g' of instance 'x3.y' (module 'inner') and argument 'x3__y__g' of \
+                     function 'f' of module 'inner' both have the name 'x3__y__g' {module_item}"
+                ),
+            ),
+            (
+                function("", "real x_1__arr[0:1];"),
+                String::new(),
+                ("inner x[0:1](a, b);", 11),
+                format!(
+                    "array parameter 'arr' of instance 'x[1]' (module 'inner') and array variable \
+                     'x_1__arr' of function 'f' of module 'inner' both have the name 'x_1__arr' \
+                     {module_item}"
+                ),
+            ),
+            (
+                "analog I(p, n) <+ g * V(p, n);".to_owned(),
+                block("mb", "parameter real x3__y__g = 3.0;").replace("g *", "x3__y__g *"),
+                ("between x3(a, b);", 13),
+                format!(
+                    "parameter 'g' of instance 'x3.y' (module 'inner') and parameter 'x3__y__g' \
+                     of block 'mb' of module 'between' both have the name 'x3__y__g' {module_item}"
+                ),
+            ),
+        ];
+        for (items, more, (inst, column), message) in &wrong {
+            let source = source(items, more, inst);
+            let error = match CompilationDB::new_virtual(&source) {
+                Ok(_) => panic!("{items} {more} was accepted"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.starts_with(&format!("{message}\n")), "{items}: {error}");
+            assert_eq!(error.matches("-->").count(), 1, "{items}: {error}");
+            assert_eq!(error.matches("error: ").count(), 0, "{items}: {error}");
+            let line = 1 + source.lines().position(|line| line.trim() == *inst).unwrap();
+            assert!(error.contains(&format!("--> /root.va:{line}:{column}\n")), "{items}: {error}");
+        }
+
+        // What stays: the same module under another instance name, a variable of a function
+        // with the flat name of a variable of its module (a function does not see it), a
+        // function of the module between (a path is refused in a function), and a name that
+        // the module of the instance has itself: the two are renamed together.
+        // (the items of `inner`, those of `between`, the instantiation of `top`, and a
+        // declaration of the flattened `top` with the number of times that it is there)
+        let accepted = [
+            (block("lb", "real x1__g;"), String::new(), "inner x2(a, b);", "real x1__g;", 1),
+            // the variable `v` of the module and that of the function
+            (function("", "real x1__v;"), String::new(), "inner x1(a, b);", "real x1__v;", 2),
+            (
+                "analog I(p, n) <+ g * V(p, n);".to_owned(),
+                function("", "real x3__y__g;").replace("g * x", "x3__y__g * x"),
+                "between x3(a, b);",
+                "real x3__y__g;",
+                1,
+            ),
+            (
+                format!("parameter real x1__g = 5.0;\n    {}", block("lb", "real x1__g;")),
+                String::new(),
+                "inner x1(a, b);",
+                "real x1__x1__g;",
+                1,
+            ),
+        ];
+        for (items, more, inst, text, count) in &accepted {
+            let out = flattened(&source(items, more, inst));
+            let top = module_of(&out, "top");
+            assert_eq!(top.matches(text).count(), *count, "{text}: {top}");
         }
     }
 

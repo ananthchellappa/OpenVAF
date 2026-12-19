@@ -4,7 +4,7 @@ pub use basedb::{BaseDB, FileId};
 use hir_def::body::{GenvarDiagnosticWrapped, JumpDiagnosticWrapped};
 use hir_def::db::HirDefDB;
 use hir_def::item_tree::diagnostics::ItemTreeDiagnosticWrapped;
-use hir_def::nameres::diagnostics::DefDiagnosticWrapped;
+use hir_def::nameres::diagnostics::{DefDiagnostic, DefDiagnosticWrapped};
 use hir_def::nameres::{DefMap, LocalScopeId, ScopeDefItem, ScopeOrigin};
 use hir_def::DefWithBodyId;
 use hir_ty::diagnostics::InferenceDiagnosticWrapped;
@@ -49,9 +49,14 @@ pub(crate) fn collect(db: &CompilationDB, root_file: FileId, sink: &mut impl Dia
     }
 
     // AST -> HIR lowering of modules
-    collect_def_map(db, &def_map, root_file, &parse, &sm, &ast_id_map, sink);
+    let flat = root_file != db.source_file();
+    collect_def_map(db, &def_map, root_file, &parse, &sm, &ast_id_map, sink, flat);
     let root_scope = def_map.root();
     for child in def_map[root_scope].children.values() {
+        // the names of this module alone: what is wrong in another module of the file is said
+        let mut held = Held { names: Vec::new(), flat };
+        held.add(db, &def_map, *child);
+        let held = &held;
         if let ScopeOrigin::Module(module) = def_map[*child].origin {
             collect_body_diagnostcs(
                 db,
@@ -61,6 +66,7 @@ pub(crate) fn collect(db: &CompilationDB, root_file: FileId, sink: &mut impl Dia
                 &sm,
                 root_file,
                 &ast_id_map,
+                held,
             );
             collect_body_diagnostcs(
                 db,
@@ -70,10 +76,66 @@ pub(crate) fn collect(db: &CompilationDB, root_file: FileId, sink: &mut impl Dia
                 &sm,
                 root_file,
                 &ast_id_map,
+                held,
             )
         }
 
-        collect_scope(db, &def_map, &parse, &sm, &ast_id_map, root_file, sink, *child)
+        collect_scope(db, &def_map, &parse, &sm, &ast_id_map, root_file, sink, *child, held)
+    }
+}
+
+/// The names of a module that a declaration has and an element of an array as well
+/// ([`DefDiagnostic::ElementName`]). The declaration has the error; the name is one of the
+/// two wherever it is written, so that a piece of text with it can be wrong for that alone
+/// (a net where a value is read, a parameter that is assigned): an error of a body of that
+/// module which marks such a piece is held back. One that is wrong by itself is among
+/// them, and is reported once the name is another one.
+struct Held {
+    names: Vec<String>,
+    /// Whether the file is the flattened text, see [`of_flat_text`]
+    flat: bool,
+}
+
+impl Held {
+    /// The names of `def_map` that `scope` declares, and those of the functions and the
+    /// named blocks of `scope`
+    fn add(&mut self, db: &CompilationDB, def_map: &DefMap, scope: LocalScopeId) {
+        let own = |item: &ScopeDefItem| def_map[scope].declarations.values().any(|def| def == item);
+        for diag in def_map.diagnostics.iter().filter(|diag| !of_flat_text(diag, self.flat)) {
+            if let DefDiagnostic::ElementName { decl, elem, name, .. } = diag {
+                if own(decl) || own(elem) {
+                    self.names.push(name.to_string())
+                }
+            }
+        }
+        for def in def_map[scope].declarations.values() {
+            let inner = match def {
+                ScopeDefItem::FunctionId(fun) => Some(db.function_def_map(*fun)),
+                ScopeDefItem::BlockId(block) => db.block_def_map(*block),
+                _ => None,
+            };
+            if let Some(inner) = inner {
+                self.add(db, &inner, inner.entry())
+            }
+        }
+    }
+
+    /// Whether `report` is an error that marks a piece of text with one of the names
+    fn holds(&self, report: &Report, db: &dyn BaseDB) -> bool {
+        let marks = |label: &Label| {
+            let Ok(text) = db.file_text(label.file_id) else { return false };
+            let marked: String = text
+                .get(label.range.clone())
+                .map_or(String::new(), |text| text.split_whitespace().collect());
+            self.names.iter().any(|name| {
+                marked.match_indices(&**name).any(|(at, _)| {
+                    let before = marked[..at].chars().next_back();
+                    !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+                })
+            })
+        };
+        report.severity == Severity::Error
+            && report.labels.iter().any(|label| label.style == LabelStyle::Primary && marks(label))
     }
 }
 
@@ -88,6 +150,7 @@ fn collect_scope(
     root_file: FileId,
     dst: &mut impl DiagnosticSink,
     scope: LocalScopeId,
+    held: &Held,
 ) {
     for def in def_map[scope].declarations.values() {
         if let Ok(def) = (*def).try_into() {
@@ -102,7 +165,7 @@ fn collect_scope(
                 _ => false,
             };
             if !repeated {
-                collect_body_diagnostcs(db, dst, def, parse, sm, root_file, ast_id_map);
+                collect_body_diagnostcs(db, dst, def, parse, sm, root_file, ast_id_map, held);
             }
         }
 
@@ -118,11 +181,24 @@ fn collect_scope(
             _ => continue,
         };
 
-        collect_scope(db, &def_map, parse, sm, ast_id_map, root_file, dst, def_map.entry());
-        collect_def_map(db, &def_map, root_file, parse, sm, ast_id_map, dst);
+        collect_scope(db, &def_map, parse, sm, ast_id_map, root_file, dst, def_map.entry(), held);
+        collect_def_map(db, &def_map, root_file, parse, sm, ast_id_map, dst, held.flat);
     }
 }
 
+/// Whether `diag` is one that the flattened text (`flat`) alone has: a name and an array
+/// of two scopes, of which the inner one sees the outer one. The file as it was written
+/// has no such pair, a file with an error is not flattened. The two are an item of an
+/// instance and a name that a function of the module above or a block of another instance
+/// declares: no path into the instance can be written there, and the name is found in its
+/// own scope as before. A named block of the module above is where a path can be written,
+/// and the flattening has refused the name in it, as it has refused a name of a block or
+/// of a function of an instance that an item of that instance gets.
+fn of_flat_text(diag: &DefDiagnostic, flat: bool) -> bool {
+    flat && matches!(diag, DefDiagnostic::ElementName { scopes: Some(_), .. })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn collect_def_map(
     db: &dyn HirDatabase,
     def_map: &DefMap,
@@ -131,13 +207,18 @@ fn collect_def_map(
     sm: &SourceMap,
     ast_id_map: &AstIdMap,
     dst: &mut impl DiagnosticSink,
+    flat: bool,
 ) {
     for diag in &def_map.diagnostics {
+        if of_flat_text(diag, flat) {
+            continue;
+        }
         let diag = DefDiagnosticWrapped { db: db.upcast(), diag, parse, sm, ast_id_map };
         dst.add_diagnostic(&diag, root_file, db.upcast())
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_body_diagnostcs(
     db: &dyn HirDatabase,
     dst: &mut impl DiagnosticSink,
@@ -146,6 +227,7 @@ fn collect_body_diagnostcs(
     sm: &SourceMap,
     root_file: FileId,
     ast_id_map: &AstIdMap,
+    held: &Held,
 ) {
     let body_sm = db.body_source_map(def);
     let def_db: &dyn HirDefDB = db.upcast();
@@ -167,11 +249,12 @@ fn collect_body_diagnostcs(
     // a piece of it is found in every pass and reported once.
     let mut reported: Vec<Report> = Vec::new();
     let mut add_diagnostic = |diag: &dyn Diagnostic| {
-        if !body_sm.unrolled {
+        if !body_sm.unrolled && held.names.is_empty() {
             return dst.add_diagnostic(diag, root_file, base_db);
         }
         if let Some(report) = diag.to_report(root_file, base_db) {
-            if !reported.contains(&report) {
+            let repeated = body_sm.unrolled && reported.contains(&report);
+            if !repeated && !held.holds(&report, base_db) {
                 reported.push(report.clone());
                 dst.add_report(report)
             }

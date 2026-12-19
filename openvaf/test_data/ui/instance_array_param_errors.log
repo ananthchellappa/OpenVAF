@@ -1,0 +1,198 @@
+error: the array parameter 'arr' of module 'leaf' has 2 elements and is assigned 1 value (instance 'e1')
+   --> /instance_array_param_errors.va:76:5
+   |
+76 |     leaf #(.arr('{1.0})) e1(a, b); // error: the array parameter 'arr' of module 'leaf' has 2 elements and is assigned 1 value (instance 'e1')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values
+   |
+   = help: "An array assigned to an instance of a module to override the default value of an array parameter shall be of the exact size of the parameter array, as determined by its declaration." (Verilog-AMS 2023, 3.4.4)
+
+error: the array parameter 'arr' of module 'leaf' has 2 elements and is assigned 3 values (instance 'e2')
+   --> /instance_array_param_errors.va:77:5
+   |
+77 |     leaf #('{1.0, 2.0, 3.0}) e2(a, b); // error: the array parameter 'arr' of module 'leaf' has 2 elements and is assigned 3 values (instance 'e2')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values
+   |
+   = help: "An array assigned to an instance of a module to override the default value of an array parameter shall be of the exact size of the parameter array, as determined by its declaration." (Verilog-AMS 2023, 3.4.4)
+
+error: the array parameter 'arr' of module 'leaf' has 2 elements and is assigned 3 values (instance 'e3')
+   --> /instance_array_param_errors.va:78:5
+   |
+78 |     leaf #(.coef('{3{1.0}})) e3(a, b); // error: the array parameter 'arr' of module 'leaf' has 2 elements and is assigned 3 values (instance 'e3')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values
+   |
+   = help: "An array assigned to an instance of a module to override the default value of an array parameter shall be of the exact size of the parameter array, as determined by its declaration." (Verilog-AMS 2023, 3.4.4)
+
+error: the array parameter 'c' of module 'two' has 2 elements in its first range and is assigned 1 value there (instance 'e4')
+   --> /instance_array_param_errors.va:79:5
+   |
+79 |     two #(.c('{'{1.0, 2.0, 3.0}})) e4(a, b); // error: the array parameter 'c' of module 'two' has 2 elements in its first range and is assigned 1 value there (instance 'e4')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 2 values for the first range
+   |
+   = help: "An array assigned to an instance of a module to override the default value of an array parameter shall be of the exact size of the parameter array, as determined by its declaration." (Verilog-AMS 2023, 3.4.4)
+
+error: the array parameter 'c' of module 'two' has 3 elements in its second range and is assigned 2 values there (instance 'e5')
+   --> /instance_array_param_errors.va:80:5
+   |
+80 |     two #(.c('{'{1.0, 2.0, 3.0}, '{4.0, 5.0}})) e5(a, b); // error: the array parameter 'c' of module 'two' has 3 elements in its second range and is assigned 2 values there (instance 'e5')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected 3 values for the second range
+   |
+   = help: "An array assigned to an instance of a module to override the default value of an array parameter shall be of the exact size of the parameter array, as determined by its declaration." (Verilog-AMS 2023, 3.4.4)
+
+error: a value for an element of the first range of the array parameter 'c' of module 'two' is not an assignment pattern (instance 'e6')
+   --> /instance_array_param_errors.va:81:5
+   |
+81 |     two #(.c('{1.0, 2.0})) e6(a, b); // error: a value for an element of the first range of the array parameter 'c' of module 'two' is not an assignment pattern (instance 'e6')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 3 values for the second range
+   |
+   = help: an array parameter with more than one range is assigned a pattern of patterns, one for each element of its first range: `leaf #(.c('{'{1.0, 2.0}, '{3.0, 4.0}})) x1(a, b);`
+
+error: the replication count of the pattern that is assigned to the array parameter 'arr' of module 'leaf' is not a positive integer constant (instance 'e7')
+   --> /instance_array_param_errors.va:83:5
+   |
+83 |     leaf #(.arr('{n{3.0}})) e7(a, b); // error: the replication count of the pattern that is assigned to the array parameter 'arr' of module 'leaf' is not a positive integer constant (instance 'e7')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ '{count{...}} with such a count
+   |
+   = help: the number of values of a pattern is fixed when the module is compiled: the count is made of integer literals and integer operators; a macro can set it (`define, or -D on the command line), a parameter cannot
+
+error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e8')
+   --> /instance_array_param_errors.va:86:5
+   |
+86 |     leaf #(.arr(3.0)) e8(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e8')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 values
+   |
+   = help: an array parameter of an instance is assigned an assignment pattern with one value per element, `leaf #(.arr('{1.0, 2.0})) x1(a, b);`; an array of the module that has the instance is written element by element, `'{parr[0], parr[1]}`
+
+error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e9')
+   --> /instance_array_param_errors.va:87:5
+   |
+87 |     leaf #(.arr(parr)) e9(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e9')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 values
+   |
+   = help: an array parameter of an instance is assigned an assignment pattern with one value per element, `leaf #(.arr('{1.0, 2.0})) x1(a, b);`; an array of the module that has the instance is written element by element, `'{parr[0], parr[1]}`
+
+error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e10')
+   --> /instance_array_param_errors.va:88:5
+   |
+88 |     leaf #(parr[0]) e10(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e10')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 values
+   |
+   = help: an array parameter of an instance is assigned an assignment pattern with one value per element, `leaf #(.arr('{1.0, 2.0})) x1(a, b);`; an array of the module that has the instance is written element by element, `'{parr[0], parr[1]}`
+
+error: the array parameter 'c' of module 'two' is assigned a value that is not an assignment pattern (instance 'e11')
+   --> /instance_array_param_errors.va:89:5
+   |
+89 |     two #(.c(3.0)) e11(a, b); // error: the array parameter 'c' of module 'two' is assigned a value that is not an assignment pattern (instance 'e11')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 patterns
+   |
+   = help: an array parameter of an instance is assigned an assignment pattern with one value per element, `leaf #(.arr('{1.0, 2.0})) x1(a, b);`; an array of the module that has the instance is written element by element, `'{parr[0], parr[1]}`
+
+error: the array parameter 'arr' of module 'three' is assigned a value that is not an assignment pattern (instance 'e12')
+   --> /instance_array_param_errors.va:91:5
+   |
+91 |     three #(5.0, 6.0) e12(a, b); // error: the array parameter 'arr' of module 'three' is assigned a value that is not an assignment pattern (instance 'e12')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 3 values
+   |
+   = help: an array parameter of an instance is assigned an assignment pattern with one value per element, `leaf #(.arr('{1.0, 2.0})) x1(a, b);`; an array of the module that has the instance is written element by element, `'{parr[0], parr[1]}`
+
+error: instance 'e13' of module 'three' has 4 positional parameter override(s), but 'three' only declares 3
+   --> /instance_array_param_errors.va:92:5
+   |
+92 |     three #(5.0, 6.0, 7.0, 8.0) e13(a, b); // error: instance 'e13' of module 'three' has 4 positional parameter override(s), but 'three' only declares 3
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ too many positional parameter overrides
+
+error: instance 'e14' of module 'leaf' has 2 positional parameter override(s), but 'leaf' only declares 1
+   --> /instance_array_param_errors.va:93:5
+   |
+93 |     leaf #(1.0, 2.0) e14(a, b); // error: instance 'e14' of module 'leaf' has 2 positional parameter override(s), but 'leaf' only declares 1
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ too many positional parameter overrides
+
+error: parameter 'g' of module 'scal' is not an array and is assigned an assignment pattern (instance 'e15')
+   --> /instance_array_param_errors.va:95:5
+   |
+95 |     scal #(.g('{1.0, 2.0})) e15(a, b); // error: parameter 'g' of module 'scal' is not an array and is assigned an assignment pattern (instance 'e15')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected one value
+
+error: parameter 'g' of module 'three' is not an array and is assigned an assignment pattern (instance 'e16')
+   --> /instance_array_param_errors.va:96:5
+   |
+96 |     three #('{5.0}) e16(a, b); // error: parameter 'g' of module 'three' is not an array and is assigned an assignment pattern (instance 'e16')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ expected one value
+
+error: 'arr' is a local parameter of module 'loc' and cannot be set (instance 'e17')
+   --> /instance_array_param_errors.va:98:5
+   |
+98 |     loc #(.arr('{3.0, 4.0})) e17(a, b); // error: 'arr' is a local parameter of module 'loc' and cannot be set (instance 'e17')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the value of 'arr' is that of its declaration
+
+error: instance 'e18' of module 'loc' has 2 positional parameter override(s), but 'loc' only declares 1
+   --> /instance_array_param_errors.va:99:5
+   |
+99 |     loc #(5.0, '{3.0, 4.0}) e18(a, b); // error: instance 'e18' of module 'loc' has 2 positional parameter override(s), but 'loc' only declares 1
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ too many positional parameter overrides
+
+error: parameter 'g' of module 'scal' is not an array and is assigned an assignment pattern (instance 'e19')
+    --> /instance_array_param_errors.va:107:5
+    |
+107 |     scal #(.g(('{1.0, 2.0}))) e19(a, b); // error: parameter 'g' of module 'scal' is not an array and is assigned an assignment pattern (instance 'e19')
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected one value
+
+error: parameter 'g' of module 'three' is not an array and is assigned an assignment pattern (instance 'e20')
+    --> /instance_array_param_errors.va:108:5
+    |
+108 |     three #(((('{5.0})))) e20(a, b); // error: parameter 'g' of module 'three' is not an array and is assigned an assignment pattern (instance 'e20')
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected one value
+
+error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e21')
+    --> /instance_array_param_errors.va:109:5
+    |
+109 |     leaf #(.arr(('{3.0, 4.0}))) e21(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e21')
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 values
+    |
+    = help: an array parameter of an instance is assigned an assignment pattern with one value per element, `leaf #(.arr('{1.0, 2.0})) x1(a, b);`; an array of the module that has the instance is written element by element, `'{parr[0], parr[1]}`
+
+error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e22')
+    --> /instance_array_param_errors.va:110:5
+    |
+110 |     leaf #(((('{3.0, 4.0})))) e22(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e22')
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 values
+    |
+    = help: an array parameter of an instance is assigned an assignment pattern with one value per element, `leaf #(.arr('{1.0, 2.0})) x1(a, b);`; an array of the module that has the instance is written element by element, `'{parr[0], parr[1]}`
+
+error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e23')
+    --> /instance_array_param_errors.va:111:5
+    |
+111 |     leaf #(.arr(('{1.0}))) e23(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e23')
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 values
+    |
+    = help: an array parameter of an instance is assigned an assignment pattern with one value per element, `leaf #(.arr('{1.0, 2.0})) x1(a, b);`; an array of the module that has the instance is written element by element, `'{parr[0], parr[1]}`
+
+error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e24')
+    --> /instance_array_param_errors.va:112:5
+    |
+112 |     leaf #(.arr((3.0))) e24(a, b); // error: the array parameter 'arr' of module 'leaf' is assigned a value that is not an assignment pattern (instance 'e24')
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected '{...} with 2 values
+    |
+    = help: an array parameter of an instance is assigned an assignment pattern with one value per element, `leaf #(.arr('{1.0, 2.0})) x1(a, b);`; an array of the module that has the instance is written element by element, `'{parr[0], parr[1]}`
+
+error: 'arr[2]' was not found in 'ok1'
+    --> /instance_array_param_errors.va:101:23
+    |
+101 |     analog I(a, b) <+ ok1.arr[2] * V(a, b); // error: 'arr[2]' was not found in 'ok1'
+    |                       ^^^^^^^^^^ not found
+
+error: bus bit-select index must be a constant
+    --> /instance_array_param_errors.va:102:23
+    |
+102 |     analog I(a, b) <+ ok1.arr[n] * V(a, b); // error: bus bit-select index must be a constant
+    |                       ^^^^^^^^^^ non-constant bit-select index
+    |
+    = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+
+error: bus bit-select index must be a constant
+    --> /instance_array_param_errors.va:121:20
+    |
+121 |         I(a, b) <+ ok1.arr[j] * V(a, b); // error: bus bit-select index must be a constant
+    |                    ^^^^^^^^^^ non-constant bit-select index
+    |
+    = help: the index is made of integer literals, integer operators and genvars: it is known when the module is compiled
+

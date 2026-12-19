@@ -1,0 +1,101 @@
+`include "disciplines.vams"
+
+// A name that is spelled like a bit of a bus, like an element of a vector branch or like one
+// of an array of instances. A bit of a bus, an element of a vector branch and one of an
+// array of instances are declared under the name with the index (`arr[0]`), as an element of
+// an array variable is, and a declaration with that name beside them was an error before the
+// one beside an array variable or an array parameter became one
+// (array_element_name_errors.va): "'arr[0]' was already declared in this scope" at the
+// declaration that comes second, and "multiple discipline declarations" for a net beside a
+// bus. All of that stays as it was.
+// (An argument of an analog function with the name of an element of an array of the function
+// is in array_element_name_scopes.va.)
+// A line that ends in a comment `error: <message>` gets exactly one error with that message,
+// and no other line gets one (test `annotated` in hir/tests/data_tests.rs).
+
+module sub(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real g = 1.0;
+    analog I(a, b) <+ g * V(a, b);
+endmodule
+
+module bus_parameter_nf(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real \arr[0]  = 3.0;
+    electrical [0:1] arr; // error: 'arr[0]' was already declared in this scope
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module bus_parameter_af(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:1] arr;
+    parameter real \arr[0]  = 3.0; // error: 'arr[0]' was already declared in this scope
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module bus_net_nf(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical \arr[0] ;
+    electrical [0:1] arr; // error: multiple discipline declarations for net 'arr[0]'
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module bus_net_af(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:1] arr;
+    electrical \arr[0] ; // error: multiple discipline declarations for net 'arr[0]'
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module vector_branch_parameter_nf(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:1] w, u;
+    parameter real \arr[0]  = 3.0;
+    branch (w, u) arr; // error: 'arr[0]' was already declared in this scope
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module vector_branch_parameter_af(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:1] w, u;
+    branch (w, u) arr;
+    parameter real \arr[0]  = 3.0; // error: 'arr[0]' was already declared in this scope
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module vector_branch_branch_nf(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:1] w, u;
+    branch (a, b) \arr[0] ;
+    branch (w, u) arr; // error: 'arr[0]' was already declared in this scope
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module instances_parameter_nf(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real \arr[0]  = 3.0;
+    sub arr[0:1](a, b); // error: 'arr[0]' was already declared in this scope
+endmodule
+
+module instances_parameter_af(a, b);
+    inout a, b;
+    electrical a, b;
+    sub arr[0:1](a, b);
+    parameter real \arr[0]  = 3.0; // error: 'arr[0]' was already declared in this scope
+endmodule
+
+module instances_instance_af(a, b);
+    inout a, b;
+    electrical a, b;
+    sub arr[0:1](a, b);
+    sub \arr[0] (a, b); // error: 'arr[0]' was already declared in this scope
+endmodule

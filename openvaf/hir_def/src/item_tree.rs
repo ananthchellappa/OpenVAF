@@ -839,6 +839,20 @@ pub struct Param {
     pub elem: Option<ArrayElem>,
 }
 
+impl Param {
+    /// The name that the declaration of the parameter has, once for each declaration: the
+    /// name of a parameter that is no array, and the name of the array for the element at
+    /// its left bound. `None` for the other elements of an array. An array is one parameter
+    /// to an instantiation (Verilog-AMS 2023, 3.4.4), which gives all of its values or none.
+    pub fn declared_name(&self) -> Option<&Name> {
+        match &self.elem {
+            None => Some(&self.name),
+            Some(elem) if elem.pos == 0 => Some(&elem.array),
+            Some(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Eq, PartialEq, Clone, Hash)]
 pub struct AliasParam {
     pub name: Name,

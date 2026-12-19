@@ -1,0 +1,530 @@
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   --> /array_element_name_errors.va:34:20
+   |
+34 |     parameter real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   |                    ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+35 |     parameter real arr[0:1] = '{1.0, 2.0};
+   |                    ---------------------- the array 'arr' is declared here
+   |
+   = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   --> /array_element_name_errors.va:43:20
+   |
+42 |     parameter real arr[0:1] = '{1.0, 2.0};
+   |                    ---------------------- the array 'arr' is declared here
+43 |     parameter real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   |                    ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+   |
+   = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   --> /array_element_name_errors.va:50:21
+   |
+50 |     localparam real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   |                     ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+51 |     parameter real arr[0:1] = '{1.0, 2.0};
+   |                    ---------------------- the array 'arr' is declared here
+   |
+   = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   --> /array_element_name_errors.va:59:21
+   |
+58 |     parameter real arr[0:1] = '{1.0, 2.0};
+   |                    ---------------------- the array 'arr' is declared here
+59 |     localparam real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   |                     ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+   |
+   = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   --> /array_element_name_errors.va:66:10
+   |
+66 |     real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   |          ^^^^^^^ spelled like an element of 'arr'
+67 |     parameter real arr[0:1] = '{1.0, 2.0};
+   |                    ---------------------- the array 'arr' is declared here
+   |
+   = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   --> /array_element_name_errors.va:78:10
+   |
+77 |     parameter real arr[0:1] = '{1.0, 2.0};
+   |                    ---------------------- the array 'arr' is declared here
+78 |     real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   |          ^^^^^^^ spelled like an element of 'arr'
+   |
+   = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   --> /array_element_name_errors.va:88:5
+   |
+88 |     electrical \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   |     ^^^^^^^^^^^^^^^^^^^^ spelled like an element of 'arr'
+89 |     parameter real arr[0:1] = '{1.0, 2.0};
+   |                    ---------------------- the array 'arr' is declared here
+   |
+   = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   --> /array_element_name_errors.va:97:5
+   |
+96 |     parameter real arr[0:1] = '{1.0, 2.0};
+   |                    ---------------------- the array 'arr' is declared here
+97 |     electrical \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+   |     ^^^^^^^^^^^^^^^^^^^^ spelled like an element of 'arr'
+   |
+   = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:104:19
+    |
+104 |     branch (a, b) \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                   ^^^^^^^ spelled like an element of 'arr'
+105 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:113:19
+    |
+112 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+113 |     branch (a, b) \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                   ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:120:20
+    |
+120 |     analog begin : \arr[0]  I(a, b) <+ 300.0 * V(a, b); end // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                    ^^^^^^^ spelled like an element of 'arr'
+121 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:129:20
+    |
+128 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+129 |     analog begin : \arr[0]  I(a, b) <+ 300.0 * V(a, b); end // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                    ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:136:26
+    |
+136 |     analog function real \arr[0] ; input x; real x; begin \arr[0]  = 3.0 * x; end endfunction // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                          ^^^^^^^ spelled like an element of 'arr'
+137 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:145:26
+    |
+144 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+145 |     analog function real \arr[0] ; input x; real x; begin \arr[0]  = 3.0 * x; end endfunction // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                          ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:152:9
+    |
+152 |     sub \arr[0] (a, b); // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |         ^^^^^^^ spelled like an element of 'arr'
+153 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:161:9
+    |
+160 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+161 |     sub \arr[0] (a, b); // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |         ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:169:5
+    |
+169 |     aliasparam \arr[0]  = h; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^ spelled like an element of 'arr'
+170 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:179:5
+    |
+178 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+179 |     aliasparam \arr[0]  = h; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:186:12
+    |
+186 |     genvar \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |            ^^^^^^^ spelled like an element of 'arr'
+187 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:195:12
+    |
+194 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+195 |     genvar \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |            ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:202:11
+    |
+202 |     event \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |           ^^^^^^^ spelled like an element of 'arr'
+203 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:211:11
+    |
+210 |     parameter real arr[0:1] = '{1.0, 2.0};
+    |                    ---------------------- the array 'arr' is declared here
+211 |     event \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |           ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:218:20
+    |
+218 |     parameter real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                    ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+219 |     localparam real arr[0:1] = '{1.0, 2.0};
+    |                     ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:227:10
+    |
+226 |     localparam real arr[0:1] = '{1.0, 2.0};
+    |                     ---------------------- the array 'arr' is declared here
+227 |     real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |          ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:237:20
+    |
+237 |     parameter real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                    ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+238 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:248:10
+    |
+248 |     real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |          ^^^^^^^ spelled like an element of 'arr'
+249 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:261:10
+    |
+260 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+261 |     real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |          ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:272:5
+    |
+272 |     electrical \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |     ^^^^^^^^^^^^^^^^^^^^ spelled like an element of 'arr'
+273 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:284:19
+    |
+283 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+284 |     branch (a, b) \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                   ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:294:20
+    |
+294 |     analog begin : \arr[0]  I(a, b) <+ 300.0 * V(a, b); end // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                    ^^^^^^^ spelled like an element of 'arr'
+295 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:306:26
+    |
+305 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+306 |     analog function real \arr[0] ; input x; real x; begin \arr[0]  = 3.0 * x; end endfunction // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                          ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:316:9
+    |
+316 |     sub \arr[0] (a, b); // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |         ^^^^^^^ spelled like an element of 'arr'
+317 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:328:5
+    |
+328 |     aliasparam \arr[0]  = h; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^ spelled like an element of 'arr'
+329 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:339:12
+    |
+339 |     genvar \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |            ^^^^^^^ spelled like an element of 'arr'
+340 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:351:11
+    |
+350 |     real arr[0:1];
+    |          -------- the array 'arr' is declared here
+351 |     event \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |           ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0][1]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:361:20
+    |
+361 |     parameter real \arr[0][1]  = 5.0; // error: the name 'arr[0][1]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                    ^^^^^^^^^^^^^^^^^ spelled like an element of 'arr'
+362 |     parameter real arr[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}};
+    |                    ------------------------------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0][1]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0][1]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:370:20
+    |
+369 |     parameter real arr[0:1][0:1] = '{'{1.0, 2.0}, '{3.0, 4.0}};
+    |                    ------------------------------------------- the array 'arr' is declared here
+370 |     parameter real \arr[0][1]  = 5.0; // error: the name 'arr[0][1]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                    ^^^^^^^^^^^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0][1]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0][1]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:377:10
+    |
+377 |     real \arr[0][1] ; // error: the name 'arr[0][1]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |          ^^^^^^^^^^ spelled like an element of 'arr'
+378 |     real arr[0:1][0:1];
+    |          ------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0][1]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:389:20
+    |
+389 |     parameter real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                    ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+390 |     parameter real arr[1:0] = '{2.0, 1.0};
+    |                    ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[-1]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:397:20
+    |
+397 |     parameter real \arr[-1]  = 3.0; // error: the name 'arr[-1]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                    ^^^^^^^^^^^^^^^ spelled like an element of 'arr'
+398 |     parameter real arr[-1:0] = '{1.0, 2.0};
+    |                    ----------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[-1]'), which this name is as well: rename it or the array
+
+error: the name 'n[1]' is spelled like an element of the array 'n', which is declared in the same scope
+    --> /array_element_name_errors.va:406:23
+    |
+405 |     parameter integer n[0:1] = '{1, 2};
+    |                       ---------------- the array 'n' is declared here
+406 |     parameter integer \n[1]  = 3; // error: the name 'n[1]' is spelled like an element of the array 'n', which is declared in the same scope
+    |                       ^^^^^^^^^^ spelled like an element of 'n'
+    |
+    = help: an element of an array is known by the name of the array and its index ('n[1]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:414:14
+    |
+414 |         real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |              ^^^^^^^ spelled like an element of 'arr'
+415 |         real arr[0:1];
+    |              -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:427:14
+    |
+426 |         real arr[0:1];
+    |              -------- the array 'arr' is declared here
+427 |         real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |              ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:438:24
+    |
+438 |         parameter real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                        ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+439 |         real arr[0:1];
+    |              -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:450:17
+    |
+449 |         real arr[0:1];
+    |              -------- the array 'arr' is declared here
+450 |         begin : \arr[0]  I(a, b) <+ V(a, b); end // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                 ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:458:24
+    |
+458 |         parameter real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                        ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+459 |         parameter real arr[0:1] = '{1.0, 2.0};
+    |                        ---------------------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:470:14
+    |
+470 |         real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |              ^^^^^^^ spelled like an element of 'arr'
+471 |         real arr[0:1];
+    |              -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:488:14
+    |
+487 |         real arr[0:1];
+    |              -------- the array 'arr' is declared here
+488 |         real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |              ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:504:24
+    |
+504 |         parameter real \arr[0]  = 3.0; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                        ^^^^^^^^^^^^^^ spelled like an element of 'arr'
+505 |         real arr[0:1];
+    |              -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:517:26
+    |
+517 |     analog function real \arr[0] ; // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                          ^^^^^^^ spelled like an element of 'arr'
+518 |         real arr[0:1];
+    |              -------- the array 'arr' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    --> /array_element_name_errors.va:536:17
+    |
+535 |         real arr[0:1];
+    |              -------- the array 'arr' is declared here
+536 |         begin : \arr[0]  // error: the name 'arr[0]' is spelled like an element of the array 'arr', which is declared in the same scope
+    |                 ^^^^^^^ spelled like an element of 'arr'
+    |
+    = help: an element of an array is known by the name of the array and its index ('arr[0]'), which this name is as well: rename it or the array
+
+error: the name 'y[0]' is spelled like an element of the array 'y', which is declared in the same scope
+    --> /array_element_name_errors.va:550:14
+    |
+550 |         real \y[0] ; // error: the name 'y[0]' is spelled like an element of the array 'y', which is declared in the same scope
+    |              ^^^^^ spelled like an element of 'y'
+551 |         real y[0:1];
+    |              ------ the array 'y' is declared here
+    |
+    = help: an element of an array is known by the name of the array and its index ('y[0]'), which this name is as well: rename it or the array
+
+error: the name 'y[0]' is spelled like an element of the array 'y', which is declared in the same scope
+    --> /array_element_name_errors.va:568:14
+    |
+567 |         real y[0:1];
+    |              ------ the array 'y' is declared here
+568 |         real \y[0] ; // error: the name 'y[0]' is spelled like an element of the array 'y', which is declared in the same scope
+    |              ^^^^^ spelled like an element of 'y'
+    |
+    = help: an element of an array is known by the name of the array and its index ('y[0]'), which this name is as well: rename it or the array
+

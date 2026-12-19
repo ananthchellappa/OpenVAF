@@ -32,6 +32,7 @@ mod genvar;
 mod ground;
 mod hier_paths;
 mod initial_step;
+mod instance_arrays;
 mod instance_names;
 mod instances;
 mod jacobian_const;
@@ -2907,6 +2908,21 @@ harness! {
         Test::new("instance_names_attributes", &instance_names::attributes),
         Test::new("instance_names_collisions", &instance_names::collisions),
         Test::new("instance_names_generated", &instance_names::generated),
+        Test::new("instance_arrays_names", &instance_arrays::names),
+        Test::new("instance_arrays_sizes", &instance_arrays::sizes),
+        Test::new("instance_arrays_reading", &instance_arrays::reading),
+        Test::new("instance_arrays_values", &instance_arrays::values),
+        Test::new("instance_arrays_paths", &instance_arrays::paths),
+        Test::new("instance_arrays_names_above", &instance_arrays::names_above),
+        Test::new("instance_arrays_refused", &instance_arrays::refused),
+        Test::new("instance_arrays_parentheses", &instance_arrays::parentheses),
+        Test::new("instance_arrays_more", &instance_arrays::more),
+        Test::new("instance_arrays_element_names", &instance_arrays::element_names),
+        Test::new("instance_arrays_scope_names", &instance_arrays::scope_names),
+        Test::new("instance_arrays_block_names", &instance_arrays::block_names),
+        Test::new("instance_arrays_inner_names", &instance_arrays::inner_names),
+        Test::new("instance_arrays_held_back", &instance_arrays::held_back),
+        Test::new("instance_arrays_controls", &instance_arrays::controls),
         Test::new("param_dependence_follows", &param_dependence::follows),
         Test::new("param_dependence_range", &param_dependence::range),
         Test::new("param_dependence_access_real", &param_dependence::access_real),

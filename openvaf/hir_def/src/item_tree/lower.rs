@@ -544,7 +544,12 @@ impl Ctx {
 
         items.retain(|decl| {
             if let FunctionItem::Variable(var) = decl {
-                if let Some(arg) = args.iter_mut().find(|arg| arg.name == self.tree[*var].name) {
+                // An element of an array is the declaration of no argument: it has the name
+                // of an argument that is written like it (`real fv[0:1];` beside `input
+                // \fv[0] ;`), and was taken for its declaration, so that the array was not
+                // found. The two are reported where the names of the function are collected.
+                let arg = args.iter_mut().find(|arg| arg.name == self.tree[*var].name);
+                if let Some(arg) = arg.filter(|_| self.tree[*var].elem.is_none()) {
                     // TODO validation
                     arg.declarations.push(*var);
                     return false;
