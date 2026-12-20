@@ -202,6 +202,29 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
     }
     let incompatible = incompatible_disciplines(db, root_file, &tree);
     let natures = discipline_natures(db, root_file, &tree);
+    // What this pass writes into the text and finds there again is no text of the file:
+    // see [`ElabCtx::tag`] and [`ElabCtx::mark`]. A comment, a string and an escaped name
+    // can have any character.
+    let text = parse.tree().syntax().text().to_string();
+    let is_name =
+        |kind: TokenKind| matches!(kind, TokenKind::SimpleIdent | TokenKind::EscapedIdent);
+    // the numbers that follow an `h` in a name of the file, and what each of them begins with
+    let mut numbers = HashSet::new();
+    for (start, end, _) in token_spans(&text).into_iter().filter(|span| is_name(span.2)) {
+        for (h, _) in text[start..end].match_indices('h') {
+            let digits = &text[start + h + 1..end];
+            let len = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+            numbers.extend((1..=len).map(|len| &digits[..len]));
+        }
+    }
+    let free = |tag: &String| !numbers.contains(&tag[1..]);
+    let tag = (0u64..).map(|k| format!("h{k}")).find(free).unwrap_or_default();
+    // none that this pass writes itself: a letter, a digit, a sign or white space
+    let used: HashSet<char> = text.chars().collect();
+    let free = |c: &char| !(c.is_ascii_graphic() || c.is_ascii_whitespace() || used.contains(c));
+    let Some(mark) = ('\u{1}'..=char::MAX).find(free) else {
+        anyhow::bail!("the file has every character: none is left to mark a path with");
+    };
 
     let mut ctx = ElabCtx {
         tree: &tree,
@@ -225,6 +248,8 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         untied: HashSet::new(),
         scopes: HashMap::new(),
         path_elements: HashMap::new(),
+        tag,
+        mark,
     };
 
     let mut out = String::new();
@@ -371,6 +396,17 @@ struct ElabCtx<'a> {
     /// the path leads into, as [`ElabCtx::path`] names it, the name of the item and the
     /// index (see [`ElabCtx::note_path_elements`])
     path_elements: HashMap<Vec<String>, BTreeSet<(String, i32)>>,
+    /// The end of every name that this pass makes for a name of an inner scope (see
+    /// [`ElabCtx::name_inner_scopes`]): `h0`, or the first of `h1`, `h2` and so on that is
+    /// a part of no identifier of the file. Such a name is therefore no identifier of the
+    /// file. It is no name that an item of an instance gets either (`x1__y__g`,
+    /// `x1__open__q`, `x_m1__flow__d__1`, `x1__arr[0]`): what this pass puts around the
+    /// identifiers of the file there has no `h`, and it begins with an underscore or a
+    /// bracket where it follows an identifier.
+    tag: String,
+    /// A character that the file does not have and that this pass does not write: it marks
+    /// the paths in the text that this pass writes (see [`PATH_NAME`])
+    mark: char,
 }
 
 /// What has a name of the module that is being flattened
@@ -634,18 +670,148 @@ struct Scope {
     /// (`None`) or a part of one (its bounds), where its items are written as those of an
     /// instance: each with what is written in its place. See [`vector_terminals`].
     vector_terminals: HashMap<(Name, Option<(i32, i32)>), String>,
+    /// The inner scopes of the module
+    inner: Vec<InnerScope>,
+    /// The names of those scopes that are written with a new name, each with that name (see
+    /// [`ElabCtx::name_inner_scopes`])
+    inner_names: HashMap<String, String>,
+    /// What marks a path in the text that is written with this scope: [`ElabCtx::mark`]
+    mark: char,
 }
 
-/// A path into an instance in the text that [`render_with_holes`] writes: this character,
-/// the names of the instances down to the module that the path is written in with
-/// [`PATH_NAME`] between them, [`PATH_FROM`], the names of the path with [`PATH_NAME`]
-/// between them, and this character again. [`ElabCtx::write_paths`] writes the name that
-/// the item has in the flattened module in its place, once every instance of the module
-/// has its names: the path can be written in front of the instantiation. None of the
-/// three characters is one of a Verilog-A source.
-const PATH_MARK: char = '\u{1}';
-const PATH_NAME: char = '\u{2}';
-const PATH_FROM: char = '\u{3}';
+/// An inner scope of a module: a named block at any depth, or an analog function. "each
+/// module instance and named begin-end block define a new branch of the hierarchy"
+/// (Verilog-AMS 2023, 6.7): a name that it declares is that name inside of it, whatever the
+/// module has under the name.
+#[derive(Clone)]
+struct InnerScope {
+    /// Its place in the file
+    range: Range<usize>,
+    /// The name of the block, `None` for a function
+    block: Option<String>,
+    /// An analog function, or a block of one
+    in_function: bool,
+    /// The names that it declares
+    names: HashSet<String>,
+}
+
+/// The names in `text`, a piece of the text of the module `module` that starts at `base` in
+/// the file: the place of each in `text`, the name, whether it is a name of one of the inner
+/// scopes `inner` of the module, and the kind of the token that follows it. The name of an
+/// attribute is no name of the module.
+///
+/// A name is one of an inner scope where a scope around it declares it. A name behind a
+/// period belongs to what the names in front of it lead to, from the first one on, as where
+/// the module is compiled by itself: the first name is found from its place, and it leads
+/// to a block of the scope that declares it, or to a block of the module (also behind the
+/// name of the module, and behind `$root` and that name: `$root.leaf.lb.p`). A name behind
+/// such a block is one of an inner scope where that block declares it (`lb.p`,
+/// `leaf.lb.in.p`); behind anything else it is none: the port behind the name of the module
+/// (`leaf.p`), and every name behind an instance, whose blocks are those of another module
+/// (`x1.lb.p` beside a block `lb` with a `p` here).
+fn names_in<'t>(
+    text: &'t str,
+    base: usize,
+    module: &str,
+    inner: &[InnerScope],
+) -> Vec<(Range<usize>, &'t str, bool, Option<TokenKind>)> {
+    let mut attribute_name = AttributeName::default();
+    let tokens: Vec<_> = token_spans(text)
+        .into_iter()
+        .filter(|&(_, _, kind)| !attribute_name.is(kind) && !is_trivia(kind))
+        .collect();
+    let name_at = |i: usize| match *tokens.get(i)? {
+        (start, end, TokenKind::SimpleIdent) if !is_keyword(&text[start..end]) => {
+            Some(&text[start..end])
+        }
+        (start, end, TokenKind::EscapedIdent) => Some(&text[start + 1..end]),
+        _ => None,
+    };
+    let kind = |i: usize| tokens.get(i).map(|token| token.2);
+    // the innermost of the scopes around the place `at` that `is` holds for
+    let around = |at: usize, is: &dyn Fn(usize, &InnerScope) -> bool| {
+        let scopes = inner.iter().enumerate().filter(|(_, scope)| scope.range.contains(&at));
+        scopes.filter(|(k, scope)| is(*k, scope)).min_by_key(|(_, scope)| scope.range.len())
+    };
+    // the block `name` of the scope `of`, or of the module
+    let block_of = |of: Option<usize>, name: &str| {
+        inner.iter().enumerate().position(|(k, scope)| {
+            let parent = around(scope.range.start, &|other, _| other != k).map(|(k, _)| k);
+            scope.block.as_deref() == Some(name) && parent == of
+        })
+    };
+    let mut names = Vec::new();
+    // what the names of a path lead to, up to its last period: a scope, or the module
+    let mut led: Option<Option<usize>> = None;
+    for (i, &(start, end, token)) in tokens.iter().enumerate() {
+        let Some(name) = name_at(i) else {
+            if token != TokenKind::Dot {
+                led = None;
+            }
+            continue;
+        };
+        let behind = i > 0 && kind(i - 1) == Some(TokenKind::Dot);
+        // `$root` and a period in front of the name of the module: a path as without them
+        let root = behind && i > 1 && &text[tokens[i - 2].0..tokens[i - 2].1] == "$root";
+        let scope = match (behind, led) {
+            (false, _) => {
+                around(base + start, &|_, scope| scope.names.contains(name)).map(|(k, _)| k)
+            }
+            (true, Some(Some(k))) => Some(k).filter(|_| inner[k].names.contains(name)),
+            (true, _) => None,
+        };
+        led = match (behind, led) {
+            _ if kind(i + 1) != Some(TokenKind::Dot) => None,
+            (false, _) if scope.is_none() && name == module => Some(None),
+            (true, None) if root && name == module => Some(None),
+            (true, Some(Some(_))) | (true, None) if scope.is_none() => None,
+            _ => block_of(scope, name).map(Some),
+        };
+        names.push((start..end, name, scope.is_some(), kind(i + 1)));
+    }
+    names
+}
+
+impl Scope {
+    /// What is written for `name` where it is a name of an inner scope of the module: its
+    /// new name; the name itself for one that is spelled like a port of the module, which
+    /// is the net at the port everywhere else; and for one that is spelled like a
+    /// parameter which the instantiation assigns, or like an alias of one, what that item
+    /// of the module is written with (`$param_given` of it is that of the scope). `None`
+    /// for any other name: it is written as the same word is elsewhere.
+    fn inner_name(&self, name: &str) -> Option<String> {
+        let own = || self.subst.get(name).cloned().unwrap_or_else(|| ident(name));
+        let new = self.inner_names.get(name).cloned();
+        new.or_else(|| self.connected.contains_key(name).then(|| ident(name)))
+            .or_else(|| self.given.contains(name).then(own))
+    }
+
+    /// The places of such names of its inner scopes in `text`, a piece of the text of the
+    /// module that starts at `base` in the file, each with what is written for the name:
+    /// holes for [`render_with_holes`]. They are kept beside the text and not in it: no
+    /// character of a file is a mark of one (a comment and a string can have any).
+    fn inner_holes(&self, text: &str, base: usize) -> Vec<(Range<usize>, String)> {
+        if self.inner.is_empty() {
+            return Vec::new();
+        }
+        let names = names_in(text, base, &self.module, &self.inner).into_iter();
+        let inner = names.filter(|&(_, _, is_inner, _)| is_inner);
+        inner.filter_map(|(place, name, ..)| Some((place, self.inner_name(name)?))).collect()
+    }
+}
+
+/// A path into an instance in the text that [`render_with_holes`] writes: the mark
+/// ([`ElabCtx::mark`]), the names of the instances down to the module that the path is
+/// written in with [`PATH_NAME`] between them, [`PATH_FROM`], the names of the path with
+/// [`PATH_NAME`] between them, and the mark again. [`ElabCtx::write_paths`] writes the name
+/// that the item has in the flattened module in its place, once every instance of the
+/// module has its names: the path can be written in front of the instantiation.
+///
+/// No text of the file is read as such a path. The mark is a character that the file does
+/// not have, also not in a comment, a string or an escaped name, and that this pass does
+/// not write. The two others are white space, which ends a name: no name has one.
+const PATH_NAME: char = ' ';
+const PATH_FROM: char = '\n';
 
 /// Tries to constant-fold a `[msb:lsb]` instance-array range, mirroring
 /// `hir_def::item_tree::lower::fold_width_range` (private to that crate).
@@ -1229,6 +1395,13 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
     let mut all_holes = find_bus_port_holes(text, scope);
     all_holes.extend(find_detection_holes(text, scope));
     all_holes.extend(find_port_flow_holes(text, scope));
+    // What a hole of the caller replaces is no name that these three look for: a name of
+    // an inner scope (`$param_given(g)` under a parameter `g` of a block), the default
+    // value of a parameter that the instantiation assigns (`= $param_given(g)`).
+    let around = |found: &Range<usize>, hole: &Range<usize>| {
+        found.start <= hole.start && hole.end <= found.end
+    };
+    all_holes.retain(|(found, _)| !holes.iter().any(|(hole, _)| around(found, hole)));
     all_holes.extend(holes.iter().cloned());
     all_holes.sort_by_key(|(r, _)| r.start);
     // A hole inside of another one is a part of what that one replaces: the bit of a bus
@@ -1378,11 +1551,11 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         if let Some(name) = name.filter(|name| first.is_some() && scope.ambiguous.contains(*name)) {
             let period = next_token(i + 1);
             if spans.get(period).map(|span| span.2) == Some(TokenKind::Dot) {
-                out.push(PATH_MARK);
+                out.push(scope.mark);
                 out.push_str(&scope.path.join(&PATH_NAME.to_string()));
                 out.push(PATH_FROM);
                 out.push_str(name);
-                out.push(PATH_MARK);
+                out.push(scope.mark);
                 continue;
             }
         }
@@ -1417,11 +1590,11 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
                 last = end;
             }
             if names.len() > 1 {
-                out.push(PATH_MARK);
+                out.push(scope.mark);
                 out.push_str(&scope.path.join(&PATH_NAME.to_string()));
                 out.push(PATH_FROM);
                 out.push_str(&names.join(&PATH_NAME.to_string()));
-                out.push(PATH_MARK);
+                out.push(scope.mark);
                 written = last + 1;
                 continue;
             }
@@ -2596,12 +2769,13 @@ impl ElabCtx<'_> {
         out
     }
 
-    /// Same as `raw_port_bindings` but for `#(...)` parameter overrides.
+    /// Same as `raw_port_bindings` but for `#(...)` parameter overrides: each value as it is
+    /// written, with its place in the file.
     fn resolve_param_bindings(
         &self,
         target: &TreeModule,
         overrides: Option<ast::ParamOverrides>,
-    ) -> HashMap<Name, String> {
+    ) -> HashMap<Name, (String, usize)> {
         let mut result = HashMap::new();
         let Some(overrides) = overrides else { return result };
         let assigns: Vec<_> = overrides.param_assigns().collect();
@@ -2638,10 +2812,15 @@ impl ElabCtx<'_> {
                 .unwrap_or(name)
         };
 
+        let written = |val: ast::Expr| {
+            let text = val.syntax().text().to_string();
+            let front = text.len() - text.trim_start().len();
+            (ended(&text), usize::from(val.syntax().text_range().start()) + front)
+        };
         if assigns.iter().all(|a| a.dot_token().is_none()) {
             for (name, assign) in param_names.iter().zip(assigns.iter()) {
                 if let Some(val) = assign.val() {
-                    result.insert(name.clone(), ended(&val.syntax().text().to_string()));
+                    result.insert(name.clone(), written(val));
                 }
             }
         } else {
@@ -2651,7 +2830,7 @@ impl ElabCtx<'_> {
                 if let (Some(name), Some(val)) = (assign.name(), assign.val()) {
                     let name = aliased(name.as_name());
                     if param_names.contains(&name) {
-                        result.insert(name, ended(&val.syntax().text().to_string()));
+                        result.insert(name, written(val));
                     }
                 }
             }
@@ -2689,6 +2868,7 @@ impl ElabCtx<'_> {
                 ast::ModuleItem::Instantiation(nested) => instantiations.push((out.len(), nested)),
                 ast::ModuleItem::ParamDecl(decl) => {
                     let base = decl.syntax().text_range().start();
+                    let text = decl.syntax().text().to_string();
                     let mut holes = Vec::new();
                     for param in decl.paras() {
                         let (Some(name), Some(default)) = (param.name(), param.default()) else {
@@ -2701,11 +2881,9 @@ impl ElabCtx<'_> {
                             ));
                         }
                     }
-                    out.push_str(&render_with_holes(
-                        &decl.syntax().text().to_string(),
-                        &holes,
-                        scope,
-                    ));
+                    // a name of a block in what is left of it: its default, its range
+                    holes.extend(scope.inner_holes(&text, usize::from(base)));
+                    out.push_str(&render_with_holes(&text, &holes, scope));
                 }
                 // A net/discipline declaration (`electrical p, n;`, or a
                 // vectored `electrical [3:0] p, bus;`) may name a mix of
@@ -2773,7 +2951,11 @@ impl ElabCtx<'_> {
                         scope,
                     ));
                 }
-                other => out.push_str(&apply_rename(&other.syntax().text().to_string(), scope)),
+                other => {
+                    let base = usize::from(other.syntax().text_range().start());
+                    let text = other.syntax().text().to_string();
+                    out.push_str(&render_with_holes(&text, &scope.inner_holes(&text, base), scope));
+                }
             }
             out.push('\n');
         }
@@ -2795,7 +2977,7 @@ impl ElabCtx<'_> {
 
     /// Notes what the paths of `text` select with an integer as its index (`x1.po[1]`), for
     /// the instances that are written behind it. `text` is what [`render_with_holes`] makes
-    /// of the items of a module, with its paths marked (see [`PATH_MARK`]).
+    /// of the items of a module, with its paths marked (see [`PATH_NAME`]).
     ///
     /// An element of the branch of a bus port of an instance that a path reads is read
     /// as it is where the module of the instance reads it (`I(po[1])`): "Potential and
@@ -2804,7 +2986,7 @@ impl ElabCtx<'_> {
     /// then, whose flow the path is (see [`ElabCtx::flat_port_element`]). The branch of a
     /// port that is one net is behind one by its declaration alone.
     fn note_path_elements(&mut self, text: &str) {
-        let mut pieces = text.split(PATH_MARK).skip(1);
+        let mut pieces = text.split(self.mark).skip(1);
         while let (Some(mark), Some(behind)) = (pieces.next(), pieces.next()) {
             let Some((from, names)) = mark.split_once(PATH_FROM) else { continue };
             let Some((index, _)) = literal_index(behind) else { continue };
@@ -2840,8 +3022,12 @@ impl ElabCtx<'_> {
         self.check_port_flows_of_instance(&target, &target_ast, &parent, inst);
 
         let param_raw = self.resolve_param_bindings(&target, inst.param_overrides());
+        // a value is a text of the module that has the instantiation, as its statements are
+        let value = |(text, at): (String, usize)| {
+            render_with_holes(&text, &scope.inner_holes(&text, at), scope)
+        };
         let param_binding: HashMap<Name, String> =
-            param_raw.into_iter().map(|(k, v)| (k, apply_rename(&v, scope))).collect();
+            param_raw.into_iter().map(|(k, v)| (k, value(v))).collect();
         self.check_parameter_paths(inst, &param_binding);
 
         let mut out = String::new();
@@ -3102,6 +3288,160 @@ impl ElabCtx<'_> {
         }
     }
 
+    /// The inner scopes of `module`: its named blocks at any depth, and its analog functions
+    /// with their blocks
+    fn inner_scopes(&self, module: &TreeModule) -> Vec<InnerScope> {
+        let mut scopes = Vec::new();
+        let block = |item: &ModuleItem| match *item {
+            ModuleItem::Scope(block) => Some(BlockScopeItem::Scope(block)),
+            _ => None,
+        };
+        let blocks: Vec<_> = module.items.iter().filter_map(block).collect();
+        self.inner_scope(TextRange::default(), None, false, &blocks, HashSet::new(), &mut scopes);
+        // the module itself is none
+        scopes.pop();
+        for item in &module.items {
+            let ModuleItem::Function(id) = *item else { continue };
+            let function = &self.tree[id];
+            let names = function.args.iter().map(|arg| arg.name.to_string()).collect();
+            let items: Vec<_> = function
+                .items
+                .iter()
+                .filter_map(|item| match *item {
+                    FunctionItem::Scope(block) => Some(BlockScopeItem::Scope(block)),
+                    FunctionItem::Parameter(param) => Some(BlockScopeItem::Parameter(param)),
+                    FunctionItem::Variable(var) => Some(BlockScopeItem::Variable(var)),
+                    FunctionItem::FunctionArg(_) => None,
+                })
+                .collect();
+            let range = self.ast_id_map.get(function.ast_id).range();
+            self.inner_scope(range, None, true, &items, names, &mut scopes);
+        }
+        scopes
+    }
+
+    /// Adds the scope at `range` (the block `block`, or a function), which declares `items`
+    /// and `names`, to `scopes`, behind the blocks in it
+    fn inner_scope(
+        &self,
+        range: TextRange,
+        block: Option<&Name>,
+        in_function: bool,
+        items: &[BlockScopeItem],
+        mut names: HashSet<String>,
+        scopes: &mut Vec<InnerScope>,
+    ) {
+        for item in items {
+            let name = match *item {
+                BlockScopeItem::Scope(inner) => {
+                    let scope = self.tree.block_scope(inner);
+                    let name = scope.name.as_ref();
+                    let range = self.ast_id_map.get(inner).range();
+                    let items = &scope.scope_items;
+                    self.inner_scope(range, name, in_function, items, HashSet::new(), scopes);
+                    name
+                }
+                BlockScopeItem::Parameter(id) => self.tree[id].declared_name(),
+                BlockScopeItem::Variable(id) => match &self.tree[id].elem {
+                    Some(elem) => Some(&elem.array).filter(|_| elem.pos == 0),
+                    None => Some(&self.tree[id].name),
+                },
+            };
+            names.extend(name.map(|name| name.to_string()));
+        }
+        let range = usize::from(range.start())..usize::from(range.end());
+        let block = block.map(|name| name.to_string());
+        scopes.push(InnerScope { range, block, in_function, names });
+    }
+
+    /// Gives the names of the inner scopes of the module `target` their new names
+    /// (`scope.inner_names`), where its text is written with `scope`: as the text of an
+    /// instance with `prefix` and the port connections `port_binding`, or as the module
+    /// that is being flattened, whose nets are `nets`.
+    ///
+    /// Inside a scope that declares a name the word is that name. The text is written with
+    /// words that the module does not have: the net at a port where the port stands, the
+    /// name of the module that is being flattened where a path starts with the name of the
+    /// module (`leaf.g`), and the net that a path to a port of an instance leads to
+    /// (`y.p`). A name of a scope around such a word that is spelled like it was that word:
+    /// the net was the variable of the block, an error at a line of the flattened text.
+    /// And a block cannot have a name of its own that is the name of a bus of its module
+    /// (`'w' requires a bit-select [i]`), which every bus of the module that is being
+    /// flattened is to the blocks of its instances. Such a name is written with the name
+    /// of the instance in front of it and [`ElabCtx::tag`] behind it (`x1__a__h0`), which
+    /// makes it a name that nothing else has: no identifier of the file ends so, and no
+    /// name that an item of an instance gets. No text is refused for it.
+    fn name_inner_scopes(
+        &self,
+        target: &TreeModule,
+        prefix: &str,
+        port_binding: &HashMap<Name, PortBinding>,
+        mut nets: Vec<String>,
+        scope: &mut Scope,
+    ) {
+        if scope.inner.is_empty() {
+            return;
+        }
+        let module_ast = self.module_ast(target.ast_id);
+        let text = module_ast.syntax().text().to_string();
+        let base = usize::from(module_ast.syntax().text_range().start());
+        // the names that `nets` are written with
+        let words = |nets: Vec<&String>| -> Vec<String> {
+            let names = nets.into_iter().flat_map(|net| names_in(net, 0, "", &[]));
+            names.map(|(_, name, ..)| name.to_owned()).collect()
+        };
+        fn at_port(binding: &PortBinding) -> Vec<&String> {
+            match binding {
+                PortBinding::Scalar(net) => vec![net],
+                PortBinding::Bus(bits) => bits.values().collect(),
+            }
+        }
+        nets.extend(words(port_binding.values().flat_map(at_port).collect()));
+        // one of an array of instances has its index in its name
+        let is_instance = |name: &str| {
+            scope.instances.iter().any(|instance| instance.split('[').next() == Some(name))
+        };
+        // the names that get a new name
+        let mut new = BTreeSet::new();
+        for (place, name, is_inner, next) in names_in(&text, base, &target.name, &scope.inner) {
+            let path = next == Some(TokenKind::Dot);
+            let index = next == Some(TokenKind::OpenBracket);
+            let written = match port_binding.get(&Name::resolve(name)) {
+                _ if is_inner => continue,
+                Some(binding) => words(at_port(binding)),
+                None if path && *name == *target.name => words(vec![&scope.top]),
+                None if is_instance(name) && (path || index) => nets.clone(),
+                None => continue,
+            };
+            let at = base + place.start;
+            for inner in scope.inner.iter().filter(|inner| inner.range.contains(&at)) {
+                new.extend(written.iter().filter(|word| inner.names.contains(*word)).cloned());
+            }
+        }
+        // a bus of an instance that is written behind this one has no name yet: its name
+        // ends with two underscores and the name that the bus has in its module
+        let buses = self.tree.data.modules.iter().flat_map(|module| &module.buses);
+        let buses: Vec<&Name> = buses.map(|bus| &bus.base_name).collect();
+        let is_bus = |name: &&String| {
+            let of_instance =
+                |bus: &&Name| name.strip_suffix(&***bus).is_some_and(|front| front.ends_with("__"));
+            self.names.get(*name).is_some_and(|other| other.item.starts_with("bus "))
+                || (!prefix.is_empty() && buses.iter().any(of_instance))
+        };
+        for inner in scope.inner.iter().filter(|inner| !inner.in_function) {
+            new.extend(inner.names.iter().filter(is_bus).cloned());
+        }
+        for name in new {
+            // a name that the module has itself is written with the name of that item
+            // wherever it stands
+            if scope.subst.contains_key(&name) && !scope.connected.contains_key(&name) {
+                continue;
+            }
+            let flat = ident(&format!("{prefix}{name}__{}", self.tag));
+            scope.inner_names.insert(name, flat);
+        }
+    }
+
     /// The name of the net of a port of an instance that is left open: `open__` and
     /// `port`, the name of the port, behind the names of the instances. The module of the
     /// instance can have an item of that name (a net `open__q` and a port `q`), and so can
@@ -3199,8 +3539,18 @@ impl ElabCtx<'_> {
             functions: inner(function_names(self.tree, &target)),
         };
         self.inner.push(inner);
-        let mut scope = Scope::default();
+        let mut scope = Scope { mark: self.mark, ..Scope::default() };
+        scope.inner = self.inner_scopes(&target);
         scope.given = param_binding.keys().map(|param| param.to_string()).collect();
+        // and so is an alias of such a parameter: "if the parameter was overridden"
+        // (Verilog-AMS 2023, 9.19), under whichever of its names
+        for item in &target.items {
+            let ModuleItem::AliasParameter(alias) = *item else { continue };
+            let of = self.tree[alias].src.as_ref().and_then(|src| src.segments.last());
+            if of.is_some_and(|of| param_binding.contains_key(of)) {
+                scope.given.insert(self.tree[alias].name.to_string());
+            }
+        }
         let mut extra_decls = Vec::new();
         // the ports whose flow the module reads, and the branches that it declares for
         // them: see `find_port_flow_holes`
@@ -3582,10 +3932,16 @@ impl ElabCtx<'_> {
         let has_no_map =
             |port: &Name| scope.bus_ports.get(port).map_or(false, |port| port.by_index.is_none());
         if scope.bus_ports.keys().any(has_no_map) {
-            let text = self.module_ast(target.ast_id).syntax().text().to_string();
+            let module_ast = self.module_ast(target.ast_id);
+            let base = usize::from(module_ast.syntax().text_range().start());
+            let text = module_ast.syntax().text().to_string();
+            // an array of a block with the name of the port is none of its bits
+            let own = scope.inner_holes(&text, base);
+            let is_own = |at: usize| own.iter().any(|(hole, _)| hole.start == at);
             let mut reported = HashSet::new();
             for select in bus_port_selects(&text, &target.name, has_no_map) {
-                if select.literal.is_none() && reported.insert(select.port.clone()) {
+                let of_port = select.literal.is_none() && !is_own(select.range.start);
+                if of_port && reported.insert(select.port.clone()) {
                     let connected = if scope.bus_ports[&select.port].open {
                         "left open, here or further up,"
                     } else {
@@ -3656,6 +4012,7 @@ impl ElabCtx<'_> {
         self.path_names(target_id, &mut scope);
         scope.path = self.path.clone();
         scope.top = self.top.map_or(String::new(), |top| ident(&self.tree[top].name));
+        self.name_inner_scopes(&target, prefix, port_binding, Vec::new(), &mut scope);
         self.scopes.insert(self.path.clone(), scope.clone());
 
         let body = self.render_items(target_id, &scope, param_binding, &port_names, prefix);
@@ -3717,8 +4074,16 @@ impl ElabCtx<'_> {
         let rel_start = rel_range(base, items.first().unwrap().syntax().text_range()).start;
         let rel_end = rel_range(base, items.last().unwrap().syntax().text_range()).end;
 
-        let mut scope = Scope::default();
+        let mut scope = Scope { mark: self.mark, ..Scope::default() };
         self.path_names(module_id, &mut scope);
+        // a path to a port of an instance is the net at that port, and a block of the
+        // module can have a name that is spelled like the net
+        scope.inner = self.inner_scopes(module);
+        let is_net =
+            |other: &Origin| other.item.starts_with("net ") || other.item.starts_with("bus ");
+        let nets = self.names.iter().filter(|(_, other)| is_net(other));
+        let nets = nets.map(|(name, _)| name.clone()).collect();
+        self.name_inner_scopes(module, "", &HashMap::new(), nets, &mut scope);
         let mut body =
             self.render_items(module_id, &scope, &HashMap::new(), &Default::default(), "");
         body.push_str(&self.implicit_declarations(module_id, ""));
@@ -3776,7 +4141,7 @@ impl ElabCtx<'_> {
         let mut params: Vec<_> = param_binding.iter().collect();
         params.sort();
         for (param, value) in params {
-            let mut marks = value.split(PATH_MARK).skip(1).step_by(2);
+            let mut marks = value.split(self.mark).skip(1).step_by(2);
             let behind = marks.find_map(|mark| {
                 let (from, names) = mark.split_once(PATH_FROM)?;
                 let first = names.split(PATH_NAME).next()?;
@@ -3800,16 +4165,16 @@ impl ElabCtx<'_> {
     }
 
     /// `text` with every path into an instance as the name that its item has in the module
-    /// that is being flattened (see [`PATH_MARK`]): `x1.mid` is `x1__mid`, `x1.p` the net
+    /// that is being flattened (see [`PATH_NAME`]): `x1.mid` is `x1__mid`, `x1.p` the net
     /// that the port `p` of `x1` is connected to, `x1.y.g` is `x1__y__g`, and `x1.blk.k`
     /// is `x1__blk.k`, the parameter `k` of the named block that `blk` of `x1` is there.
     fn write_paths(&mut self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
-        while let Some(start) = rest.find(PATH_MARK) {
+        while let Some(start) = rest.find(self.mark) {
             out.push_str(&rest[..start]);
-            let marked = &rest[start + PATH_MARK.len_utf8()..];
-            let Some(len) = marked.find(PATH_MARK) else {
+            let marked = &rest[start + self.mark.len_utf8()..];
+            let Some(len) = marked.find(self.mark) else {
                 rest = &rest[start..];
                 break;
             };
@@ -3817,7 +4182,7 @@ impl ElabCtx<'_> {
             let from = from.split(PATH_NAME).filter(|name| !name.is_empty());
             let from: Vec<String> = from.map(str::to_owned).collect();
             let names: Vec<&str> = names.split(PATH_NAME).collect();
-            rest = &marked[len + PATH_MARK.len_utf8()..];
+            rest = &marked[len + self.mark.len_utf8()..];
             let found = match self.flat_port_element(&from, &names, rest) {
                 Some(Ok(found)) => Some(found),
                 Some(Err(message)) => {
@@ -3965,9 +4330,9 @@ impl ElabCtx<'_> {
             // a name of the module of the instance is that item of the instance, and a
             // name behind it is one of a named block: as in the text of the instance
             let first = scope.subst.get(rest[0])?;
-            let behind = rest[1..]
-                .iter()
-                .map(|name| scope.subst.get(*name).cloned().unwrap_or_else(|| ident(name)));
+            let own = |name: &str| scope.subst.get(name).cloned().unwrap_or_else(|| ident(name));
+            let behind =
+                rest[1..].iter().map(|name| scope.inner_name(name).unwrap_or_else(|| own(name)));
             let names: Vec<String> = [first.clone()].into_iter().chain(behind).collect();
             Some(names.iter().map(|name| ended(name)).collect::<Vec<_>>().join("."))
         });
@@ -4026,6 +4391,9 @@ endmodule
 "#
         )
     }
+
+    /// What marks the paths of a file that has no such character (see [`ElabCtx::mark`])
+    const MARK: char = '\u{1}';
 
     fn flattened(source: &str) -> String {
         let db = CompilationDB::new_virtual(source).unwrap();
@@ -7070,6 +7438,107 @@ endmodule
         }
     }
 
+    // A named block declares names of its own, and such a name hides what is declared
+    // around it. One that is spelled like a port of its module was written as the net at
+    // the port (`real a;` for `real p;`, beside the `real a;` of the block around it), and
+    // one that is spelled like the net at a port was that net where the block reads the
+    // port (`I(a, b) <+ b * V(a, b);` with the variable `b`).
+    #[test]
+    fn the_names_of_the_inner_scopes_of_an_instance_and_its_ports() {
+        let source = |above: &str| {
+            format!(
+                r#"`include "disciplines.vams"
+module inner(p, n);
+    inout p, n;
+    electrical p, n;
+    real keep;
+    analog begin
+        begin : lb
+            real a;
+            a = 7.0;
+            begin : in
+                real p;
+                p = 3.0;
+                keep = a + 10.0 * p;
+            end
+        end
+        begin : lc
+            real b;
+            b = 1.0;
+            I(p, n) <+ b * V(p, n);
+        end
+        I(p, n) <+ keep * V(p, n);
+    end
+endmodule
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    {above}
+    inner x1(a, b);
+endmodule
+"#
+            )
+        };
+        let out = flattened(&source(""));
+        let top = module_of(&out, "top");
+        // the name that hides the port, and the one of the block around it that the block
+        // does not meet: as they are written
+        let stays = ["real a;", "a = 7.0;", "real p;", "p = 3.0;", "x1__keep = a + 10.0 * p;"];
+        // the name that the net at the port `n` is spelled like, in the block that reads it:
+        // with a name that ends with a piece which no name of the file has
+        let renamed = |h: &str| {
+            ["real x1__b__H;", "x1__b__H = 1.0;", "I(a, b) <+ x1__b__H * V(a, b);"]
+                .map(|text| text.replace('H', h))
+        };
+        let rest = ["I(a, b) <+ x1__keep * V(a, b);"];
+        for text in
+            stays.iter().copied().chain(renamed("h0").iter().map(String::as_str)).chain(rest)
+        {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+        assert!(!top.contains("real b;"), "{top}");
+
+        // a variable `x1__b` of the module above is another thing, and beside a name of
+        // the file that has `h0` the piece is `h1`
+        let out = flattened(&source("real x1__b, xh0;"));
+        let top = module_of(&out, "top");
+        let above = ["real x1__b, xh0;"];
+        for text in
+            stays.iter().copied().chain(renamed("h1").iter().map(String::as_str)).chain(above)
+        {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+
+        // a comment is text: the characters U+0004 and U+0001 in two of them, around a
+        // statement of the block that reads the port and around the block that hides it
+        let comments = source("")
+            .replace(
+                "            b = 1.0;",
+                "            // \u{4} \u{1}\n            b = 1.0;\n            // \u{4} \u{1}",
+            )
+            .replace("                real p;", "                real p; // \u{4} \u{1}");
+        let out = flattened(&comments);
+        let top = module_of(&out, "top");
+        for text in
+            stays.iter().copied().chain(renamed("h0").iter().map(String::as_str)).chain(rest)
+        {
+            assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
+        }
+        assert_eq!(top.matches("// \u{4} \u{1}\n").count(), 3, "{top}");
+
+        // `$root` in front of the name of the module is a path as without it: the name
+        // behind the block is the name of the block, with its new name where it has one
+        let rooted = source("").replace(
+            "I(p, n) <+ keep * V(p, n);",
+            "I(p, n) <+ (keep + $root.inner.lb.in.p + inner.lb.in.p + $root.inner.lc.b) * V(p, n);",
+        );
+        let out = flattened(&rooted);
+        let top = module_of(&out, "top");
+        let read = "I(a, b) <+ (x1__keep + $root.top.x1__lb.in.p + top.x1__lb.in.p + \
+                    $root.top.x1__lc.x1__b__h0) * V(a, b);";
+        assert_eq!(top.matches(read).count(), 1, "{top}");
+    }
+
     // The flattened text is the text of the syntax tree, read once more. The preprocessor
     // dropped the blank behind the call of a macro and behind an argument in the text of a
     // macro: `g=1.0 from[0.0:10.0]` of a parameter macro was `g=1.0from[0.0:10.0]` in that
@@ -7648,7 +8117,7 @@ endmodule
         ] {
             assert_eq!(midm.matches(text).count(), 1, "{text}: {midm}");
         }
-        assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{out}");
+        assert!(!out.contains(MARK), "{out}");
     }
 
     // "Hierarchical names consist of instance names separated by periods, where an
@@ -7701,7 +8170,7 @@ module top(";
         let arrm = module_of(&out, "arrm");
         let text = "analog I(p, n) <+ e_3__g * V(e_4__mid, n) + V(arrm.e_3__w[1], v[0]);";
         assert_eq!(arrm.matches(text).count(), 1, "{text}: {arrm}");
-        assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{out}");
+        assert!(!out.contains(MARK), "{out}");
     }
 
     // What the text of a module does not say, and what a parameter cannot refer to: said
@@ -8341,7 +8810,7 @@ module top(";
         let mid = module_of(&out, "mid");
         let text = "analog I(a[0], b[0]) <+ 1u*V(x__br[1]) + 1u*V(mid.x__bn[4]);";
         assert_eq!(mid.matches(text).count(), 1, "{text}: {mid}");
-        assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{out}");
+        assert!(!out.contains(MARK), "{out}");
     }
 
     // An element of the branch of a bus port of an instance by a path, `I(x1.po[1])`:
@@ -8397,7 +8866,7 @@ module top(";
             "{out}"
         );
         assert!(!top_text.contains("x1__po") && !top_text.contains("branch (<"), "{out}");
-        assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{out}");
+        assert!(!out.contains(MARK), "{out}");
 
         // An index that is no integer: one error, which names the path and asks for an
         // integer. It does not say that the port is left open, which it is not.
@@ -8499,7 +8968,7 @@ module top(";
             }
             assert_eq!(last_lines(&out, "top", 5), strs(&middle("x1", nets)), "{conn}: {out}");
             assert!(!text.contains("x1__po") && !text.contains("branch (<"), "{conn}: {out}");
-            assert!(!out.contains([PATH_MARK, PATH_NAME, PATH_FROM]), "{conn}: {out}");
+            assert!(!out.contains(MARK), "{conn}: {out}");
             assert_eq!(module_of(&out, "leaf"), module_of(&quiet, "leaf"), "{conn}");
         }
 
