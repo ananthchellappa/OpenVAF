@@ -751,7 +751,9 @@ fn names_in<'t>(
             continue;
         };
         let behind = i > 0 && kind(i - 1) == Some(TokenKind::Dot);
-        // `$root` and a period in front of the name of the module: a path as without them
+        // `$root` and a period in front of the name of the module: a path as without them,
+        // also where the first name of a path without them is no name of the module
+        // (`module` is empty then, see [`Scope::own`])
         let root = behind && i > 1 && &text[tokens[i - 2].0..tokens[i - 2].1] == "$root";
         let scope = match (behind, led) {
             (false, _) => {
@@ -763,7 +765,7 @@ fn names_in<'t>(
         led = match (behind, led) {
             _ if kind(i + 1) != Some(TokenKind::Dot) => None,
             (false, _) if scope.is_none() && name == module => Some(None),
-            (true, None) if root && name == module => Some(None),
+            (true, None) if root => Some(None),
             (true, Some(Some(_))) | (true, None) if scope.is_none() => None,
             _ => block_of(scope, name).map(Some),
         };
@@ -773,6 +775,18 @@ fn names_in<'t>(
 }
 
 impl Scope {
+    /// The name of the module where it is the first name of a path without `$root` in
+    /// front, and nothing where an instance of the module or an item of it has that
+    /// name: "The ambiguity is resolved by giving priority to the local scope and thereby
+    /// preventing access to the top-level path." (Verilog-AMS 2023, 6.2.1) Behind `$root`
+    /// the name is the module wherever it stands.
+    fn own(&self) -> &str {
+        match self.instances.contains(&self.module) || self.subst.contains_key(&self.module) {
+            true => "",
+            false => &self.module,
+        }
+    }
+
     /// What is written for `name` where it is a name of an inner scope of the module: its
     /// new name; the name itself for one that is spelled like a port of the module, which
     /// is the net at the port everywhere else; and for one that is spelled like a
@@ -794,7 +808,7 @@ impl Scope {
         if self.inner.is_empty() {
             return Vec::new();
         }
-        let names = names_in(text, base, &self.module, &self.inner).into_iter();
+        let names = names_in(text, base, self.own(), &self.inner).into_iter();
         let inner = names.filter(|&(_, _, is_inner, _)| is_inner);
         inner.filter_map(|(place, name, ..)| Some((place, self.inner_name(name)?))).collect()
     }
@@ -925,7 +939,8 @@ fn bus_port_selects(
     };
     // A name behind a period is a name of what the path has led to, and no port of the
     // module `module`: `x1.d[0]` is a bit of the bus `d` of the instance `x1`. Behind the
-    // name of the module itself it is one (`leaf.d[0]` in `leaf`).
+    // name of the module itself it is one (`leaf.d[0]` in `leaf`), and behind any name that
+    // `$root` and a period are in front of, which is the module (`$root.leaf.d[0]`).
     let token_before = |i: usize| (0..i).rev().find(|&i| !is_trivia(spans[i].2));
     let behind_a_path = |i: usize| {
         let Some(period) = token_before(i).filter(|&i| spans[i].2 == TokenKind::Dot) else {
@@ -933,7 +948,9 @@ fn bus_port_selects(
         };
         token_before(period).map_or(true, |i| {
             let (start, end, kind) = spans[i];
+            let root = token_before(i).and_then(token_before);
             match kind {
+                _ if root.is_some_and(|i| &text[spans[i].0..spans[i].1] == "$root") => false,
                 TokenKind::SimpleIdent => &text[start..end] != module,
                 TokenKind::EscapedIdent => &text[start + 1..end] != module,
                 _ => true,
@@ -1020,7 +1037,7 @@ fn find_bus_port_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)>
     }
     let mut holes = Vec::new();
     let is_bus_port = |port: &Name| scope.bus_ports.contains_key(port);
-    for select in bus_port_selects(text, &scope.module, is_bus_port) {
+    for select in bus_port_selects(text, scope.own(), is_bus_port) {
         let port = &scope.bus_ports[&select.port];
         let resolved = match select.literal {
             Some(bit) => port.bits.get(&bit).cloned(),
@@ -1076,10 +1093,17 @@ fn find_detection_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
         };
         let open = next_token(i + 1);
         let mut arg = next_token(open + 1);
+        // `$root` and a period in front of the name of the module: the path is what it is
+        // without them (`$param_given($root.leaf.g)`, `$port_connected($root.leaf.c)`)
+        let rooted = spans.get(arg).is_some_and(|&(start, end, _)| &text[start..end] == "$root");
+        if rooted {
+            arg = next_token(next_token(arg + 1) + 1);
+        }
         // the name of the module itself in front of the name (`$param_given(leaf.g)`)
+        let own = if rooted { scope.module.as_str() } else { scope.own() };
         let is_module = spans.get(arg).map_or(false, |&(start, end, kind)| match kind {
-            TokenKind::SimpleIdent => &text[start..end] == scope.module,
-            TokenKind::EscapedIdent => &text[start + 1..end] == scope.module,
+            TokenKind::SimpleIdent => &text[start..end] == own,
+            TokenKind::EscapedIdent => &text[start + 1..end] == own,
             _ => false,
         });
         if is_module && kind(next_token(arg + 1)) == Some(TokenKind::Dot) {
@@ -1238,7 +1262,7 @@ fn find_port_flow_holes(text: &str, scope: &Scope) -> Vec<(Range<usize>, String)
         return Vec::new();
     }
     let mut holes = Vec::new();
-    for flow in port_element_flows(text, &scope.module, scope) {
+    for flow in port_element_flows(text, scope.own(), scope) {
         let branch = &flow.select.port;
         let port = scope.port_branches.get(&**branch).map(|(port, _)| Name::resolve(port));
         let Some(port) = port.and_then(|port| scope.bus_ports.get(&port)) else { continue };
@@ -1497,10 +1521,13 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
     let is_root = |i: usize| {
         spans[i].2 == TokenKind::SystemCallIdent && &text[spans[i].0..spans[i].1] == "$root"
     };
+    // behind `$root` and a period: the name of the module, whatever else has that name
+    let rooted = |i: usize| {
+        let period = token_before(i).filter(|&period| spans[period].2 == TokenKind::Dot);
+        period.and_then(token_before).is_some_and(is_root)
+    };
     let first_of_path = |i: usize| match token_before(i) {
-        Some(period) if spans[period].2 == TokenKind::Dot => {
-            token_before(period).map_or(false, is_root)
-        }
+        Some(period) if spans[period].2 == TokenKind::Dot => rooted(i),
         _ => true,
     };
     // the tokens up to this one are written already
@@ -1534,7 +1561,8 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
             TokenKind::EscapedIdent => Some(&raw[1..]),
             _ => None,
         };
-        if let Some(replacement) = name.and_then(|name| scope.subst.get(name)) {
+        let root = rooted(i);
+        if let Some(replacement) = name.filter(|_| !root).and_then(|name| scope.subst.get(name)) {
             out.push_str(&ended(replacement));
             continue;
         }
@@ -1542,7 +1570,9 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         // "The first name in a path name can also be the top of a hierarchy which starts
         // at the level where the path is being used." (Verilog-AMS 2023, 6.7): the name
         // of an instance of the module, or the name of the module itself. A name of the
-        // module that an item has is that item (`scope.subst`, above).
+        // module that an item has is that item (`scope.subst`, above), and the name of the
+        // module that an instance of it has is that instance ([`Scope::own`]); behind
+        // `$root` it is the module.
         let mut first = name
             .filter(|_| first_of_path(i))
             .and_then(|_| segment_at(i))
@@ -1550,7 +1580,7 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
         // a name that is also one of a named block: [`ElabCtx::write_paths`] refuses it
         if let Some(name) = name.filter(|name| first.is_some() && scope.ambiguous.contains(*name)) {
             let period = next_token(i + 1);
-            if spans.get(period).map(|span| span.2) == Some(TokenKind::Dot) {
+            if !root && spans.get(period).map(|span| span.2) == Some(TokenKind::Dot) {
                 out.push(scope.mark);
                 out.push_str(&scope.path.join(&PATH_NAME.to_string()));
                 out.push(PATH_FROM);
@@ -1559,7 +1589,7 @@ fn render_with_holes(text: &str, holes: &[(Range<usize>, String)], scope: &Scope
                 continue;
             }
         }
-        if first.as_ref().map_or(false, |(_, _, name)| *name == scope.module) {
+        if first.as_ref().map_or(false, |(_, _, name)| root || *name == scope.own()) {
             let period = next_token(i + 1);
             if spans.get(period).map(|span| span.2) != Some(TokenKind::Dot) {
                 out.push_str(raw);
@@ -3403,13 +3433,13 @@ impl ElabCtx<'_> {
         };
         // the names that get a new name
         let mut new = BTreeSet::new();
-        for (place, name, is_inner, next) in names_in(&text, base, &target.name, &scope.inner) {
+        for (place, name, is_inner, next) in names_in(&text, base, scope.own(), &scope.inner) {
             let path = next == Some(TokenKind::Dot);
             let index = next == Some(TokenKind::OpenBracket);
             let written = match port_binding.get(&Name::resolve(name)) {
                 _ if is_inner => continue,
                 Some(binding) => words(at_port(binding)),
-                None if path && *name == *target.name => words(vec![&scope.top]),
+                None if path && name == scope.own() => words(vec![&scope.top]),
                 None if is_instance(name) && (path || index) => nets.clone(),
                 None => continue,
             };

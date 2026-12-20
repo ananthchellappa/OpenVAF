@@ -41,7 +41,7 @@ use crate::load::{
 mod inner_ports;
 pub use inner_ports::{
     alias_given, hidden_ports, hidden_ports_more, inner_names_more, made_names,
-    names_in_every_place, no_marks, paths_into_blocks, written_words,
+    names_in_every_place, no_marks, paths_behind_root, paths_into_blocks, written_words,
 };
 
 /// The ways a file is compiled: what it is called, `compact` (without `-s`), and `-O 0`

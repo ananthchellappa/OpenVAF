@@ -2931,6 +2931,7 @@ harness! {
         Test::new("instance_arrays_alias_given", &instance_arrays::alias_given),
         Test::new("instance_arrays_names_in_every_place", &instance_arrays::names_in_every_place),
         Test::new("instance_arrays_paths_into_blocks", &instance_arrays::paths_into_blocks),
+        Test::new("instance_arrays_paths_behind_root", &instance_arrays::paths_behind_root),
         Test::new("instance_arrays_controls", &instance_arrays::controls),
         Test::new("param_dependence_follows", &param_dependence::follows),
         Test::new("param_dependence_range", &param_dependence::range),

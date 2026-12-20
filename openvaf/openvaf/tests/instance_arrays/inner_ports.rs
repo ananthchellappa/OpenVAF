@@ -2717,3 +2717,1048 @@ pub fn paths_into_blocks() -> Result<()> {
     }
     found.conclude()
 }
+
+/// The lines of the block `lb` of [`rooted_leaf`]: 400 S
+const ROOTED_LB: &str = "parameter real q = 4.0;\n#keep = 100.0 * q;";
+
+/// The items of the leaf of [`paths_behind_root`]: 402 S between `p` and `n` by itself (2 S
+/// of `g` and what its block `lb` with the lines `lb` sets `keep` to) and `e`, and 0.5 S
+/// from `c` to `n`. `head` are items of the module, `block` statements in front of the
+/// contribution and `stmt` statements behind it.
+fn rooted_leaf(lb: &str, [head, block, e, stmt]: [&str; 4]) -> String {
+    format!(
+        "    parameter real #g = 2.0;\n{head}    real #keep;\n    analog begin\n        begin : #lb\n{}\n        end\n{block}        \
+         I(@p, @n) <+ (#keep + #g + {e}) * V(@p, @n);\n{stmt}        I(@c, @n) <+ 0.5 * V(@c, @n);\n    end",
+        indent(&[lb], "            ")
+    )
+}
+
+/// The items `template` by hand, see [`items`], with the value `value` of the parameter
+/// `param` in place of its default `default` where an instantiation assigns one
+fn assigned(
+    template: &str,
+    prefix: &str,
+    nets: [&str; 3],
+    [param, default, value]: [&str; 3],
+) -> String {
+    let text = items(template, Some(("twin", prefix, nets)));
+    match value.is_empty() {
+        true => text,
+        false => text.replacen(
+            &format!("real {prefix}{param} = {default};"),
+            &format!("real {prefix}{param} = {value};"),
+            1,
+        ),
+    }
+}
+
+/// The cases as [`check`] holds them, and the current into `a` of `top` for each volt from
+/// `a` to `b` where a case says it: nothing leads from `a` to a third node of `top`
+fn check_current(group: &str, cases: &[Case], found: &mut Found) -> Result<()> {
+    check(group, cases, found)?;
+    for (mode, (said, ..)) in MODES.iter().enumerate() {
+        for case in cases {
+            let Some(g) = case.g else { continue };
+            found.checks += 1;
+            let libs = compiled(&format!("{group}_{}", case.name), &case.src(), mode)?;
+            let top = libs.ok().and_then(|libs| find(libs, "top"));
+            let residual = top.and_then(|top| seen(top, 0, &[]).residuals.first().copied());
+            let got = residual.map(|(resistive, _)| resistive / (voltage(0, 0) - voltage(1, 0)));
+            if !got.is_some_and(|got| (got - g).abs() <= 1e-9 * g) {
+                found.wrong.push(format!("{}{said}: {got:?} S into a, expected {g} S", case.name));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The items of a module between `p` and `n` that has a block `lb` (`q` 50), a block of the
+/// name `block` (`q2` 5), a parameter `h` (20) and the items `inst`, and `e` S; its names
+/// have `prefix` in front
+fn block_host(prefix: &str, block: &str, [p, n]: [&str; 2], inst: &str, e: &str) -> String {
+    format!(
+        "    parameter real {prefix}h = 20.0;\n{inst}\n    real {prefix}tk;\n    analog begin\n        begin : {prefix}lb\n            \
+         parameter real q = 50.0;\n            {prefix}tk = 0.0 * q;\n        end\n        begin : {prefix}{block}\n            \
+         parameter real q2 = 5.0;\n            {prefix}tk = {prefix}tk + 0.0 * q2;\n        end\n        I({p}, {n}) <+ \
+         ({prefix}tk + {e}) * V({p}, {n});\n    end"
+    )
+}
+
+/// The items of a module with an instance of its own name (`<i>`, of the leaf of
+/// [`rooted_leaf`] with its ports the other way round: 403.5 S), and `e` S: a parameter
+/// `h`, a block `lb` with the parameters `q` (50) and `r2` and the last lines `own`, and a
+/// block `lb2` with `r`. `head` are items behind the instance, `block` statements in front
+/// of the contribution and `stmt` statements behind it.
+fn local_host([head, block, e, stmt, own]: [&str; 5]) -> String {
+    format!(
+        "    parameter real #h = 20.0;\n<i>\n{head}    real #tk;\n    analog begin\n        begin : #lb\n            parameter real \
+         q = 50.0;\n            parameter real r2 = 70.0;\n{}\n        end\n        begin : #lb2\n            parameter real r = \
+         60.0;\n            #tk = #tk + 0.0 * r;\n        end\n{block}        I(@p, @n) <+ (#tk + {e}) * V(@p, @n);\n{stmt}    end",
+        indent(&[if own.is_empty() { "#tk = 0.0 * (q + r2);" } else { own }], "            ")
+    )
+}
+
+/// The module `i` of [`local_host`] with the items `texts` as they are written and by hand
+/// (`{i}` is its name): the module of its instance, whose block `lb` has the lines `lb`;
+/// its items with the nets `p` and `n` at its ports and the instance `i` (an array of two
+/// with `range`); and its items by hand under `prefix` between `a` and `b`. `<x2>` and
+/// `</x2>` are around the value of the parameter `g` of a second instance `x2`.
+fn local(
+    i: &str,
+    range: bool,
+    lb: &str,
+    texts: &[[&str; 5]; 2],
+    [p, n]: [&str; 2],
+    prefix: &str,
+) -> [String; 3] {
+    let inner = rooted_leaf(lb, ["", "", "0.0", ""]);
+    // `text` with what `make` writes for the value of the second instance
+    let second = |text: String, make: &dyn Fn(&str) -> String| match text.split_once("<x2>") {
+        Some((front, rest)) => {
+            let (value, behind) = rest.split_once("</x2>").expect("the value has its end");
+            format!("{front}{}{behind}", make(value))
+        }
+        None => text,
+    };
+    let index = if range { "[0:1]" } else { "" };
+    let written = items(&local_host(texts[0]).replace("{i}", i), Some((i, "", [p, n, ""])))
+        .replace("<i>", &format!("    leaf #(.g(3.0)) {i}{index}({n}, {p}, {n});"));
+    let written = second(written, &|value| format!("    leaf #(.g({value})) x2({n}, {p}, {n});"));
+    let of = |inst: &str, g: &str| {
+        assigned(&inner, &format!("{prefix}{inst}__"), ["b", "a", "b"], ["g", "2.0", g])
+    };
+    let insts = match range {
+        true => format!("{}\n{}", of(&format!("{i}_0"), "3.0"), of(&format!("{i}_1"), "3.0")),
+        false => of(i, "3.0"),
+    };
+    let nets = Some(("twin", prefix, ["a", "b", ""]));
+    let by_hand = items(&local_host(texts[1]).replace("{i}", i), nets).replace("<i>", &insts);
+    let by_hand = second(by_hand, &|value| of("x2", value));
+    [module("leaf", "p, n, c", &items(&inner, None)), written, by_hand]
+}
+
+/// `$root` in front of the name of the module is that module, in the argument of a
+/// hierarchy detection function as in every other path: `$param_given($root.leaf.g)` in an
+/// instantiated `leaf` is what `$param_given(leaf.g)` and `$param_given(g)` are there, and
+/// so is `$port_connected($root.leaf.c)`. Before, the first was 0 where the instantiation
+/// assigns `g` (403 S where the text says 503 S, without a message), and the second was an
+/// error at a line of the text that the compiler makes.
+///
+/// Behind `$root` the first name is the module, also where a block of the module has that
+/// name (`begin : leaf` in `leaf`): `$root.leaf.lb.q` is the parameter of the block `lb`
+/// and `$root.leaf.leaf.q2` that of the block `leaf`. Before, each was an error at a line
+/// of the text that the compiler makes. Without `$root` the name is that block, as where
+/// the module is compiled by itself: also for a name of it that is spelled like a port
+/// (an error at the compiler's text before) and in `$param_given` (503 S for 403 S before).
+///
+/// An instance that is named like the module it stands in (`leaf mid(...)` in `mid`) is
+/// what that name is in the module, as a block of that name is: "The ambiguity is resolved
+/// by giving priority to the local scope" (Verilog-AMS 2023, 6.2.1). `mid.lb.q` is the
+/// parameter of the block of the instance (453 S where the text says 407 S before), and
+/// `$root.mid.lb.q` that of the block of the module. A name behind it that only the module
+/// has is one error of the file as it is written, as it was.
+///
+/// Rows: the sources of the review that found the four, each with its twin and its
+/// conductance by hand; the function by name, by order and through an alias; in a block,
+/// a condition, the default and the range of a parameter, a localparam, the first value of
+/// a variable, an analog function, `analog initial` and the value of an instantiation;
+/// the port at a net, at a bit of a bus, left open, by name; with blanks, comments, line
+/// ends and escaped names; one, two and three levels, an array of instances, 2, 8 and 64
+/// instances, and the module with the instance of its own name as the module that is
+/// compiled.
+pub fn paths_behind_root() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let group = "paths_behind_root";
+    let leaf = |e: &str| rooted_leaf(ROOTED_LB, ["", "", e, ""]);
+    let placed = |head: &str, block: &str, e: &str| rooted_leaf(ROOTED_LB, [head, block, e, ""]);
+    // `top` with the items `top`: nets and instantiations of the leaf `written`. Its twin has
+    // the leaf `hand` once for each of `prefixes`, with the net `c` at its third port (none:
+    // the port is left open) and the value 3 of `g` where `top` assigns one.
+    let build = |name: &str,
+                 macros: &str,
+                 [written, hand]: [&str; 2],
+                 top: &str,
+                 prefixes: &[&str],
+                 c: &str,
+                 g: f64| {
+        let value = if top.contains("#(") { "3.0" } else { "" };
+        let nets = top.lines().filter(|line| line.contains("electrical"));
+        let mut twin: Vec<String> = nets.map(str::to_owned).collect();
+        for prefix in prefixes {
+            let open = format!("{prefix}open__c");
+            if c.is_empty() {
+                twin.push(format!("    electrical {open};"));
+            }
+            let c = if c.is_empty() { open.as_str() } else { c };
+            twin.push(assigned(hand, prefix, ["a", "b", c], ["g", "2.0", value]));
+        }
+        let modules = format!("{macros}{}", module("leaf", "p, n, c", &items(written, None)));
+        Case::new(name, modules, top, &twin.join("\n"), Some(g))
+    };
+    let mut cases: Vec<Case> = Vec::new();
+
+    // `$param_given`: 100 S where the instantiation assigns `g`
+    let one = "100.0 * 1";
+    let given = "100.0 * $param_given($root.@m.#g)";
+    let x1 = "    leaf #(.g(3.0)) x1(a, b, b);";
+    let bare = "    leaf x1(a, b, b);";
+    let aliased = |e: &str| {
+        leaf(e).replacen("    real #keep;", "    aliasparam #ga = #g;\n    real #keep;", 1)
+    };
+    let alias = "100.0 * $param_given($root.@m.#ga) + 1000.0 * $param_given(#ga) + 10000.0 * $param_given(@m.#ga)";
+    let alias_one = "100.0 * 1 + 1000.0 * 1 + 10000.0 * 1";
+    let lb_g = "parameter real q = 4.0;\nparameter real #g = 6.0;\n#keep = 100.0 * q + 0.0 * #g;";
+    let of_block = rooted_leaf(lb_g, ["", "", "100.0 * $param_given($root.@m.#lb.#g)", ""]);
+    let block = |decl: &str, e: &str| {
+        format!("        begin : #lc\n{decl}            #keep = #keep + {e};\n        end\n")
+    };
+    let hides = "            parameter real #g = 6.0;\n";
+    let function = |e: &str| {
+        format!(
+            "    analog function real #f;\n        input x;\n        real x;\n        #f = x * {e};\n    endfunction\n"
+        )
+    };
+    let initial =
+        |e: &str| format!("    real #v;\n    analog initial begin\n        #v = {e};\n    end\n");
+    let all = "100.0 * $param_given($root.@m.#g) + 10.0 * $param_given(@m.#g) + $param_given(#g) + 1000.0 * \
+               $param_given($root.@m.#g)";
+    // (the case, the leaf as it is written and by hand, the instantiation, the conductance)
+    let functions: Vec<(&str, [String; 2], &str, f64)> = vec![
+        // the review's smallest source: 403 S before
+        ("x_pg_root", [leaf(given), leaf(one)], x1, 503.0),
+        ("pg_root_by_order", [leaf(given), leaf(one)], "    leaf #(3.0) x1(a, b, b);", 503.0),
+        (
+            "pg_root_blanks_comments_lines",
+            [
+                leaf("100.0 * $param_given( $root /* x */ . // y.z\n            @m\n            .\t#g )"),
+                leaf(one),
+            ],
+            x1,
+            503.0,
+        ),
+        ("pg_root_escaped_names", [leaf("100.0 * $param_given($root.\\@m .\\#g )"), leaf(one)], x1, 503.0),
+        ("pg_root_beside_the_others", [leaf(all), leaf("100.0 * 1 + 10.0 * 1 + 1 + 1000.0 * 1")], x1, 1514.0),
+        // an alias of the parameter, given by the name and by the alias: 1403 S before
+        ("x_pg_root_alias", [aliased(alias), aliased(alias_one)], x1, 11503.0),
+        (
+            "pg_root_alias_by_the_alias",
+            [aliased(alias), aliased(alias_one)],
+            "    leaf #(.ga(3.0)) x1(a, b, b);",
+            11503.0,
+        ),
+        // the places
+        ("pg_root_in_a_block", [placed("", &block("", given), "0.0"), placed("", &block("", one), "0.0")], x1, 503.0),
+        (
+            "pg_root_in_a_block_that_hides_the_parameter",
+            [placed("", &block(hides, given), "0.0"), placed("", &block(hides, one), "0.0")],
+            x1,
+            503.0,
+        ),
+        (
+            "pg_root_in_a_condition",
+            [
+                placed("", "        if ($param_given($root.@m.#g)) #keep = #keep + 100.0;\n", "0.0"),
+                placed("", "        if (1) #keep = #keep + 100.0;\n", "0.0"),
+            ],
+            x1,
+            503.0,
+        ),
+        (
+            "pg_root_in_a_default",
+            [
+                placed(&format!("    parameter real #d = {given};\n"), "", "#d"),
+                placed(&format!("    parameter real #d = {one};\n"), "", "#d"),
+            ],
+            x1,
+            503.0,
+        ),
+        // the default of `d` is in its range only where the function is 1
+        (
+            "pg_root_in_a_range",
+            [
+                placed("    parameter real #d = 1.5 from [0.0:1.0 + $param_given($root.@m.#g)];\n", "", "0.0 * #d"),
+                placed("    parameter real #d = 1.5 from [0.0:1.0 + 1];\n", "", "0.0 * #d"),
+            ],
+            x1,
+            403.0,
+        ),
+        (
+            "pg_root_in_a_localparam",
+            [
+                placed(&format!("    localparam real #d = {given};\n"), "", "#d"),
+                placed(&format!("    localparam real #d = {one};\n"), "", "#d"),
+            ],
+            x1,
+            503.0,
+        ),
+        (
+            "pg_root_in_a_variable",
+            [
+                placed(&format!("    real #v = {given};\n"), "", "#v"),
+                placed(&format!("    real #v = {one};\n"), "", "#v"),
+            ],
+            x1,
+            503.0,
+        ),
+        (
+            "pg_root_in_a_function",
+            [placed(&function(given), "", "#f(1.0)"), placed(&function(one), "", "#f(1.0)")],
+            x1,
+            503.0,
+        ),
+        (
+            "pg_root_in_analog_initial",
+            [placed(&initial(given), "", "#v"), placed(&initial(one), "", "#v")],
+            x1,
+            503.0,
+        ),
+        // the controls: nothing assigned, the name alone, behind the name of the module, and
+        // a path into a block, which is the parameter of the block
+        ("pg_root_not_assigned", [leaf(given), leaf(given)], bare, 402.0),
+        ("pg_root_alias_not_assigned", [aliased(alias), aliased(alias)], bare, 402.0),
+        ("x_pg_plain", [leaf("100.0 * $param_given(#g)"), leaf(one)], x1, 503.0),
+        ("x_pg_mod", [leaf("100.0 * $param_given(@m.#g)"), leaf(one)], x1, 503.0),
+        ("x_pg_root_block", [of_block.clone(), of_block], x1, 403.0),
+    ];
+    for (name, texts, top, g) in &functions {
+        cases.push(build(
+            name,
+            "",
+            [texts[0].as_str(), texts[1].as_str()],
+            top,
+            &["x1__"],
+            "b",
+            *g,
+        ));
+    }
+    cases.push(build(
+        "pg_root_from_macros",
+        "`define RT $root\n`define WRD g\n",
+        [&leaf("100.0 * $param_given(`RT.@m.`WRD)"), &leaf(one)],
+        x1,
+        &["x1__"],
+        "b",
+        503.0,
+    ));
+
+    // `$port_connected`: 100 S where the port `c` is connected
+    let connected = "100.0 * $port_connected($root.@m.@c)";
+    let zero = "100.0 * 0";
+    let open = "    leaf #(.g(3.0)) x1(a, b);";
+    let xk = "    electrical k;\n    leaf #(.g(3.0)) x1(a, b, k);";
+    let hides = "            real c;\n";
+    // (the case, the leaf as it is written and by hand, the items of `top`, the net at
+    // the port, the conductance)
+    let ports: Vec<(&str, [String; 2], &str, &str, f64)> = vec![
+        // the review's two sources: errors at the compiler's text before
+        ("x_pc_root_connected", [leaf(connected), leaf(one)], xk, "k", 503.0),
+        ("x_pc_root_open", [leaf(connected), leaf(zero)], open, "", 403.0),
+        (
+            "pc_root_by_name",
+            [leaf(connected), leaf(one)],
+            "    electrical k;\n    leaf #(.g(3.0)) x1(.p(a), .n(b), .c(k));",
+            "k",
+            503.0,
+        ),
+        (
+            "pc_root_by_name_open",
+            [leaf(connected), leaf(zero)],
+            "    leaf #(.g(3.0)) x1(.p(a), .n(b));",
+            "",
+            403.0,
+        ),
+        (
+            "pc_root_at_a_bit_of_a_bus",
+            [leaf(connected), leaf(one)],
+            "    electrical [0:1] w;\n    leaf #(.g(3.0)) x1(a, b, w[1]);",
+            "w[1]",
+            503.0,
+        ),
+        (
+            "pc_root_blanks_comments_lines",
+            [
+                leaf("100.0 * $port_connected( $root . /* x */ @m // y.z\n            . @c )"),
+                leaf(one),
+            ],
+            xk,
+            "k",
+            503.0,
+        ),
+        (
+            "pc_root_escaped_names",
+            [leaf("100.0 * $port_connected($root.\\@m .\\@c )"), leaf(one)],
+            xk,
+            "k",
+            503.0,
+        ),
+        (
+            "pc_root_in_a_block_open",
+            [placed("", &block("", connected), "0.0"), placed("", &block("", zero), "0.0")],
+            open,
+            "",
+            403.0,
+        ),
+        (
+            "pc_root_in_a_block_that_hides_the_port",
+            [placed("", &block(hides, connected), "0.0"), placed("", &block(hides, one), "0.0")],
+            xk,
+            "k",
+            503.0,
+        ),
+        (
+            "pc_root_in_a_condition",
+            [
+                placed(
+                    "",
+                    "        if ($port_connected($root.@m.@c)) #keep = #keep + 100.0;\n",
+                    "0.0",
+                ),
+                placed("", "        if (1) #keep = #keep + 100.0;\n", "0.0"),
+            ],
+            xk,
+            "k",
+            503.0,
+        ),
+        // The controls: the port alone and behind the name of the module. And the port at a
+        // port of the module above: before, the function of that port, which is 1 too.
+        ("pc_root_at_a_port_of_the_module", [leaf(connected), leaf(one)], x1, "b", 503.0),
+        ("x_pc_plain_connected", [leaf("100.0 * $port_connected(@c)"), leaf(one)], x1, "b", 503.0),
+        ("x_pc_plain_open", [leaf("100.0 * $port_connected(@c)"), leaf(zero)], open, "", 403.0),
+        ("x_pc_mod_connected", [leaf("100.0 * $port_connected(@m.@c)"), leaf(one)], x1, "b", 503.0),
+        ("x_pc_mod_open", [leaf("100.0 * $port_connected(@m.@c)"), leaf(zero)], open, "", 403.0),
+    ];
+    for (name, texts, top, c, g) in &ports {
+        cases.push(build(name, "", [texts[0].as_str(), texts[1].as_str()], top, &["x1__"], c, *g));
+    }
+
+    // both functions under 2, 8 and 64 instances, an array of instances, and two instances
+    // at one net; the port is at a net `k` of `top` (at a port of `top` the function of that
+    // port would say the same)
+    let both = "100.0 * $param_given($root.@m.#g) + 1000.0 * $port_connected($root.@m.@c)";
+    let (both_one, both_open) = ("100.0 * 1 + 1000.0 * 1", "100.0 * 1 + 1000.0 * 0");
+    for count in [2, 8, 64] {
+        let insts: Vec<String> =
+            (1..=count).map(|k| format!("    leaf #(.g(3.0)) x{k}(a, b, k);")).collect();
+        let prefixes: Vec<String> = (1..=count).map(|k| format!("x{k}__")).collect();
+        let prefixes: Vec<&str> = prefixes.iter().map(String::as_str).collect();
+        cases.push(build(
+            &format!("both_root_i{count}"),
+            "",
+            [&leaf(both), &leaf(both_one)],
+            &format!("    electrical k;\n{}", insts.join("\n")),
+            &prefixes,
+            "k",
+            1503.0 * count as f64,
+        ));
+    }
+    let array = ["x1_0__", "x1_1__"];
+    cases.push(build(
+        "both_root_array",
+        "",
+        [&leaf(both), &leaf(both_one)],
+        "    electrical k;\n    leaf #(.g(3.0)) x1[0:1](a, b, k);",
+        &array,
+        "k",
+        3006.0,
+    ));
+    cases.push(build(
+        "both_root_array_open",
+        "",
+        [&leaf(both), &leaf(both_open)],
+        "    leaf #(.g(3.0)) x1[0:1](a, b);",
+        &array,
+        "",
+        1006.0,
+    ));
+    cases.push(build(
+        "both_root_two_at_one_net",
+        "",
+        [&leaf(both), &leaf(both_one)],
+        "    electrical k;\n    leaf #(.g(3.0)) x1(a, b, k);\n    leaf #(.g(3.0)) x2(a, b, k);",
+        &["x1__", "x2__"],
+        "k",
+        3006.0,
+    ));
+
+    // Two and three levels: `mid` has `h` S and the functions of its own parameter and
+    // port (1000 S, 10000 S), `big` has `j` S and 100000 S of its parameter
+    let between = |e: &str| {
+        format!(
+            "    parameter real #h = 20.0;\n<x1>\n    analog I(@p, @n) <+ (#h + {e}) * V(@p, @n);"
+        )
+    };
+    let mid_both = "1000.0 * $param_given($root.@m.#h) + 10000.0 * $port_connected($root.@m.@c)";
+    let mid_of = |e: &str, x1: &str| {
+        let text = items(&between(e), Some(("mid", "", ["p", "n", "c"])));
+        module("mid", "p, n, c", &text.replace("<x1>", x1))
+    };
+    // the items of `mid` by hand under `prefix`, with the leaf `x1` in it
+    let mid_by_hand = |e: &str, prefix: &str, c: &str, h: &str, x1: &str| {
+        assigned(&between(e), prefix, ["a", "b", c], ["h", "20.0", h]).replace("<x1>", x1)
+    };
+    let leaf_text = module("leaf", "p, n, c", &items(&leaf(both), None));
+    let x1_in_mid = "    leaf #(.g(3.0)) x1(p, n, c);";
+    let x1_at = |prefix: &str, c: &str, g: &str| {
+        assigned(&leaf(both_one), &format!("{prefix}x1__"), ["a", "b", c], ["g", "2.0", g])
+    };
+    cases.push(Case::new(
+        "both_root_two_levels",
+        format!("{leaf_text}{}", mid_of(mid_both, x1_in_mid)),
+        "    electrical k;\n    mid #(.h(7.0)) y(a, b, k);",
+        &format!(
+            "    electrical k;\n{}",
+            mid_by_hand("1000.0 * 1 + 10000.0 * 1", "y__", "k", "7.0", &x1_at("y__", "k", "3.0"))
+        ),
+        Some(12510.0),
+    ));
+    // nothing assigned above and the port of `mid` left open: the function of its
+    // parameter stays, and the port of the leaf is connected
+    cases.push(Case::new(
+        "both_root_two_levels_open_above",
+        format!("{leaf_text}{}", mid_of(mid_both, x1_in_mid)),
+        "    mid y(a, b);",
+        &format!(
+            "    electrical y__open__c;\n{}",
+            mid_by_hand(
+                "1000.0 * $param_given($root.@m.#h) + 10000.0 * 0",
+                "y__",
+                "y__open__c",
+                "",
+                &x1_at("y__", "y__open__c", "3.0")
+            )
+        ),
+        Some(1523.0),
+    ));
+    // the function in the value that `mid` assigns
+    cases.push(Case::new(
+        "pg_root_in_a_value",
+        format!(
+            "{leaf_text}{}",
+            mid_of("0.0", "    leaf #(.g(2.0 + $param_given($root.mid.h))) x1(p, n, c);")
+        ),
+        "    mid #(.h(7.0)) y(a, b, b);",
+        &mid_by_hand("0.0", "y__", "b", "7.0", &x1_at("y__", "b", "2.0 + 1")),
+        Some(1510.0),
+    ));
+    let big = "    parameter real #j = 30.0;\n<y>\n    analog I(@p, @n) <+ (#j + 100000.0 * $param_given($root.@m.#j)) * V(@p, \
+               @n);";
+    let big_text = items(big, Some(("big", "", ["p", "n", "c"])))
+        .replace("<y>", "    mid #(.h(7.0)) y(p, n, c);");
+    let big_by_hand = assigned(
+        &big.replace("$param_given($root.@m.#j)", "1"),
+        "z__",
+        ["a", "b", "k"],
+        ["j", "30.0", "9.0"],
+    )
+    .replace(
+        "<y>",
+        &mid_by_hand(
+            "1000.0 * 1 + 10000.0 * 1",
+            "z__y__",
+            "k",
+            "7.0",
+            &x1_at("z__y__", "k", "3.0"),
+        ),
+    );
+    cases.push(Case::new(
+        "both_root_three_levels",
+        format!(
+            "{leaf_text}{}{}",
+            mid_of(mid_both, x1_in_mid),
+            module("big", "p, n, c", &big_text)
+        ),
+        "    electrical k;\n    big #(.j(9.0)) z(a, b, k);",
+        &format!("    electrical k;\n{big_by_hand}"),
+        Some(112519.0),
+    ));
+
+    // A block of the leaf that is named like the leaf, with the items `extra`
+    let own = |extra: &str| {
+        format!(
+            "        begin : #leaf\n            parameter real q2 = 5.0;\n{extra}            #keep = #keep + 0.0 * q2;\n        \
+             end\n"
+        )
+    };
+    let named =
+        |extra: &str, e: &str, stmt: &str| rooted_leaf(ROOTED_LB, ["", &own(extra), e, stmt]);
+    // the block one level down, in a block `sb` with the statement `#keep = #keep + e`
+    let nest = |e: &str| {
+        format!(
+            "        begin : #sb\n            begin : leaf\n                parameter real q2 = 5.0;\n            end\n            \
+             #keep = #keep + {e};\n        end\n"
+        )
+    };
+    let port_c = "            parameter real c = 8.0;\n";
+    let own_g = "            parameter real #g = 6.0;\n";
+    let by_ports = "        I(@p, @n) <+ 7.0 * V($root.@m.@p, $root.@m.@n);\n";
+    let three = "#leaf.c + 10.0 * $root.@m.#leaf.c + 100.0 * $root.@m.#lb.q";
+    let inside = "        begin : #leaf\n            parameter real q2 = 5.0;\n            #keep = #keep + #leaf.q2 + $root.@m.#g + \
+                  0.0 * q2;\n        end\n";
+    let same = |text: String| [text.clone(), text];
+    // (the case, the leaf as it is written and by hand, the conductance)
+    let blocks: Vec<(&str, [String; 2], f64)> = vec![
+        // the review's two sources: errors at the compiler's text before
+        ("x_block_named_leaf_root", same(named("", "$root.@m.#leaf.q2", "")), 408.0),
+        ("x_block_named_leaf_root_other_block", same(named("", "$root.@m.#lb.q", "")), 407.0),
+        ("bn_root_parameter", same(named("", "$root.@m.#g", "")), 406.0),
+        ("bn_root_variable", same(named("", "$root.@m.#keep", "")), 803.0),
+        ("bn_root_ports", same(named("", "0.0", by_ports)), 410.0),
+        ("bn_root_param_given", [named("", given, ""), named("", one, "")], 503.0),
+        ("bn_root_port_connected", [named("", connected, ""), named("", one, "")], 503.0),
+        // the three paths of the review's sealed source, with a name of the block that is
+        // spelled like the port: three errors at the compiler's text before
+        ("b2_block_named_as_module", same(named(port_c, three, "")), 891.0),
+        ("bn_bare_port_spelled", same(named(port_c, "#leaf.c", "")), 411.0),
+        ("bn_both_root", same(named(own_g, "$root.@m.#g + 10.0 * $root.@m.#leaf.#g", "")), 466.0),
+        // that of the parameter of the block, which nothing gives: 503 S before
+        (
+            "bn_both_param_given_bare",
+            same(named(own_g, "100.0 * $param_given(#leaf.#g)", "")),
+            403.0,
+        ),
+        (
+            "bn_both_param_given_root",
+            [
+                named(
+                    own_g,
+                    "100.0 * $param_given($root.@m.#g) + 1000.0 * $param_given($root.@m.#leaf.#g)",
+                    "",
+                ),
+                named(own_g, "100.0 * 1 + 1000.0 * $param_given($root.@m.#leaf.#g)", ""),
+            ],
+            503.0,
+        ),
+        ("bn_inside_the_block", same(rooted_leaf(ROOTED_LB, ["", inside, "0.0", ""])), 411.0),
+        // the block one level down, where no path starts with its name: a refusal without
+        // a place before
+        (
+            "bn_one_level_down_root_inside",
+            same(rooted_leaf(ROOTED_LB, ["", &nest("$root.@m.#g + $root.@m.#lb.q"), "0.0", ""])),
+            410.0,
+        ),
+        (
+            "bn_one_level_down_root_outside",
+            same(rooted_leaf(ROOTED_LB, ["", &nest("0.0"), "$root.@m.#lb.q", ""])),
+            407.0,
+        ),
+        // the controls: the name of the block without `$root`
+        ("x_block_named_leaf_bare", same(named("", "#leaf.q2", "")), 408.0),
+        ("x_block_named_leaf_mod_other_block", same(named("", "#lb.q", "")), 407.0),
+        ("bn_both_bare", same(named(own_g, "#leaf.#g", "")), 409.0),
+    ];
+    for (name, texts, g) in &blocks {
+        cases.push(build(name, "", [texts[0].as_str(), texts[1].as_str()], x1, &["x1__"], "b", *g));
+    }
+    let three = named(port_c, three, "");
+    for count in [2, 8, 64] {
+        let insts: Vec<String> =
+            (1..=count).map(|k| format!("    leaf #(.g(3.0)) x{k}(a, b, b);")).collect();
+        let prefixes: Vec<String> = (1..=count).map(|k| format!("x{k}__")).collect();
+        let prefixes: Vec<&str> = prefixes.iter().map(String::as_str).collect();
+        let name = format!("b2_block_named_as_module_i{count}");
+        let g = 891.0 * count as f64;
+        cases.push(build(&name, "", [&three, &three], &insts.join("\n"), &prefixes, "b", g));
+    }
+    cases.push(build(
+        "b2_block_named_as_module_array",
+        "",
+        [&three, &three],
+        "    leaf #(.g(3.0)) x1[0:1](a, b, b);",
+        &array,
+        "b",
+        1782.0,
+    ));
+    cases.push(Case::new(
+        "b2_block_named_as_module_two_levels",
+        format!("{}{}", module("leaf", "p, n, c", &items(&three, None)), mid_of("0.0", x1_in_mid)),
+        "    mid y(a, b, b);",
+        &mid_by_hand(
+            "0.0",
+            "y__",
+            "b",
+            "",
+            &assigned(&three, "y__x1__", ["a", "b", "b"], ["g", "2.0", "3.0"]),
+        ),
+        Some(911.0),
+    ));
+    // Such a block in a module that has an instance: in `top` itself (a refusal without a
+    // place before), and in a module between `top` and the leaf
+    let plain = module("leaf", "p, n, c", &items(&leaf("0.0"), None));
+    let x1_by_hand = assigned(&leaf("0.0"), "x1__", ["a", "b", "b"], ["g", "2.0", "3.0"]);
+    let in_top: [(&str, &str, &str, f64); 3] = [
+        ("bt_root_other_block", "$root.top.lb.q", "lb.q", 453.0),
+        ("bt_root_block", "$root.top.top.q2", "top.q2", 408.0),
+        ("bt_root_parameter", "$root.top.h", "h", 423.0),
+    ];
+    for (name, written, hand, g) in in_top {
+        cases.push(Case::new(
+            name,
+            plain.clone(),
+            &block_host("", "top", ["a", "b"], x1, written),
+            &block_host("", "top", ["a", "b"], &x1_by_hand, hand),
+            Some(g),
+        ));
+    }
+    // `mid` is compiled by itself as well: a path of it that starts with the bare name is
+    // refused there, as in `top` (below)
+    let mid_with = |e: &str| {
+        let mid = block_host("", "mid", ["p", "n"], "    leaf #(.g(3.0)) x1(p, n, n);", e);
+        format!("{plain}{}", module("mid", "p, n", &mid))
+    };
+    let y_x1 = assigned(&leaf("0.0"), "y__x1__", ["a", "b", "b"], ["g", "2.0", "3.0"]);
+    cases.push(Case::new(
+        "bm_root_paths",
+        mid_with("10.0 * $root.mid.mid.q2 + 100.0 * $root.mid.lb.q"),
+        "    mid y(a, b);",
+        &block_host(
+            "y__",
+            "mid",
+            ["a", "b"],
+            &y_x1,
+            "10.0 * $root.twin.y__mid.q2 + 100.0 * $root.twin.y__lb.q",
+        ),
+        Some(5453.0),
+    ));
+    let mut found = Found::default();
+    check_current(group, &cases, &mut found)?;
+
+    // An instance with the name of its module, see [`local`]
+    let lb_w = "parameter real q = 4.0;\nparameter real w = 9.0;\n#keep = 100.0 * q + 0.0 * w;";
+    let e = |written: &'static str, hand: &'static str| {
+        [["", "", written, "", ""], ["", "", hand, "", ""]]
+    };
+    let q = "#{i}__lb.q";
+    let three = [
+        "$root.@m.#lb.q + 10.0 * $root.@m.{i}.lb.q + 100.0 * {i}.lb.q",
+        "$root.@m.#lb.q + 10.0 * $root.@m.#{i}__lb.q + 100.0 * #{i}__lb.q",
+    ];
+    // (the case, [head, block, e, stmt, own] as they are written and by hand, the
+    // conductance)
+    let locals: Vec<(&str, [[&str; 5]; 2], f64)> = vec![
+        // the review's sources: 453 S, and 39770 S for 35170 S, before
+        ("x_inst_named_bare", e("{i}.lb.q", q), 407.5),
+        ("h_instance_named_three_paths", e(three[0], three[1]), 893.5),
+        ("ii_word_of_the_instance_only", e("{i}.lb.w", "#{i}__lb.w"), 412.5),
+        ("ii_parameter", e("{i}.g", "#{i}__g"), 406.5),
+        (
+            "ii_ports",
+            [
+                ["", "", "0.0", "        I(@p, @n) <+ 7.0 * V({i}.p, {i}.n);\n", ""],
+                ["", "", "0.0", "        I(@p, @n) <+ 7.0 * V(@n, @p);\n", ""],
+            ],
+            396.5,
+        ),
+        (
+            "ii_port_of_the_instance_only",
+            [
+                ["", "", "0.0", "        I(@p, @n) <+ 7.0 * V({i}.c, {i}.n);\n", ""],
+                ["", "", "0.0", "        I(@p, @n) <+ 7.0 * V(@n, @p);\n", ""],
+            ],
+            396.5,
+        ),
+        (
+            "ii_in_a_block",
+            [
+                [
+                    "",
+                    "        begin : #lc\n            #tk = #tk + {i}.lb.q;\n        end\n",
+                    "0.0",
+                    "",
+                    "",
+                ],
+                [
+                    "",
+                    "        begin : #lc\n            #tk = #tk + #{i}__lb.q;\n        end\n",
+                    "0.0",
+                    "",
+                    "",
+                ],
+            ],
+            407.5,
+        ),
+        (
+            "ii_in_the_block_of_that_name",
+            [
+                ["", "", "0.0", "", "#tk = 0.0 * (q + r2) + {i}.lb.q;"],
+                ["", "", "0.0", "", "#tk = 0.0 * (q + r2) + #{i}__lb.q;"],
+            ],
+            407.5,
+        ),
+        (
+            "ii_in_a_condition",
+            [
+                [
+                    "",
+                    "        if ({i}.lb.q > 10.0) #tk = #tk + 50.0; else #tk = #tk + 4.0;\n",
+                    "0.0",
+                    "",
+                    "",
+                ],
+                [
+                    "",
+                    "        if (#{i}__lb.q > 10.0) #tk = #tk + 50.0; else #tk = #tk + 4.0;\n",
+                    "0.0",
+                    "",
+                    "",
+                ],
+            ],
+            407.5,
+        ),
+        (
+            "ii_in_a_variable",
+            [
+                ["    real #v = {i}.lb.q;\n", "", "#v", "", ""],
+                ["    real #v = #{i}__lb.q;\n", "", "#v", "", ""],
+            ],
+            407.5,
+        ),
+        // the value of the parameter `g` of a second instance: 404.5 S more
+        (
+            "ii_in_a_value",
+            [
+                ["<x2>{i}.lb.q</x2>\n", "", "0.0", "", ""],
+                ["<x2>#{i}__lb.q</x2>\n", "", "0.0", "", ""],
+            ],
+            808.0,
+        ),
+        (
+            "ii_blanks_comments_lines",
+            e("{i} /* x */ . // y.z\n            lb\n            .\tq", q),
+            407.5,
+        ),
+        ("ii_escaped_names", e("\\{i} .\\lb .\\q ", q), 407.5),
+        // the controls: behind `$root` the name is the module, and the instance behind it
+        ("x_inst_named_root_module", e("$root.@m.#lb.q", "$root.@m.#lb.q"), 453.5),
+        ("x_inst_named_root_instance", e("$root.@m.{i}.lb.q", "$root.@m.#{i}__lb.q"), 407.5),
+        ("ii_root_parameter_of_the_module", e("$root.@m.#h", "$root.@m.#h"), 423.5),
+    ];
+    let mut cases: Vec<Case> = Vec::new();
+    for (name, texts, g) in &locals {
+        // in `mid`, which `top` has an instance of, and in `top` itself
+        let [leaf, written, twin] = local("mid", false, lb_w, texts, ["p", "n"], "y__");
+        let modules = format!("{leaf}{}", module("mid", "p, n", &written));
+        cases.push(Case::new(name, modules, "    mid y(a, b);", &twin, Some(*g)));
+        let [leaf, written, twin] = local("top", false, lb_w, texts, ["a", "b"], "");
+        cases.push(Case::new(&format!("{name}_top"), leaf, &written, &twin, Some(*g)));
+    }
+    // 2, 8 and 64 instances of `mid`, an array of two, and three levels: `big` has 1000 S
+    let bare = e("{i}.lb.q", q);
+    let [leaf, written, _] = local("mid", false, lb_w, &bare, ["p", "n"], "");
+    let modules = format!("{leaf}{}", module("mid", "p, n", &written));
+    let twins = |prefixes: &[String]| {
+        let twin =
+            |prefix: &String| local("mid", false, lb_w, &bare, ["p", "n"], prefix)[2].clone();
+        prefixes.iter().map(twin).collect::<Vec<_>>().join("\n")
+    };
+    for count in [2, 8, 64] {
+        let insts: Vec<String> = (1..=count).map(|k| format!("    mid y{k}(a, b);")).collect();
+        let prefixes: Vec<String> = (1..=count).map(|k| format!("y{k}__")).collect();
+        let name = format!("x_inst_named_bare_i{count}");
+        let g = 407.5 * count as f64;
+        cases.push(Case::new(
+            &name,
+            modules.clone(),
+            &insts.join("\n"),
+            &twins(&prefixes),
+            Some(g),
+        ));
+    }
+    cases.push(Case::new(
+        "x_inst_named_bare_array",
+        modules.clone(),
+        "    mid y[0:1](a, b);",
+        &twins(&["y_0__".to_owned(), "y_1__".to_owned()]),
+        Some(815.0),
+    ));
+    let big = "    mid m(p, n);\n    analog I(p, n) <+ 1000.0 * V(p, n);";
+    cases.push(Case::new(
+        "x_inst_named_bare_three_levels",
+        format!("{modules}{}", module("big", "p, n", big)),
+        "    big z(a, b);",
+        &format!("{}\n    analog I(a, b) <+ 1000.0 * V(a, b);", twins(&["z__m__".to_owned()])),
+        Some(1407.5),
+    ));
+    // An array of instances with the name of the module: an element by its index, and the
+    // name alone, which no instance has (the block of the module); both right before
+    let elements = [
+        ("ii_array_element", e("{i}[0].lb.q", "#{i}_0__lb.q"), 811.0),
+        ("ii_array_name_alone", e("{i}.lb.q", "#lb.q"), 857.0),
+    ];
+    for (name, texts, g) in &elements {
+        let [leaf, written, twin] = local("mid", true, lb_w, texts, ["p", "n"], "y__");
+        let modules = format!("{leaf}{}", module("mid", "p, n", &written));
+        cases.push(Case::new(name, modules, "    mid y(a, b);", &twin, Some(*g)));
+    }
+    // A name that the block `lb` of the module and that of the instance both declare, and
+    // that is spelled like a parameter which the module above assigns: that of the instance
+    let lb_g = "parameter real q = 4.0;\nparameter real #g = 6.0;\n#keep = 100.0 * q + 0.0 * #g;";
+    let own = "parameter real #g = 0.25;\n#tk = 0.0 * (q + r2 + #g);";
+    let texts = [
+        ["    parameter real #g = 1.0;\n", "", "{i}.lb.g", "", own],
+        ["    parameter real #g = 1.0;\n", "", "#{i}__lb.#{i}__g", "", own],
+    ];
+    let [leaf, written, twin] = local("mid", false, lb_g, &texts, ["p", "n"], "y__");
+    cases.push(Case::new(
+        "ii_word_given_in_both",
+        format!("{leaf}{}", module("mid", "p, n", &written)),
+        "    mid #(.g(5.0)) y(a, b);",
+        &twin.replacen("real y__g = 1.0;", "real y__g = 5.0;", 1),
+        Some(409.5),
+    ));
+    // `$param_given` of the parameter of such a module behind `$root`: 403.5 S before
+    let texts = e("1000.0 * $param_given($root.@m.#h)", "1000.0 * 1");
+    let [leaf, written, twin] = local("mid", false, lb_w, &texts, ["p", "n"], "y__");
+    cases.push(Case::new(
+        "ii_root_param_given",
+        format!("{leaf}{}", module("mid", "p, n", &written)),
+        "    mid #(.h(7.0)) y(a, b);",
+        &twin.replacen("real y__h = 20.0;", "real y__h = 7.0;", 1),
+        Some(1403.5),
+    ));
+    check_current(group, &cases, &mut found)?;
+
+    // A bit of a bus port of the instance by that name, in a module that has a bus port of
+    // the same name: the bus `u` of the module, and behind `$root` the port of the module
+    let bus = |path: &str| {
+        format!(
+            "module leaf(p, n, d);\n    inout p, n;\n    inout [0:1] d;\n    electrical p, n;\n    electrical [0:1] d;\n    analog \
+             begin\n        I(p, n) <+ 3.0 * V(p, n);\n        I(d[0], n) <+ 0.5 * V(d[0], n);\n        I(d[1], n) <+ 0.25 * V(d[1], \
+             n);\n    end\nendmodule\nmodule mid(p, n, d);\n    inout p, n;\n    inout [0:1] d;\n    electrical p, n;\n    electrical \
+             [0:1] d;\n    electrical [0:1] u;\n    leaf mid(p, n, u);\n    analog begin\n        I(p, n) <+ 7.0 * V({path}, n);\n        \
+             I(d[0], n) <+ 0.125 * V(d[0], n);\n        I(d[1], n) <+ 2.0 * V(d[1], n);\n    end\nendmodule\n"
+        )
+    };
+    let bus_by_hand = |net: &str| {
+        format!(
+            "    electrical [0:1] w;\n    electrical [0:1] y__u;\n    analog begin\n        I(a, b) <+ 3.0 * V(a, b);\n        \
+             I(y__u[0], b) <+ 0.5 * V(y__u[0], b);\n        I(y__u[1], b) <+ 0.25 * V(y__u[1], b);\n    end\n    analog begin\n        \
+             I(a, b) <+ 7.0 * V({net}, b);\n        I(w[0], b) <+ 0.125 * V(w[0], b);\n        I(w[1], b) <+ 2.0 * V(w[1], b);\n    \
+             end"
+        )
+    };
+    let top = "    electrical [0:1] w;\n    mid y(a, b, w);";
+    let buses = [
+        Case::new("ii_bit_of_a_bus_port", bus("mid.d[1]"), top, &bus_by_hand("y__u[1]"), None),
+        // the control: the port of the module
+        Case::new(
+            "ii_root_bit_of_a_bus_port",
+            bus("$root.mid.d[1]"),
+            top,
+            &bus_by_hand("w[1]"),
+            None,
+        ),
+    ];
+    check(group, &buses, &mut found)?;
+
+    // A name behind the instance that only the module has is one error of the file as it
+    // is written, at the path, as it was: the name is the instance. And what every path
+    // into an instance is: a variable, the argument of the two functions, the declaration
+    // of a parameter.
+    let into = |function: &str| {
+        format!(
+            "the argument of {function} leads into the instance 'mid': the function says how the module itself was instantiated"
+        )
+    };
+    // (the case, [head, block, e, stmt, own], the path, the message)
+    let errors: Vec<(&str, [&str; 5], &str, String)> = vec![
+        (
+            "ii_parameter_of_the_module_only",
+            ["", "", "{i}.h", "", ""],
+            "mid.h",
+            "'h' was not found in 'mid'".to_owned(),
+        ),
+        (
+            "ii_variable_of_the_module_only",
+            ["", "", "{i}.tk", "", ""],
+            "mid.tk",
+            "'tk' was not found in 'mid'".to_owned(),
+        ),
+        (
+            "ii_block_of_the_module_only",
+            ["", "", "{i}.lb2.r", "", ""],
+            "mid.lb2.r",
+            "'lb2' was not found in 'mid'".to_owned(),
+        ),
+        (
+            "ii_word_of_the_block_of_the_module_only",
+            ["", "", "{i}.lb.r2", "", ""],
+            "mid.lb.r2",
+            "'r2' was not found in 'lb'".to_owned(),
+        ),
+        (
+            "ii_variable_of_the_instance",
+            ["", "", "{i}.keep", "", ""],
+            "mid.keep",
+            "variable 'keep' cannot be reached through the instance 'mid'".to_owned(),
+        ),
+        (
+            "ii_param_given",
+            ["", "", "100.0 * $param_given({i}.g)", "", ""],
+            "mid.g",
+            into("$param_given"),
+        ),
+        (
+            "ii_port_connected",
+            ["", "", "100.0 * $port_connected({i}.c)", "", ""],
+            "mid.c",
+            into("$port_connected"),
+        ),
+        (
+            "ii_in_a_default",
+            ["    parameter real #d = {i}.lb.q;\n", "", "#d", "", ""],
+            "mid.lb.q",
+            "the declaration of a parameter refers into the instance 'mid'".to_owned(),
+        ),
+    ];
+    let mut wrong: Vec<Wrong> = Vec::new();
+    for (name, texts, path, message) in errors {
+        let [leaf, written, _] = local("mid", false, lb_w, &[texts, texts], ["p", "n"], "");
+        let src = format!(
+            "`include \"disciplines.vams\"\n{leaf}{}{}",
+            module("mid", "p, n", &written),
+            module("top", "a, b", "    mid y(a, b);")
+        );
+        let line =
+            src.lines().position(|line| line.contains(path)).expect("the path is in the file");
+        let column = src.lines().nth(line).and_then(|text| text.find(path)).unwrap_or(0) + 1;
+        wrong.push((name.to_owned(), src, vec![(message, line + 1, column)]));
+    }
+    check_errors(group, &wrong, &mut found)?;
+
+    // The refusal without a place, as it was, for a path that starts with the name of the
+    // module where a block in a block has that name, and where a block of a module that
+    // has an instance has it (`top`, `mid`)
+    let nested = rooted_leaf(ROOTED_LB, ["", &nest("leaf.q2 + $root.@m.#lb.q"), "0.0", ""]);
+    let nested = format!(
+        "{}{}",
+        module("leaf", "p, n, c", &items(&nested, None)),
+        module("top", "a, b", x1)
+    );
+    let in_top = format!(
+        "{plain}{}",
+        module("top", "a, b", &block_host("", "top", ["a", "b"], x1, "top.q2"))
+    );
+    let in_mid = format!("{}{}", mid_with("mid.q2"), module("top", "a, b", "    mid y(a, b);"));
+    let refused = [
+        ("b2_nested_block_named_as_module", "leaf", nested),
+        ("bt_bare", "top", in_top),
+        ("bm_bare", "mid", in_mid),
+    ];
+    for (row, of, modules) in refused {
+        let refusal = format!(
+            "refused: a path of module '{of}' starts with '{of}', which is the module itself and a named block in a block of the \
+             module: rename one of the two"
+        );
+        let src = format!("`include \"disciplines.vams\"\n{modules}");
+        for (mode, (way, ..)) in MODES.iter().enumerate() {
+            found.checks += 1;
+            let said = compiled(&format!("{group}_{row}"), &src, mode)?.err();
+            if said.as_deref() != Some(refusal.as_str()) {
+                found.wrong.push(format!("{row}{way}: {said:?}, expected {refusal}"));
+            }
+        }
+    }
+    found.conclude()
+}
