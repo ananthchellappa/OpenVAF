@@ -40,8 +40,9 @@ use crate::load::{
 
 mod inner_ports;
 pub use inner_ports::{
-    alias_given, hidden_ports, hidden_ports_more, inner_names_more, made_names,
-    names_in_every_place, no_marks, paths_behind_root, paths_into_blocks, written_words,
+    alias_given, bus_bits_by_path, bus_bits_named_as_module, bus_bits_named_as_module_more,
+    hidden_ports, hidden_ports_more, inner_names_more, made_names, names_in_every_place, no_marks,
+    paths_behind_root, paths_into_blocks, written_words,
 };
 
 /// The ways a file is compiled: what it is called, `compact` (without `-s`), and `-O 0`
@@ -263,6 +264,8 @@ struct Case {
     /// The conductance from the first port to the second one with nothing given, where the
     /// two ports are the only nodes
     g: Option<f64>,
+    /// The file where it is written out whole: `top` or `twin` has a bus port
+    whole: Option<String>,
 }
 
 impl Case {
@@ -274,10 +277,14 @@ impl Case {
             top: top.to_owned(),
             twin: twin.to_owned(),
             g,
+            whole: None,
         }
     }
 
     fn src(&self) -> String {
+        if let Some(whole) = &self.whole {
+            return whole.clone();
+        }
         format!(
             "`include \"disciplines.vams\"\n{}{}{}",
             self.modules,
@@ -1659,6 +1666,7 @@ pub fn names_above() -> Result<()> {
                10.0 * x1__arr[1]) * V(a, arr);"
                 .to_owned(),
         g: Some(21.0),
+        whole: None,
     });
     let mut found = Found::default();
     check("names_above", &cases, &mut found)?;

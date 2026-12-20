@@ -3762,3 +3762,1489 @@ pub fn paths_behind_root() -> Result<()> {
     }
     found.conclude()
 }
+
+/// The leaf of [`bus_bits_by_path`], as the review wrote it that found the form: `g` S (2)
+/// from `p` to `n`, and 0.5 S and 0.25 S to `n` from the bits `first` and `last` of its bus
+/// port `d`, which has the range `range`
+fn bus_leaf(range: &str, [first, last]: [i32; 2]) -> String {
+    format!(
+        "module leafb(p, n, d);\n    inout p, n;\n    inout [{range}] d;\n    electrical p, n;\n    electrical [{range}] d;\n    \
+         parameter real g = 2.0;\n    analog begin\n        I(p, n) <+ g * V(p, n);\n        I(d[{first}], n) <+ 0.5 * V(d[{first}], \
+         n);\n        I(d[{last}], n) <+ 0.25 * V(d[{last}], n);\n    end\nendmodule\n"
+    )
+}
+
+/// The same leaf with a loop of its own over the bits of its port, on a genvar `i`
+fn bus_leaf_with_loop() -> String {
+    "module leafb(p, n, d);\n    inout p, n;\n    inout [0:1] d;\n    electrical p, n;\n    electrical [0:1] d;\n    parameter real g = \
+     2.0;\n    genvar i;\n    analog begin\n        I(p, n) <+ g * V(p, n);\n        for (i = 0; i < 2; i = i + 1) begin\n            \
+     I(d[i], n) <+ (0.5 - 0.25 * i) * V(d[i], n);\n        end\n    end\nendmodule\n"
+        .to_owned()
+}
+
+/// The items of an instance of that leaf by hand, under `prefix`: from `p` to `n` with the
+/// value `g`, and with the nets `d0` and `d1` at the bits that have 0.5 S and 0.25 S
+fn bus_leaf_by_hand(prefix: &str, [p, n]: [&str; 2], [d0, d1]: [&str; 2], g: &str) -> String {
+    format!(
+        "    parameter real {prefix}g = {g};\n    analog begin\n        I({p}, {n}) <+ {prefix}g * V({p}, {n});\n        I({d0}, {n}) \
+         <+ 0.5 * V({d0}, {n});\n        I({d1}, {n}) <+ 0.25 * V({d1}, {n});\n    end"
+    )
+}
+
+/// The module `name` with the ports `p` and `n` and the bus port `d` (`[0:1]`), and the
+/// items `items`
+fn bus_module(name: &str, [p, n]: [&str; 2], items: &str) -> String {
+    format!(
+        "module {name}({p}, {n}, d);\n    inout {p}, {n};\n    electrical {p}, {n};\n    inout [0:1] d;\n    electrical [0:1] \
+         d;\n{}\nendmodule\n",
+        items.trim_end_matches('\n')
+    )
+}
+
+/// A loop of the genvar `genvar` from `from` up to `to`, which is not included, with the
+/// statements `stmt`
+fn bus_loop(genvar: &str, from: i32, to: i32, stmt: &str) -> String {
+    format!(
+        "    genvar {genvar};\n    analog begin\n        for ({genvar} = {from}; {genvar} < {to}; {genvar} = {genvar} + 1) \
+         begin\n            {stmt}\n        end\n    end"
+    )
+}
+
+/// The cases of [`bus_bits_by_path`], each with the entries of the Jacobian of its `top`
+/// that are written by hand: the node of the row, the node of the column, and the value
+#[derive(Default)]
+struct BusRows {
+    cases: Vec<Case>,
+    by_hand: Vec<Vec<(String, String, f64)>>,
+}
+
+impl BusRows {
+    fn push(&mut self, case: Case, by_hand: &[(&str, &str, f64)]) {
+        self.cases.push(case);
+        let owned = |&(row, column, s): &(&str, &str, f64)| (row.to_owned(), column.to_owned(), s);
+        self.by_hand.push(by_hand.iter().map(owned).collect());
+    }
+
+    /// The cases as [`check`] holds them, and the entries by hand in the three ways
+    fn check(&self, group: &str, found: &mut Found) -> Result<()> {
+        check(group, &self.cases, found)?;
+        for (mode, (said, ..)) in MODES.iter().enumerate() {
+            for (case, by_hand) in self.cases.iter().zip(&self.by_hand) {
+                found.checks += 1;
+                let libs = compiled(&format!("{group}_{}", case.name), &case.src(), mode)?;
+                // what does not compile is said where it is held against its twin
+                let Some(top) = libs.ok().and_then(|libs| find(libs, "top")) else { continue };
+                let seen = seen(top, 0, &[]);
+                let at = |name: &str| seen.nodes.iter().position(|node| *node == name);
+                for (row, column, s) in by_hand {
+                    let entry = at(row).zip(at(column)).and_then(|(row, column)| {
+                        seen.jacobian.get(row * seen.nodes.len() + column).copied().flatten()
+                    });
+                    let got = entry.map(|(resistive, _)| resistive);
+                    if !got.is_some_and(|got| (got - s).abs() <= 1e-9 * s.abs()) {
+                        found.wrong.push(format!(
+                            "{}{said}: {got:?} S at ({row}, {column}) of {:?}, expected {s} S",
+                            case.name, seen.nodes
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A bit of a bus port of an instance by a path of the module above (`V(x1.d[i], b)`) is
+/// the net that the bit is connected to, whatever the index is made of: an integer number,
+/// a genvar of a loop, an expression of genvars (`x1.d[i + 1]`, `x1.d[1 - i]`), a constant
+/// expression (`x1.d[1-1]`, `x1.d[2>>1]`). Before, only an integer number was such an
+/// index, and any other one was refused without a place (`path 'x1.d': 'd' is a bus port of
+/// an instance, and a path leads to one bit of it that an integer selects ('x1.d[0]')`). The
+/// bit is selected as the text of the instance itself selects it (`d[i]` in its module):
+/// it is the bit-select of what the port is connected to. The names of the index are names
+/// of the module that the path is written in.
+///
+/// Since an instance that is named like the module it stands in is what that name leads
+/// to, three files that compiled right before that were refused: `V(mid.d[i], n)` in
+/// `mid(p, n, d)`, which hands its bus `d` to `leafb mid(p, n, d);`. They are their twins
+/// again.
+///
+/// Rows: the four sources of the review that found it and its controls; the index a
+/// genvar, an expression of genvars, constants, with parentheses, a sign, a conditional
+/// operator, two genvars, a macro, blanks, comments and escaped names; the port at a whole
+/// bus, at a part of a wider bus in both directions, at a bus that runs the other way, at
+/// buses that start at 3 and at -1, with one net at both bits, at the bits of a bus in a
+/// concatenation; ports with the ranges `[1:0]`, `[3:4]` and `[-1:0]`; the access a
+/// potential, a flow, the left side of a contribution, both terminals, in a condition, in
+/// the argument of a function, in a block and in the block of a loop; genvars that are
+/// spelled like a genvar, a parameter and the ports of the instance and like names that
+/// the compiler makes; two and three levels, from above and with `$root`; 2, 8 and 64
+/// instances and an array of instances; a port whose flows the module of the instance
+/// reads, and one of another discipline. What is refused as it was: the port at a
+/// concatenation of other nets, at the bits of two buses, left open here or above, with
+/// the flow of one bit read; an index out of the range and a parameter as the index, which
+/// are errors of the file as it is written; and what a path with such an index to an
+/// element of a port branch, of a vector branch, of an array parameter and of an array
+/// variable was, and the two functions of a path into an instance.
+pub fn bus_bits_by_path() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let group = "bus_bits_by_path";
+    let leaf = bus_leaf("0:1", [0, 1]);
+    // `top` reads 2 S from the first and 3 S from the second of two bits into `a`: with
+    // two indices, and in a loop from `from` with one index and its factor
+    let reads = |path: &str, [first, second]: [&str; 2]| {
+        format!("    analog I(a, b) <+ 2.0 * V({path}[{first}], b) + 3.0 * V({path}[{second}], b);")
+    };
+    let looped = |from: i32, factor: &str, path: &str, index: &str| {
+        bus_loop("i", from, from + 2, &format!("I(a, b) <+ ({factor}) * V({path}[{index}], b);"))
+    };
+    let by_hand = |[first, second]: [&str; 2]| {
+        format!("    analog I(a, b) <+ 2.0 * V({first}, b) + 3.0 * V({second}, b);")
+    };
+    // The instance `x1` of `leaf` in `top`, which has the nets `decl`, at `actual`, and the
+    // statements `stmt`. The twin has the nets `nets` at the two bits of the port, and
+    // `hand` in place of the statements.
+    let host = |name: &str,
+                leaf: &str,
+                decl: &str,
+                actual: &str,
+                nets: [&str; 2],
+                stmt: &str,
+                hand: &str| {
+        let top = format!("{decl}    leafb x1(a, b, {actual});\n{stmt}");
+        let own = bus_leaf_by_hand("x1__", ["a", "b"], nets, "2.0");
+        Case::new(name, leaf.to_owned(), &top, &format!("{decl}{own}\n{hand}"), None)
+    };
+    // 2 S at the net of the first bit and 3 S at that of the second one, in the row of `a`
+    let two = |[first, second]: [&'static str; 2]| match first == second {
+        true => vec![("a", first, 5.0)],
+        false => vec![("a", first, 2.0), ("a", second, 3.0)],
+    };
+    let mut rows = BusRows::default();
+
+    // The index: (the case, the statements of `top`)
+    let forms: Vec<(&str, String)> = vec![
+        ("genvar", looped(0, "i + 2.0", "x1.d", "i")),
+        ("constants", reads("x1.d", ["1-1", "2>>1"])),
+        ("genvar_plus", looped(-1, "i + 3.0", "x1.d", "i + 1")),
+        ("genvar_minus", looped(0, "3.0 - i", "x1.d", "1 - i")),
+        ("parentheses_and_sign", reads("x1.d", ["(0)", "+1"])),
+        ("conditional", looped(0, "i + 2.0", "x1.d", "i > 0 ? 1 : 0")),
+        (
+            "blanks_comments_lines",
+            looped(0, "i + 2.0", "x1 . /* c */ d // e.f[9]\n                ", " /* [ */ i "),
+        ),
+        ("escaped_names", looped(0, "i + 2.0", "\\x1 .\\d ", "i")),
+        ("behind_the_module", looped(0, "i + 2.0", "top.x1.d", "i")),
+        ("behind_root", looped(0, "i + 2.0", "$root.top.x1.d", "i")),
+    ];
+    // What the port is connected to: (the case, the nets of `top`, the connection, the nets
+    // at the bits 0 and 1 of the port)
+    let at: [(&str, &str, &str, [&'static str; 2]); 10] = [
+        ("whole_bus", "    electrical [0:1] w;\n", "w", ["w[0]", "w[1]"]),
+        ("part_of_a_bus", "    electrical [0:7] e;\n", "e[2:3]", ["e[2]", "e[3]"]),
+        ("part_against_its_bus", "    electrical [0:7] e;\n", "e[3:2]", ["e[3]", "e[2]"]),
+        ("bus_the_other_way", "    electrical [1:0] r;\n", "r", ["r[1]", "r[0]"]),
+        ("part_of_a_bus_the_other_way", "    electrical [7:0] r;\n", "r[5:4]", ["r[5]", "r[4]"]),
+        ("bus_from_3", "    electrical [3:4] s;\n", "s", ["s[3]", "s[4]"]),
+        ("bus_from_minus_1", "    electrical [-1:0] m;\n", "m", ["m[-1]", "m[0]"]),
+        ("one_net", "    electrical k1;\n", "{k1, k1}", ["k1", "k1"]),
+        ("bits_in_order", "    electrical [0:1] w;\n", "{w[0], w[1]}", ["w[0]", "w[1]"]),
+        ("bits_crossed", "    electrical [0:1] w;\n", "{w[1], w[0]}", ["w[1]", "w[0]"]),
+    ];
+    for (k, (place, decl, actual, nets)) in at.iter().enumerate() {
+        // every index at a whole bus; a genvar and constants at each connection; the
+        // expressions of genvars where the bit of the bus is not the bit of the port
+        let count = match k {
+            0 => forms.len(),
+            1 | 3 => 4,
+            _ => 2,
+        };
+        for (form, stmt) in &forms[..count] {
+            let name = format!("{place}_{form}");
+            rows.push(host(&name, &leaf, decl, actual, *nets, stmt, &by_hand(*nets)), &two(*nets));
+        }
+    }
+    let (w, w_nets) = (at[0].1, at[0].3);
+    // two genvars, and a macro
+    let nested = "    genvar i, j;\n    analog begin\n        for (i = 0; i < 2; i = i + 1) begin\n            for (j = 0; j < 1; j = \
+                  j + 1) begin\n                I(a, b) <+ (i + 2.0) * V(x1.d[i + j], b);\n            end\n        end\n    end";
+    rows.push(host("two_genvars", &leaf, w, "w", w_nets, nested, &by_hand(w_nets)), &two(w_nets));
+    let with_macro = format!("`define ONE 1\n{leaf}");
+    let stmt = reads("x1.d", ["`ONE - 1", "2 * `ONE - 1"]);
+    rows.push(host("macros", &with_macro, w, "w", w_nets, &stmt, &by_hand(w_nets)), &two(w_nets));
+
+    // The range of the port: (the case, the leaf, the nets of `top`, the connection, the
+    // nets at the bits with 0.5 S and with 0.25 S, the statements of `top`)
+    let (down, from_3, below) =
+        (bus_leaf("1:0", [0, 1]), bus_leaf("3:4", [3, 4]), bus_leaf("-1:0", [-1, 0]));
+    let s = "    electrical [3:4] s;\n";
+    let ranges: Vec<(&str, &String, &str, &str, [&'static str; 2], String)> = vec![
+        ("port_1_0_genvar", &down, w, "w", ["w[1]", "w[0]"], looped(0, "i + 2.0", "x1.d", "i")),
+        ("port_1_0_constants", &down, w, "w", ["w[1]", "w[0]"], reads("x1.d", ["1-1", "2>>1"])),
+        ("port_3_4_genvar", &from_3, s, "s", ["s[3]", "s[4]"], looped(3, "i - 1.0", "x1.d", "i")),
+        (
+            "port_3_4_genvar_plus",
+            &from_3,
+            s,
+            "s",
+            ["s[3]", "s[4]"],
+            looped(0, "i + 2.0", "x1.d", "i + 3"),
+        ),
+        ("port_3_4_constants", &from_3, s, "s", ["s[3]", "s[4]"], reads("x1.d", ["4-1", "2<<1"])),
+        ("port_3_4_at_0_1_genvar", &from_3, w, "w", w_nets, looped(3, "i - 1.0", "x1.d", "i")),
+        ("port_3_4_at_0_1_constants", &from_3, w, "w", w_nets, reads("x1.d", ["4-1", "2<<1"])),
+        ("port_minus_1_0_genvar", &below, w, "w", w_nets, looped(-1, "i + 3.0", "x1.d", "i")),
+        ("port_minus_1_0_constants", &below, w, "w", w_nets, reads("x1.d", ["0-1", "1-1"])),
+    ];
+    for (name, leaf, decl, actual, nets, stmt) in &ranges {
+        rows.push(host(name, leaf, decl, actual, *nets, stmt, &by_hand(*nets)), &two(*nets));
+    }
+
+    // The access: (the case, the statements of `top`, the same by hand, the entries)
+    let half = "    analog function real half;\n        input x;\n        real x;\n        half = 0.5 * x;\n    endfunction\n";
+    let in_loop = |stmt: &str| bus_loop("i", 0, 2, stmt);
+    let analog =
+        |stmts: &str| format!("    analog begin\n{}\n    end", indent(&[stmts], "        "));
+    let accesses: Vec<(&str, String, String, Vec<(&str, &str, f64)>)> = vec![
+        (
+            "flow",
+            in_loop("I(a, b) <+ (i + 2.0) * I(x1.d[i], b);"),
+            "    analog I(a, b) <+ 2.0 * I(w[0], b) + 3.0 * I(w[1], b);".to_owned(),
+            vec![("a", "flow(w[0],b)", 2.0), ("a", "flow(w[1],b)", 3.0)],
+        ),
+        // the control of the names of those unknowns: integer numbers
+        (
+            "flow_integers",
+            "    analog I(a, b) <+ 2.0 * I(x1.d[0], b) + 3.0 * I(x1.d[1], b);".to_owned(),
+            "    analog I(a, b) <+ 2.0 * I(w[0], b) + 3.0 * I(w[1], b);".to_owned(),
+            vec![("a", "flow(w[0],b)", 2.0), ("a", "flow(w[1],b)", 3.0)],
+        ),
+        (
+            "contribution",
+            in_loop("I(x1.d[i], b) <+ (7.0 + 2.0 * i) * V(a, b);"),
+            analog("I(w[0], b) <+ 7.0 * V(a, b);\nI(w[1], b) <+ 9.0 * V(a, b);"),
+            vec![("w[0]", "a", 7.0), ("w[1]", "a", 9.0)],
+        ),
+        (
+            "both_terminals",
+            "    analog I(a, b) <+ 4.0 * V(x1.d[1-1], x1.d[2>>1]);".to_owned(),
+            "    analog I(a, b) <+ 4.0 * V(w[0], w[1]);".to_owned(),
+            vec![("a", "w[0]", 4.0), ("a", "w[1]", -4.0)],
+        ),
+        (
+            "condition",
+            in_loop(
+                "if (V(x1.d[i], b) > 100.0)\n                I(a, b) <+ 1000.0 * V(a, b);\n            else\n                I(a, b) <+ (i \
+                 + 2.0) * V(x1.d[i], b);",
+            ),
+            analog(
+                "if (V(w[0], b) > 100.0)\n    I(a, b) <+ 1000.0 * V(a, b);\nelse\n    I(a, b) <+ 2.0 * V(w[0], b);\nif (V(w[1], b) > \
+                 100.0)\n    I(a, b) <+ 1000.0 * V(a, b);\nelse\n    I(a, b) <+ 3.0 * V(w[1], b);",
+            ),
+            two(w_nets),
+        ),
+        (
+            "argument_of_a_function",
+            format!("{half}{}", in_loop("I(a, b) <+ (i + 2.0) * half(V(x1.d[i], b));")),
+            format!("{half}    analog I(a, b) <+ 2.0 * half(V(w[0], b)) + 3.0 * half(V(w[1], b));"),
+            vec![("a", "w[0]", 1.0), ("a", "w[1]", 1.5)],
+        ),
+        (
+            "block",
+            "    genvar i;\n    analog begin : blk\n        real t;\n        t = 10.0;\n        for (i = 0; i < 2; i = i + 1) \
+             begin\n            I(a, b) <+ t * (i + 2.0) * V(x1.d[i], b);\n        end\n    end"
+                .to_owned(),
+            "    analog begin : blk\n        real t;\n        t = 10.0;\n        I(a, b) <+ t * 2.0 * V(w[0], b) + t * 3.0 * V(w[1], \
+             b);\n    end"
+                .to_owned(),
+            vec![("a", "w[0]", 20.0), ("a", "w[1]", 30.0)],
+        ),
+        (
+            "block_of_a_loop",
+            "    genvar i;\n    analog begin\n        for (i = 0; i < 2; i = i + 1) begin : gl\n            I(a, b) <+ (i + 2.0) * \
+             V(x1.d[i], b);\n        end\n    end"
+                .to_owned(),
+            by_hand(w_nets),
+            two(w_nets),
+        ),
+    ];
+    for (name, stmt, hand, entries) in &accesses {
+        rows.push(host(name, &leaf, w, "w", w_nets, stmt, hand), entries);
+    }
+
+    // The names of the index are names of the module of the path: a genvar that is spelled
+    // like the genvar of the leaf, like its parameter, like its ports, and like names that
+    // the compiler makes; the leaf has a loop of its own on `i`
+    let own_loop = bus_leaf_with_loop();
+    let (e, e_nets) = (at[1].1, at[1].3);
+    for genvar in ["i", "g", "d", "p", "x1__d", "h0"] {
+        let stmt = format!("I(a, b) <+ ({genvar} + 2.0) * V(x1.d[{genvar}], b);");
+        let stmt = bus_loop(genvar, 0, 2, &stmt);
+        let name = format!("genvar_named_{genvar}");
+        rows.push(host(&name, &own_loop, w, "w", w_nets, &stmt, &by_hand(w_nets)), &two(w_nets));
+        let name = format!("genvar_named_{genvar}_at_a_part");
+        let case = host(&name, &own_loop, e, "e[2:3]", e_nets, &stmt, &by_hand(e_nets));
+        rows.push(case, &two(e_nets));
+    }
+
+    // Two and three levels. `mid` has the bus `w` and reads the bits of its leaf; `big` has
+    // a `mid` and reads the same bits from above; so does `top`. Each has a genvar `i`.
+    let read_in =
+        |path: &str| bus_loop("i", 0, 2, &format!("I(p, n) <+ (i + 2.0) * V({path}[i], n);"));
+    let mid = module(
+        "mid",
+        "p, n",
+        &format!("    electrical [0:1] w;\n    leafb x1(p, n, w);\n{}", read_in("x1.d")),
+    );
+    // the items of `mid` by hand under `prefix`, with `times` readers of the two bits
+    let mid_by_hand = |prefix: &str, times: usize| {
+        let nets = [format!("{prefix}w[0]"), format!("{prefix}w[1]")];
+        let nets = [nets[0].as_str(), nets[1].as_str()];
+        let own = bus_leaf_by_hand(&format!("{prefix}x1__"), ["a", "b"], nets, "2.0");
+        let readers = vec![by_hand(nets); times].join("\n");
+        format!("    electrical [0:1] {prefix}w;\n{own}\n{readers}")
+    };
+    rows.push(
+        Case::new(
+            "two_levels",
+            format!("{own_loop}{mid}"),
+            "    mid y(a, b);",
+            &mid_by_hand("y__", 1),
+            None,
+        ),
+        &[("a", "y__w[0]", 2.0), ("a", "y__w[1]", 3.0)],
+    );
+    rows.push(
+        Case::new(
+            "two_levels_from_above",
+            format!("{own_loop}{mid}"),
+            &format!("    mid y(a, b);\n{}", looped(0, "i + 2.0", "y.x1.d", "i")),
+            &mid_by_hand("y__", 2),
+            None,
+        ),
+        &[("a", "y__w[0]", 4.0), ("a", "y__w[1]", 6.0)],
+    );
+    let big = module("big", "p, n", &format!("    mid m(p, n);\n{}", read_in("m.x1.d")));
+    rows.push(
+        Case::new(
+            "three_levels",
+            format!("{own_loop}{mid}{big}"),
+            "    big z(a, b);",
+            &mid_by_hand("z__m__", 2),
+            None,
+        ),
+        &[("a", "z__m__w[0]", 4.0), ("a", "z__m__w[1]", 6.0)],
+    );
+    // `mid` hands its own bus port to its leaf, and `top` connects it to a part of a bus
+    let handing =
+        bus_module("mid", ["p", "n"], &format!("    leafb x1(p, n, d);\n{}", read_in("x1.d")));
+    let own = bus_leaf_by_hand("y__x1__", ["a", "b"], e_nets, "2.0");
+    rows.push(
+        Case::new(
+            "two_levels_port_of_the_module",
+            format!("{own_loop}{handing}"),
+            &format!("{e}    mid y(a, b, e[2:3]);"),
+            &format!("{e}{own}\n{}", by_hand(e_nets)),
+            None,
+        ),
+        &two(e_nets),
+    );
+
+    // An instance that is named like the module it stands in: the four sources of the
+    // review and its controls. `mid(p, n, d)` hands its bus to the instance, with `g` 3.
+    let straight = |inst: &str, body: &str| {
+        let items = format!(
+            "    genvar i;\n    leafb #(.g(3.0)) {inst}(p, n, d);\n    analog begin\n{body}\n    end"
+        );
+        bus_module("mid", ["p", "n"], &items)
+    };
+    let under_genvar = |path: &str| {
+        format!(
+            "        for (i = 0; i < 2; i = i + 1) begin\n            I(p, n) <+ (i + 2.0) * V({path}[i], n);\n        end"
+        )
+    };
+    let v = "    electrical [0:1] v;\n";
+    let v_nets = ["v[0]", "v[1]"];
+    let three = [("a", "a", 3.0), ("a", "v[0]", 2.0), ("a", "v[1]", 3.0)];
+    let computed = "        I(p, n) <+ 2.0 * V(mid.d[1-1], n) + 3.0 * V(mid.d[2>>1], n);";
+    let integers = "        I(p, n) <+ 2.0 * V(mid.d[0], n) + 3.0 * V(mid.d[1], n);";
+    // (the case, the name of the instance, the statements of `mid`)
+    let sources: [(&str, &str, String); 5] = [
+        ("v5_straight_bus_genvar_index", "mid", under_genvar("mid.d")),
+        ("v5_straight_bus_computed_index", "mid", computed.to_owned()),
+        // the controls: an integer number, the module behind `$root`, another name
+        ("v5_straight_bus_integer_index", "mid", integers.to_owned()),
+        ("v5_straight_bus_genvar_index_root_module", "mid", under_genvar("$root.mid.d")),
+        ("v5_asrec_other_instance_genvar_index", "x1", under_genvar("x1.d")),
+    ];
+    for (name, inst, body) in &sources {
+        let own = bus_leaf_by_hand(&format!("y__{inst}__"), ["a", "b"], v_nets, "3.0");
+        let case = Case::new(
+            name,
+            format!("{leaf}{}", straight(inst, body)),
+            &format!("{v}    mid y(a, b, v);"),
+            &format!("{v}{own}\n{}", by_hand(v_nets)),
+            None,
+        );
+        rows.push(case, &three);
+    }
+    // in `top(a, b, d)` itself
+    let in_top = format!(
+        "    genvar i;\n    leafb #(.g(3.0)) top(a, b, d);\n    analog begin\n{}\n    end",
+        under_genvar("top.d").replace("(p, n)", "(a, b)").replace(", n)", ", b)")
+    );
+    let by_hand_in_top = format!(
+        "{}\n{}",
+        bus_leaf_by_hand("top__", ["a", "b"], ["d[0]", "d[1]"], "3.0"),
+        by_hand(["d[0]", "d[1]"])
+    );
+    let whole = format!(
+        "`include \"disciplines.vams\"\n{leaf}{}{}",
+        bus_module("top", ["a", "b"], &in_top),
+        bus_module("twin", ["a", "b"], &by_hand_in_top)
+    );
+    let mut case = Case::new("v5_straight_bus_genvar_index_in_top", String::new(), "", "", None);
+    case.whole = Some(whole);
+    rows.push(case, &[("a", "a", 3.0), ("a", "d[0]", 2.0), ("a", "d[1]", 3.0)]);
+    // only the instance has the bus: 2 S from each bit
+    let only = module(
+        "mid",
+        "p, n",
+        "    electrical [0:1] w;\n    genvar i;\n    leafb #(.g(3.0)) mid(p, n, w);\n    analog begin\n        for (i = 0; i < 2; i = i + \
+         1) begin\n            I(p, n) <+ 2.0 * V(mid.d[i], n); // HERE\n        end\n    end",
+    );
+    let own = bus_leaf_by_hand("y__mid__", ["a", "b"], ["y__w[0]", "y__w[1]"], "3.0");
+    rows.push(
+        Case::new(
+            "d_refused_genvar_index_of_bus_port_of_instance",
+            format!("{leaf}{only}"),
+            "    mid y(a, b);",
+            &format!(
+                "    electrical [0:1] y__w;\n{own}\n    analog I(a, b) <+ 2.0 * V(y__w[0], b) + 2.0 * V(y__w[1], b);"
+            ),
+            None,
+        ),
+        &[("a", "a", 3.0), ("a", "y__w[0]", 2.0), ("a", "y__w[1]", 2.0)],
+    );
+    // The module and the instance both have a bus port `d`, at two buses: the name alone is
+    // the instance (the bus `u` of the module), and behind `$root` it is the module
+    let both = |path: &str| {
+        let items = format!(
+            "    electrical [0:1] u;\n    leafb mid(p, n, u);\n    genvar i;\n    analog begin\n{}\n        I(d[0], n) <+ 0.125 * \
+             V(d[0], n);\n        I(d[1], n) <+ 2.0 * V(d[1], n);\n    end",
+            under_genvar(path)
+        );
+        format!("{leaf}{}", bus_module("mid", ["p", "n"], &items))
+    };
+    let both_by_hand = |nets: [&str; 2]| {
+        format!(
+            "{w}    electrical [0:1] y__u;\n{}\n{}\n    analog begin\n        I(w[0], b) <+ 0.125 * V(w[0], b);\n        I(w[1], b) <+ \
+             2.0 * V(w[1], b);\n    end",
+            bus_leaf_by_hand("y__mid__", ["a", "b"], ["y__u[0]", "y__u[1]"], "2.0"),
+            by_hand(nets)
+        )
+    };
+    let top = format!("{w}    mid y(a, b, w);");
+    rows.push(
+        Case::new(
+            "named_as_its_module_bit_of_the_instance",
+            both("mid.d"),
+            &top,
+            &both_by_hand(["y__u[0]", "y__u[1]"]),
+            None,
+        ),
+        &[("a", "y__u[0]", 2.0), ("a", "y__u[1]", 3.0)],
+    );
+    rows.push(
+        Case::new(
+            "named_as_its_module_root_bit_of_the_module",
+            both("$root.mid.d"),
+            &top,
+            &both_by_hand(w_nets),
+            None,
+        ),
+        &two(w_nets),
+    );
+
+    // 2, 8 and 64 instances at the parts of one bus, and an array of instances
+    for count in [2, 8, 64] {
+        let decl = format!("    electrical [0:{}] e;\n", 2 * count - 1);
+        let nets: Vec<[String; 2]> =
+            (0..count).map(|k| [format!("e[{}]", 2 * k), format!("e[{}]", 2 * k + 1)]).collect();
+        let insts: Vec<String> = (0..count)
+            .map(|k| format!("    leafb x{}(a, b, e[{}:{}]);", k + 1, 2 * k, 2 * k + 1))
+            .collect();
+        let stmts: Vec<String> =
+            (0..count).map(|k| format!("I(a, b) <+ (i + 2.0) * V(x{}.d[i], b);", k + 1)).collect();
+        let twin: Vec<String> = (0..count)
+            .map(|k| {
+                let nets = [nets[k][0].as_str(), nets[k][1].as_str()];
+                let own = bus_leaf_by_hand(&format!("x{}__", k + 1), ["a", "b"], nets, "2.0");
+                format!("{own}\n{}", by_hand(nets))
+            })
+            .collect();
+        let case = Case::new(
+            &format!("instances_{count}"),
+            leaf.clone(),
+            &format!(
+                "{decl}{}\n{}",
+                insts.join("\n"),
+                bus_loop("i", 0, 2, &stmts.join("\n            "))
+            ),
+            &format!("{decl}{}", twin.join("\n")),
+            None,
+        );
+        let last = &nets[count - 1];
+        let entries = [
+            ("a", "a", 2.0 * count as f64),
+            ("a", "e[0]", 2.0),
+            ("a", "e[1]", 3.0),
+            ("a", last[0].as_str(), 2.0),
+            ("a", last[1].as_str(), 3.0),
+        ];
+        rows.push(case, &entries);
+    }
+    let elements = format!(
+        "{w}    leafb x1[0:1](a, b, w);\n{}",
+        in_loop("I(a, b) <+ (i + 2.0) * V(x1[1].d[i], b);\n            I(a, b) <+ 10.0 * V(x1[0].d[1 - i], b);")
+    );
+    let elements_by_hand = format!(
+        "{w}{}\n{}\n{}\n    analog I(a, b) <+ 10.0 * V(w[1], b) + 10.0 * V(w[0], b);",
+        bus_leaf_by_hand("x1_0__", ["a", "b"], w_nets, "2.0"),
+        bus_leaf_by_hand("x1_1__", ["a", "b"], w_nets, "2.0"),
+        by_hand(w_nets)
+    );
+    rows.push(
+        Case::new("array_of_instances", leaf.clone(), &elements, &elements_by_hand, None),
+        &[("a", "w[0]", 12.0), ("a", "w[1]", 13.0)],
+    );
+
+    // The port is a bus of the instance. The module of the instance reads the flow of both
+    // bits: the path is the net outside, also for a contribution from above, whose flow does
+    // not enter the instance. And a port at a bus of another discipline, whose twin is the
+    // same module with integer numbers as the index.
+    let flows = "module leafb(p, n, d);\n    inout p, n;\n    inout [0:1] d;\n    electrical p, n;\n    electrical [0:1] d;\n    genvar \
+                 k;\n    analog begin\n        I(p, n) <+ 2.0 * V(p, n);\n        I(d[0], n) <+ 0.5 * V(d[0], n);\n        I(d[1], n) <+ \
+                 0.25 * V(d[1], n);\n        for (k = 0; k < 2; k = k + 1) begin\n            I(p, n) <+ (10.0 + 90.0 * k) * \
+                 I(<d[k]>);\n        end\n    end\nendmodule\n";
+    let flows_by_hand = "    electrical [0:1] x1__d;\n    branch (w[0], x1__d[0]) x1__flow__d__0;\n    branch (w[1], x1__d[1]) \
+                         x1__flow__d__1;\n    analog V(x1__flow__d__0) <+ 0;\n    analog V(x1__flow__d__1) <+ 0;\n    analog \
+                         begin\n        I(a, b) <+ 2.0 * V(a, b);\n        I(x1__d[0], b) <+ 0.5 * V(x1__d[0], b);\n        I(x1__d[1], \
+                         b) <+ 0.25 * V(x1__d[1], b);\n        I(a, b) <+ 10.0 * I(x1__flow__d__0) + 100.0 * I(x1__flow__d__1);\n    \
+                         end";
+    let x1 = format!("{w}    leafb x1(a, b, w);");
+    rows.push(
+        Case::new(
+            "flows_read_potential",
+            flows.to_owned(),
+            &format!("{x1}\n{}", looped(0, "i + 2.0", "x1.d", "i")),
+            &format!("{w}{flows_by_hand}\n{}", by_hand(w_nets)),
+            None,
+        ),
+        &[("a", "w[0]", 2.0), ("a", "w[1]", 3.0), ("a", "flow(x1__flow__d__0)", 10.0)],
+    );
+    rows.push(
+        Case::new(
+            "flows_read_contribution",
+            flows.to_owned(),
+            &format!("{x1}\n{}", in_loop("I(x1.d[i], b) <+ (7.0 + 2.0 * i) * V(a, b);")),
+            &format!(
+                "{w}{flows_by_hand}\n{}",
+                analog("I(w[0], b) <+ 7.0 * V(a, b);\nI(w[1], b) <+ 9.0 * V(a, b);")
+            ),
+            None,
+        ),
+        &[("w[0]", "a", 7.0), ("w[1]", "a", 9.0), ("a", "flow(x1__flow__d__1)", 100.0)],
+    );
+    let other = "    voltage [0:1] v;\n    leafb x1(a, b, v);";
+    rows.push(
+        Case::new(
+            "another_discipline",
+            leaf.clone(),
+            &format!("{other}\n{}", looped(0, "i + 2.0", "x1.d", "i")),
+            &format!("{other}\n{}", reads("x1.d", ["0", "1"])),
+            None,
+        ),
+        // the simulator has one node for a bit of the bus of the instance and its net
+        &[("a", "v[0]", 2.0), ("a", "v[1]", 3.0)],
+    );
+
+    // What stays as it was, with a twin: an element of a vector branch and of an array
+    // parameter of the instance under a genvar
+    let kept = "module leafb(p, n, d);\n    inout p, n;\n    inout [0:1] d;\n    electrical p, n;\n    electrical [0:1] d;\n    branch (d, \
+                n) br;\n    parameter real arr[0:1] = '{1.0, 2.0};\n    analog begin\n        I(p, n) <+ 2.0 * V(p, n);\n        I(br[0]) \
+                <+ 0.5 * V(br[0]);\n        I(br[1]) <+ 0.25 * V(br[1]);\n    end\nendmodule\n";
+    let kept_by_hand = "    branch (w, b) x1__br;\n    parameter real x1__arr[0:1] = '{1.0, 2.0};\n    analog begin\n        I(a, b) <+ \
+                        2.0 * V(a, b);\n        I(x1__br[0]) <+ 0.5 * V(x1__br[0]);\n        I(x1__br[1]) <+ 0.25 * V(x1__br[1]);\n    \
+                        end";
+    rows.push(
+        Case::new(
+            "kept_vector_branch_genvar",
+            kept.to_owned(),
+            &format!("{x1}\n{}", in_loop("I(a, b) <+ (i + 2.0) * V(x1.br[i]);")),
+            &format!(
+                "{w}{kept_by_hand}\n    analog I(a, b) <+ 2.0 * V(x1__br[0]) + 3.0 * V(x1__br[1]);"
+            ),
+            None,
+        ),
+        &two(w_nets),
+    );
+    rows.push(
+        Case::new(
+            "kept_array_parameter_genvar",
+            kept.to_owned(),
+            &format!("{x1}\n{}", in_loop("I(a, b) <+ x1.arr[i] * V(a, b);")),
+            &format!(
+                "{w}{kept_by_hand}\n    analog I(a, b) <+ (x1__arr[0] + x1__arr[1]) * V(a, b);"
+            ),
+            None,
+        ),
+        &[("a", "a", 5.0)],
+    );
+    let mut found = Found::default();
+    rows.check(group, &mut found)?;
+
+    // Refused where the instances are flattened, without a place, as it was: the bits of
+    // the port are not the bits of one bus and not one net, or an element of the branch of
+    // a bus port. (the case, the modules, the items of `top`, the message, how often)
+    let of_bit = |path: &str| {
+        format!(
+            "path '{path}': 'd' is a bus port of an instance, and a path leads to one bit of it that an integer selects ('{path}[0]')"
+        )
+    };
+    let of_element = "path 'x1.pd': 'pd' is the branch of a bus port of an instance, and a path leads to one element of it that an \
+                      integer selects ('x1.pd[0]')";
+    let genvar = looped(0, "i + 2.0", "x1.d", "i");
+    let constants = reads("x1.d", ["1-1", "2>>1"]);
+    let one_flow = flows.replace(
+        "        for (k = 0; k < 2; k = k + 1) begin\n            I(p, n) <+ (10.0 + 90.0 * k) * I(<d[k]>);\n        end\n",
+        "        I(p, n) <+ 10.0 * I(<d[0]>);\n",
+    );
+    let port_branch =
+        kept.replace("    branch (d, n) br;\n", "    branch (d, n) br;\n    branch (<d>) pd;\n");
+    let nets = "    electrical k1, k2;\n    leafb x1(a, b, {k1, k2});";
+    let buses = "    electrical [0:1] w, u;\n    leafb x1(a, b, {w[0], u[1]});";
+    let open = "    leafb x1(a, b);";
+    let open_above = format!("{leaf}{handing}");
+    let refusals: Vec<(&str, String, String, String, usize)> = vec![
+        ("refused_other_nets_genvar", leaf.clone(), format!("{nets}\n{genvar}"), of_bit("x1.d"), 1),
+        (
+            "refused_other_nets_constants",
+            leaf.clone(),
+            format!("{nets}\n{constants}"),
+            of_bit("x1.d"),
+            2,
+        ),
+        ("refused_two_buses_genvar", leaf.clone(), format!("{buses}\n{genvar}"), of_bit("x1.d"), 1),
+        (
+            "refused_two_buses_constants",
+            leaf.clone(),
+            format!("{buses}\n{constants}"),
+            of_bit("x1.d"),
+            2,
+        ),
+        ("refused_open_genvar", leaf.clone(), format!("{open}\n{genvar}"), of_bit("x1.d"), 1),
+        ("refused_open_constants", leaf.clone(), format!("{open}\n{constants}"), of_bit("x1.d"), 2),
+        ("refused_open_above", open_above, "    mid y(a, b);".to_owned(), of_bit("x1.d"), 1),
+        ("refused_one_flow_read", one_flow, format!("{x1}\n{genvar}"), of_bit("x1.d"), 1),
+        (
+            "kept_port_branch_genvar",
+            port_branch.clone(),
+            format!("{x1}\n{}", in_loop("I(a, b) <+ (i + 2.0) * I(x1.pd[i]);")),
+            of_element.to_owned(),
+            1,
+        ),
+        (
+            "kept_port_branch_constant",
+            port_branch.clone(),
+            format!("{x1}\n    analog I(a, b) <+ 5.0 * I(x1.pd[1-1]);"),
+            of_element.to_owned(),
+            1,
+        ),
+    ];
+    for (name, modules, top, message, times) in &refusals {
+        let refusal = format!("refused: {}", vec![message.as_str(); *times].join("\nerror: "));
+        let src = format!("`include \"disciplines.vams\"\n{modules}{}", module("top", "a, b", top));
+        for (mode, (way, ..)) in MODES.iter().enumerate() {
+            found.checks += 1;
+            let said = compiled(&format!("{group}_{name}"), &src, mode)?.err();
+            if said.as_deref() != Some(refusal.as_str()) {
+                found.wrong.push(format!("{name}{way}: {said:?}, expected {refusal}"));
+            }
+        }
+    }
+
+    // One error of the file as it is written, at the path, as it was: an index out of the
+    // range of the port, a parameter as the index, an element of an array variable, and the
+    // two functions. (the case, the modules, the items of `top`, the path, the message)
+    let constant = "bus bit-select index must be a constant";
+    let into = |function: &str| {
+        format!("the argument of {function} leads into the instance 'x1': the function says how the module itself was instantiated")
+    };
+    let x1_at_part = format!("{e}    leafb x1(a, b, e[2:3]);");
+    let q = "    parameter integer q = 1;\n";
+    let with_variable =
+        kept.replace("    branch (d, n) br;\n", "    branch (d, n) br;\n    real z[0:1];\n");
+    let errors: Vec<(&str, &str, String, &str, String)> = vec![
+        (
+            "out_of_range_genvar",
+            leaf.as_str(),
+            format!("{x1}\n{}", bus_loop("i", 0, 3, "I(a, b) <+ (i + 2.0) * V(x1.d[i], b);")),
+            "x1.d[i]",
+            "'d[2]' was not found in 'x1'".to_owned(),
+        ),
+        (
+            "out_of_range_genvar_at_a_part",
+            leaf.as_str(),
+            format!(
+                "{x1_at_part}\n{}",
+                bus_loop("i", 0, 3, "I(a, b) <+ (i + 2.0) * V(x1.d[i], b);")
+            ),
+            "x1.d[i]",
+            "'d[2]' was not found in 'x1'".to_owned(),
+        ),
+        (
+            "out_of_range_constant_at_a_part",
+            leaf.as_str(),
+            format!("{x1_at_part}\n    analog I(a, b) <+ 5.0 * V(x1.d[1+1], b);"),
+            "x1.d[1+1]",
+            "'d[2]' was not found in 'x1'".to_owned(),
+        ),
+        (
+            "out_of_range_below_at_a_part",
+            leaf.as_str(),
+            format!("{x1_at_part}\n    analog I(a, b) <+ 5.0 * V(x1.d[0-1], b);"),
+            "x1.d[0-1]",
+            "'d[-1]' was not found in 'x1'".to_owned(),
+        ),
+        (
+            "parameter_as_the_index",
+            leaf.as_str(),
+            format!("{q}{x1}\n    analog I(a, b) <+ 5.0 * V(x1.d[q], b);"),
+            "x1.d[q]",
+            constant.to_owned(),
+        ),
+        (
+            "kept_array_parameter_parameter",
+            kept,
+            format!("{q}{x1}\n    analog I(a, b) <+ x1.arr[q] * V(a, b);"),
+            "x1.arr[q]",
+            constant.to_owned(),
+        ),
+        (
+            "kept_array_variable",
+            with_variable.as_str(),
+            format!("{x1}\n    analog I(a, b) <+ x1.z[1] * V(a, b);"),
+            "x1.z[1]",
+            "variable 'z[1]' cannot be reached through the instance 'x1'".to_owned(),
+        ),
+        (
+            "kept_port_connected",
+            leaf.as_str(),
+            format!("{x1}\n    analog I(a, b) <+ 5.0 * $port_connected(x1.d[0]) * V(a, b);"),
+            "x1.d[0]",
+            into("$port_connected"),
+        ),
+        (
+            "kept_param_given",
+            leaf.as_str(),
+            format!("{x1}\n    analog I(a, b) <+ 5.0 * $param_given(x1.g) * V(a, b);"),
+            "x1.g",
+            into("$param_given"),
+        ),
+    ];
+    let mut wrong: Vec<Wrong> = Vec::new();
+    for (name, modules, top, path, message) in errors {
+        let src =
+            format!("`include \"disciplines.vams\"\n{modules}{}", module("top", "a, b", &top));
+        let line =
+            src.lines().position(|line| line.contains(path)).expect("the path is in the file");
+        let column = src.lines().nth(line).and_then(|text| text.find(path)).unwrap_or(0) + 1;
+        wrong.push((name.to_owned(), src, vec![(message, line + 1, column)]));
+    }
+    check_errors(group, &wrong, &mut found)?;
+    found.conclude()
+}
+
+/// `mid.d[i]` in a module `mid` that has an instance named `mid` is the bit of that
+/// instance, whatever the bus port `d` of the module itself is connected to above: "The
+/// ambiguity is resolved by giving priority to the local scope and thereby preventing access
+/// to the top-level path." (Verilog-AMS 2023, 6.2.1) Before, the path was taken for a select
+/// of the port of the module where that port was at nets that are no bus or was left open,
+/// and refused without a place with the message of such a select (`bus port 'd' of instance
+/// 'y' (module 'mid') is ... and 'd[i]' selects a bit of it with an index that is not an
+/// integer literal`), which the file did not have.
+///
+/// Rows: the index a genvar and constants; the port of the module at other nets, at the
+/// bits of two buses and left open; behind `$root` and the module; `mid` twice, 8 and 64
+/// times and as an array; three levels. Controls that are as they were: integer numbers; the
+/// port at a bus and at one net; the bits of the instance crossed and a part of the bus of
+/// the module; the message where the module does select its own port (`d[i]`,
+/// `$root.mid.d[i]`, `mid.d[i]` where no instance has that name), once; and an index out of
+/// the range, in the text of the instance itself and by the path, which is one error of the
+/// file as it is written.
+pub fn bus_bits_named_as_module() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let group = "bus_bits_named_as_module";
+    let leaf = bus_leaf("0:1", [0, 1]);
+    // `mid(p, n, d)` with the bus `w` and the instance `inst` of the leaf at it, with `g` 3
+    let mid = |inst: &str, body: &str| {
+        let items = format!(
+            "    genvar i;\n    electrical [0:1] w;\n    leafb #(.g(3.0)) {inst}(p, n, w);\n    analog begin\n{body}\n    end"
+        );
+        bus_module("mid", ["p", "n"], &items)
+    };
+    let under_genvar = |to: i32, terms: &str| {
+        format!(
+            "        for (i = 0; i < {to}; i = i + 1) begin\n            I(p, n) <+ {terms};\n        end"
+        )
+    };
+    // `top` by hand: the nets `decl`; for each instance of `mid`, by its prefix, its bus `w`,
+    // its leaf, and what `mid` reads from the two bits of `w`; and the statements `more`
+    let flat = |decl: &str, prefixes: &[String], reads: [&str; 2], more: &str| {
+        let buses: Vec<String> =
+            prefixes.iter().map(|prefix| format!("    electrical [0:1] {prefix}w;")).collect();
+        let bodies: Vec<String> = prefixes
+            .iter()
+            .map(|prefix| {
+                let nets = [format!("{prefix}w[0]"), format!("{prefix}w[1]")];
+                let nets = [nets[0].as_str(), nets[1].as_str()];
+                let own = bus_leaf_by_hand(&format!("{prefix}mid__"), ["a", "b"], nets, "3.0");
+                format!(
+                    "{own}\n    analog I(a, b) <+ {} * V({}, b) + {} * V({}, b);",
+                    reads[0], nets[0], reads[1], nets[1]
+                )
+            })
+            .collect();
+        format!("{decl}{}\n{}{more}", buses.join("\n"), bodies.join("\n"))
+    };
+    let y = ["y__".to_owned()];
+    let genvar = mid("mid", &under_genvar(2, "(i + 2.0) * V(mid.d[i], n)"));
+    let constants =
+        mid("mid", "        I(p, n) <+ 10.0 * V(mid.d[1-1], n) + 11.0 * V(mid.d[2>>1], n);");
+    let behind_root = mid("mid", &under_genvar(2, "(i + 2.0) * V($root.mid.mid.d[i], n)"));
+    let outer = "module outer(p, n, o);\n    inout p, n;\n    electrical p, n;\n    inout [0:1] o;\n    electrical [0:1] o;\n    mid y(p, \
+                 n, o);\nendmodule\n";
+    let k = "    electrical k, k2;\n";
+    let at_nets = format!("{k}    mid y(a, b, {{k, k2}});");
+    let open = "    mid y(a, b);";
+    let open_nets = "    electrical y__open__d_0_, y__open__d_1_;\n";
+    let mut rows = BusRows::default();
+
+    // The port `d` of the module at nets that are no bus, or left open, and the path into
+    // the instance: (the case, the modules, the items of `top`, the same by hand, the entries)
+    let two = [("a", "a", 3.0), ("a", "y__w[0]", 2.0), ("a", "y__w[1]", 3.0)];
+    let ten = [("a", "a", 3.0), ("a", "y__w[0]", 10.0), ("a", "y__w[1]", 11.0)];
+    let buses = "    electrical [0:1] v, u;\n";
+    let twice = "    electrical [0:1] v;\n    electrical k, k2;\n";
+    let forms: Vec<(&str, String, String, String, Vec<(&str, &str, f64)>)> = vec![
+        (
+            "genvar_other_nets",
+            format!("{leaf}{genvar}"),
+            at_nets.clone(),
+            flat(k, &y, ["2.0", "3.0"], ""),
+            two.to_vec(),
+        ),
+        (
+            "genvar_open",
+            format!("{leaf}{genvar}"),
+            open.to_owned(),
+            flat(open_nets, &y, ["2.0", "3.0"], ""),
+            two.to_vec(),
+        ),
+        (
+            "twice_bus_and_other_nets",
+            format!("{leaf}{genvar}"),
+            format!("{twice}    mid y1(a, b, v);\n    mid y2(a, b, {{k, k2}});"),
+            flat(twice, &["y1__".to_owned(), "y2__".to_owned()], ["2.0", "3.0"], ""),
+            vec![
+                ("a", "a", 6.0),
+                ("a", "y1__w[0]", 2.0),
+                ("a", "y1__w[1]", 3.0),
+                ("a", "y2__w[0]", 2.0),
+                ("a", "y2__w[1]", 3.0),
+            ],
+        ),
+        (
+            "constants_other_nets",
+            format!("{leaf}{constants}"),
+            at_nets.clone(),
+            flat(k, &y, ["10.0", "11.0"], ""),
+            ten.to_vec(),
+        ),
+        (
+            "root_instance_other_nets",
+            format!("{leaf}{behind_root}"),
+            at_nets.clone(),
+            flat(k, &y, ["2.0", "3.0"], ""),
+            two.to_vec(),
+        ),
+        (
+            "three_levels_other_nets",
+            format!("{leaf}{genvar}{outer}"),
+            format!("{k}    outer z(a, b, {{k, k2}});"),
+            flat(k, &["z__y__".to_owned()], ["2.0", "3.0"], ""),
+            vec![("a", "a", 3.0), ("a", "z__y__w[0]", 2.0), ("a", "z__y__w[1]", 3.0)],
+        ),
+        (
+            "constants_open",
+            format!("{leaf}{constants}"),
+            open.to_owned(),
+            flat(open_nets, &y, ["10.0", "11.0"], ""),
+            ten.to_vec(),
+        ),
+        (
+            "genvar_bits_of_two_buses",
+            format!("{leaf}{genvar}"),
+            format!("{buses}    mid y(a, b, {{v[0], u[1]}});"),
+            flat(buses, &y, ["2.0", "3.0"], ""),
+            two.to_vec(),
+        ),
+    ];
+    for (name, modules, top, twin, entries) in &forms {
+        rows.push(Case::new(name, modules.clone(), top, twin, None), entries);
+    }
+    // 8 and 64 instances of `mid`, each with its port at the two nets, and an array of them
+    for count in [8, 64] {
+        let insts: Vec<String> =
+            (1..=count).map(|n| format!("    mid y{n}(a, b, {{k, k2}});")).collect();
+        let prefixes: Vec<String> = (1..=count).map(|n| format!("y{n}__")).collect();
+        let last = [format!("y{count}__w[0]"), format!("y{count}__w[1]")];
+        let entries = [
+            ("a", "a", 3.0 * count as f64),
+            ("a", "y1__w[0]", 2.0),
+            ("a", "y1__w[1]", 3.0),
+            ("a", last[0].as_str(), 2.0),
+            ("a", last[1].as_str(), 3.0),
+        ];
+        let case = Case::new(
+            &format!("instances_{count}_other_nets"),
+            format!("{leaf}{genvar}"),
+            &format!("{k}{}", insts.join("\n")),
+            &flat(k, &prefixes, ["2.0", "3.0"], ""),
+            None,
+        );
+        rows.push(case, &entries);
+    }
+    rows.push(
+        Case::new(
+            "array_of_instances_other_nets",
+            format!("{leaf}{genvar}"),
+            &format!("{k}    mid y[0:1](a, b, {{k, k2}});"),
+            &flat(k, &["y_0__".to_owned(), "y_1__".to_owned()], ["2.0", "3.0"], ""),
+            None,
+        ),
+        &[
+            ("a", "a", 6.0),
+            ("a", "y_0__w[0]", 2.0),
+            ("a", "y_0__w[1]", 3.0),
+            ("a", "y_1__w[0]", 2.0),
+            ("a", "y_1__w[1]", 3.0),
+        ],
+    );
+
+    // What was right and stays: integer numbers with the port at other nets; the port at
+    // a bus and at one net, with the module's own bits beside those of the instance
+    let integers = mid(
+        "mid",
+        "        I(p, n) <+ 2.0 * V(mid.d[0], n) + 3.0 * V(mid.d[1], n) + 100.0 * V(d[0], n);",
+    );
+    let another = mid(
+        "mid",
+        &under_genvar(
+            2,
+            "(i + 2.0) * V(mid.d[i], n) + (i + 20.0) * V($root.mid.d[i], n) + (i + 200.0) * V($root.mid.mid.d[i], n)",
+        ),
+    );
+    let both = mid("mid", &under_genvar(2, "(i + 2.0) * V(mid.d[i], n) + (i + 20.0) * V(d[i], n)"));
+    let v = "    electrical [0:1] v;\n";
+    let one = "    electrical k;\n";
+    rows.push(
+        Case::new(
+            "integers_other_nets",
+            format!("{leaf}{integers}"),
+            &at_nets,
+            &flat(k, &y, ["2.0", "3.0"], "\n    analog I(a, b) <+ 100.0 * V(k, b);"),
+            None,
+        ),
+        &[("a", "a", 3.0), ("a", "y__w[0]", 2.0), ("a", "y__w[1]", 3.0), ("a", "k", 100.0)],
+    );
+    rows.push(
+        Case::new(
+            "another_bus",
+            format!("{leaf}{another}"),
+            &format!("{v}    mid y(a, b, v);"),
+            &flat(
+                v,
+                &y,
+                ["202.0", "204.0"],
+                "\n    analog I(a, b) <+ 20.0 * V(v[0], b) + 21.0 * V(v[1], b);",
+            ),
+            None,
+        ),
+        &[
+            ("a", "a", 3.0),
+            ("a", "y__w[0]", 202.0),
+            ("a", "y__w[1]", 204.0),
+            ("a", "v[0]", 20.0),
+            ("a", "v[1]", 21.0),
+        ],
+    );
+    rows.push(
+        Case::new(
+            "one_net",
+            format!("{leaf}{both}"),
+            &format!("{one}    mid y(a, b, {{k, k}});"),
+            &flat(one, &y, ["2.0", "3.0"], "\n    analog I(a, b) <+ 41.0 * V(k, b);"),
+            None,
+        ),
+        &[("a", "a", 3.0), ("a", "y__w[0]", 2.0), ("a", "y__w[1]", 3.0), ("a", "k", 41.0)],
+    );
+    // The bits of the instance are those of the module crossed, and a part of its bus
+    let handing = |range: &str, actual: &str, body: &str| {
+        let items = format!(
+            "    genvar i;\n    leafb #(.g(3.0)) mid(p, n, {actual});\n    analog begin\n{body}\n    end"
+        );
+        bus_module("mid", ["p", "n"], &items).replace("[0:1] d", &format!("[{range}] d"))
+    };
+    let crossed = handing(
+        "0:1",
+        "{d[1], d[0]}",
+        &under_genvar(2, "(i + 2.0) * V(mid.d[i], n) + (10.0 * i + 20.0) * V($root.mid.d[i], n)"),
+    );
+    rows.push(
+        Case::new(
+            "bits_crossed",
+            format!("{leaf}{crossed}"),
+            &format!("{v}    mid y(a, b, v);"),
+            &format!(
+                "{v}{}\n    analog I(a, b) <+ 23.0 * V(v[0], b) + 32.0 * V(v[1], b);",
+                bus_leaf_by_hand("y__mid__", ["a", "b"], ["v[1]", "v[0]"], "3.0")
+            ),
+            None,
+        ),
+        &[("a", "a", 3.0), ("a", "v[0]", 23.0), ("a", "v[1]", 32.0)],
+    );
+    let part = handing(
+        "0:3",
+        "d[1:2]",
+        &under_genvar(
+            2,
+            "(i + 2.0) * V(mid.d[i], n) + (i + 20.0) * V($root.mid.d[i], n) + (i + 200.0) * V(d[i + 2], n)",
+        ),
+    );
+    let e = "    electrical [0:7] e;\n";
+    let at_part = format!("{e}    mid y(a, b, e[4:7]);");
+    rows.push(
+        Case::new(
+            "part_of_own_bus",
+            format!("{leaf}{part}"),
+            &at_part,
+            &format!(
+                "{e}{}\n    analog I(a, b) <+ 20.0 * V(e[4], b) + 23.0 * V(e[5], b) + 203.0 * V(e[6], b) + 201.0 * V(e[7], b);",
+                bus_leaf_by_hand("y__mid__", ["a", "b"], ["e[5]", "e[6]"], "3.0")
+            ),
+            None,
+        ),
+        &[
+            ("a", "a", 3.0),
+            ("a", "e[4]", 20.0),
+            ("a", "e[5]", 23.0),
+            ("a", "e[6]", 203.0),
+            ("a", "e[7]", 201.0),
+        ],
+    );
+    let mut found = Found::default();
+    rows.check(group, &mut found)?;
+
+    // Refused where the instances are flattened, without a place, with the message of a
+    // select of the port of the module, once: the module does select its own port there.
+    // (the case, the modules, the items of `top`, the message)
+    let said = |connected: &str, select: &str| {
+        format!(
+            "bus port 'd' of instance 'y' (module 'mid') is {connected} and '{select}' selects a bit of it with an index that is not \
+             an integer literal: connect the port to a bus or to a net"
+        )
+    };
+    let nets =
+        "connected to nets that are not the bits of one bus in their order, here or further up,";
+    let left_open = "left open, here or further up,";
+    let own = mid("mid", &under_genvar(2, "(i + 20.0) * V(d[i], n)"));
+    let own_constant = mid("mid", "        I(p, n) <+ 20.0 * V(d[1-1], n);");
+    let root_module = mid("mid", &under_genvar(2, "(i + 20.0) * V($root.mid.d[i], n)"));
+    let other_name = mid("x1", &under_genvar(2, "(i + 20.0) * V(mid.d[i], n)"));
+    let refusals: Vec<(&str, &String, &str, String)> = vec![
+        ("own_genvar_other_nets", &own, &at_nets, said(nets, "d[i]")),
+        ("own_genvar_open", &own, open, said(left_open, "d[i]")),
+        ("own_constant_other_nets", &own_constant, &at_nets, said(nets, "d[1-1]")),
+        ("root_module_genvar_other_nets", &root_module, &at_nets, said(nets, "d[i]")),
+        ("root_module_genvar_open", &root_module, open, said(left_open, "d[i]")),
+        ("both_own_and_instance_other_nets", &both, &at_nets, said(nets, "d[i]")),
+        ("module_in_front_other_name_other_nets", &other_name, &at_nets, said(nets, "d[i]")),
+    ];
+    for (name, modules, top, message) in &refusals {
+        let refusal = format!("refused: {message}");
+        let src =
+            format!("`include \"disciplines.vams\"\n{leaf}{modules}{}", module("top", "a, b", top));
+        for (mode, (way, ..)) in MODES.iter().enumerate() {
+            found.checks += 1;
+            let said = compiled(&format!("{group}_{name}"), &src, mode)?.err();
+            if said.as_deref() != Some(refusal.as_str()) {
+                found.wrong.push(format!("{name}{way}: {said:?}, expected {refusal}"));
+            }
+        }
+    }
+
+    // One error of the file as it is written: an index out of the range in the text of the
+    // instance itself, and by a path into the instance that is named like its module, whose
+    // module has the bit. (the case, the modules, the items of `top`, the select, the message)
+    let past = "    end\nendmodule\n";
+    let own_loop = leaf.replace("    analog begin\n", "    genvar i;\n    analog begin\n").replace(
+        past,
+        &format!(
+            "        for (i = 0; i < 3; i = i + 1) begin\n            I(p, n) <+ (5.0 + i) * V(d[i], n);\n        end\n{past}"
+        ),
+    );
+    let own_sum = leaf.replace(past, &format!("        I(p, n) <+ 5.0 * V(d[1+1], n);\n{past}"));
+    let x1_at_part = format!("{e}    leafb #(.g(3.0)) x1(a, b, e[2:3]);");
+    let part_past = handing("0:3", "d[1:2]", &under_genvar(3, "(i + 2.0) * V(mid.d[i], n)"));
+    let part_sum = handing("0:3", "d[1:2]", "        I(p, n) <+ 7.0 * V(mid.d[1+1], n);");
+    let crossed_past =
+        handing("0:3", "{d[1], d[0]}", &under_genvar(3, "(i + 2.0) * V(mid.d[i], n)"));
+    let range = "bus bit-select index out of range";
+    let no_bit = "'d[2]' was not found in 'mid'";
+    let errors: Vec<(&str, String, &String, &str, &str)> = vec![
+        ("own_text_out_of_range_genvar", own_loop, &x1_at_part, "d[i]", range),
+        ("own_text_out_of_range_constant", own_sum, &x1_at_part, "d[1+1]", range),
+        (
+            "named_as_module_out_of_range_genvar",
+            format!("{leaf}{part_past}"),
+            &at_part,
+            "mid.d[i]",
+            no_bit,
+        ),
+        (
+            "named_as_module_out_of_range_constant",
+            format!("{leaf}{part_sum}"),
+            &at_part,
+            "mid.d[1+1]",
+            no_bit,
+        ),
+        (
+            "named_as_module_crossed_out_of_range",
+            format!("{leaf}{crossed_past}"),
+            &at_part,
+            "mid.d[i]",
+            no_bit,
+        ),
+    ];
+    let mut wrong: Vec<Wrong> = Vec::new();
+    for (name, modules, top, select, message) in errors {
+        let src = format!("`include \"disciplines.vams\"\n{modules}{}", module("top", "a, b", top));
+        let line =
+            src.lines().position(|line| line.contains(select)).expect("the select is in the file");
+        let column = src.lines().nth(line).and_then(|text| text.find(select)).unwrap_or(0) + 1;
+        wrong.push((name.to_owned(), src, vec![(message.to_owned(), line + 1, column)]));
+    }
+    check_errors(group, &wrong, &mut found)?;
+    found.conclude()
+}
+
+/// More of [`bus_bits_named_as_module`], with the sources of the review of that cure as it
+/// wrote them: its leaf has 0.5 S and 0.25 S from the bits of its port to `p`, and `mid` has
+/// 7 S and 9 S from the bits of its own port to `n`, which say where those bits are.
+///
+/// A path behind the name of the instance to another item of it that is spelled like a bus
+/// port of the module is that item: a bus that the instance declares (`mid.w[i]`), an
+/// element of its vector branch (`V(mid.d[i])`), an element of its array parameter
+/// (`mid.d[i] * V(p, n)`). Before, each was refused without a place with the message of a
+/// select of the port of the module alone (`bus port 'w' of instance 'y' (module 'mid') is
+/// ... and 'w[i]' selects a bit of it with an index that is not an integer literal`), which
+/// the file did not have.
+///
+/// Rows: those three; the bit of the instance as the left side of a contribution, as both
+/// nets of an access, and with its flow in a potential contribution; the port of the module
+/// at other nets at the level between. Controls that are as they were: an array of
+/// instances `mid[0:1]` in `mid` is no instance `mid`, and `mid.d[i]` is the port of the
+/// module there: its bits where it is at a bus, and the message, once, where it is at other
+/// nets.
+pub fn bus_bits_named_as_module_more() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    let group = "bus_bits_named_as_module_more";
+    let leaf = bus_leaf("0:1", [0, 1]).replace("], n)", "], p)");
+    // `mid(p, n, <port>)` with the items `items`, the statement `stmt` under its genvar, and
+    // 7 S and 9 S from the bits of its port to `n`
+    let mid = |port: &str, items: &str, stmt: &str| {
+        format!(
+            "module mid(p, n, {port});\n    inout p, n;\n    inout [0:1] {port};\n    electrical p, n;\n    electrical [0:1] \
+             {port};\n{items}\n    analog begin\n        for (i = 0; i < 2; i = i + 1) begin\n            {stmt}\n        end\n        \
+             I({port}[0], n) <+ 7.0 * V({port}[0], n);\n        I({port}[1], n) <+ 9.0 * V({port}[1], n);\n    end\nendmodule\n"
+        )
+    };
+    // The leaf, and `mid(p, n, d)` with a bus `w` and the instance `inst` of the leaf at it
+    let at_w = |inst: &str, stmt: &str| {
+        let items = format!(
+            "    electrical [0:1] w;\n    genvar i;\n    leafb #(.g(3.0)) {inst}(p, n, w);"
+        );
+        format!("{leaf}{}", mid("d", &items, stmt))
+    };
+    // A leaf `name(p, n)` that has no bus port, with the items `items`, and `mid` with the
+    // port `port` and the instantiation `inst` of that leaf
+    let no_port = |name: &str, items: &str, inst: &str, port: &str, stmt: &str| {
+        let leaf = module(name, "p, n", items);
+        format!("{leaf}{}", mid(port, &format!("    genvar i;\n    {inst}"), stmt))
+    };
+    // `top` by hand: the nets `decl` and the bus `at`; the leaf `prefix` with its bits at
+    // that bus; the two statements that `mid` has under its genvar; and 7 S and 9 S to `b`
+    // from the nets `d0` and `d1`, which the bits of the port of `mid` are
+    let flat = |decl: &str, prefix: &str, at: &str, [s0, s1]: [&str; 2], [d0, d1]: [&str; 2]| {
+        format!(
+            "{decl}    electrical [0:1] {at};\n    parameter real {prefix}g = 3.0;\n    analog begin\n        I(a, b) <+ {prefix}g * \
+             V(a, b);\n        I({at}[0], a) <+ 0.5 * V({at}[0], a);\n        I({at}[1], a) <+ 0.25 * V({at}[1], a);\n        \
+             {s0};\n        {s1};\n        I({d0}, b) <+ 7.0 * V({d0}, b);\n        I({d1}, b) <+ 9.0 * V({d1}, b);\n    end"
+        )
+    };
+    let k = "    electrical k, k2;\n";
+    let v = "    electrical [0:1] v;\n";
+    let at_nets = format!("{k}    mid y(a, b, {{k, k2}});");
+    let own = "        I(k, b) <+ 7.0 * V(k, b);\n        I(k2, b) <+ 9.0 * V(k2, b);\n    end";
+    let genvar = "I(p, n) <+ (i + 2.0) * V(mid.d[i], n);";
+    let outer = "module outer(p, n, d);\n    inout p, n;\n    inout [0:1] d;\n    electrical p, n;\n    electrical [0:1] d;\n    \
+                 electrical h;\n    mid y(p, n, {h, d[0]});\nendmodule\n";
+
+    // (the case, the modules, the items of `top`, the same by hand, the entries)
+    let forms: Vec<(&str, String, String, String, Vec<(&str, &str, f64)>)> = vec![
+        // Another item of the instance that is spelled like the bus port of the module: a
+        // bus `w` that the leaf declares, with 0.5 S and 0.25 S from its bits to `p`
+        (
+            "bus_of_the_instance",
+            no_port(
+                "leafw",
+                "    electrical [0:1] w;\n    parameter real g = 2.0;\n    analog begin\n        I(p, n) <+ g * V(p, n);\n        \
+                 I(w[0], p) <+ 0.5 * V(w[0], p);\n        I(w[1], p) <+ 0.25 * V(w[1], p);\n    end",
+                "leafw #(.g(3.0)) mid(p, n);",
+                "w",
+                "I(p, n) <+ (i + 2.0) * V(mid.w[i], n);",
+            ),
+            at_nets.clone(),
+            flat(
+                k,
+                "y__mid__",
+                "y__mid__w",
+                ["I(a, b) <+ 2.0 * V(y__mid__w[0], b)", "I(a, b) <+ 3.0 * V(y__mid__w[1], b)"],
+                ["k", "k2"],
+            ),
+            vec![
+                ("a", "a", 3.75),
+                ("a", "y__mid__w[0]", 1.5),
+                ("a", "y__mid__w[1]", 2.75),
+                ("b", "y__mid__w[0]", -2.0),
+                ("b", "y__mid__w[1]", -3.0),
+                ("k", "k", 7.0),
+                ("k2", "k2", 9.0),
+            ],
+        ),
+        // an element of its vector branch `d`, which goes from the bits of its bus `m` to
+        // `n` (0.5 S and 0.25 S); 1 S goes from `p` to each bit
+        (
+            "vector_branch_of_the_instance",
+            no_port(
+                "leafv",
+                "    electrical [0:1] m;\n    parameter real g = 2.0;\n    branch (m, n) d;\n    analog begin\n        I(p, n) <+ g * \
+                 V(p, n);\n        I(p, m[0]) <+ 1.0 * V(p, m[0]);\n        I(p, m[1]) <+ 1.0 * V(p, m[1]);\n        I(d[0]) <+ 0.5 * \
+                 V(d[0]);\n        I(d[1]) <+ 0.25 * V(d[1]);\n    end",
+                "leafv #(.g(3.0)) mid(p, n);",
+                "d",
+                "I(p, n) <+ (i + 2.0) * V(mid.d[i]);",
+            ),
+            at_nets.clone(),
+            format!(
+                "{k}    electrical [0:1] y__mid__m;\n    parameter real y__mid__g = 3.0;\n    analog begin\n        I(a, b) <+ y__mid__g \
+                 * V(a, b);\n        I(a, y__mid__m[0]) <+ 1.0 * V(a, y__mid__m[0]);\n        I(a, y__mid__m[1]) <+ 1.0 * V(a, \
+                 y__mid__m[1]);\n        I(y__mid__m[0], b) <+ 0.5 * V(y__mid__m[0], b);\n        I(y__mid__m[1], b) <+ 0.25 * \
+                 V(y__mid__m[1], b);\n        I(a, b) <+ 2.0 * V(y__mid__m[0], b);\n        I(a, b) <+ 3.0 * V(y__mid__m[1], b);\n{own}"
+            ),
+            vec![
+                ("a", "a", 5.0),
+                ("a", "y__mid__m[0]", 1.0),
+                ("a", "y__mid__m[1]", 2.0),
+                ("b", "y__mid__m[0]", -2.5),
+                ("b", "y__mid__m[1]", -3.25),
+                ("k", "k", 7.0),
+                ("k2", "k2", 9.0),
+            ],
+        ),
+        // an element of its array parameter `d` (2 and 3): 5 S of the leaf, and 2 S and 3 S
+        (
+            "array_parameter_of_the_instance",
+            no_port(
+                "leafarr",
+                "    parameter real d[0:1] = '{2.0, 3.0};\n    analog begin\n        I(p, n) <+ (d[0] + d[1]) * V(p, n);\n    end",
+                "leafarr mid(p, n);",
+                "d",
+                "I(p, n) <+ mid.d[i] * V(p, n);",
+            ),
+            at_nets.clone(),
+            format!(
+                "{k}    parameter real y__mid__d[0:1] = '{{2.0, 3.0}};\n    analog begin\n        I(a, b) <+ (y__mid__d[0] + \
+                 y__mid__d[1]) * V(a, b);\n        I(a, b) <+ y__mid__d[0] * V(a, b);\n        I(a, b) <+ y__mid__d[1] * V(a, b);\n{own}"
+            ),
+            vec![
+                ("a", "a", 10.0),
+                ("a", "b", -10.0),
+                ("b", "b", 26.0),
+                ("k", "k", 7.0),
+                ("k2", "k2", 9.0),
+            ],
+        ),
+        // The bit of the instance by the path: the left side of a contribution, with the
+        // port of `mid` connected by name
+        (
+            "contribution_other_nets",
+            at_w("mid", "I(mid.d[i], n) <+ (i + 2.0) * V(mid.d[i], n);"),
+            format!("{k}    mid y(.p(a), .n(b), .d({{k, k2}}));"),
+            flat(
+                k,
+                "y__mid__",
+                "y__w",
+                ["I(y__w[0], b) <+ 2.0 * V(y__w[0], b)", "I(y__w[1], b) <+ 3.0 * V(y__w[1], b)"],
+                ["k", "k2"],
+            ),
+            vec![
+                ("a", "a", 3.75),
+                ("y__w[0]", "y__w[0]", 2.5),
+                ("y__w[1]", "y__w[1]", 3.25),
+                ("b", "y__w[0]", -2.0),
+                ("b", "y__w[1]", -3.0),
+                ("k", "k", 7.0),
+                ("k2", "k2", 9.0),
+            ],
+        ),
+        // both nets of an access, with the port of `mid` left open
+        (
+            "both_nets_open",
+            at_w("mid", "I(p, n) <+ (i + 2.0) * V(mid.d[i], mid.d[1 - i]);"),
+            "    mid y(a, b);".to_owned(),
+            flat(
+                "    electrical y__open__d_0_, y__open__d_1_;\n",
+                "y__mid__",
+                "y__w",
+                ["I(a, b) <+ 2.0 * V(y__w[0], y__w[1])", "I(a, b) <+ 3.0 * V(y__w[1], y__w[0])"],
+                ["y__open__d_0_", "y__open__d_1_"],
+            ),
+            vec![
+                ("a", "a", 3.75),
+                ("a", "y__w[0]", -1.5),
+                ("a", "y__w[1]", 0.75),
+                ("b", "y__w[0]", 1.0),
+                ("b", "y__w[1]", -1.0),
+                ("y__open__d_0_", "y__open__d_0_", 7.0),
+                ("y__open__d_1_", "y__open__d_1_", 9.0),
+            ],
+        ),
+        // its flow in a potential contribution: 0.5 Ohm and 1 Ohm from the bits to `b` (2 S
+        // and 1 S), with the flows as unknowns, each with its potential minus what it has
+        (
+            "flow_other_nets",
+            at_w("mid", "V(mid.d[i], n) <+ (i + 1.0) * 0.5 * I(mid.d[i], n);"),
+            at_nets.clone(),
+            flat(
+                k,
+                "y__mid__",
+                "y__w",
+                ["V(y__w[0], b) <+ 0.5 * I(y__w[0], b)", "V(y__w[1], b) <+ 1.0 * I(y__w[1], b)"],
+                ["k", "k2"],
+            ),
+            vec![
+                ("a", "a", 3.75),
+                ("y__w[0]", "flow(y__w[0],b)", 1.0),
+                ("flow(y__w[0],b)", "y__w[0]", -1.0),
+                ("flow(y__w[0],b)", "flow(y__w[0],b)", 0.5),
+                ("y__w[1]", "flow(y__w[1],b)", 1.0),
+                ("flow(y__w[1],b)", "y__w[1]", -1.0),
+                ("flow(y__w[1],b)", "flow(y__w[1],b)", 1.0),
+                ("k", "k", 7.0),
+                ("k2", "k2", 9.0),
+            ],
+        ),
+        // The port of `mid` at other nets at the level between: a net of `outer` and a bit
+        // of its bus port
+        (
+            "other_nets_between",
+            format!("{}{outer}", at_w("mid", genvar)),
+            format!("{v}    outer z(a, b, v);"),
+            flat(
+                &format!("{v}    electrical z__h;\n"),
+                "z__y__mid__",
+                "z__y__w",
+                ["I(a, b) <+ 2.0 * V(z__y__w[0], b)", "I(a, b) <+ 3.0 * V(z__y__w[1], b)"],
+                ["z__h", "v[0]"],
+            ),
+            vec![
+                ("a", "a", 3.75),
+                ("a", "z__y__w[0]", 1.5),
+                ("a", "z__y__w[1]", 2.75),
+                ("b", "z__y__w[0]", -2.0),
+                ("b", "z__y__w[1]", -3.0),
+                ("z__h", "z__h", 7.0),
+                ("v[0]", "v[0]", 9.0),
+            ],
+        ),
+        // An array of instances `mid[0:1]` is no instance `mid`: the bits of the port of the
+        // module itself, which is at a bus; both leaves are at `w`
+        (
+            "array_named_as_module_at_a_bus",
+            at_w("mid[0:1]", genvar),
+            format!("{v}    mid y(a, b, v);"),
+            format!(
+                "{v}    electrical [0:1] y__w;\n    parameter real y__mid_0__g = 3.0;\n    parameter real y__mid_1__g = 3.0;\n    analog \
+                 begin\n        I(a, b) <+ y__mid_0__g * V(a, b);\n        I(y__w[0], a) <+ 0.5 * V(y__w[0], a);\n        I(y__w[1], a) \
+                 <+ 0.25 * V(y__w[1], a);\n        I(a, b) <+ y__mid_1__g * V(a, b);\n        I(y__w[0], a) <+ 0.5 * V(y__w[0], \
+                 a);\n        I(y__w[1], a) <+ 0.25 * V(y__w[1], a);\n        I(a, b) <+ 2.0 * V(v[0], b);\n        I(a, b) <+ 3.0 * \
+                 V(v[1], b);\n        I(v[0], b) <+ 7.0 * V(v[0], b);\n        I(v[1], b) <+ 9.0 * V(v[1], b);\n    end"
+            ),
+            vec![
+                ("a", "a", 7.5),
+                ("a", "v[0]", 2.0),
+                ("a", "v[1]", 3.0),
+                ("a", "y__w[0]", -1.0),
+                ("a", "y__w[1]", -0.5),
+                ("v[0]", "v[0]", 7.0),
+                ("v[1]", "v[1]", 9.0),
+            ],
+        ),
+    ];
+    let mut rows = BusRows::default();
+    for (name, modules, top, twin, entries) in &forms {
+        rows.push(Case::new(name, modules.clone(), top, twin, None), entries);
+    }
+    let mut found = Found::default();
+    rows.check(group, &mut found)?;
+
+    // The same array with the port of the module at other nets: refused where the instances
+    // are flattened, without a place, with the message of a select of that port, once
+    let name = "array_named_as_module_other_nets";
+    let refusal = "refused: bus port 'd' of instance 'y' (module 'mid') is connected to nets that are not the bits of one bus in \
+                   their order, here or further up, and 'd[i]' selects a bit of it with an index that is not an integer literal: \
+                   connect the port to a bus or to a net";
+    let src = format!(
+        "`include \"disciplines.vams\"\n{}{}",
+        at_w("mid[0:1]", genvar),
+        module("top", "a, b", &at_nets)
+    );
+    for (mode, (way, ..)) in MODES.iter().enumerate() {
+        found.checks += 1;
+        let said = compiled(&format!("{group}_{name}"), &src, mode)?.err();
+        if said.as_deref() != Some(refusal) {
+            found.wrong.push(format!("{name}{way}: {said:?}, expected {refusal}"));
+        }
+    }
+    found.conclude()
+}

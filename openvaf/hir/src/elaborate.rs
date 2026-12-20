@@ -3969,7 +3969,14 @@ impl ElabCtx<'_> {
             let own = scope.inner_holes(&text, base);
             let is_own = |at: usize| own.iter().any(|(hole, _)| hole.start == at);
             let mut reported = HashSet::new();
-            for select in bus_port_selects(&text, &target.name, has_no_map) {
+            // Behind the name of the module a select is one of the instance of that name,
+            // where the module has one: see `Scope::own`, whose names are filled in later
+            let is_instance = |item: &ModuleItem| match *item {
+                ModuleItem::Instantiation(id) => self.tree[id].name == target.name,
+                _ => false,
+            };
+            let module = if target.items.iter().any(is_instance) { "" } else { &*target.name };
+            for select in bus_port_selects(&text, module, has_no_map) {
                 let of_port = select.literal.is_none() && !is_own(select.range.start);
                 if of_port && reported.insert(select.port.clone()) {
                     let connected = if scope.bus_ports[&select.port].open {
@@ -4260,7 +4267,14 @@ impl ElabCtx<'_> {
 
     /// `x1.d[1]`, the bit of a bus port of an instance: the net that it is connected to,
     /// and the length of its index in `behind`, the text that follows the path. `None`
-    /// if the path leads to no bus port, or if no integer literal follows it as an index.
+    /// if the path leads to no bus port, or if no index follows it.
+    ///
+    /// An index that is no integer literal (`x1.d[i]` under a genvar, `x1.d[1-1]`) has its
+    /// value where the body is lowered: the bit is the bit-select of what the port is
+    /// connected to, as in the text of the instance itself (see [`find_bus_port_holes`]),
+    /// and `None` where the nets of the bits are not the bits of one bus and not one net
+    /// (see [`ByIndex::new`]). The names of the index are names of the module that the path
+    /// is written in, and are written as such already: nothing of the instance renames them.
     fn flat_bus_port_bit(
         &self,
         at: &[String],
@@ -4270,7 +4284,17 @@ impl ElabCtx<'_> {
         let (scope, rest) = self.path_scope(at, names)?;
         let [port] = rest else { return None };
         let port = scope.bus_ports.get(&Name::resolve(port))?;
-        let (bit, index) = literal_index(behind)?;
+        let Some((bit, index)) = literal_index(behind) else {
+            // the bit-select that `behind` starts with, read behind a name in its place
+            let selects = bus_port_selects(&format!("d{behind}"), "", |_| true);
+            let select = selects.first().filter(|select| select.range.start == 0)?;
+            let index = &behind[select.index.start - 1..select.index.end - 1];
+            // the nets of the bits, as below
+            let mut nets = port.bits.clone();
+            nets.extend(port.outside.clone());
+            let by_index = ByIndex::new(&nets).filter(|_| !index.contains(self.mark))?;
+            return Some((by_index.select(index), select.range.end - 1));
+        };
         // a bit whose flow the module of the instance reads: the net that it is connected
         // to, as for a port whose flow is read (see `flat_path`)
         let net = port.outside.get(&bit).or_else(|| port.bits.get(&bit))?;
@@ -4282,10 +4306,12 @@ impl ElabCtx<'_> {
     /// that element, and the length of its index in `behind`, the text that follows the
     /// path. "Potential and flow access for named and unnamed branches (including port
     /// branches) can be done hierarchically." (Verilog-AMS 2023, 6.7.1) The index is an
-    /// integer literal, as that of a bit of a bus port of an instance by a path is. The
-    /// bit of the element is behind a branch for this path if the module of the instance
-    /// does not read the element itself (see [`note_path_elements`](Self::note_path_elements)).
-    /// What cannot be written is an error, with its message.
+    /// integer literal: the bit of the element is known here, where a branch is made for
+    /// it (a bit of a bus port by a path has any index, see
+    /// [`flat_bus_port_bit`](Self::flat_bus_port_bit)). The bit of the element is behind
+    /// a branch for this path if the module of the instance does not read the element
+    /// itself (see [`note_path_elements`](Self::note_path_elements)). What cannot be
+    /// written is an error, with its message.
     ///
     /// `None` if the path leads to no such branch, and for one of a port that the instance
     /// leaves open: [`flat_path`](Self::flat_path) says of it what it says of the branch
