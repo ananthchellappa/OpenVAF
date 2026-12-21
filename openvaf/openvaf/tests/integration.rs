@@ -18,6 +18,7 @@ use crate::load::{
 use crate::mock_sim::{MockSimulation, ALPHA};
 
 mod arrays;
+mod attr_instances;
 mod branch_direction;
 mod conversions;
 mod ddt;
@@ -3143,6 +3144,11 @@ harness! {
         Test::new("nature_attrs_many", &nature_attrs::many),
         Test::new("nature_attrs_instances", &nature_attrs::instances),
         Test::new("nature_attrs_controls", &nature_attrs::controls),
-        Test::new("nature_attrs_refused", &nature_attrs::refused)
+        Test::new("nature_attrs_refused", &nature_attrs::refused),
+        Test::new("attr_instances_places", &attr_instances::places),
+        Test::new("attr_instances_many", &attr_instances::many),
+        Test::new("attr_instances_instances", &attr_instances::instances),
+        Test::new("attr_instances_standard", &attr_instances::standard),
+        Test::new("attr_instances_controls", &attr_instances::controls)
     ]
 }

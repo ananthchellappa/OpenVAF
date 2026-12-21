@@ -1,0 +1,72 @@
+error: unexpected token '(*'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /attr_instance_stays.va:10:12
+   |
+10 |     (* k = (* j *) 1 *) real v;
+   |            ^^---------- skipping to next valid declaration
+   |            |  
+   |            unexpected_token
+
+error: unexpected token '(*'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /attr_instance_stays.va:13:13
+   |
+13 |         x = (* k *) b;
+   |             ^^ unexpected_token
+
+error: unexpected token '(*'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /attr_instance_stays.va:14:13
+   |
+14 |         x = (* k *) - b;
+   |             ^^ unexpected_token
+
+error: unexpected token '(*'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+   --> /attr_instance_stays.va:15:21
+   |
+15 |         x = b ? c : (* k *) d;
+   |                     ^^ unexpected_token
+
+error: unexpected token '(*'; expected ';'
+   --> /attr_instance_stays.va:16:17
+   |
+16 |         x = (b) (* k *) + c;
+   |                -^^ unexpected token
+   |                | 
+   |                expected ';'
+
+error: unexpected token '(*'; expected ';'
+   --> /attr_instance_stays.va:17:17
+   |
+17 |         x = 1.0 (* k *) + c;
+   |                -^^ unexpected token
+   |                | 
+   |                expected ';'
+
+error: unexpected token '(*'; expected ';'
+   --> /attr_instance_stays.va:18:17
+   |
+18 |         x = $vt (* k *) (b);
+   |                -^^ unexpected token
+   |                | 
+   |                expected ';'
+
+error: 'k' was not found in the current scope
+   --> /attr_instance_stays.va:13:16
+   |
+13 |         x = (* k *) b;
+   |                ^ not found
+
+error: 'k' was not found in the current scope
+   --> /attr_instance_stays.va:14:16
+   |
+14 |         x = (* k *) - b;
+   |                ^ not found
+
+error: 'k' was not found in the current scope
+   --> /attr_instance_stays.va:15:24
+   |
+15 |         x = b ? c : (* k *) d;
+   |                        ^ not found
+

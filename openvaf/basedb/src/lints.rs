@@ -207,5 +207,9 @@ pub mod builtin {
         // 2023, 5.4.2.1): the potential of a branch that nothing contributes to and whose
         // flow is read
         pub const probe_potential_and_flow = LintData{default_lvl: Deny, documentation_id: 24};
+        // an access function with the same net twice, `V(a, a)`: "V(n1,n1) Error" (Verilog-AMS
+        // 2023, 4.4, Table 4-16). A warning and no error: modules that compiled before have
+        // such accesses (modules of the tests `hier_paths_generated` and `instance_arrays`)
+        pub const access_same_net = LintData{default_lvl: Warn, documentation_id: 25};
     }
 }

@@ -1,0 +1,24 @@
+error: unexpected token '+'; expected '('
+   --> /attr_instance_instance.va:11:23
+   |
+11 |         x = r (* k *) + 1.0; // error: unexpected token '+'; expected '('
+   |                       ^ expected '('
+
+error: unexpected token ','; expected '('
+   --> /attr_instance_instance.va:19:22
+   |
+19 |     leaf x1(a (* k *), b); // error: unexpected token ','; expected '('
+   |                      ^ expected '('
+
+error: attribute instances cannot be nested
+   --> /attr_instance_instance.va:20:31
+   |
+20 |     leaf #(.r(1k + (* k = 2 * (* j *) 3 *) 1k)) x2(a, b); // error: attribute instances cannot be nested
+   |                               ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_instance.va:21:24
+   |
+21 |     leaf x3((* k = 1 + (* j *) 2 *) a, b); // error: attribute instances cannot be nested
+   |                        ^^^^^^^ attribute instance in an attribute instance
+

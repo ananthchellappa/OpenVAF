@@ -1,0 +1,38 @@
+// An attribute instance in an expression: "It can appear as a suffix to an operator or a
+// Verilog-AMS function name in an expression." (Verilog-AMS 2023, 2.9). Behind a name it is
+// followed by the arguments of a call. "Nesting of attribute instances is disallowed.": an
+// attribute instance in an attribute instance is one error, wherever the outer one stands.
+`include "disciplines.vams"
+
+module places(p, n);
+    inout p, n;
+    electrical p, n;
+    real x, b, c, d;
+    analog begin
+        x = b (* k *) + c; // error: unexpected token '+'; expected '('
+        x = b + c (* k *); // error: unexpected token ';'; expected '('
+        x = b (* k *) ? c : d; // error: unexpected token '?'; expected '('
+        I(p, n) <+ x * V(p, n);
+    end
+endmodule
+
+module nested(p, n);
+    inout p, n;
+    electrical p, n;
+    (* k = 1 + (* j *) 2 *) real v1; // error: attribute instances cannot be nested
+    (* k = - (* j *) 2 *) real v2; // error: attribute instances cannot be nested
+    (* k = 1 ? (* j *) 2 : 3 *) real v3; // error: attribute instances cannot be nested
+    (* k = sin (* j *) (1.0) *) real v4; // error: attribute instances cannot be nested
+    (* k = 1 + (* j = 2 * (* i *) 3 *) 2 *) real v5; // error: attribute instances cannot be nested
+    (* k (* j *) *) real v6; // error: attribute instances cannot be nested
+    (* k = 1 (* j *) *) real v7; // error: attribute instances cannot be nested
+    (* k, (* j *) *) real v8; // error: attribute instances cannot be nested
+    (* (* j *) k *) real v9; // error: attribute instances cannot be nested
+    real x, b, c;
+    analog begin
+        (* k = 1 + (* j *) 2 *) x = 1.0; // error: attribute instances cannot be nested
+        x = b + (* k = 1 + (* j *) 2 *) c; // error: attribute instances cannot be nested
+        x = sin (* k = - (* j *) 1 *) (b); // error: attribute instances cannot be nested
+        I(p, n) <+ x * V(p, n);
+    end
+endmodule

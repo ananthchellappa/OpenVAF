@@ -1,0 +1,90 @@
+error: unexpected token '+'; expected '('
+   --> /attr_instance_errors.va:12:23
+   |
+12 |         x = b (* k *) + c; // error: unexpected token '+'; expected '('
+   |                       ^ expected '('
+
+error: unexpected token ';'; expected '('
+   --> /attr_instance_errors.va:13:26
+   |
+13 |         x = b + c (* k *); // error: unexpected token ';'; expected '('
+   |                          ^ expected '('
+
+error: unexpected token '?'; expected '('
+   --> /attr_instance_errors.va:14:23
+   |
+14 |         x = b (* k *) ? c : d; // error: unexpected token '?'; expected '('
+   |                       ^ expected '('
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:22:16
+   |
+22 |     (* k = 1 + (* j *) 2 *) real v1; // error: attribute instances cannot be nested
+   |                ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:23:14
+   |
+23 |     (* k = - (* j *) 2 *) real v2; // error: attribute instances cannot be nested
+   |              ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:24:16
+   |
+24 |     (* k = 1 ? (* j *) 2 : 3 *) real v3; // error: attribute instances cannot be nested
+   |                ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:25:16
+   |
+25 |     (* k = sin (* j *) (1.0) *) real v4; // error: attribute instances cannot be nested
+   |                ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:26:16
+   |
+26 |     (* k = 1 + (* j = 2 * (* i *) 3 *) 2 *) real v5; // error: attribute instances cannot be nested
+   |                ^^^^^^^^^^^^^^^^^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:27:10
+   |
+27 |     (* k (* j *) *) real v6; // error: attribute instances cannot be nested
+   |          ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:28:14
+   |
+28 |     (* k = 1 (* j *) *) real v7; // error: attribute instances cannot be nested
+   |              ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:29:11
+   |
+29 |     (* k, (* j *) *) real v8; // error: attribute instances cannot be nested
+   |           ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:30:8
+   |
+30 |     (* (* j *) k *) real v9; // error: attribute instances cannot be nested
+   |        ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:33:20
+   |
+33 |         (* k = 1 + (* j *) 2 *) x = 1.0; // error: attribute instances cannot be nested
+   |                    ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:34:28
+   |
+34 |         x = b + (* k = 1 + (* j *) 2 *) c; // error: attribute instances cannot be nested
+   |                            ^^^^^^^ attribute instance in an attribute instance
+
+error: attribute instances cannot be nested
+   --> /attr_instance_errors.va:35:26
+   |
+35 |         x = sin (* k = - (* j *) 1 *) (b); // error: attribute instances cannot be nested
+   |                          ^^^^^^^ attribute instance in an attribute instance
+

@@ -27,6 +27,7 @@ pub(crate) fn validate(root: &SyntaxNode, errors: &mut Vec<SyntaxError>) {
                 ast::ModuleDecl(module) => validate_module(module,errors),
                 ast::ParamDecl(param) => validate_param(param, errors),
                 ast::Call(call) => validate_null_args(call, errors),
+                ast::AttrList(list) => validate_attr_list(list, errors),
                 ast::EventDecl(decl) => validate_event_decl(decl, errors),
                 ast::TriggerStmt(trigger) => validate_event_name(trigger.event(), errors),
                 ast::Event(event) => {
@@ -37,6 +38,17 @@ pub(crate) fn validate(root: &SyntaxNode, errors: &mut Vec<SyntaxError>) {
                 _ => validate_net_type_token(node,errors)
             }
         }
+    }
+}
+
+/// "Nesting of attribute instances is disallowed. It shall be illegal to specify the value of
+/// an attribute with a constant expression that contains an attribute instance."
+/// (Verilog-AMS 2023, 2.9): an attribute instance in another one is reported, once for the
+/// outermost of them.
+fn validate_attr_list(list: ast::AttrList, errors: &mut Vec<SyntaxError>) {
+    let is_list = |it: &SyntaxNode| it.kind() == SyntaxKind::ATTR_LIST;
+    if list.syntax().ancestors().skip(1).filter(is_list).count() == 1 {
+        errors.push(SyntaxError::NestedAttribute { range: list.syntax().text_range() })
     }
 }
 

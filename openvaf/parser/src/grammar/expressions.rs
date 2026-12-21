@@ -74,6 +74,9 @@ fn expr_bp(p: &mut Parser, bp: u8, port_actual: bool) -> Option<CompletedMarker>
         if op == T![?] {
             let m = lhs.precede(p);
             p.bump(T![?]);
+            // "expression1 ? { attribute_instance } expression2 : expression3" (Verilog-AMS
+            // 2023, Syntax 4-1)
+            attrs(p, EXPR_RECOVERY_SET);
             expr(p);
             p.expect(T![:]);
             expr(p);
@@ -82,6 +85,8 @@ fn expr_bp(p: &mut Parser, bp: u8, port_actual: bool) -> Option<CompletedMarker>
 
         let m = lhs.precede(p);
         p.bump(op);
+        // "expression binary_operator { attribute_instance } expression" (A.8.3)
+        attrs(p, EXPR_RECOVERY_SET);
 
         expr_bp(p, op_bp + 1, port_actual);
         lhs = m.complete(p, BIN_EXPR);
@@ -110,12 +115,19 @@ fn atom_expr(p: &mut Parser, port_actual: bool) -> Option<CompletedMarker> {
         T![~] | T![!] | T![-] | T![+] => {
             let m = p.start();
             p.bump_ts(TokenSet::new(&[T![~], T![!], T![-], T![+]]));
+            // "unary_operator { attribute_instance } primary" (A.8.3)
+            attrs(p, EXPR_RECOVERY_SET);
             atom_expr(p, port_actual);
             m.complete(p, PREFIX_EXPR)
         }
         IDENT | ROOT_KW => {
             let m = path(p);
-            if p.at(T!('(')) {
+            // "analog_function_identifier { attribute_instance } ( analog_expression { ,
+            // analog_expression } )" (Syntax 4-6): an attribute instance behind a name is
+            // followed by the arguments of a call, and anything else there is an error
+            let attr = p.at(T!["(*"]);
+            attrs(p, EXPR_RECOVERY_SET);
+            if p.at(T!('(')) || attr && p.expect(T!['(']) {
                 call(p, m)
             } else if port_actual && p.at_indexed_part_select() {
                 // `a[0+:2]`, `a[3-:2]`: a part that is not supported, with its own error

@@ -1,0 +1,21 @@
+// What stays as it was of an attribute instance in an expression (Verilog-AMS 2023, 2.9): in
+// front of a primary, behind the colon of a conditional, behind a value that is no name,
+// behind the name of a system function, and in front of the value of an attribute. The
+// messages are those of the compiler before attribute instances were read in expressions.
+`include "disciplines.vams"
+
+module stays(p, n);
+    inout p, n;
+    electrical p, n;
+    (* k = (* j *) 1 *) real v;
+    real x, b, c, d;
+    analog begin
+        x = (* k *) b;
+        x = (* k *) - b;
+        x = b ? c : (* k *) d;
+        x = (b) (* k *) + c;
+        x = 1.0 (* k *) + c;
+        x = $vt (* k *) (b);
+        I(p, n) <+ x * V(p, n);
+    end
+endmodule

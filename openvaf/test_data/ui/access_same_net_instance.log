@@ -1,0 +1,18 @@
+warning[L025]: an access function with the same net twice
+   --> /access_same_net_instance.va:10:28
+   |
+10 |     analog I(p, q) <+ 1m * V(p, p) + 2m * V(p, q); // warns: access_same_net
+   |                            ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net_instance.va:17:28
+   |
+17 |     analog I(a, b) <+ 1m * V(b, b); // warns: access_same_net
+   |                            ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+

@@ -139,6 +139,13 @@ fn flow_probe_test(file: &Path) -> Result {
     lint_lines_test(file, &["trivial_probe", "probe_potential_and_flow"], false)
 }
 
+/// A UI test of the lint `access_same_net` (`access_same_net*.va`), an access function with
+/// the same net twice, with the comments of [`event_value_test`]. The lint is the same with
+/// `-s` and without, and both are compiled.
+fn access_same_net_test(file: &Path) -> Result {
+    lint_lines_test(file, &["access_same_net"], false)
+}
+
 /// The lines of `file` with a `// warns: <lint>` or `// denied: <lint>` comment, and no other
 /// line, get a diagnostic of one of `lints`, compiled as a compact model and with full
 /// Verilog-A semantics (see [`event_value_test`]). `full_log` records the diagnostics of
@@ -1244,6 +1251,14 @@ fn is_flow_probe_test(file: &Path) -> bool {
             .map_or(false, |stem| stem.starts_with("flow_probe"))
 }
 
+fn is_access_same_net_test(file: &Path) -> bool {
+    is_va_file(file)
+        && file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map_or(false, |stem| stem.starts_with("access_same_net"))
+}
+
 fn is_param_const_test(file: &Path) -> bool {
     is_va_file(file)
         && file
@@ -1259,6 +1274,7 @@ harness! {
     Test::from_dir_filtered("event_value", &event_value_test, &is_event_value_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("contribution_discarded", &contribution_discarded_test, &is_contribution_discarded_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("flow_probe", &flow_probe_test, &is_flow_probe_test, &ignore_never, &openvaf_test_data("ui")),
+    Test::from_dir_filtered("access_same_net", &access_same_net_test, &is_access_same_net_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("param_const", &param_const_test, &is_param_const_test, &ignore_never, &openvaf_test_data("ui")),
     Test::new("event_value_nested_loops", &event_value_nested_loops),
     Test::new("contribution_discarded_nested_loops", &contribution_discarded_nested_loops),

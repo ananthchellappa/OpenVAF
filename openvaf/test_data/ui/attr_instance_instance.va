@@ -1,0 +1,22 @@
+// Attribute instances in a file with an instantiation: what is wrong with them is reported
+// at its place in the file as it is written (Verilog-AMS 2023, 2.9).
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real r = 1k;
+    real x;
+    analog begin
+        x = r (* k *) + 1.0; // error: unexpected token '+'; expected '('
+        I(p, n) <+ V(p, n) / x;
+    end
+endmodule
+
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a (* k *), b); // error: unexpected token ','; expected '('
+    leaf #(.r(1k + (* k = 2 * (* j *) 3 *) 1k)) x2(a, b); // error: attribute instances cannot be nested
+    leaf x3((* k = 1 + (* j *) 2 *) a, b); // error: attribute instances cannot be nested
+endmodule

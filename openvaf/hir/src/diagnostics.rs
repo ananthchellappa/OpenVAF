@@ -13,7 +13,7 @@ use hir_ty::validation::{
     TypeValidationDiagnosticWrapped,
 };
 use syntax::sourcemap::SourceMap;
-use syntax::{Parse, SourceFile};
+use syntax::{AstNode, Parse, SourceFile};
 
 use crate::{CompilationDB, HirDatabase};
 
@@ -268,6 +268,23 @@ fn collect_body_diagnostcs(
 
     let diagnostics = BodyValidationDiagnostic::collect(db, def);
     for diag in diagnostics {
+        // An access function with the same net twice (the lint `access_same_net`) is not
+        // reported in the text that the flattening makes (two ports of an instance that are
+        // connected to one net). In the text as it is written it is reported where each of
+        // the two nets is a name (`a`) or an element of a bus by integer literals (`w[1]`):
+        // the parts of such a net (its name, its indices) have nothing below them in the
+        // syntax tree. A part that has is a name with a period, where the text as it is
+        // written does not say which instance is meant (`x1.mid` and `x2.mid` are one item
+        // of one module there), or an index that is no literal: a genvar expression has
+        // another value in each pass of its loop.
+        if let BodyValidationDiagnostic::SameNetTwice(expr, _) = diag {
+            let call = body_sm.expr_map_back[expr].as_ref().unwrap().to_node(parse.tree().syntax());
+            let nets = call.syntax().last_child().into_iter().flat_map(|args| args.children());
+            let mut parts = nets.flat_map(|net| net.children());
+            if held.flat || parts.any(|part| part.first_child().is_some()) {
+                continue;
+            }
+        }
         add_diagnostic(&BodyValidationDiagnosticWrapped {
             body_sm: &body_sm,
             diag: &diag,

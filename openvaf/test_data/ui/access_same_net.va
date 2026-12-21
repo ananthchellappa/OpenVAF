@@ -1,0 +1,53 @@
+// An access function with one net twice: "V(n1,n1) Error", "I(n1,n1) Error" (Verilog-AMS
+// 2023, 4.4, Table 4-16); "If two net expressions are given as arguments to a flow access
+// function, they shall not evaluate to the same signal." As a value and as the target of a
+// contribution, with the nets by their names and with one element of a bus twice. It is the
+// lint `access_same_net`, a warning by default. A line with the comment "warns: <lint>"
+// gets one warning of the lint, a line with "denied: <lint>" one error of it, and no other
+// line gets a diagnostic of the lint.
+`include "disciplines.vams"
+
+module values(a, b, c, d, e, f);
+    inout a, b, c, d, e, f;
+    electrical a, b, c, d, e, f;
+    electrical [0:3] w;
+    real x;
+    analog begin
+        x = V(a, a); // warns: access_same_net
+        x = x + I(b, b); // warns: access_same_net
+        x = x + potential(c, c); // warns: access_same_net
+        x = x + flow(d, d); // warns: access_same_net
+        x = x + V(w[1], w[1]); // warns: access_same_net
+        x = x + I(w[2], w[2]); // warns: access_same_net
+        x = x + sin(V(e, e)); // warns: access_same_net
+        x = x + V(f, \f ); // warns: access_same_net
+        I(a, b) <+ x;
+    end
+endmodule
+
+module targets(a, b, c, d);
+    inout a, b, c, d;
+    electrical a, b, c, d;
+    electrical [0:3] w;
+    analog begin
+        V(a, a) <+ 1.0; // warns: access_same_net
+        I(b, b) <+ 1.0; // warns: access_same_net
+        potential(c, c) <+ 1.0; // warns: access_same_net
+        flow(d, d) <+ 1.0; // warns: access_same_net
+        V(w[1], w[1]) <+ 1.0; // warns: access_same_net
+        I(w[2], w[2]) <+ 1.0; // warns: access_same_net
+    end
+endmodule
+
+// The level of the lint at a statement: allowed, a warning that is asked for, and denied.
+module levels(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    real x;
+    analog begin
+        (* openvaf_allow = "access_same_net" *) x = V(a, a);
+        (* openvaf_warn = "access_same_net" *) x = x + V(b, b); // warns: access_same_net
+        (* openvaf_deny = "access_same_net" *) x = x + V(c, c); // denied: access_same_net
+        I(a, b) <+ x;
+    end
+endmodule

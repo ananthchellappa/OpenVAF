@@ -395,13 +395,17 @@ impl Diagnostic for SyntaxError {
                     }])
                     .with_notes(vec!["help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')".to_owned()])
             }
-            SyntaxError::IndexedPartSelect { range } => {
+            SyntaxError::IndexedPartSelect { range } | SyntaxError::NestedAttribute { range } => {
+                let message = match self {
+                    SyntaxError::IndexedPartSelect { .. } => "indexed part select",
+                    _ => "attribute instance in an attribute instance",
+                };
                 let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
                 Report::error().with_labels(vec![Label {
                     style: LabelStyle::Primary,
                     file_id,
                     range: range.into(),
-                    message: "indexed part select".to_owned(),
+                    message: message.to_owned(),
                 }])
             }
             SyntaxError::IllegalInfToken { range } => {

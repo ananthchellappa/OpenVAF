@@ -412,8 +412,14 @@ fn port_conns(p: &mut Parser) {
 
 /// A single port actual: named (`.p(net)`), positional (`net`), or an empty
 /// slot (an open/unconnected port, e.g. the middle of `inst(a, , c)`).
+///
+/// "ordered_port_connection ::= { attribute_instance } [ expression ]",
+/// "named_port_connection ::= { attribute_instance } . port_identifier ( [ expression ] )"
+/// (Verilog-AMS 2023, Syntax 2-9): the attribute instances in front of it are read and have
+/// no effect.
 fn port_conn(p: &mut Parser) {
     let m = p.start();
+    attrs(p, super::super::expressions::EXPR_RECOVERY_SET);
     if p.at(T![,]) || p.at(T![')']) {
         // open port: emit an empty PORT_CONN node, don't consume anything
     } else if p.eat(T![.]) {

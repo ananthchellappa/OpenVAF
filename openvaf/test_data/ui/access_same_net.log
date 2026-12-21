@@ -1,0 +1,142 @@
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:16:13
+   |
+16 |         x = V(a, a); // warns: access_same_net
+   |             ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:17:17
+   |
+17 |         x = x + I(b, b); // warns: access_same_net
+   |                 ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:18:17
+   |
+18 |         x = x + potential(c, c); // warns: access_same_net
+   |                 ^^^^^^^^^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:19:17
+   |
+19 |         x = x + flow(d, d); // warns: access_same_net
+   |                 ^^^^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:20:17
+   |
+20 |         x = x + V(w[1], w[1]); // warns: access_same_net
+   |                 ^^^^^^^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:21:17
+   |
+21 |         x = x + I(w[2], w[2]); // warns: access_same_net
+   |                 ^^^^^^^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:22:21
+   |
+22 |         x = x + sin(V(e, e)); // warns: access_same_net
+   |                     ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:23:17
+   |
+23 |         x = x + V(f, \f ); // warns: access_same_net
+   |                 ^^^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:33:9
+   |
+33 |         V(a, a) <+ 1.0; // warns: access_same_net
+   |         ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:34:9
+   |
+34 |         I(b, b) <+ 1.0; // warns: access_same_net
+   |         ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:35:9
+   |
+35 |         potential(c, c) <+ 1.0; // warns: access_same_net
+   |         ^^^^^^^^^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:36:9
+   |
+36 |         flow(d, d) <+ 1.0; // warns: access_same_net
+   |         ^^^^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:37:9
+   |
+37 |         V(w[1], w[1]) <+ 1.0; // warns: access_same_net
+   |         ^^^^^^^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:38:9
+   |
+38 |         I(w[2], w[2]) <+ 1.0; // warns: access_same_net
+   |         ^^^^^^^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> /access_same_net.va:49:56
+   |
+49 |         (* openvaf_warn = "access_same_net" *) x = x + V(b, b); // warns: access_same_net
+   |                                                        ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+
+error[L025]: an access function with the same net twice
+   --> /access_same_net.va:50:56
+   |
+50 |         (* openvaf_deny = "access_same_net" *) x = x + V(c, c); // denied: access_same_net
+   |                                                        ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+

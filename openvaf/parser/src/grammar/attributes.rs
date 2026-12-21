@@ -12,9 +12,16 @@ fn attr_list(p: &mut Parser, recovery: TokenSet) {
     p.bump(T!["(*"]);
 
     while !p.at_ts(TokenSet::new(&[EOF, T!["*)"]]).union(recovery)) {
+        // "Nesting of attribute instances is disallowed." (Verilog-AMS 2023, 2.9): an
+        // attribute instance in this one is read as one, and the validation of the syntax
+        // tree reports it. (Before, the parser did not get past it.)
+        if p.at(T!["(*"]) {
+            attr_list(p, recovery);
+            continue;
+        }
         attr(p, recovery);
 
-        if !p.at(T!["*)"]) {
+        if !p.at_ts(TokenSet::new(&[T!["*)"], T!["(*"]])) {
             p.expect_with(T![,], &[T![,], T!["*)"]]);
         }
     }

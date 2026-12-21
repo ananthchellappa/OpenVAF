@@ -900,14 +900,27 @@ fn is_trivia(kind: TokenKind) -> bool {
 }
 
 /// The tokens of `text` with their place in it: (start, end, kind)
+///
+/// An attribute instance behind a name ("analog_function_identifier { attribute_instance }
+/// ( analog_expression { , analog_expression } )", Verilog-AMS 2023, Syntax 4-6) is white
+/// space here: what this pass reads of a call from its tokens is read of `I (* k *) (<p>)`
+/// as it is of `I(<p>)`. Such an attribute instance has no effect, and no name in it is one
+/// of the module.
 fn token_spans(text: &str) -> Vec<(usize, usize, TokenKind)> {
-    let mut pos = 0usize;
+    let (mut pos, mut name, mut blank) = (0usize, false, false);
     lexer::tokenize(text)
         .into_iter()
         .map(|tok| {
             let start = pos;
             pos += usize::from(tok.len);
-            (start, pos, tok.kind)
+            blank |= name && tok.kind == TokenKind::AttrOpenParen;
+            let kind = if blank { TokenKind::Whitespace } else { tok.kind };
+            blank &= tok.kind != TokenKind::AttrCloseParen;
+            if !is_trivia(kind) {
+                let ident = matches!(kind, TokenKind::SimpleIdent | TokenKind::EscapedIdent);
+                name = ident && !is_keyword(&text[start..pos]);
+            }
+            (start, pos, kind)
         })
         .collect()
 }

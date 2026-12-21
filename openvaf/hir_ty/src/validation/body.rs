@@ -183,6 +183,14 @@ pub enum BodyValidationDiagnostic {
         node2: NodeId,
     },
 
+    /// The lint `access_same_net`: an access function, in a statement, that has the same net
+    /// twice (`V(a, a)`): "V(n1,n1) Error", "I(n1,n1) Error" (Verilog-AMS 2023, 4.4, Table
+    /// 4-16). It is found wherever the two are one node; where that is nothing to report
+    /// (the text that the flattening makes, an element of a bus by a genvar expression) and
+    /// where one node is not one net (a path into an instance, before the flattening) is
+    /// known where the diagnostics are collected.
+    SameNetTwice(ExprId, StmtId),
+
     /// A call in the function `fun` that leads back to `fun`: `callee` is the function that
     /// is called at `expr`, and `via` are the functions from `callee` on, each called by
     /// the one before it, of which the last calls `fun` (`via` is `[callee]` if `callee`
@@ -1419,6 +1427,9 @@ impl ExprValidator<'_, '_> {
             (BuiltIn::potential | BuiltIn::flow, Some(NATURE_ACCESS_NODES)) => {
                 let hi = self.parent.infer.expr_types[args[0]].unwrap_node();
                 let lo = self.parent.infer.expr_types[args[1]].unwrap_node();
+                if hi == lo {
+                    self.report(BodyValidationDiagnostic::SameNetTwice(expr, self.stmt));
+                }
                 let branch = if hi >= lo {
                     BranchWrite::Unnamed { hi, lo: Some(lo) }
                 } else {

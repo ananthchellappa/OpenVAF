@@ -1,0 +1,83 @@
+// What is no access function with one net twice (Verilog-AMS 2023, 4.4): two nets, two
+// elements of a bus, two ports that an instantiation connects to one net, and elements by
+// a genvar expression, which are two elements in one pass of the loop and one element in
+// another. Two paths into two instances of one module are two nets, also where they are
+// the same item of that module. Nothing is said about this file.
+`include "disciplines.vams"
+
+module two(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:3] w;
+    analog begin
+        I(a, b) <+ 1m * V(a, b);
+        I(w[1], w[2]) <+ 1m * V(w[1], w[2]);
+    end
+endmodule
+
+module leaf(p, q, r);
+    inout p, q, r;
+    electrical p, q, r;
+    analog begin
+        I(p, r) <+ 1m * V(p, q);
+        I(p, q) <+ 2m * V(p, r);
+    end
+endmodule
+
+module bits(p, r);
+    inout [0:1] p;
+    inout r;
+    electrical [0:1] p;
+    electrical r;
+    analog begin
+        I(p[0], r) <+ 1m * V(p[0], p[1]);
+        I(p[0], p[1]) <+ 2m * V(p[1], r);
+    end
+endmodule
+
+module ties(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, a, b);
+    bits x2({a, a}, b);
+endmodule
+
+module inner(p, q);
+    inout p, q;
+    electrical p, q, mid;
+    analog begin
+        I(p, mid) <+ 1m * V(p, mid);
+        I(mid, q) <+ 2m * V(mid, q);
+    end
+endmodule
+
+module paths(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    inner x1(a, b), x2(b, c), t[0:1](a, c);
+    analog begin
+        I(a, c) <+ 1m * V(x1.mid, x2.mid) + 2m * V(t[0].mid, t[1].mid);
+        I(x1.mid, x2.mid) <+ 3m * V(a, c);
+    end
+endmodule
+
+module passes(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [0:2] w;
+    genvar i, j;
+    real x;
+    analog begin
+        x = 0;
+        for (i = 0; i < 3; i = i + 1) begin
+            for (j = 0; j < 3; j = j + 1) begin
+                x = x + V(w[i], w[j]);
+                I(w[i], w[j]) <+ 1m * V(a, b);
+            end
+            x = x + V(w[i], w[1]);
+        end
+        for (i = 1; i < 2; i = i + 1)
+            x = x + V(w[i], w[i+0]);
+        I(a, b) <+ 1m * x;
+    end
+endmodule

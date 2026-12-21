@@ -1,0 +1,19 @@
+// The lint `access_same_net` denied at a statement of a file with an instantiation: the
+// error and the warning are reported at their places in the file as it is written. The
+// comments are those of access_same_net.va.
+`include "disciplines.vams"
+
+module leaf(p, q);
+    inout p, q;
+    electrical p, q;
+    analog I(p, q) <+ 1m * V(p, p) + 2m * V(p, q); // warns: access_same_net
+endmodule
+
+module top(a, b);
+    inout a, b;
+    electrical a, b;
+    leaf x1(a, b), x2(a, a);
+    analog begin
+        (* openvaf_deny = "access_same_net" *) I(a, b) <+ 1m * V(b, b); // denied: access_same_net
+    end
+endmodule

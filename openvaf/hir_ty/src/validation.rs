@@ -283,6 +283,10 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                 let src = self.body_sm.lint_src(stmt, contribution_discarded);
                 Some((contribution_discarded, src))
             }
+            BodyValidationDiagnostic::SameNetTwice(_, stmt) => {
+                let src = self.body_sm.lint_src(stmt, lints::builtin::access_same_net);
+                Some((lints::builtin::access_same_net, src))
+            }
             _ => None,
         }
     }
@@ -991,6 +995,13 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     buses: [None, None],
                 }
                 .into_report(self.db, self.parse, self.map, self.sm)
+            }
+            BodyValidationDiagnostic::SameNetTwice(expr, _) => {
+                let label = "no branch between two nets".to_owned();
+                Report::error()
+                    .with_message("an access function with the same net twice".to_owned())
+                    .with_labels(Vec::from_iter(self.expr_label(expr, LabelStyle::Primary, label)))
+                    .with_notes(vec!["info: \"The operands of an expression shall be unique to define a valid branch.\" (Verilog-AMS 2023, 4.4)".to_owned()])
             }
             BodyValidationDiagnostic::TrivialBranchAccess { branch, expr, across, .. } => {
                 let FileSpan { range, file } = self.expr_src(expr);

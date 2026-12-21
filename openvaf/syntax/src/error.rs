@@ -84,6 +84,11 @@ pub enum SyntaxError {
     IndexedPartSelect {
         range: TextRange,
     },
+    /// An attribute instance in an attribute instance: "Nesting of attribute instances is
+    /// disallowed." (Verilog-AMS 2023, 2.9). `range` is that of the inner one.
+    NestedAttribute {
+        range: TextRange,
+    },
     IllegalInfToken {
         range: TextRange,
     },
@@ -162,6 +167,7 @@ impl_display! {
         HierarchicalEventName{..} => "a hierarchical name of a named event is not supported";
         InstanceIndex{..} => "the index of an instance in a path must be an integer number";
         IndexedPartSelect{..} => "an indexed part select (`+:`, `-:`) is not supported here; write both bounds, `[left:right]`";
+        NestedAttribute{..} => "attribute instances cannot be nested";
         IllegalInfToken{..} => "unexpected token 'inf'; expected an expression";
         UnitsExpectedStringLiteral{..} => "'units' attribute must be a string literal";
         IllegalDisciplineAttrIdent{..} => "illegal discipline attribute identifier!";
