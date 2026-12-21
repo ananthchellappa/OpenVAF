@@ -1,0 +1,61 @@
+// A variable is no constant: an element of an array variable, or the array as a whole,
+// in the first value of a variable, in the value of a parameter or of a localparam and in
+// a range. "constant_primary ::=" (Verilog-AMS 2023, A.8.4) has numbers, parameters and
+// calls of constant functions, and no variable. Each of these ended the compiler before.
+`include "disciplines.vams"
+
+module first_values(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter integer k = 1;
+    parameter real ap[0:1] = '{1.0, 2.0};
+    analog function real fsum;
+        input [0:1] v;
+        real v[0:1];
+        fsum = v[0] + v[1];
+    endfunction
+    real w[0:1];
+    integer iw[0:1];
+    string sw[0:1];
+    real w2[0:1][0:1];
+    real y1 = w[0]; // error: constant expressions must not contain variable references
+    real y2 = w[k]; // error: constant expressions must not contain variable references
+    real y3 = fsum(w); // error: constant expressions must not contain variable references
+    real y4 = 1.0 + 2.0 * w[1]; // error: constant expressions must not contain variable references
+    real v[0:1] = '{w[1], 1.0}; // error: constant expressions must not contain variable references
+    integer i1 = iw[1]; // error: constant expressions must not contain variable references
+    string s1 = sw[0]; // error: constant expressions must not contain variable references
+    real y5 = w2[0][1]; // error: constant expressions must not contain variable references
+    real y6 = ap[iw[0]]; // error: constant expressions must not contain variable references
+    analog begin : blk
+        real y7 = w[0]; // error: constant expressions must not contain variable references
+        I(p, n) <+ (y1 + y2 + y3 + y4 + v[0] + i1 + y5 + y6 + y7) * V(p, n);
+        if (s1 == "") I(p, n) <+ V(p, n);
+    end
+endmodule
+
+module parameter_values(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter integer k = 1;
+    analog function real fsum;
+        input [0:1] v;
+        real v[0:1];
+        fsum = v[0] + v[1];
+    endfunction
+    real w[0:1];
+    integer iw[0:1];
+    parameter real q1 = w[0]; // error: constant expressions must not contain variable references
+    parameter real q2 = w[k]; // error: constant expressions must not contain variable references
+    parameter real q3 = fsum(w); // error: constant expressions must not contain variable references
+    localparam real q4 = w[1]; // error: constant expressions must not contain variable references
+    localparam real q5 = fsum(w); // error: constant expressions must not contain variable references
+    parameter real q6 = 1.0 from [0:w[1]]; // error: constant expressions must not contain variable references
+    parameter real q7 = 1.0 from [0:fsum(w)]; // error: constant expressions must not contain variable references
+    parameter real q8 = 1.0 exclude w[0]; // error: constant expressions must not contain variable references
+    parameter integer q9 = iw[0]; // error: constant expressions must not contain variable references
+    analog begin : blk
+        parameter real q10 = w[0]; // error: constant expressions must not contain variable references
+        I(p, n) <+ (q1 + q2 + q3 + q4 + q5 + q6 + q7 + q8 + q9 + q10) * V(p, n);
+    end
+endmodule

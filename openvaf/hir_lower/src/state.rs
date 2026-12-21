@@ -20,6 +20,7 @@ impl HirInterner {
         literals: &mut Rodeo,
         filter: impl Fn(Variable) -> bool,
     ) -> AHashMap<Variable, Value> {
+        let old_vals = func.dfg.num_values();
         let mut ctx = FunctionBuilderContext::default();
         let (builder, term) = FunctionBuilder::edit(func, literals, &mut ctx, false);
         let mut ctx = LoweringCtx::new(db, builder, true, self);
@@ -29,7 +30,16 @@ impl HirInterner {
                 if !filter(var) || ctx.dfg().value_dead(*param) {
                     continue;
                 }
-                let val = ctx.lower_expr_body(var.init(db).borrow(), 0);
+                let new_vals = ctx.dfg().num_values();
+                let val = ctx.lower_var_init(var);
+                // A value that is looked up through the blocks of a loop or of a
+                // condition has the number of its place as its tag. The places of this
+                // builder are not those of the function, whose tags say which variable
+                // a value belongs to and so which type it is kept with: without its tag
+                // the value takes that of the variable it is the first value of.
+                for new in new_vals..ctx.dfg().num_values() {
+                    ctx.dfg_mut().set_tag(new.into(), None);
+                }
                 ctx.dfg_mut().replace_uses(*param, val);
                 init.insert(var, val);
             }
@@ -37,6 +47,11 @@ impl HirInterner {
 
         ctx.ensured_sealed();
         ctx.func.func.layout.append_inst_to_bb(term, ctx.current_block());
+        // What a loop of an analog function that a first value calls reads and does not
+        // assign is, inside of the loop, another name of the value in front of it. A
+        // function that is built loses these names at its end; this one is edited
+        // (as in `HirInterner::insert_param_init`).
+        func.dfg.strip_alias_after(old_vals);
         init
     }
 
@@ -56,6 +71,7 @@ impl HirInterner {
         module: Module,
         filter: impl Fn(Variable) -> bool,
     ) -> AHashMap<Variable, Value> {
+        let old_vals = func.dfg.num_values();
         let mut ctx = FunctionBuilderContext::default();
         let (builder, term) = FunctionBuilder::edit(func, literals, &mut ctx, false);
         let mut ctx = LoweringCtx::new(db, builder, true, self);
@@ -77,7 +93,7 @@ impl HirInterner {
         // not used by the function and are read in analog initial blocks before
         // they are written get a new HiddenState parameter (unknown value).
         for &(var, _) in &vars {
-            let val = ctx.lower_expr_body(var.init(db).borrow(), 0);
+            let val = ctx.lower_var_init(var);
             ctx.def_place(PlaceKind::Var(var), val);
         }
         let body = module.analog_initial_block(db);
@@ -97,6 +113,8 @@ impl HirInterner {
 
         ctx.ensured_sealed();
         ctx.func.func.layout.append_inst_to_bb(term, ctx.current_block());
+        // the other names that a loop makes, as in `insert_var_init`
+        func.dfg.strip_alias_after(old_vals);
         init
     }
 }

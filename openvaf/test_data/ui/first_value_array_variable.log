@@ -1,0 +1,180 @@
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:21:15
+   |
+17 |     real w[0:1];
+   |          ------ help: 'w[0]' was declared here
+   .
+21 |     real y1 = w[0]; // error: constant expressions must not contain variable references
+   |               ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:22:15
+   |
+17 |     real w[0:1];
+   |          ------ help: 'w[0]' was declared here
+   .
+22 |     real y2 = w[k]; // error: constant expressions must not contain variable references
+   |               ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:23:20
+   |
+17 |     real w[0:1];
+   |          ------ help: 'w' was declared here
+   .
+23 |     real y3 = fsum(w); // error: constant expressions must not contain variable references
+   |                    ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:24:27
+   |
+17 |     real w[0:1];
+   |          ------ help: 'w[1]' was declared here
+   .
+24 |     real y4 = 1.0 + 2.0 * w[1]; // error: constant expressions must not contain variable references
+   |                           ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:25:21
+   |
+17 |     real w[0:1];
+   |          ------ help: 'w[1]' was declared here
+   .
+25 |     real v[0:1] = '{w[1], 1.0}; // error: constant expressions must not contain variable references
+   |                     ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:26:18
+   |
+18 |     integer iw[0:1];
+   |             ------- help: 'iw[1]' was declared here
+   .
+26 |     integer i1 = iw[1]; // error: constant expressions must not contain variable references
+   |                  ^^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:27:17
+   |
+19 |     string sw[0:1];
+   |            ------- help: 'sw[0]' was declared here
+   .
+27 |     string s1 = sw[0]; // error: constant expressions must not contain variable references
+   |                 ^^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:28:15
+   |
+20 |     real w2[0:1][0:1];
+   |          ------------ help: 'w2[0][1]' was declared here
+   .
+28 |     real y5 = w2[0][1]; // error: constant expressions must not contain variable references
+   |               ^^^^^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:29:18
+   |
+18 |     integer iw[0:1];
+   |             ------- help: 'iw[0]' was declared here
+   .
+29 |     real y6 = ap[iw[0]]; // error: constant expressions must not contain variable references
+   |                  ^^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:31:19
+   |
+17 |     real w[0:1];
+   |          ------ help: 'w[0]' was declared here
+   .
+31 |         real y7 = w[0]; // error: constant expressions must not contain variable references
+   |                   ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:48:25
+   |
+46 |     real w[0:1];
+   |          ------ help: 'w[0]' was declared here
+47 |     integer iw[0:1];
+48 |     parameter real q1 = w[0]; // error: constant expressions must not contain variable references
+   |                         ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:49:25
+   |
+46 |     real w[0:1];
+   |          ------ help: 'w[0]' was declared here
+   .
+49 |     parameter real q2 = w[k]; // error: constant expressions must not contain variable references
+   |                         ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:50:30
+   |
+46 |     real w[0:1];
+   |          ------ help: 'w' was declared here
+   .
+50 |     parameter real q3 = fsum(w); // error: constant expressions must not contain variable references
+   |                              ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:51:26
+   |
+46 |     real w[0:1];
+   |          ------ help: 'w[1]' was declared here
+   .
+51 |     localparam real q4 = w[1]; // error: constant expressions must not contain variable references
+   |                          ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:52:31
+   |
+46 |     real w[0:1];
+   |          ------ help: 'w' was declared here
+   .
+52 |     localparam real q5 = fsum(w); // error: constant expressions must not contain variable references
+   |                               ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:53:37
+   |
+46 |     real w[0:1];
+   |          ------ help: 'w[1]' was declared here
+   .
+53 |     parameter real q6 = 1.0 from [0:w[1]]; // error: constant expressions must not contain variable references
+   |                                     ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:54:42
+   |
+46 |     real w[0:1];
+   |          ------ help: 'w' was declared here
+   .
+54 |     parameter real q7 = 1.0 from [0:fsum(w)]; // error: constant expressions must not contain variable references
+   |                                          ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:55:37
+   |
+46 |     real w[0:1];
+   |          ------ help: 'w[0]' was declared here
+   .
+55 |     parameter real q8 = 1.0 exclude w[0]; // error: constant expressions must not contain variable references
+   |                                     ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:56:28
+   |
+47 |     integer iw[0:1];
+   |             ------- help: 'iw[0]' was declared here
+   .
+56 |     parameter integer q9 = iw[0]; // error: constant expressions must not contain variable references
+   |                            ^^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable.va:58:30
+   |
+46 |     real w[0:1];
+   |          ------ help: 'w[0]' was declared here
+   .
+58 |         parameter real q10 = w[0]; // error: constant expressions must not contain variable references
+   |                              ^^^^ not allowed here
+

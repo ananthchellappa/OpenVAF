@@ -1110,16 +1110,18 @@ impl ExprValidator<'_, '_> {
         }
     }
 
-    /// `expr`, an element of an array or an array as a whole, in the initial value of a
-    /// variable of an analog function reads a variable of that function (`real w[0:1];
-    /// real t = w[0];`, by a number or by an index, and `real t = fsum(w);`): no constant,
-    /// as the name of a variable is none. An element of an argument and an argument as a
-    /// whole have their own error ([`Self::validate_init_read`]); an array parameter is
-    /// none of these.
+    /// `expr`, an element of an array or an array as a whole, in a constant reads a
+    /// variable (`real w[0:1]; real t = w[0];`, by a number or by an index, and `real t =
+    /// fsum(w);`): no constant, as the name of a variable is none. The constants are the
+    /// initial value of a variable, of a module, of a named block or of an analog
+    /// function, and the value and the range of a parameter. An element of an argument
+    /// and an argument as a whole have their own error ([`Self::validate_init_read`]); an
+    /// array parameter is none of these.
     fn validate_init_element(&mut self, expr: ExprId) {
-        let DefWithBodyId::VarId(owner) = self.parent.owner else { return };
         let (db, infer) = (self.parent.db, self.parent.infer);
-        if var_function(db.upcast(), owner).is_none() || init_read(db, infer, expr).is_some() {
+        let constant =
+            matches!(self.parent.owner, DefWithBodyId::VarId(_) | DefWithBodyId::ParamId(_));
+        if !constant || init_read(db, infer, expr).is_some() {
             return;
         }
         // an array that is read as a whole is named as the array

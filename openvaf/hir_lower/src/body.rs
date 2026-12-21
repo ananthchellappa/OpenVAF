@@ -113,4 +113,19 @@ impl LoweringCtx<'_, '_> {
         self.pure_random = pure_random;
         val
     }
+
+    /// Lowers the first value of the variable `var` of the module (`real y = f(1.0);`), a
+    /// constant expression like the value of a parameter. A call of an analog function in
+    /// it starts with the initial values of the variables of the function, as in the
+    /// value of a parameter, so that the same expression has the same value in both: the
+    /// standard does not say what a variable of a function is at a call (Verilog-AMS
+    /// 2023, 4.7). The call leaves the variables of the function as they were: what the
+    /// analog block and the analog initial block see of them is what the instance keeps,
+    /// with the first value and without it.
+    pub fn lower_var_init(&mut self, var: hir::Variable) -> Value {
+        self.first_value = true;
+        let val = self.lower_expr_body(var.init(self.db).borrow(), 0);
+        self.first_value = false;
+        val
+    }
 }

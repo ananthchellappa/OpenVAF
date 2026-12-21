@@ -435,10 +435,19 @@ impl BodyLoweringCtx<'_, '_, '_> {
         // of the function, behind the values of its arguments (a call among them has its
         // own) and in front of the elements of an argument that is an array. An initial
         // value that calls back into the function is not followed a second time.
-        if self.ctx.param_value && !self.ctx.var_inits.contains(&fun) {
+        //
+        // So does the call of the first value of a variable of the module
+        // (`LoweringCtx::lower_var_init`), which also puts back what the variables of the
+        // function were (`kept`): the analog block is lowered behind the first values.
+        let mut kept = Vec::new();
+        let starts = self.ctx.param_value || self.ctx.first_value;
+        if starts && !self.ctx.var_inits.contains(&fun) {
             self.ctx.var_inits.push(fun);
             for var in fun.variables(db) {
                 let init = self.ctx.lower_expr_body(var.init(db).borrow(), 0);
+                if self.ctx.first_value {
+                    kept.push((var, self.ctx.use_place(PlaceKind::Var(var))));
+                }
                 self.ctx.def_place(PlaceKind::Var(var), init);
             }
             self.ctx.var_inits.pop();
@@ -511,6 +520,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     }
                 }
             }
+        }
+        for (var, val) in kept {
+            self.ctx.def_place(PlaceKind::Var(var), val);
         }
 
         self.ctx.use_place(PlaceKind::FunctionReturn(fun))

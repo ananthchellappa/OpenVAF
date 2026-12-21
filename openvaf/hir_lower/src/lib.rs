@@ -988,7 +988,7 @@ impl<'a> MirBuilder<'a> {
         let mut hidden_state_init = Vec::with_capacity(self.hidden_state.len());
         if self.blocks == LoweredBlocks::All {
             for &var in self.hidden_state {
-                let val = body_ctx.ctx.lower_expr_body(var.init(self.db).borrow(), 0);
+                let val = body_ctx.ctx.lower_var_init(var);
                 body_ctx.ctx.def_place(PlaceKind::Var(var), val);
             }
             body_ctx.lower_entry_stmts();

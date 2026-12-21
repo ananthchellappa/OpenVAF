@@ -26,6 +26,7 @@ mod display;
 mod escaped;
 mod events;
 mod expressions;
+mod first_value;
 mod flow_probe;
 mod functions;
 mod genvar;
@@ -3117,6 +3118,14 @@ harness! {
         Test::new("root_name_instances", &root_name::instances),
         Test::new("root_name_many", &root_name::many),
         Test::new("root_name_refused", &root_name::refused),
-        Test::new("root_name_controls", &root_name::controls)
+        Test::new("root_name_controls", &root_name::controls),
+        Test::new("first_value_loops", &first_value::loops),
+        Test::new("first_value_function_variables", &first_value::function_variables),
+        Test::new("first_value_conditions", &first_value::conditions),
+        Test::new("first_value_analog_block_calls", &first_value::analog_block_calls),
+        Test::new("first_value_many", &first_value::many),
+        Test::new("first_value_instances", &first_value::instances),
+        Test::new("first_value_controls", &first_value::controls),
+        Test::new("first_value_refused", &first_value::refused)
     ]
 }

@@ -1,0 +1,23 @@
+// A variable in a constant, in a file with an instance: the errors are reported at their
+// places in the file, in the module that is instantiated and in the one that instantiates.
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    real w[0:1];
+    real y = w[0]; // error: constant expressions must not contain variable references
+    parameter real q = w[1]; // error: constant expressions must not contain variable references
+    analog I(p, n) <+ (g + y + q) * V(p, n);
+endmodule
+
+module top(p, n);
+    inout p, n;
+    electrical p, n;
+    real tw[0:1];
+    real ty = tw[1]; // error: constant expressions must not contain variable references
+    leaf #(.g(2.0)) x1(p, n);
+    leaf x2(p, n);
+    analog I(p, n) <+ ty * V(p, n);
+endmodule

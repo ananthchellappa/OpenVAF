@@ -1,0 +1,25 @@
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable_instance.va:10:14
+   |
+ 9 |     real w[0:1];
+   |          ------ help: 'w[0]' was declared here
+10 |     real y = w[0]; // error: constant expressions must not contain variable references
+   |              ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable_instance.va:11:24
+   |
+ 9 |     real w[0:1];
+   |          ------ help: 'w[1]' was declared here
+10 |     real y = w[0]; // error: constant expressions must not contain variable references
+11 |     parameter real q = w[1]; // error: constant expressions must not contain variable references
+   |                        ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /first_value_array_variable_instance.va:19:15
+   |
+18 |     real tw[0:1];
+   |          ------- help: 'tw[1]' was declared here
+19 |     real ty = tw[1]; // error: constant expressions must not contain variable references
+   |               ^^^^^ not allowed here
+

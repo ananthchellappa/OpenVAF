@@ -81,6 +81,10 @@ pub struct LoweringCtx<'a, 'c> {
     /// is set up, which has kept nothing for the variables of an analog function: each call
     /// starts with their initial values.
     pub(crate) param_value: bool,
+    /// Lowering the first value of a variable of the module
+    /// ([`Self::lower_var_init`]): a call of an analog function starts with the initial
+    /// values of the function's variables there too, and leaves them as they were.
+    pub(crate) first_value: bool,
     /// The functions whose variables are getting their initial values for such a call,
     /// the innermost last
     pub(crate) var_inits: Vec<hir::Function>,
@@ -177,6 +181,7 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             loops: Vec::new(),
             returns: Vec::new(),
             param_value: false,
+            first_value: false,
             var_inits: Vec::new(),
             model_copy: false,
             abandon: None,
