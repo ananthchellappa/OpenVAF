@@ -1,0 +1,16 @@
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_port_branch.va:15:31
+   |
+15 |         I(p, q) <+ 4.0 * I(pd[-'sh80000000]); // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                               ^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_port_branch.va:27:31
+   |
+27 |         I(p, q) <+ 4.0 * I(pd[-'so20000000000]); // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                               ^^^^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+

@@ -1,0 +1,43 @@
+// The minus of the smallest integer, written with a base, as the index of a bit of a bus
+// and of an element of an array: `-'sh80000000` has no value in 32 bits. It is one error
+// at the index, the one that the decimal text `-(-2147483647 - 1)` gets
+// (based_number_min_index_stays.va), once for a module that is instantiated. Before, such
+// an index ended the compiler (a panic of the type inference).
+`include "disciplines.vams"
+
+module m1_own(a, b);
+    inout a, b;
+    electrical a, b;
+    electrical [1:0] w;
+    analog I(a, b) <+ V(a, b) * 2.0 + V(w[-'sh80000000], b); // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+endmodule
+
+module m2_leaf(d, q);
+    inout [3:0] d;
+    inout q;
+    electrical [3:0] d;
+    electrical q;
+    analog begin
+        I(d[0], q) <+ V(d[-32'sh8000_0000], q) * 2.0; // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+        I(d[1], q) <+ V(d[1], q) * 3.0;
+    end
+endmodule
+
+module m3_top(a, b, c, e);
+    inout a, b, c, e;
+    electrical a, b, c, e;
+    electrical w;
+    m2_leaf x1({e, c, a, w}, b);
+    m2_leaf x2({e, c, a, w}, b);
+endmodule
+
+module m4_array(a, b);
+    inout a, b;
+    electrical a, b;
+    real x[0:1];
+    analog begin
+        x[0] = 2.0;
+        x[1] = 3.0;
+        I(a, b) <+ V(a, b) * x[- 'sd 2147483648]; // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+    end
+endmodule

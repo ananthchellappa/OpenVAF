@@ -1,0 +1,37 @@
+// The minus of the smallest integer, written with a base, as the index of an element of
+// the branch of a bus port: one error at the index, the one that the decimal text
+// `-(-2147483647 - 1)` gets (based_number_min_index_stays.va), once for a module that is
+// instantiated. Before, such an index ended the compiler (a panic of the type inference).
+`include "disciplines.vams"
+
+module m1_alone(d, p, q);
+    inout [1:0] d;
+    inout p, q;
+    electrical [1:0] d;
+    electrical p, q;
+    branch (<d>) pd;
+    analog begin
+        I(d[0], q) <+ V(d[0], q) * 2.0;
+        I(p, q) <+ 4.0 * I(pd[-'sh80000000]); // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+    end
+endmodule
+
+module m2_leaf(d, p, q);
+    inout [1:0] d;
+    inout p, q;
+    electrical [1:0] d;
+    electrical p, q;
+    branch (<d>) pd;
+    analog begin
+        I(d[0], q) <+ V(d[0], q) * 2.0;
+        I(p, q) <+ 4.0 * I(pd[-'so20000000000]); // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+    end
+endmodule
+
+module m3_top(a, b, c);
+    inout a, b, c;
+    electrical a, b, c;
+    electrical w;
+    m2_leaf x1({w, a}, c, b);
+    m2_leaf x2({w, a}, c, b);
+endmodule

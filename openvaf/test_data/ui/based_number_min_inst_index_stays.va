@@ -1,0 +1,23 @@
+// The minus of the smallest integer, written with decimal numbers, as the index of an
+// instance in a path: one error at the index. It is no integer number, and the same text
+// with a literal with a base (based_number_min_inst_index.va) is none either.
+// What this file gets is what it got before literals with a base were read.
+`include "disciplines.vams"
+
+module m1_leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter integer g = 1;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+
+module m2_top(a, b);
+    inout a, b;
+    electrical a, b;
+    m1_leaf xa [1:0] (a, b);
+    analog begin
+        I(a, b) <+ xa[-(-2147483647 - 1)].g * V(a, b); // error: the index of an instance in a path must be an integer number
+        I(a, b) <+ xa[-(-2147483646 - 2)].g * V(a, b); // error: the index of an instance in a path must be an integer number
+        I(a, b) <+ xa[- (-2147483647 - 1)].g * V(a, b); // error: the index of an instance in a path must be an integer number
+    end
+endmodule

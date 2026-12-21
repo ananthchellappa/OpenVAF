@@ -548,6 +548,7 @@ fn event_trigger() {
 // An integer with a base: the apostrophe, the base and the digits are one token, and the
 // size in front of it is a number of its own. Blanks may stand in front of the digits; a
 // line break ends the token. `'{` and an apostrophe that no base follows are what they were.
+// A `?` behind the digits of a decimal number is no digit ([`based_decimal_question_mark`]).
 #[test]
 fn based_numbers() {
     check_lexing(
@@ -567,8 +568,10 @@ fn based_numbers() {
             "8"
             Token { kind: Whitespace, len: 1 }
             " "
-            Token { kind: Literal { kind: Int }, len: 7 }
-            "'sD3_x?"
+            Token { kind: Literal { kind: Int }, len: 6 }
+            "'sD3_x"
+            Token { kind: Question, len: 1 }
+            "?"
             Token { kind: Whitespace, len: 1 }
             " "
             Token { kind: Literal { kind: Int }, len: 2 }
@@ -593,6 +596,79 @@ fn based_numbers() {
             " "
             Token { kind: Literal { kind: Int }, len: 3 }
             "'so"
+        "#]],
+    );
+}
+
+// "decimal_number ::= unsigned_number | [ size ] decimal_base unsigned_number | [ size ]
+// decimal_base x_digit { _ } | [ size ] decimal_base z_digit { _ }" (Verilog-AMS 2023,
+// Syntax 2-2): the digits of a decimal number have no `?`, and one x or z digit ("z_digit ::= z
+// | Z | ?") stands alone. So a `?` behind a digit character of a number with the base d is
+// the conditional operator (`'d1?2:3`), and a `?` that is the first digit character stays
+// in the token, as every `?` of a binary, octal or hexadecimal number does.
+#[test]
+fn based_decimal_question_mark() {
+    check_lexing(
+        "'d1?2 4'D 9?en 'sd1_?x 'd?1 'dx?z 'd?? 'h1?2 'sb1? 'o?7 'hd?",
+        expect![[r#"
+            Token { kind: Literal { kind: Int }, len: 3 }
+            "'d1"
+            Token { kind: Question, len: 1 }
+            "?"
+            Token { kind: Literal { kind: Int }, len: 1 }
+            "2"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 1 }
+            "4"
+            Token { kind: Literal { kind: Int }, len: 4 }
+            "'D 9"
+            Token { kind: Question, len: 1 }
+            "?"
+            Token { kind: SimpleIdent, len: 2 }
+            "en"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 5 }
+            "'sd1_"
+            Token { kind: Question, len: 1 }
+            "?"
+            Token { kind: SimpleIdent, len: 1 }
+            "x"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 4 }
+            "'d?1"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 3 }
+            "'dx"
+            Token { kind: Question, len: 1 }
+            "?"
+            Token { kind: SimpleIdent, len: 1 }
+            "z"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 3 }
+            "'d?"
+            Token { kind: Question, len: 1 }
+            "?"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 5 }
+            "'h1?2"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 5 }
+            "'sb1?"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 4 }
+            "'o?7"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 4 }
+            "'hd?"
         "#]],
     );
 }

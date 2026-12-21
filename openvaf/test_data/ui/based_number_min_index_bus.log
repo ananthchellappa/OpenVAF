@@ -1,0 +1,24 @@
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_bus.va:12:43
+   |
+12 |     analog I(a, b) <+ V(a, b) * 2.0 + V(w[-'sh80000000], b); // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                                           ^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_bus.va:21:27
+   |
+21 |         I(d[0], q) <+ V(d[-32'sh8000_0000], q) * 2.0; // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                           ^^^^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_bus.va:41:32
+   |
+41 |         I(a, b) <+ V(a, b) * x[- 'sd 2147483648]; // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                                ^^^^^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+

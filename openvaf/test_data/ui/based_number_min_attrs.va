@@ -1,0 +1,39 @@
+// The minus of the smallest integer, written with a base, as the value of an attribute of
+// a nature and of a discipline, and as the `abstol` of a nature with a parent: it is no
+// number that is read there, as the decimal text `-(-2147483647 - 1)` is none, and the file
+// compiles without a message (the test `based_numbers_minus_of_the_least` has the bytes
+// and the conductance). Before, such a value ended the compiler (a panic of
+// `as_constexprval`, which negated the literal).
+`include "disciplines.vams"
+
+nature Least_v;
+    units = "V";
+    access = LV;
+    abstol = 1e-6;
+    least = -'sh80000000;
+    sized = -32'sh8000_0000;
+endnature
+
+nature Least_i;
+    units = "A";
+    access = LI;
+    abstol = 1e-12;
+endnature
+
+nature Least_child : Least_v;
+    abstol = -'sh80000000;
+endnature
+
+discipline least_d;
+    potential Least_v;
+    flow Least_i;
+    potential.abstol = -'sh80000000;
+    flow.least = -32'sh8000_0000;
+    least = - 'sh80000000;
+enddiscipline
+
+module m1(a, b);
+    inout a, b;
+    least_d a, b;
+    analog LI(a, b) <+ LV(a, b) * 2.0;
+endmodule

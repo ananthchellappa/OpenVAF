@@ -1,0 +1,40 @@
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_stays.va:11:43
+   |
+11 |     analog I(a, b) <+ V(a, b) * 2.0 + V(w[-(-2147483647 - 1)], b); // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                                           ^^^^^^^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_stays.va:20:27
+   |
+20 |         I(d[0], q) <+ V(d[-(-2147483647 - 1)], q) * 2.0; // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                           ^^^^^^^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_stays.va:40:32
+   |
+40 |         I(a, b) <+ V(a, b) * x[-(-2147483647 - 1)]; // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                                ^^^^^^^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_stays.va:60:30
+   |
+60 |     analog I(a, b) <+ V(x1.d[-(-2147483647 - 1)], b) * 11.0; // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                              ^^^^^^^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_stays.va:71:31
+   |
+71 |         I(p, q) <+ 4.0 * I(pd[-(-2147483647 - 1)]); // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                               ^^^^^^^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+

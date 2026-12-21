@@ -151,10 +151,14 @@ impl Cursor<'_> {
             // there is one, is the number in front of it. Blanks may stand in front of the
             // digits, which follow in the line: a line that has a compiler directive is read
             // as a line. A letter that is no digit of the base is taken with the digits, so
-            // that the number is reported and not a name behind it.
+            // that the number is reported and not a name behind it. A `?` behind a digit
+            // character of a decimal number is not: such a number is "[ size ] decimal_base
+            // unsigned_number" or one x or z digit ("[ size ] decimal_base z_digit { _ }",
+            // Syntax 2-2), so that the `?` of `'d1?2.0:1.0` is the conditional operator.
             '\'' if BASES.contains(self.first())
                 || matches!(self.first(), 's' | 'S') && BASES.contains(self.second()) =>
             {
+                let base = if BASES.contains(self.first()) { self.first() } else { self.second() };
                 if !BASES.contains(self.bump().unwrap()) {
                     self.bump();
                 }
@@ -162,7 +166,8 @@ impl Cursor<'_> {
                 let digit = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '?';
                 if self.rest().trim_start_matches(blank).starts_with(digit) {
                     self.eat_while(blank);
-                    self.eat_while(digit);
+                    self.bump();
+                    self.eat_while(|c| digit(c) && !(c == '?' && matches!(base, 'd' | 'D')));
                 }
                 Literal { kind: Int }
             }

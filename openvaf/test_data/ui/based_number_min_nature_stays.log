@@ -1,0 +1,36 @@
+error: base nature 'Least_a' does not set 'abstol'
+   --> /based_number_min_nature_stays.va:10:1
+   |  
+10 | / nature Least_a; // error: base nature 'Least_a' does not set 'abstol'
+11 | |     units = "V";
+12 | |     access = Va;
+13 | |     abstol = -(-2147483647 - 1);
+14 | | endnature
+   | \---------^ missing 'abstol'
+   |  
+   = info: a nature without parent must set units, access and abstol
+
+error: base nature 'Least_b' does not set 'abstol'
+   --> /based_number_min_nature_stays.va:16:1
+   |  
+16 | / nature Least_b; // error: base nature 'Least_b' does not set 'abstol'
+17 | |     units = "V";
+18 | |     access = Vb;
+19 | |     abstol = -(-2147483646 - 2);
+20 | | endnature
+   | \---------^ missing 'abstol'
+   |  
+   = info: a nature without parent must set units, access and abstol
+
+error: base nature 'Least_c' does not set 'abstol'
+   --> /based_number_min_nature_stays.va:22:1
+   |  
+22 | / nature Least_c; // error: base nature 'Least_c' does not set 'abstol'
+23 | |     units = "V";
+24 | |     access = Vc;
+25 | |     abstol = - (-2147483647 - 1);
+26 | | endnature
+   | \---------^ missing 'abstol'
+   |  
+   = info: a nature without parent must set units, access and abstol
+

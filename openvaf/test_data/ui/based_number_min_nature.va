@@ -1,0 +1,32 @@
+// The minus of the smallest integer, written with a base, as the `abstol` of a nature
+// without a parent: it is no number that is read there, so the nature sets no `abstol`,
+// which is the error that the decimal text `-(-2147483647 - 1)` gets
+// (based_number_min_nature_stays.va). Before, such a value ended the compiler (a panic of
+// `as_constexprval`, which negated the literal).
+//
+// The report names the whole nature and has its place at the first line of it.
+`include "disciplines.vams"
+
+nature Least_a; // error: base nature 'Least_a' does not set 'abstol'
+    units = "V";
+    access = Va;
+    abstol = -'sh80000000;
+endnature
+
+nature Least_b; // error: base nature 'Least_b' does not set 'abstol'
+    units = "V";
+    access = Vb;
+    abstol = -32'sh8000_0000;
+endnature
+
+nature Least_c; // error: base nature 'Least_c' does not set 'abstol'
+    units = "V";
+    access = Vc;
+    abstol = - 'sh80000000;
+endnature
+
+module m1(a, b);
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b) * 2.0;
+endmodule

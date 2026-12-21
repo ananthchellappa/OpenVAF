@@ -75,7 +75,10 @@ impl ast::Expr {
                     f.value().into()
                 })),
                 LiteralKind::IntNumber(i) => Some(match i.value() {
-                    Some(int) => ConstExprValue::Int(if negate { -int } else { int }),
+                    // The minus of the smallest integer, which has a literal with a base
+                    // (`-'sh80000000`), has no value in 32 bits: it is no constant that is
+                    // read here, as `-(-2147483647 - 1)` is none.
+                    Some(int) => ConstExprValue::Int(if negate { int.checked_neg()? } else { int }),
                     // doesn't fit in i32 (Verilog-A `integer`'s width) -- still a valid real
                     // constant, e.g. a laplace_nd coefficient too large to be a bit-select
                     // index/bus width anyway (those consumers already reject a non-Int here).

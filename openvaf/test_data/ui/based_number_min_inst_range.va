@@ -1,0 +1,30 @@
+// The minus of the smallest integer, written with a base, as a bound of the range of an
+// array of instances: the range is no constant, which is the error that the decimal text
+// `-(-2147483647 - 1)` gets (based_number_min_inst_range_stays.va). Before, such a bound
+// ended the compiler (a panic of `as_constexprval`, which negated the literal).
+`include "disciplines.vams"
+
+module m1_leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter integer g = 1;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+
+module m2_left(a, b);
+    inout a, b;
+    electrical a, b;
+    m1_leaf xa [-'sh80000000:0] (a, b); // error: instance-array range `[msb:lsb]` is not a constant expression
+endmodule
+
+module m3_right(a, b);
+    inout a, b;
+    electrical a, b;
+    m1_leaf xb [0:-32'sh8000_0000] (a, b); // error: instance-array range `[msb:lsb]` is not a constant expression
+endmodule
+
+module m4_both(a, b);
+    inout a, b;
+    electrical a, b;
+    m1_leaf xc [- 'sh80000000:-'sh80000000] (a, b); // error: instance-array range `[msb:lsb]` is not a constant expression
+endmodule

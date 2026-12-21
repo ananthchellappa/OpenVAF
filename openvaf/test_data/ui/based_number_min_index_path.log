@@ -1,0 +1,8 @@
+error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   --> /based_number_min_index_path.va:23:30
+   |
+23 |     analog I(a, b) <+ V(x1.d[-'sh80000000], b) * 11.0; // error: integer overflow in a constant expression: -(-2147483648) does not fit in 32 bits
+   |                              ^^^^^^^^^^^^ has no value
+   |
+   = help: it is calculated when the module is compiled, in 32-bit integer arithmetic
+

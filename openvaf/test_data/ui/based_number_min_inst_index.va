@@ -1,0 +1,23 @@
+// The minus of the smallest integer, written with a base, as the index of an instance in a
+// path: one error at the index, the one that the decimal text `-(-2147483647 - 1)` gets
+// (based_number_min_inst_index_stays.va). Before, such an index ended the compiler (a
+// panic of `as_constexprval`, which negated the literal).
+`include "disciplines.vams"
+
+module m1_leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter integer g = 1;
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+
+module m2_top(a, b);
+    inout a, b;
+    electrical a, b;
+    m1_leaf xa [1:0] (a, b);
+    analog begin
+        I(a, b) <+ xa[-'sh80000000].g * V(a, b); // error: the index of an instance in a path must be an integer number
+        I(a, b) <+ xa[-32'sh8000_0000].g * V(a, b); // error: the index of an instance in a path must be an integer number
+        I(a, b) <+ xa[- 'sh80000000].g * V(a, b); // error: the index of an instance in a path must be an integer number
+    end
+endmodule

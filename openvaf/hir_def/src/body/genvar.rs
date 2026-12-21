@@ -412,12 +412,16 @@ impl LowerCtx<'_> {
     /// value (a division by zero), which was reported. Any other index is lowered as it is
     /// written and reported by the type inference.
     pub(super) fn collect_bus_index(&mut self, index: ast::Expr) -> Option<ExprId> {
-        // a literal and a negated literal are read by the type inference
+        // A literal and a negated literal are read by the type inference. The minus of the
+        // smallest integer, which has a literal with a base (`-'sh80000000`), has no value in
+        // 32 bits: it is no such literal and goes the way of every other constant
+        // expression, where it is the error that `-(-2147483647 - 1)` is.
         let is_literal = match &index {
             ast::Expr::Literal(_) => true,
             ast::Expr::PrefixExpr(prefix) => {
                 prefix.op_kind() == Some(UnaryOp::Neg)
                     && matches!(prefix.expr(), Some(ast::Expr::Literal(_)))
+                    && !matches!(genvar_expr::eval_const(&index), Err((_, NoValue::Overflow(_))))
             }
             _ => false,
         };

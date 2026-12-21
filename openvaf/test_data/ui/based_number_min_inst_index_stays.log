@@ -1,0 +1,24 @@
+error: the index of an instance in a path must be an integer number
+   --> /based_number_min_inst_index_stays.va:19:23
+   |
+19 |         I(a, b) <+ xa[-(-2147483647 - 1)].g * V(a, b); // error: the index of an instance in a path must be an integer number
+   |                       ^^^^^^^^^^^^^^^^^^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+
+error: the index of an instance in a path must be an integer number
+   --> /based_number_min_inst_index_stays.va:20:23
+   |
+20 |         I(a, b) <+ xa[-(-2147483646 - 2)].g * V(a, b); // error: the index of an instance in a path must be an integer number
+   |                       ^^^^^^^^^^^^^^^^^^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+
+error: the index of an instance in a path must be an integer number
+   --> /based_number_min_inst_index_stays.va:21:23
+   |
+21 |         I(a, b) <+ xa[- (-2147483647 - 1)].g * V(a, b); // error: the index of an instance in a path must be an integer number
+   |                       ^^^^^^^^^^^^^^^^^^^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+

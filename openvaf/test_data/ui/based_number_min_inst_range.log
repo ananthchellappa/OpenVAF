@@ -1,0 +1,24 @@
+error: instance-array range `[msb:lsb]` is not a constant expression
+   --> /based_number_min_inst_range.va:17:5
+   |
+17 |     m1_leaf xa [-'sh80000000:0] (a, b); // error: instance-array range `[msb:lsb]` is not a constant expression
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: only integer literals (optionally unary-negated) are supported here; the instantiation was treated as a single (non-arrayed) instance
+
+error: instance-array range `[msb:lsb]` is not a constant expression
+   --> /based_number_min_inst_range.va:23:5
+   |
+23 |     m1_leaf xb [0:-32'sh8000_0000] (a, b); // error: instance-array range `[msb:lsb]` is not a constant expression
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: only integer literals (optionally unary-negated) are supported here; the instantiation was treated as a single (non-arrayed) instance
+
+error: instance-array range `[msb:lsb]` is not a constant expression
+   --> /based_number_min_inst_range.va:29:5
+   |
+29 |     m1_leaf xc [- 'sh80000000:-'sh80000000] (a, b); // error: instance-array range `[msb:lsb]` is not a constant expression
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected a constant integer expression on both sides of ':'
+   |
+   = help: only integer literals (optionally unary-negated) are supported here; the instantiation was treated as a single (non-arrayed) instance
+

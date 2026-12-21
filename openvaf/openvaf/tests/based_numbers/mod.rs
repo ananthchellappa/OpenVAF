@@ -1019,3 +1019,138 @@ pub fn bus_paths() -> Result<()> {
     report(&wrong, count);
     Ok(())
 }
+
+/// The forms of [`conditional`] that stand 1, 8 and 64 times, by turns: the text without a
+/// blank, its twin, and the value with `en` at 1
+const CONDITIONALS: [(&str, &str, i64); 4] = [
+    ("'d1?2:3", "'d1 ? 2 : 3", 2),
+    ("4'd0?2:3", "4'd0 ? 2 : 3", 3),
+    ("'D7?en:5", "'D7 ? en : 5", 1),
+    ("'sd0?en:5", "'sd0 ? en : 5", 5),
+];
+
+/// A decimal number with a base in front of the conditional operator, without a blank
+/// between them (`'d1?2.0:1.0`). "decimal_number ::= unsigned_number | [ size ]
+/// decimal_base unsigned_number | [ size ] decimal_base x_digit { _ } | [ size ]
+/// decimal_base z_digit { _ }" (Verilog-AMS 2023, Syntax 2-2): the digits of such a number have
+/// no `?`, so the `?` behind them is the operator. Each text stands beside its twin with
+/// blanks around the operators: the same bytes, and the value that is worked out by hand,
+/// with reals from 1e-30 to 1e30, integers and strings, 1, 8 and 64 times, in the value of
+/// a parameter and in a module that is instantiated one, two and three levels down.
+/// Before, the `?` and the letters and digits behind it were taken into the number, and
+/// the text was refused.
+pub fn conditional() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let mut text = String::new();
+    let mut rows: Vec<(String, f64)> = Vec::new();
+    let mut m = |name: &str, value: &str, hand: f64| {
+        text += &module(
+            name,
+            &format!("    parameter integer en = 1;\n    analog I(p, n) <+ ({value}) * V(p, n);\n"),
+        );
+        rows.push((name.to_owned(), hand));
+    };
+    m("plain", "#['d1?2.0:1.0|'d1 ? 2.0 : 1.0]#", 2.0);
+    m("zero", "#['d0?2.0:3.0|'d0 ? 2.0 : 3.0]#", 3.0);
+    m("upper", "#['D1?2.0:1.0|'D1 ? 2.0 : 1.0]#", 2.0);
+    m("sized", "#[4'd9?en:3|4'd9 ? en : 3]#", 1.0);
+    m("sized_cut", "#[1'd2?en:3|1'd2 ? en : 3]#", 3.0);
+    m("blanks", "#[4 'd 9?en + 4:3|4 'd 9 ? en + 4 : 3]#", 5.0);
+    m("with_sign", "#[4'sd15?5.0:7.0|4'sd15 ? 5.0 : 7.0]#", 5.0);
+    m("with_sign_upper", "#['SD0?5.0:7.0|'SD0 ? 5.0 : 7.0]#", 7.0);
+    m("underscore", "#['d1_0?2:3|'d1_0 ? 2 : 3]#", 2.0);
+    m("underscore_last", "#['d0_?2:3|'d0_ ? 2 : 3]#", 3.0);
+    m("compared", "#[en == 'd1?2:3|en == 'd1 ? 2 : 3]#", 2.0);
+    m("compared_not", "#[en == 'd2?2:3|en == 'd2 ? 2 : 3]#", 3.0);
+    m("nested", "#['d1?'d0?5.0:6.0:7.0|'d1 ? 'd0 ? 5.0 : 6.0 : 7.0]#", 6.0);
+    m("tiny", "#['d1?1e-30:1.0|'d1 ? 1e-30 : 1.0]#", 1e-30);
+    m("huge", "#['d1?1e30:1.0|'d1 ? 1e30 : 1.0]#", 1e30);
+    m("strings", "(#['d1?\"on\":\"off\"|'d1 ? \"on\" : \"off\"]#) == \"on\" ? 4.0 : 9.0", 4.0);
+    for count in [1usize, 8, 64] {
+        let forms = || CONDITIONALS.iter().cycle().take(count);
+        let sum: Vec<String> =
+            forms().map(|(short, twin, _)| format!("(#[{short}|{twin}]#)")).collect();
+        let hand: i64 = forms().map(|(.., hand)| hand).sum();
+        m(&format!("sum{count}"), &sum.join(" + "), hand as f64);
+    }
+    drop(m);
+    // in the value of a parameter and in a module that is instantiated: 2 * 3 S
+    text += &module(
+        "leaf",
+        "    parameter integer g = #['d1?2:3|'d1 ? 2 : 3]#;\n    analog I(p, n) <+ g * \
+         (#[2'd3?3.0:4.0|2'd3 ? 3.0 : 4.0]#) * V(p, n);\n",
+    );
+    text +=
+        &module("one", "    leaf #(.g(#['d0?7:8|'d0 ? 7 : 8]#)) x1(p, n);\n    leaf x2(p, n);\n");
+    text += &module("two", "    one y1(p, n);\n    leaf y2(p, n);\n");
+    text += &module("three", "    two z1(p, n);\n    two z2(p, n);\n");
+    rows.extend([
+        ("leaf".to_owned(), 6.0),
+        ("one".to_owned(), 30.0),
+        ("two".to_owned(), 36.0),
+        ("three".to_owned(), 72.0),
+    ]);
+    let rows: Vec<(&str, f64)> = rows.iter().map(|(name, hand)| (name.as_str(), *hand)).collect();
+
+    let mut wrong = Vec::new();
+    let count = check("conditional", &text, &rows, &mut wrong)?;
+    report(&wrong, count);
+    Ok(())
+}
+
+/// The minus of the smallest integer of [`minus_of_the_least`], written with a base, and
+/// its twin
+const LEAST_FORMS: [(&str, &str); 3] = [
+    ("-'sh80000000", "-(-2147483647 - 1)"),
+    ("-32'sh8000_0000", "-(-2147483647 - 1)"),
+    ("- 'sh80000000", "- (-2147483647 - 1)"),
+];
+
+/// The minus of the smallest integer, written with a base (`-'sh80000000`), as the value of
+/// an attribute of a nature or of a discipline. It has no value in 32 bits, so it is no
+/// number with a sign that is read there, as `-(-2147483647 - 1)` is none: the same bytes
+/// as that twin, and the conductance of the module, whose nets have the discipline.
+/// Before, the literal was negated where the value is read, which ended the compiler. What
+/// is refused (the index of an instance in a path, the range of an array of instances, the
+/// `abstol` of a nature without a parent) is in the UI tests `based_number_min_*.va`.
+pub fn minus_of_the_least() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    // an attribute of a nature, the `abstol` of a nature with a parent, an override of the
+    // potential and of the flow, an attribute of a discipline
+    let file = |nature: &str, child: &str, potential: &str, flow: &str, discipline: &str| {
+        format!(
+            "nature Least_v;\n    units = \"V\";\n    access = LV;\n    abstol = 1e-6;\n    \
+             least = {nature};\nendnature\nnature Least_i;\n    units = \"A\";\n    access = \
+             LI;\n    abstol = 1e-12;\nendnature\nnature Least_child : Least_v;\n    abstol = \
+             {child};\nendnature\ndiscipline least_d;\n    potential Least_v;\n    flow \
+             Least_i;\n    potential.abstol = {potential};\n    flow.least = {flow};\n    least \
+             = {discipline};\nenddiscipline\nmodule least(p, n);\n    inout p, n;\n    least_d \
+             p, n;\n    analog LI(p, n) <+ LV(p, n) * 2.0;\nendmodule\n"
+        )
+    };
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for (k, (literal, twin)) in LEAST_FORMS.into_iter().enumerate() {
+        let least = format!("#[{literal}|{twin}]#");
+        let (least, plain) = (least.as_str(), "1e-3");
+        let texts = [
+            ("nature", file(least, plain, plain, plain, plain)),
+            ("child", file(plain, least, plain, plain, plain)),
+            ("potential", file(plain, plain, least, plain, plain)),
+            ("flow", file(plain, plain, plain, least, plain)),
+            ("discipline", file(plain, plain, plain, plain, least)),
+            ("all", file(least, least, least, least, least)),
+        ];
+        for (place, text) in texts {
+            count += check(&format!("least_{place}_{k}"), &text, &[("least", 2.0)], &mut wrong)?;
+        }
+    }
+    report(&wrong, count);
+    Ok(())
+}
