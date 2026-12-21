@@ -1,0 +1,17 @@
+// What is no integer with a base and stays the error it was: `4af`, which the standard gives
+// as illegal; "The apostrophe character and the base format character shall not be separated
+// by any white space." (Verilog-AMS 2023, 2.6.1); an apostrophe alone; two numbers in a row.
+`include "disciplines.vams"
+
+module stays(p, n);
+    inout p, n;
+    electrical p, n;
+    integer r;
+    analog begin
+        r = 4af;
+        r = ' h ff;
+        r = 4';
+        r = 1 2;
+        I(p, n) <+ r * V(p, n);
+    end
+endmodule

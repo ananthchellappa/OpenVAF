@@ -1,0 +1,40 @@
+error: unexpected token real number; expected ';'
+   --> /based_number_tokens.va:15:21
+   |
+15 |         r = 8 `BASE `DIGITS;
+   |                    -^^^^^^^ unexpected token
+   |                    | 
+   |                    expected ';'
+
+error: unexpected token identifier; expected ';'
+   --> /based_number_tokens.va:18:13
+   |
+17 |         r = 8 'h
+   |                 - expected ';'
+18 |             ff;
+   |             ^^ unexpected token
+
+error: the digits of an integer with a base are missing: they follow the base on its line, as in 8 'hff
+   --> /based_number_tokens.va:15:13
+   |
+15 |         r = 8 `BASE `DIGITS;
+   |             ^^^^^^^ integer with a base
+
+error: the digit 'x' is not supported: the analog language has no unknown and no high-impedance value
+  --> /based_number_tokens.va:8:16
+  |
+8 | `define HEX(x) 'h x
+  |                ^^^^ integer with a base
+
+error: the digits of an integer with a base are missing: they follow the base on its line, as in 8 'hff
+   --> /based_number_tokens.va:17:13
+   |
+17 |         r = 8 'h
+   |             ^^^^ integer with a base
+
+error: 'ff' was not found in the current scope
+   --> /based_number_tokens.va:18:13
+   |
+18 |             ff;
+   |             ^^ not found
+

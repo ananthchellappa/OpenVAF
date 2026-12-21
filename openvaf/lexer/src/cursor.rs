@@ -63,6 +63,11 @@ impl<'a> Cursor<'a> {
         self.nth_char(1)
     }
 
+    /// The text that is not consumed yet
+    pub(crate) fn rest(&self) -> &'a str {
+        self.chars.as_str()
+    }
+
     /// Checks if there is nothing more to consume.
     pub(crate) fn is_eof(&self) -> bool {
         self.chars.as_str().is_empty()

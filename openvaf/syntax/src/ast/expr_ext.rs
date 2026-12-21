@@ -4,7 +4,7 @@ use stdx::impl_display;
 
 use super::Stmt;
 use crate::ast::{self, support, AstChildren, AstNode, AstToken};
-use crate::{SyntaxToken, T};
+use crate::{SyntaxKind, SyntaxToken, T};
 use ast::ConstExprValue;
 
 use std::borrow::Cow;
@@ -320,8 +320,87 @@ impl ast::Literal {
 
         match token.kind() {
             T![inf] => LiteralKind::Inf,
+            // an integer with a base and without a size
+            SyntaxKind::BASED_NUMBER => LiteralKind::IntNumber(ast::IntNumber { syntax: token }),
             _ => unreachable!(),
         }
+    }
+
+    /// The value of an integer with a base (`'h 837FF`, `4'b1001`, `4 'shf`), or why it has
+    /// none: `None` for every other literal. Its tokens are the size, if it has one, and
+    /// the base with the digits.
+    pub fn based_int(&self) -> Option<Result<i32, String>> {
+        let tokens = || self.syntax().children_with_tokens().filter_map(|it| it.into_token());
+        let based = tokens().find(|it| it.kind() == SyntaxKind::BASED_NUMBER)?;
+        let size = tokens().find(|it| it.kind() == SyntaxKind::INT_NUMBER);
+        Some(based_int(size.as_ref().map(|it| it.text()), based.text()))
+    }
+}
+
+/// The value of an integer with a base: "a based constant, which shall be composed of up to
+/// three tokens—an optional size constant, an apostrophe character (', ASCII 0x27) followed
+/// by a base format character, and the digits representing the value of the number"
+/// (Verilog-AMS 2023, 2.6.1). `based` is the token that the lexer makes of the last two.
+///
+/// It is an integer of the analog language, 32 bits in two's complement. With a size the
+/// number has that many bits: "If the size of the unsigned number is larger than the size
+/// specified for the constant, the unsigned number shall be truncated from the left."
+/// Without one it has 32 bits, and no digit is cut off. With `s` in front of the base the
+/// bits are a number in two's complement: "The s designator does not affect the bit pattern
+/// specified, only its interpretation." Without it the number is not negative: one above
+/// 2147483647 would be a negative integer, and is an error. So are the digits x, z and ?:
+/// an integer of an analog block has no unknown and no high-impedance bits.
+fn based_int(size: Option<&str>, based: &str) -> Result<i32, String> {
+    const DOES_NOT_FIT: &str = "the value does not fit an integer, whose largest value is \
+                                2147483647; with 's' in front of the base, as in 'shffff_ffff, \
+                                the digits are a pattern in two's complement";
+    let err = |problem: &str| Err(problem.to_owned());
+    let signed = based[1..].starts_with(['s', 'S']);
+    let (base, digits) = based[1 + usize::from(signed)..].split_at(1);
+    let radix = match base {
+        "b" | "B" => 2,
+        "o" | "O" => 8,
+        "d" | "D" => 10,
+        _ => 16,
+    };
+    let bits = match size.map(|size| without_underscores(size).parse::<u32>()) {
+        None => 32,
+        Some(Ok(0)) => return err("the size of an integer cannot be 0"),
+        Some(Ok(bits)) if bits <= 32 => bits,
+        Some(_) => return err("an integer with a size above 32 bits is not supported"),
+    };
+    let digits = digits.trim_start_matches(|c: char| !c.is_ascii_graphic());
+    if digits.is_empty() {
+        return err("the digits of an integer with a base are missing: they follow the base on \
+                    its line, as in 8 'hff");
+    } else if digits.starts_with('_') {
+        return err("an underscore cannot be the first character of the digits of an integer");
+    }
+    // the lower 64 bits of the number, and whether it has no more than these
+    let (mut value, mut fits) = (0u64, true);
+    for c in digits.chars().filter(|c| *c != '_') {
+        let Some(digit) = c.to_digit(radix) else {
+            return Err(if matches!(c, 'x' | 'X' | 'z' | 'Z' | '?') {
+                format!(
+                    "the digit '{c}' is not supported: the analog language has no unknown and no \
+                     high-impedance value"
+                )
+            } else {
+                format!("'{c}' is no digit of the base '{base}'")
+            });
+        };
+        let (shifted, lost) = value.overflowing_mul(radix.into());
+        let (sum, carry) = shifted.overflowing_add(digit.into());
+        value = sum;
+        fits &= !lost && !carry;
+    }
+    // the bits of the number, and whether they are all of it but what a size cuts off
+    let cut = value & (u64::MAX >> (64 - bits));
+    let whole = size.is_some() || fits && cut == value;
+    match signed {
+        true if whole => Ok(((cut << (64 - bits)) as i64 >> (64 - bits)) as i32),
+        true => err("an integer without a size has 32 bits: the digits have more"),
+        false => i32::try_from(cut).ok().filter(|_| whole).ok_or_else(|| DOES_NOT_FIT.to_owned()),
     }
 }
 
@@ -371,8 +450,14 @@ impl ast::IntNumber {
     /// hold) -- callers should fall back to `value_as_f64` in that case rather than treating
     /// it as an error, since a bare digit-string with no `.`/exponent is still a perfectly
     /// valid (if unusually spelled) real-number literal wherever a `real` is expected.
+    ///
+    /// An integer with a base has its value by [`ast::Literal::based_int`]. One that has no
+    /// value is an error of the syntax, and 0 here.
     pub fn value(&self) -> Option<i32> {
-        without_underscores(self.syntax.text()).parse().ok()
+        match self.syntax.parent().and_then(ast::Literal::cast).and_then(|it| it.based_int()) {
+            Some(based) => Some(based.unwrap_or(0)),
+            None => without_underscores(self.syntax.text()).parse().ok(),
+        }
     }
 
     /// Parses this integer literal's text as an `f64`. Always succeeds for any token the

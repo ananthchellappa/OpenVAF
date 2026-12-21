@@ -31,6 +31,8 @@ impl lexer::TokenKind {
             EscapedIdent => SyntaxKind::IDENT,
             SystemCallIdent if src == "$root" => SyntaxKind::ROOT_KW,
             SystemCallIdent => SyntaxKind::SYSFUN,
+            // the base and the digits of an integer (`'h ff`), which the lexer makes a number
+            Literal { kind: LiteralKind::Int } if src.starts_with('\'') => SyntaxKind::BASED_NUMBER,
             Literal { kind: LiteralKind::Int } => SyntaxKind::INT_NUMBER,
             Literal { kind: LiteralKind::Float { has_scale_char: true } } => {
                 SyntaxKind::SI_REAL_NUMBER

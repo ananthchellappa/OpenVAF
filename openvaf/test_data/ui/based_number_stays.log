@@ -1,0 +1,55 @@
+error: encountered unexpected token!
+   --> /based_number_stays.va:12:13
+   |
+12 |         r = ' h ff;
+   |             ^ unexpected token
+
+error: encountered unexpected token!
+   --> /based_number_stays.va:13:14
+   |
+13 |         r = 4';
+   |              ^ unexpected token
+
+error: unexpected token identifier; expected ';'
+   --> /based_number_stays.va:11:15
+   |
+11 |         r = 4af;
+   |               ^
+   |               |
+   |               expected ';'
+   |               unexpected token
+
+error: unexpected token identifier; expected ';'
+   --> /based_number_stays.va:12:17
+   |
+12 |         r = ' h ff;
+   |                -^^ unexpected token
+   |                | 
+   |                expected ';'
+
+error: unexpected token integer; expected ';'
+   --> /based_number_stays.va:14:15
+   |
+14 |         r = 1 2;
+   |              -^ unexpected token
+   |              | 
+   |              expected ';'
+
+error: 'f' was not found in the current scope
+   --> /based_number_stays.va:11:15
+   |
+11 |         r = 4af;
+   |               ^ not found
+
+error: 'h' was not found in the current scope
+   --> /based_number_stays.va:12:15
+   |
+12 |         r = ' h ff;
+   |               ^ not found
+
+error: 'ff' was not found in the current scope
+   --> /based_number_stays.va:12:17
+   |
+12 |         r = ' h ff;
+   |                 ^^ not found
+

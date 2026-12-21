@@ -427,7 +427,7 @@ fn generate_syntax_kinds(grammar: KindsSrc<'_>) -> String {
                 let pretty = match self{
                     #(Self::#punctuation => #punctuation_pretty,)*
                     #(Self::#all_keywords => #keywords_pretty,)*
-                    Self::INT_NUMBER => "integer",
+                    Self::INT_NUMBER | Self::BASED_NUMBER => "integer",
                     Self::STD_REAL_NUMBER| Self::SI_REAL_NUMBER  => "real number",
                     Self::STR_LIT => "string literal",
                     Self::LITERAL => "literal",
@@ -611,6 +611,7 @@ fn lower_rule(acc: &mut Vec<Field>, grammar: &Grammar, label: Option<&String>, r
             assert_eq!(label, None);
             let mut name = grammar[*token].name.clone();
             if name != "int_number"
+                && name != "based_number"
                 && name != "str_lit"
                 && name != "std_real_number"
                 && name != "si_real_number"

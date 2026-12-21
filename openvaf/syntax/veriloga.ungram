@@ -171,7 +171,7 @@ Replication =
   count:Expr ArrayExpr
 
 Literal =
-   'int_number' | 'str_lit' | 'std_real_number' | 'si_real_number' | 'inf'
+   'int_number' | 'int_number'? 'based_number' | 'str_lit' | 'std_real_number' | 'si_real_number' | 'inf'
    
 
 PrefixExpr =

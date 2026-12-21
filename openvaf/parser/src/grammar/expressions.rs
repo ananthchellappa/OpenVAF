@@ -162,8 +162,12 @@ fn atom_expr(p: &mut Parser, port_actual: bool) -> Option<CompletedMarker> {
         }
         SYSFUN => sys_fun_call(p),
         T![<] => port_flow(p),
-        INT_NUMBER | SI_REAL_NUMBER | STD_REAL_NUMBER | STR_LIT | INF_KW => {
+        INT_NUMBER | BASED_NUMBER | SI_REAL_NUMBER | STD_REAL_NUMBER | STR_LIT | INF_KW => {
             let m = p.start();
+            // the size of an integer with a base (`8 'hff`) is a token of its own
+            if p.at(INT_NUMBER) && p.nth_at(1, BASED_NUMBER) {
+                p.bump_any();
+            }
             p.bump_any();
             m.complete(p, LITERAL)
         }

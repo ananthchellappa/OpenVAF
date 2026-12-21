@@ -89,6 +89,12 @@ pub enum SyntaxError {
     NestedAttribute {
         range: TextRange,
     },
+    /// An integer with a base (`4'b1001`, Verilog-AMS 2023, 2.6.1) that has no value as an
+    /// integer of the analog language: `problem` says why
+    BasedNumber {
+        range: TextRange,
+        problem: String,
+    },
     IllegalInfToken {
         range: TextRange,
     },
@@ -168,6 +174,7 @@ impl_display! {
         InstanceIndex{..} => "the index of an instance in a path must be an integer number";
         IndexedPartSelect{..} => "an indexed part select (`+:`, `-:`) is not supported here; write both bounds, `[left:right]`";
         NestedAttribute{..} => "attribute instances cannot be nested";
+        BasedNumber{problem, ..} => "{}", problem;
         IllegalInfToken{..} => "unexpected token 'inf'; expected an expression";
         UnitsExpectedStringLiteral{..} => "'units' attribute must be a string literal";
         IllegalDisciplineAttrIdent{..} => "illegal discipline attribute identifier!";

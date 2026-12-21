@@ -1,0 +1,32 @@
+error: the digit 'x' is not supported: the analog language has no unknown and no high-impedance value
+  --> /based_number_instance.va:9:27
+  |
+9 |     analog I(p, n) <+ g * 3'b01x * V(p, n); // error: the digit 'x' is not supported: the analog language has no unknown and no high-impedance value
+  |                           ^^^^^^ integer with a base
+
+error: the size of an integer cannot be 0
+   --> /based_number_instance.va:15:15
+   |
+15 |     leaf #(.g(0'd1)) x1(p, n); // error: the size of an integer cannot be 0
+   |               ^^^^ integer with a base
+
+error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   --> /based_number_instance.va:16:15
+   |
+16 |     leaf #(.g('hffffffff)) x2(p, n); // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   |               ^^^^^^^^^^ integer with a base
+
+error: an integer with a size above 32 bits is not supported
+   --> /based_number_instance.va:17:23
+   |
+17 |     analog I(p, n) <+ 33 'h 1 * V(p, n); // error: an integer with a size above 32 bits is not supported
+   |                       ^^^^^^^ integer with a base
+
+error: the index of an instance in a path must be an integer number
+   --> /based_number_instance.va:24:26
+   |
+24 |     analog I(p, n) <+ xa[1'b1].g * V(p, n); // error: the index of an instance in a path must be an integer number
+   |                          ^^^^ not an integer number
+   |
+   = help: an element of an array of instances is named with the number that the range of the array gives it ('x[0].mid')
+

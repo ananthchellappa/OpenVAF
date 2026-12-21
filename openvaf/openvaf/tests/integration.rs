@@ -19,6 +19,7 @@ use crate::mock_sim::{MockSimulation, ALPHA};
 
 mod arrays;
 mod attr_instances;
+mod based_numbers;
 mod branch_direction;
 mod conversions;
 mod ddt;
@@ -3149,6 +3150,13 @@ harness! {
         Test::new("attr_instances_many", &attr_instances::many),
         Test::new("attr_instances_instances", &attr_instances::instances),
         Test::new("attr_instances_standard", &attr_instances::standard),
-        Test::new("attr_instances_controls", &attr_instances::controls)
+        Test::new("attr_instances_controls", &attr_instances::controls),
+        Test::new("based_numbers_values", &based_numbers::values),
+        Test::new("based_numbers_places", &based_numbers::places),
+        Test::new("based_numbers_many", &based_numbers::many),
+        Test::new("based_numbers_instances", &based_numbers::instances),
+        Test::new("based_numbers_standard", &based_numbers::standard),
+        Test::new("based_numbers_controls", &based_numbers::controls),
+        Test::new("based_numbers_refused", &based_numbers::refused)
     ]
 }

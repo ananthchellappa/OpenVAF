@@ -1,0 +1,21 @@
+// What is not one integer with a base (Verilog-AMS 2023, 2.6.1): the base and the digits
+// are one token. They do not come from two macros, the digits are not the argument of a
+// macro, and no line break stands between them.
+`include "disciplines.vams"
+
+`define BASE 'h
+`define DIGITS 1f
+`define HEX(x) 'h x
+
+module tokens(p, n);
+    inout p, n;
+    electrical p, n;
+    integer r;
+    analog begin
+        r = 8 `BASE `DIGITS;
+        r = `HEX(1f);
+        r = 8 'h
+            ff;
+        I(p, n) <+ r * V(p, n);
+    end
+endmodule

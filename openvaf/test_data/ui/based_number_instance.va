@@ -1,0 +1,25 @@
+// An integer with a base that has no value (Verilog-AMS 2023, 2.6.1), in a file with an
+// instantiation: the errors are reported at their places in the file as it is written.
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter integer g = 1;
+    analog I(p, n) <+ g * 3'b01x * V(p, n); // error: the digit 'x' is not supported: the analog language has no unknown and no high-impedance value
+endmodule
+
+module top(p, n);
+    inout p, n;
+    electrical p, n;
+    leaf #(.g(0'd1)) x1(p, n); // error: the size of an integer cannot be 0
+    leaf #(.g('hffffffff)) x2(p, n); // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+    analog I(p, n) <+ 33 'h 1 * V(p, n); // error: an integer with a size above 32 bits is not supported
+endmodule
+
+module paths(p, n);
+    inout p, n;
+    electrical p, n;
+    leaf xa [1:0] (p, n);
+    analog I(p, n) <+ xa[1'b1].g * V(p, n); // error: the index of an instance in a path must be an integer number
+endmodule

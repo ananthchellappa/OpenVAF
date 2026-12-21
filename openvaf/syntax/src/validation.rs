@@ -220,14 +220,19 @@ fn validate_literal(literal: ast::Literal, errors: &mut Vec<SyntaxError>) {
     {
         errors.push(SyntaxError::IllegalInfToken { range: literal.syntax().text_range() });
     }
+    if let Some(Err(problem)) = literal.based_int() {
+        errors.push(SyntaxError::BasedNumber { range: literal.syntax().text_range(), problem });
+    }
 }
 
 fn validate_path(path: ast::Path, errors: &mut Vec<SyntaxError>) {
     // `x[0].mid`: the element of an array of instances is an instance by itself, with the
     // number that the range of the array gives it, and the nodes of a module are fixed
-    // when it is compiled. The range is written with integer numbers, and so is the index.
+    // when it is compiled. The range is written with integer numbers, and so is the index:
+    // as a decimal number, which is how the flattening reads it, and not with a base.
     if let Some(index) = path.qualifier_index() {
-        if !matches!(index.as_constexprval(), Some(ast::ConstExprValue::Int(_))) {
+        let based = index.syntax().text().contains_char('\'');
+        if based || !matches!(index.as_constexprval(), Some(ast::ConstExprValue::Int(_))) {
             errors.push(SyntaxError::InstanceIndex { range: index.syntax().text_range() })
         }
     }

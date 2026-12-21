@@ -1,0 +1,53 @@
+// An integer with a base (`'h ff`, `4'b1001`, `4 'shf`; Verilog-AMS 2023, 2.6.1) that has no
+// value as an integer of the analog language is one error at the literal. What is no such
+// literal stays the syntax error of the parser.
+`include "disciplines.vams"
+
+module tokens(p, n);
+    inout p, n;
+    electrical p, n;
+    integer r;
+    analog begin
+        r = 1.5 'hff; // error: unexpected token integer; expected ';'
+        r = 4'h3 'h5; // error: unexpected token integer; expected ';'
+        r = 'h1 'h2; // error: unexpected token integer; expected ';'
+        I(p, n) <+ r * V(p, n);
+    end
+endmodule
+
+module digits(p, n);
+    inout p, n;
+    electrical p, n;
+    integer r;
+    analog begin
+        r = 3'b01x; // error: the digit 'x' is not supported: the analog language has no unknown and no high-impedance value
+        r = 12'hX; // error: the digit 'X' is not supported: the analog language has no unknown and no high-impedance value
+        r = 16'hz; // error: the digit 'z' is not supported: the analog language has no unknown and no high-impedance value
+        r = 16'sd?; // error: the digit '?' is not supported: the analog language has no unknown and no high-impedance value
+        r = 'b102; // error: '2' is no digit of the base 'b'
+        r = 'o8; // error: '8' is no digit of the base 'o'
+        r = 'd1a; // error: 'a' is no digit of the base 'd'
+        r = 'Hfg; // error: 'g' is no digit of the base 'H'
+        r = 'h_ff; // error: an underscore cannot be the first character of the digits of an integer
+        r = 4'b; // error: the digits of an integer with a base are missing: they follow the base on its line, as in 8 'hff
+        r = 8 'd -6; // error: the digits of an integer with a base are missing: they follow the base on its line, as in 8 'hff
+        I(p, n) <+ r * V(p, n);
+    end
+endmodule
+
+module sizes(p, n);
+    inout p, n;
+    electrical p, n;
+    integer r;
+    analog begin
+        r = 0'h1; // error: the size of an integer cannot be 0
+        r = 33'h1; // error: an integer with a size above 32 bits is not supported
+        r = 'hffffffff; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+        r = 'd2147483648; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+        r = 32'hffffffff; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+        r = 'd4294967295; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+        r = 'h1ffffffff; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+        r = 'sh1ffffffff; // error: an integer without a size has 32 bits: the digits have more
+        I(p, n) <+ r * V(p, n);
+    end
+endmodule

@@ -544,3 +544,55 @@ fn event_trigger() {
         "#]],
     );
 }
+
+// An integer with a base: the apostrophe, the base and the digits are one token, and the
+// size in front of it is a number of its own. Blanks may stand in front of the digits; a
+// line break ends the token. `'{` and an apostrophe that no base follows are what they were.
+#[test]
+fn based_numbers() {
+    check_lexing(
+        "4'b1001 'h 837FF 8 'sD3_x? 'h\nff '{ ' h 'so",
+        expect![[r#"
+            Token { kind: Literal { kind: Int }, len: 1 }
+            "4"
+            Token { kind: Literal { kind: Int }, len: 6 }
+            "'b1001"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 8 }
+            "'h 837FF"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 1 }
+            "8"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 7 }
+            "'sD3_x?"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 2 }
+            "'h"
+            Token { kind: Whitespace, len: 1 }
+            "\n"
+            Token { kind: SimpleIdent, len: 2 }
+            "ff"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: ArrStart, len: 2 }
+            "'{"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Unknown, len: 1 }
+            "'"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: SimpleIdent, len: 1 }
+            "h"
+            Token { kind: Whitespace, len: 1 }
+            " "
+            Token { kind: Literal { kind: Int }, len: 3 }
+            "'so"
+        "#]],
+    );
+}

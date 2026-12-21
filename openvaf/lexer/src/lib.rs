@@ -58,6 +58,11 @@ pub fn is_ident_char(c: char) -> bool {
     matches!(c,'a'..='z'|'A'..='Z'|'_'|'$'|'0'..='9')
 }
 
+/// The base format characters of an integer: "Legal base specifications are d, D, h, H, o,
+/// O, b, or B, for the bases decimal, hexadecimal, octal, and binary respectively."
+/// (Verilog-AMS 2023, 2.6.1)
+const BASES: &str = "dDhHoObB";
+
 /// True if 'c' is allowed in an identifier at the first token (or later)
 pub fn is_ident_start_char(c: char) -> bool {
     matches!(c,'a'..='z'|'A'..='Z'|'_')
@@ -138,6 +143,28 @@ impl Cursor<'_> {
             '\'' if self.first() == '{' => {
                 self.bump();
                 ArrStart
+            }
+
+            // An integer with a base (`'h 837FF`, `'sb1`): "an apostrophe character (', ASCII
+            // 0x27) followed by a base format character, and the digits representing the
+            // value of the number" (Verilog-AMS 2023, 2.6.1) are one token. The size, if
+            // there is one, is the number in front of it. Blanks may stand in front of the
+            // digits, which follow in the line: a line that has a compiler directive is read
+            // as a line. A letter that is no digit of the base is taken with the digits, so
+            // that the number is reported and not a name behind it.
+            '\'' if BASES.contains(self.first())
+                || matches!(self.first(), 's' | 'S') && BASES.contains(self.second()) =>
+            {
+                if !BASES.contains(self.bump().unwrap()) {
+                    self.bump();
+                }
+                let blank = |c: char| is_whitespace(c) && c != '\n';
+                let digit = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '?';
+                if self.rest().trim_start_matches(blank).starts_with(digit) {
+                    self.eat_while(blank);
+                    self.eat_while(digit);
+                }
+                Literal { kind: Int }
             }
             '=' if self.first() == '=' => {
                 self.bump();

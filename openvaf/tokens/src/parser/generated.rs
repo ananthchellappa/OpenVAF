@@ -99,6 +99,7 @@ pub enum SyntaxKind {
     CONTINUE_KW,
     RETURN_KW,
     INT_NUMBER,
+    BASED_NUMBER,
     STD_REAL_NUMBER,
     SI_REAL_NUMBER,
     STR_LIT,
@@ -211,7 +212,7 @@ impl SyntaxKind {
     }
     pub fn is_literal(self) -> bool {
         match self {
-            INT_NUMBER | STD_REAL_NUMBER | SI_REAL_NUMBER | STR_LIT => true,
+            INT_NUMBER | BASED_NUMBER | STD_REAL_NUMBER | SI_REAL_NUMBER | STR_LIT => true,
             _ => false,
         }
     }
@@ -392,7 +393,7 @@ impl std::fmt::Display for SyntaxKind {
             Self::BREAK_KW => "'break'",
             Self::CONTINUE_KW => "'continue'",
             Self::RETURN_KW => "'return'",
-            Self::INT_NUMBER => "integer",
+            Self::INT_NUMBER | Self::BASED_NUMBER => "integer",
             Self::STD_REAL_NUMBER | Self::SI_REAL_NUMBER => "real number",
             Self::STR_LIT => "string literal",
             Self::LITERAL => "literal",

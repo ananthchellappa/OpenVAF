@@ -1,0 +1,138 @@
+error: unexpected token integer; expected ';'
+   --> /based_number_errors.va:11:17
+   |
+11 |         r = 1.5 'hff; // error: unexpected token integer; expected ';'
+   |                -^^^^ unexpected token
+   |                | 
+   |                expected ';'
+
+error: unexpected token integer; expected ';'
+   --> /based_number_errors.va:12:18
+   |
+12 |         r = 4'h3 'h5; // error: unexpected token integer; expected ';'
+   |                 -^^^ unexpected token
+   |                 | 
+   |                 expected ';'
+
+error: unexpected token integer; expected ';'
+   --> /based_number_errors.va:13:17
+   |
+13 |         r = 'h1 'h2; // error: unexpected token integer; expected ';'
+   |                -^^^ unexpected token
+   |                | 
+   |                expected ';'
+
+error: the digit 'x' is not supported: the analog language has no unknown and no high-impedance value
+   --> /based_number_errors.va:23:13
+   |
+23 |         r = 3'b01x; // error: the digit 'x' is not supported: the analog language has no unknown and no high-impedance value
+   |             ^^^^^^ integer with a base
+
+error: the digit 'X' is not supported: the analog language has no unknown and no high-impedance value
+   --> /based_number_errors.va:24:13
+   |
+24 |         r = 12'hX; // error: the digit 'X' is not supported: the analog language has no unknown and no high-impedance value
+   |             ^^^^^ integer with a base
+
+error: the digit 'z' is not supported: the analog language has no unknown and no high-impedance value
+   --> /based_number_errors.va:25:13
+   |
+25 |         r = 16'hz; // error: the digit 'z' is not supported: the analog language has no unknown and no high-impedance value
+   |             ^^^^^ integer with a base
+
+error: the digit '?' is not supported: the analog language has no unknown and no high-impedance value
+   --> /based_number_errors.va:26:13
+   |
+26 |         r = 16'sd?; // error: the digit '?' is not supported: the analog language has no unknown and no high-impedance value
+   |             ^^^^^^ integer with a base
+
+error: '2' is no digit of the base 'b'
+   --> /based_number_errors.va:27:13
+   |
+27 |         r = 'b102; // error: '2' is no digit of the base 'b'
+   |             ^^^^^ integer with a base
+
+error: '8' is no digit of the base 'o'
+   --> /based_number_errors.va:28:13
+   |
+28 |         r = 'o8; // error: '8' is no digit of the base 'o'
+   |             ^^^ integer with a base
+
+error: 'a' is no digit of the base 'd'
+   --> /based_number_errors.va:29:13
+   |
+29 |         r = 'd1a; // error: 'a' is no digit of the base 'd'
+   |             ^^^^ integer with a base
+
+error: 'g' is no digit of the base 'H'
+   --> /based_number_errors.va:30:13
+   |
+30 |         r = 'Hfg; // error: 'g' is no digit of the base 'H'
+   |             ^^^^ integer with a base
+
+error: an underscore cannot be the first character of the digits of an integer
+   --> /based_number_errors.va:31:13
+   |
+31 |         r = 'h_ff; // error: an underscore cannot be the first character of the digits of an integer
+   |             ^^^^^ integer with a base
+
+error: the digits of an integer with a base are missing: they follow the base on its line, as in 8 'hff
+   --> /based_number_errors.va:32:13
+   |
+32 |         r = 4'b; // error: the digits of an integer with a base are missing: they follow the base on its line, as in 8 'hff
+   |             ^^^ integer with a base
+
+error: the digits of an integer with a base are missing: they follow the base on its line, as in 8 'hff
+   --> /based_number_errors.va:33:13
+   |
+33 |         r = 8 'd -6; // error: the digits of an integer with a base are missing: they follow the base on its line, as in 8 'hff
+   |             ^^^^ integer with a base
+
+error: the size of an integer cannot be 0
+   --> /based_number_errors.va:43:13
+   |
+43 |         r = 0'h1; // error: the size of an integer cannot be 0
+   |             ^^^^ integer with a base
+
+error: an integer with a size above 32 bits is not supported
+   --> /based_number_errors.va:44:13
+   |
+44 |         r = 33'h1; // error: an integer with a size above 32 bits is not supported
+   |             ^^^^^ integer with a base
+
+error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   --> /based_number_errors.va:45:13
+   |
+45 |         r = 'hffffffff; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   |             ^^^^^^^^^^ integer with a base
+
+error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   --> /based_number_errors.va:46:13
+   |
+46 |         r = 'd2147483648; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   |             ^^^^^^^^^^^^ integer with a base
+
+error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   --> /based_number_errors.va:47:13
+   |
+47 |         r = 32'hffffffff; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   |             ^^^^^^^^^^^^ integer with a base
+
+error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   --> /based_number_errors.va:48:13
+   |
+48 |         r = 'd4294967295; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   |             ^^^^^^^^^^^^ integer with a base
+
+error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   --> /based_number_errors.va:49:13
+   |
+49 |         r = 'h1ffffffff; // error: the value does not fit an integer, whose largest value is 2147483647; with 's' in front of the base, as in 'shffff_ffff, the digits are a pattern in two's complement
+   |             ^^^^^^^^^^^ integer with a base
+
+error: an integer without a size has 32 bits: the digits have more
+   --> /based_number_errors.va:50:13
+   |
+50 |         r = 'sh1ffffffff; // error: an integer without a size has 32 bits: the digits have more
+   |             ^^^^^^^^^^^^ integer with a base
+
