@@ -47,6 +47,9 @@ pub enum IllegalCtxAccessKind {
     // An array of variables that is read as a whole (`fsum(w)`): its first element. The
     // label names the array (`w`) and not that element (`w[0]`)
     VarArray(VarId),
+    // An argument of an analog function, an element of one or the value of the function,
+    // in the value or the range of a parameter that the function declares
+    FunctionVar,
 }
 
 #[derive(PartialEq, Eq, Clone, Debug)]
@@ -1102,11 +1105,22 @@ impl ExprValidator<'_, '_> {
     }
 
     /// `expr` in the initial value of a variable of an analog function reads an argument of
-    /// the function or the value of the function ([`init_read`])
+    /// the function or the value of the function ([`init_read`]). In the value or the range
+    /// of a parameter that the function declares it is the error of a variable in a
+    /// constant: "parameter_identifier = constant_mintypmax_expression { value_range }"
+    /// (Verilog-AMS 2023, Syntax 3-2), and the set-up that works the parameter out has no
+    /// call of the function.
     fn validate_init_read(&mut self, expr: ExprId) {
-        let DefWithBodyId::VarId(var) = self.parent.owner else { return };
-        if let Some((fun, arg)) = init_read(self.parent.db, self.parent.infer, expr) {
-            self.report(BodyValidationDiagnostic::InitReadsFunction { expr, var, fun, arg })
+        let owner = self.parent.owner;
+        if !matches!(owner, DefWithBodyId::VarId(_) | DefWithBodyId::ParamId(_)) {
+            return;
+        }
+        let Some((fun, arg)) = init_read(self.parent.db, self.parent.infer, expr) else { return };
+        match owner {
+            DefWithBodyId::VarId(var) => {
+                self.report(BodyValidationDiagnostic::InitReadsFunction { expr, var, fun, arg })
+            }
+            _ => self.report_illegal_access(IllegalCtxAccessKind::FunctionVar, expr),
         }
     }
 

@@ -1,0 +1,66 @@
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:25:29
+   |
+25 |         parameter real k1 = x + 1.0; // error: constant expressions must not contain variable references
+   |                             ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:26:35
+   |
+26 |         parameter real k2 = 2.0 * io; // error: constant expressions must not contain variable references
+   |                                   ^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:27:29
+   |
+27 |         parameter real k3 = a[1]; // error: constant expressions must not contain variable references
+   |                             ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:28:34
+   |
+28 |         parameter real k4 = fsum(a); // error: constant expressions must not contain variable references
+   |                                  ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:29:29
+   |
+29 |         parameter real k5 = f + 1.0; // error: constant expressions must not contain variable references
+   |                             ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:30:41
+   |
+30 |         parameter real k6 = 1.0 from [0:x]; // error: constant expressions must not contain variable references
+   |                                         ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:31:41
+   |
+31 |         parameter real k7 = 1.0 exclude io; // error: constant expressions must not contain variable references
+   |                                         ^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:32:29
+   |
+23 |         real t;
+   |              - help: 't' was declared here
+   .
+32 |         parameter real k8 = t; // error: constant expressions must not contain variable references
+   |                             ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:33:29
+   |
+24 |         real w[0:1];
+   |              ------ help: 'w[0]' was declared here
+   .
+33 |         parameter real k9 = w[0]; // error: constant expressions must not contain variable references
+   |                             ^^^^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_constant.va:40:28
+   |
+40 |         parameter real k = x; // error: constant expressions must not contain variable references
+   |                            ^ not allowed here
+

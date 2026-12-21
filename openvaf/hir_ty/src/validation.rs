@@ -752,6 +752,9 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                             "constant expressions must not contain variable references".to_owned(),
                         )
                     }
+                    IllegalCtxAccessKind::FunctionVar => res.with_message(
+                        "constant expressions must not contain variable references".to_owned(),
+                    ),
                 }
             }
             BodyValidationDiagnostic::ConstSimparam { known, expr, .. } => {

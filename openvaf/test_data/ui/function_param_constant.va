@@ -1,0 +1,45 @@
+// The value and the range of a parameter that is declared in an analog function are
+// constant expressions ("parameter_identifier = constant_mintypmax_expression { value_range }",
+// Verilog-AMS 2023, Syntax 3-2): an argument of the function, the value of the function and
+// a variable of the function are no constants.
+`include "disciplines.vams"
+
+module m(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 4.0;
+    analog function real fsum;
+        input [0:1] v;
+        real v[0:1];
+        fsum = v[0] + v[1];
+    endfunction
+    analog function real f;
+        input x;
+        inout io;
+        input [0:1] a;
+        real x;
+        real io;
+        real a[0:1];
+        real t;
+        real w[0:1];
+        parameter real k1 = x + 1.0; // error: constant expressions must not contain variable references
+        parameter real k2 = 2.0 * io; // error: constant expressions must not contain variable references
+        parameter real k3 = a[1]; // error: constant expressions must not contain variable references
+        parameter real k4 = fsum(a); // error: constant expressions must not contain variable references
+        parameter real k5 = f + 1.0; // error: constant expressions must not contain variable references
+        parameter real k6 = 1.0 from [0:x]; // error: constant expressions must not contain variable references
+        parameter real k7 = 1.0 exclude io; // error: constant expressions must not contain variable references
+        parameter real k8 = t; // error: constant expressions must not contain variable references
+        parameter real k9 = w[0]; // error: constant expressions must not contain variable references
+        parameter real k10 = g + 1.0;
+        f = (k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10) * x;
+    endfunction
+    analog function real never;
+        input x;
+        real x;
+        parameter real k = x; // error: constant expressions must not contain variable references
+        never = k * x;
+    endfunction
+    real y;
+    analog I(p, n) <+ f(2.0, y, '{1.0, 2.0}) * V(p, n);
+endmodule

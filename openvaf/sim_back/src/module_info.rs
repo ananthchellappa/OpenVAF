@@ -373,8 +373,9 @@ pub struct ParamInfo {
     pub group: String,
     pub is_instance: bool,
     /// A parameter that the simulator does not see and cannot set: a `localparam`
-    /// (Verilog-AMS 2023, 3.4.5) or a parameter of a named block (5.3.2). It is none of the
-    /// descriptor. `name` has the names of its blocks then, `block.p`.
+    /// (Verilog-AMS 2023, 3.4.5), a parameter of a named block (5.3.2) or one of an analog
+    /// function (4.7.1). It is none of the descriptor. `name` has the names of its blocks
+    /// then, `block.p`, or that of its function, `f.p`.
     pub is_local: bool,
     /// A parameter that the simulator sets for the model, and whose default value or
     /// range reads a parameter that has a value for each instance ("Parameter

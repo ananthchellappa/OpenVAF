@@ -1,0 +1,90 @@
+error: expected a scope but found function 'f'
+   --> /function_param_stays.va:26:13
+   |
+26 |         y = f.k; // error: expected a scope but found function 'f'
+   |             ^^^ failed to resolve path
+
+error: 'k' was not found in the current scope
+   --> /function_param_stays.va:27:17
+   |
+27 |         y = y + k; // error: 'k' was not found in the current scope
+   |                 ^ not found
+
+error: definition of 'q' references parameter 'k' defined afterwards
+   --> /function_param_stays.va:11:24
+   |
+11 |     parameter real q = f(2.0); // error: definition of 'q' references parameter 'k' defined afterwards
+   |                    ----^^^^^^
+   |                    |   |
+   |                    |   illegal reference
+   |                    help: 'q' is defined here
+   .
+18 |         parameter real k = 3.0;
+   |                        ------- .. to parameter 'k' defined here
+   |
+   = note: 'f' reads 'k'
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'lq' references parameter 'k' defined afterwards
+   --> /function_param_stays.va:12:26
+   |
+12 |     localparam real lq = f(2.0); // error: definition of 'lq' references parameter 'k' defined afterwards
+   |                     -----^^^^^^
+   |                     |    |
+   |                     |    illegal reference
+   |                     help: 'lq' is defined here
+   .
+18 |         parameter real k = 3.0;
+   |                        ------- .. to parameter 'k' defined here
+   |
+   = note: 'f' reads 'k'
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'r' references parameter 'k' defined afterwards
+   --> /function_param_stays.va:13:38
+   |
+13 |     parameter real r = 1.0 from [0.0:f(2.0)]; // error: definition of 'r' references parameter 'k' defined afterwards
+   |                    ------------------^^^^^^-
+   |                    |                 |
+   |                    |                 illegal reference
+   |                    help: 'r' is defined here
+   .
+18 |         parameter real k = 3.0;
+   |                        ------- .. to parameter 'k' defined here
+   |
+   = note: 'f' reads 'k'
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'a' references parameter 'k' defined afterwards
+   --> /function_param_stays.va:17:28
+   |
+17 |         parameter real a = k + 1.0; // error: definition of 'a' references parameter 'k' defined afterwards
+   |                        ----^------
+   |                        |   |
+   |                        |   illegal reference
+   |                        help: 'a' is defined here
+18 |         parameter real k = 3.0;
+   |                        ------- .. to parameter 'k' defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'b' references parameter 'g' defined afterwards
+   --> /function_param_stays.va:19:34
+   |
+19 |         parameter real b = 2.0 * g; // error: definition of 'b' references parameter 'g' defined afterwards
+   |                        ----------^
+   |                        |         |
+   |                        |         illegal reference
+   |                        help: 'b' is defined here
+   .
+23 |     parameter real g = 4.0;
+   |                    ------- .. to parameter 'g' defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: '$temperature' is not allowed in constants
+   --> /function_param_stays.va:20:28
+   |
+20 |         parameter real c = $temperature; // error: '$temperature' is not allowed in constants
+   |                            ^^^^^^^^^^^^ not allowed here
+

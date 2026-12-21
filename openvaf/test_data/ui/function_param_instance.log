@@ -1,0 +1,18 @@
+error: module 'leaf' has no parameter named 'k' (instance 'x1')
+   --> /function_param_instance.va:29:5
+   |
+29 |     leaf #(.k(5.0)) x1(p, n); // error: module 'leaf' has no parameter named 'k' (instance 'x1')
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^ 'k' is not a parameter of 'leaf'
+
+error: constant expressions must not contain variable references
+   --> /function_param_instance.va:14:30
+   |
+14 |         parameter real bad = x + g; // error: constant expressions must not contain variable references
+   |                              ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /function_param_instance.va:26:35
+   |
+26 |         parameter real kt = 2.0 * x; // error: constant expressions must not contain variable references
+   |                                   ^ not allowed here
+

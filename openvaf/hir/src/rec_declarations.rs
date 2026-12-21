@@ -8,8 +8,8 @@ use smol_str::SmolStr;
 use syntax::name::Name;
 
 use crate::{
-    AliasParameter, Block, Branch, CompilationDB, HirDefDB, Module, Node, Parameter, ScopeDef,
-    Variable,
+    AliasParameter, Block, Branch, CompilationDB, Function, HirDefDB, Module, Node, Parameter,
+    ScopeDef, Variable,
 };
 
 struct Scope {
@@ -50,7 +50,8 @@ impl<'a> RecDeclarations<'a> {
     }
 
     /// The names of the named blocks around the declaration that `next` returned last, the
-    /// outermost first, and `name`: `outer.inner.name`. Without a block it is `name`.
+    /// outermost first, and `name`: `outer.inner.name`. Without a block it is `name`. For a
+    /// parameter of an analog function the function is the outermost: `f.name`.
     pub fn to_block_path(&self, name: &Name) -> SmolStr {
         let blocks = self.stack.iter().filter_map(|scope| scope.def.as_ref());
         blocks.flat_map(|(block, _)| [block.deref(), "."]).chain(once(name.deref())).collect()
@@ -72,6 +73,13 @@ impl Iterator for RecDeclarations<'_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
+            // Of an analog function the parameters alone are declarations of the module
+            // ("analog_block_item_declaration ::= { attribute_instance }
+            // parameter_declaration ;", Verilog-AMS 2023, Syntax 4-5): such a parameter is
+            // a value of the instance, as that of a named block is. The arguments and
+            // the variables of the function are of its calls.
+            let is_function = |scope: &Scope| matches!(scope.def, Some((_, ScopeDef::Function(_))));
+            let in_function = self.stack.iter().any(is_function);
             let scope = self.stack.last_mut()?;
             if let Some((name, &item)) = scope.iter.next() {
                 let def = match item {
@@ -86,10 +94,18 @@ impl Iterator for RecDeclarations<'_> {
                         }
                         continue;
                     }
+                    ScopeDefItem::FunctionId(id) => {
+                        let def_map = self.db.function_def_map(id);
+                        let entry = def_map.entry();
+                        let def = ScopeDef::Function(Function { id });
+                        self.stack.push(Scope::new(def_map, entry, Some((name.clone(), def))));
+                        continue;
+                    }
+                    ScopeDefItem::ParamId(id) => ScopeDef::Parameter(Parameter { id }),
+                    _ if in_function => continue,
                     ScopeDefItem::ModuleId(id) => ScopeDef::ModuleInstance(Module { id }),
                     ScopeDefItem::NodeId(id) => ScopeDef::Node(Node { id }),
                     ScopeDefItem::VarId(id) => ScopeDef::Variable(Variable { id }),
-                    ScopeDefItem::ParamId(id) => ScopeDef::Parameter(Parameter { id }),
                     ScopeDefItem::AliasParamId(id) => {
                         ScopeDef::AliasParameter(AliasParameter { id })
                     }

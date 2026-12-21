@@ -1,0 +1,32 @@
+// A parameter that is declared in an analog function, in a file with an instantiation:
+// the errors are reported at their places in the file. Nothing gives such a parameter a
+// value from outside: an instantiation that names it names no parameter of the module.
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 1.0;
+    analog function real f;
+        input x;
+        real x;
+        parameter real k = 3.0 * g;
+        parameter real bad = x + g; // error: constant expressions must not contain variable references
+        f = (k + bad) * x;
+    endfunction
+    analog I(p, n) <+ f(2.0) * V(p, n);
+endmodule
+
+module top(p, n);
+    inout p, n;
+    electrical p, n;
+    analog function real ft;
+        input x;
+        real x;
+        parameter real kt = 2.0 * x; // error: constant expressions must not contain variable references
+        ft = kt * x;
+    endfunction
+    leaf #(.k(5.0)) x1(p, n); // error: module 'leaf' has no parameter named 'k' (instance 'x1')
+    leaf #(.g(2.0)) x2(p, n);
+    analog I(p, n) <+ ft(1.0) * V(p, n);
+endmodule

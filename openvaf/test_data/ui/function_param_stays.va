@@ -1,0 +1,30 @@
+// A parameter that is declared in an analog function: what was an error before stays that
+// error. The parameter is known in its function alone: no path leads into a function
+// ("Inside any module, each module instance and named begin-end block define a new branch
+// of the hierarchy.", Verilog-AMS 2023, 6.7). And a value reads the parameters that are
+// declared in front of it, in its function and in the module, itself or through a function.
+`include "disciplines.vams"
+
+module m(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real q = f(2.0); // error: definition of 'q' references parameter 'k' defined afterwards
+    localparam real lq = f(2.0); // error: definition of 'lq' references parameter 'k' defined afterwards
+    parameter real r = 1.0 from [0.0:f(2.0)]; // error: definition of 'r' references parameter 'k' defined afterwards
+    analog function real f;
+        input x;
+        real x;
+        parameter real a = k + 1.0; // error: definition of 'a' references parameter 'k' defined afterwards
+        parameter real k = 3.0;
+        parameter real b = 2.0 * g; // error: definition of 'b' references parameter 'g' defined afterwards
+        parameter real c = $temperature; // error: '$temperature' is not allowed in constants
+        f = (k + a + b + c) * x;
+    endfunction
+    parameter real g = 4.0;
+    real y;
+    analog begin
+        y = f.k; // error: expected a scope but found function 'f'
+        y = y + k; // error: 'k' was not found in the current scope
+        I(p, n) <+ (f(2.0) + q + lq + r + y) * V(p, n);
+    end
+endmodule

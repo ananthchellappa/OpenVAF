@@ -28,6 +28,7 @@ mod events;
 mod expressions;
 mod first_value;
 mod flow_probe;
+mod function_params;
 mod functions;
 mod genvar;
 mod ground;
@@ -3126,6 +3127,14 @@ harness! {
         Test::new("first_value_many", &first_value::many),
         Test::new("first_value_instances", &first_value::instances),
         Test::new("first_value_controls", &first_value::controls),
-        Test::new("first_value_refused", &first_value::refused)
+        Test::new("first_value_refused", &first_value::refused),
+        Test::new("function_params_values", &function_params::values),
+        Test::new("function_params_scope", &function_params::scope),
+        Test::new("function_params_called_from", &function_params::called_from),
+        Test::new("function_params_many", &function_params::many),
+        Test::new("function_params_instances", &function_params::instances),
+        Test::new("function_params_out_of_range", &function_params::out_of_range),
+        Test::new("function_params_refused", &function_params::refused),
+        Test::new("function_params_controls", &function_params::controls)
     ]
 }
