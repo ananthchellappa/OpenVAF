@@ -32,7 +32,7 @@ use crate::builtin::{
 use crate::db::{Alias, HirTyDB};
 use crate::diagnostics::{ArrayTypeMismatch, SignatureMismatch, TypeMismatch};
 use crate::inference::fmt_parser::parse_fmt_spec;
-use crate::lower::{nets_access, BranchTy, DisciplineAccess};
+use crate::lower::{nets_access, BranchTy, DisciplineAccess, DisciplineTy};
 use crate::table_model::{
     NoiseTableError, TableColumn, TableControl, TableDim, TableLayout, TableModel, TableModelError,
     TableSource,
@@ -2581,6 +2581,10 @@ impl Ctx<'_> {
 
             ResolvedPath::PotentialAttribute { branch, ref name } => {
                 BranchTy::potential_attr(self.db, branch, name)?
+            }
+
+            ResolvedPath::NatureAttribute(node, ref slot, ref name) => {
+                DisciplineTy::attr(self.db, self.db.node_discipline(node)?, slot, name)
             }
 
             ResolvedPath::ScopeDefItem(def) => return Some(def),

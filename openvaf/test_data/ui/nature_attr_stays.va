@@ -1,0 +1,45 @@
+// What is no reference to an attribute of the nature of a net (Verilog-AMS 2023, 5.5.3:
+// "nature_attribute_reference ::= net_identifier . potential_or_flow .
+// nature_attribute_identifier") and stays the path that it was: only a net of the module in
+// front, by its name, makes a path such a reference. In an analog function a net of the
+// module is not visible.
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    electrical q;
+    analog begin
+        I(p, n) <+ V(p, n);
+        I(q, n) <+ V(q, n);
+    end
+endmodule
+
+module stays(p, n, a);
+    inout p, n, a;
+    electrical p, n, a;
+    parameter real g = 1.0;
+    real v;
+    real x;
+    leaf x1(p, n);
+    analog function real f;
+        input y;
+        real y;
+        f = a.potential.abstol * y; // error: 'a' was not found in the current scope
+    endfunction
+    analog begin : blk
+        v = 1.0;
+        x = x1.potential.abstol; // error: 'potential' was not found in 'x1'
+        x = blk.potential.abstol; // error: 'potential' was not found in 'blk'
+        x = stays.potential.abstol; // error: 'potential' was not found in 'stays'
+        x = electrical.potential.abstol; // error: expected a scope but found discipline 'electrical'
+        x = Voltage.abstol; // error: expected a scope but found nature 'Voltage'
+        x = stays.a.potential.abstol; // error: expected a scope but found node 'a'
+        x = $root.stays.a.potential.abstol; // error: expected a scope but found node 'a'
+        x = x1.q.potential.abstol; // error: expected a scope but found node 'q'
+        x = g.potential.abstol; // error: expected a scope but found parameter 'g'
+        x = v.potential.abstol; // error: expected a scope but found variable 'v'
+        x = zz.potential.abstol; // error: 'zz' was not found in the current scope
+        I(p, n) <+ (x + f(1.0)) * V(p, n);
+    end
+endmodule

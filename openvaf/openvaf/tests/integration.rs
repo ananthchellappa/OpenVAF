@@ -45,6 +45,7 @@ mod local_params;
 mod loops;
 mod math;
 mod mock_sim;
+mod nature_attrs;
 mod natures;
 mod networks;
 mod noise;
@@ -3135,6 +3136,13 @@ harness! {
         Test::new("function_params_instances", &function_params::instances),
         Test::new("function_params_out_of_range", &function_params::out_of_range),
         Test::new("function_params_refused", &function_params::refused),
-        Test::new("function_params_controls", &function_params::controls)
+        Test::new("function_params_controls", &function_params::controls),
+        Test::new("nature_attrs_values", &nature_attrs::values),
+        Test::new("nature_attrs_nets", &nature_attrs::nets),
+        Test::new("nature_attrs_places", &nature_attrs::places),
+        Test::new("nature_attrs_many", &nature_attrs::many),
+        Test::new("nature_attrs_instances", &nature_attrs::instances),
+        Test::new("nature_attrs_controls", &nature_attrs::controls),
+        Test::new("nature_attrs_refused", &nature_attrs::refused)
     ]
 }

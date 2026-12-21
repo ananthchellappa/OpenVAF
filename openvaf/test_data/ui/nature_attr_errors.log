@@ -1,0 +1,108 @@
+error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   --> /nature_attr_errors.va:54:13
+   |
+54 |         x = a.potential.access; // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   |             ^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   --> /nature_attr_errors.va:55:13
+   |
+55 |         x = a.flow.access; // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   |             ^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'idt_nature' of the nature of a net cannot be read: its value is no constant expression
+   --> /nature_attr_errors.va:56:13
+   |
+56 |         x = a.potential.idt_nature; // error: the attribute 'idt_nature' of the nature of a net cannot be read: its value is no constant expression
+   |             ^^^^^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'ddt_nature' of the nature of a net cannot be read: its value is no constant expression
+   --> /nature_attr_errors.va:57:13
+   |
+57 |         x = c.potential.ddt_nature; // error: the attribute 'ddt_nature' of the nature of a net cannot be read: its value is no constant expression
+   |             ^^^^^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   --> /nature_attr_errors.va:58:13
+   |
+58 |         x = d.potential.access; // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   |             ^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: 'nosuch' was not found in 'Voltage'
+   --> /nature_attr_errors.va:59:13
+   |
+59 |         x = a.potential.nosuch; // error: 'nosuch' was not found in 'Voltage'
+   |             ^^^^^^^^^^^^^^^^^^ not found
+
+error: 'ddt_nature' was not found in 'Current'
+   --> /nature_attr_errors.va:60:13
+   |
+60 |         x = a.flow.ddt_nature; // error: 'ddt_nature' was not found in 'Current'
+   |             ^^^^^^^^^^^^^^^^^ not found
+
+error: 'nosuch' was not found in 'Derived'
+   --> /nature_attr_errors.va:61:13
+   |
+61 |         x = d.potential.nosuch; // error: 'nosuch' was not found in 'Derived'
+   |             ^^^^^^^^^^^^^^^^^^ not found
+
+error: 'scale' was not found in 'One'
+   --> /nature_attr_errors.va:62:13
+   |
+62 |         x = d.flow.scale; // error: 'scale' was not found in 'One'
+   |             ^^^^^^^^^^^^ not found
+
+error: 'flow' was not found in 'potonly_d'
+   --> /nature_attr_errors.va:63:13
+   |
+63 |         x = v.flow.abstol; // error: 'flow' was not found in 'potonly_d'
+   |             ^^^^^^^^^^^^^ not found
+
+error: 'flow' was not found in 'charge_d'
+   --> /nature_attr_errors.va:64:13
+   |
+64 |         x = c.flow.abstol; // error: 'flow' was not found in 'charge_d'
+   |             ^^^^^^^^^^^^^ not found
+
+error: the attribute 'abstol' of the nature of a net cannot be read: an override or a parent nature in a discipline is not supported
+   --> /nature_attr_errors.va:65:13
+   |
+65 |         x = o.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: an override or a parent nature in a discipline is not supported
+   |             ^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'abstol' of the nature of a net cannot be read: an override or a parent nature in a discipline is not supported
+   --> /nature_attr_errors.va:66:13
+   |
+66 |         x = o.potential.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: an override or a parent nature in a discipline is not supported
+   |             ^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found node 'b[0]'
+   --> /nature_attr_errors.va:67:13
+   |
+67 |         x = b[0].potential.abstol; // error: expected a scope but found node 'b[0]'
+   |             ^^^^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found branch 'br'
+   --> /nature_attr_errors.va:68:13
+   |
+68 |         x = br.potential.abstol; // error: expected a scope but found branch 'br'
+   |             ^^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found node 'a'
+   --> /nature_attr_errors.va:69:13
+   |
+69 |         x = a.potential.abstol.x; // error: expected a scope but found node 'a'
+   |             ^^^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found node 'a'
+   --> /nature_attr_errors.va:70:13
+   |
+70 |         x = a.potential; // error: expected a scope but found node 'a'
+   |             ^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found node 'a'
+   --> /nature_attr_errors.va:71:13
+   |
+71 |         x = a.voltage.abstol; // error: expected a scope but found node 'a'
+   |             ^^^^^^^^^^^^^^^^ failed to resolve path
+

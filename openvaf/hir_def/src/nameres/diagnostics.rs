@@ -38,6 +38,11 @@ pub enum PathResolveError {
     // An index that the array of instances `array` has no element for: `elements` says
     // which ones it has
     NoElement { name: Name, array: Name, elements: String },
+    // "This syntax shall not be used for the access, ddt_nature, or idt_nature attributes of
+    // a nature, nor any other attribute whose value is not a constant expression."
+    // (Verilog-AMS 2023, 5.5.3) `why` says that it is such an attribute, or that a
+    // discipline overrides the attribute (3.6.2), which is not supported.
+    NatureAttrNotRead { name: Name, why: &'static str },
 }
 
 impl_display! {
@@ -53,6 +58,7 @@ impl_display! {
         PathResolveError::DetectionOfInstance {function, instance} => "the argument of {} leads into the instance '{}': the function says how the module itself was instantiated", function, instance;
         PathResolveError::ArrayOfInstances {name, element} => "'{}' is an array of instances: a path names one of them ('{}')", name, element;
         PathResolveError::NoElement {name, array, elements} => "'{}' is no element of the array of instances '{}', {}", name, array, elements;
+        PathResolveError::NatureAttrNotRead {name, why} => "the attribute '{}' of the nature of a net cannot be read: {}", name, why;
     }
 }
 
@@ -66,6 +72,7 @@ impl PathResolveError {
             | PathResolveError::ExpectedNatureAttributeIdent { .. } => {
                 "failed to resolve path".to_owned()
             }
+            PathResolveError::NatureAttrNotRead { .. } => "failed to resolve path".to_owned(),
             PathResolveError::ExpectedItemKind { expected, .. } => format!("expected {}", expected),
             PathResolveError::OtherModule { .. } => "not an instance".to_owned(),
             PathResolveError::NotReached { .. } => {

@@ -1,0 +1,19 @@
+// An attribute of the nature of a net as a value (`a.potential.abstol`, Verilog-AMS 2023,
+// 5.5.3), in a file with an instantiation: the errors are reported at their places in the
+// file as it is written.
+`include "disciplines.vams"
+
+module leaf(p, n, a);
+    inout p, n, a;
+    electrical p, n;
+    voltage a;
+    parameter real g = a.flow.abstol; // error: 'flow' was not found in 'voltage'
+    analog I(p, n) <+ g * V(p, n);
+endmodule
+
+module top(p, n, a);
+    inout p, n, a;
+    electrical p, n, a;
+    leaf x1(p, n, a);
+    analog I(p, n) <+ a.potential.access * V(p, n); // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+endmodule

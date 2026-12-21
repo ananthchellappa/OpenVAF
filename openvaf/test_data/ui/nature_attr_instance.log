@@ -1,0 +1,12 @@
+error: 'flow' was not found in 'voltage'
+   --> /nature_attr_instance.va:10:24
+   |
+10 |     parameter real g = a.flow.abstol; // error: 'flow' was not found in 'voltage'
+   |                        ^^^^^^^^^^^^^ not found
+
+error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   --> /nature_attr_instance.va:18:23
+   |
+18 |     analog I(p, n) <+ a.potential.access * V(p, n); // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   |                       ^^^^^^^^^^^^^^^^^^ failed to resolve path
+

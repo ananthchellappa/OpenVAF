@@ -4,7 +4,7 @@ use hir_def::nameres::diagnostics::PathResolveError;
 use hir_def::nameres::DefMap;
 pub use hir_def::DisciplineSlot;
 use hir_def::{
-    BranchId, DisciplineId, Domain, Intern, Lookup, NatureAttrId, NatureAttrLoc, NatureId,
+    BranchId, DisciplineId, Domain, Expr, Intern, Lookup, NatureAttrId, NatureAttrLoc, NatureId,
     NatureRef, NatureRefKind, NodeId,
 };
 use syntax::name::{kw, Name};
@@ -261,6 +261,45 @@ impl DisciplineTy {
             DisciplineSlot::Potential => self.potential,
             DisciplineSlot::Flow => self.flow,
         }
+    }
+
+    /// The attribute `name` of the nature of the potential of `discipline`, or of that of
+    /// its flow (`slot`), as a net of the discipline has it (`a.potential.abstol`,
+    /// Verilog-AMS 2023, 5.5.3): a constant of the nature, or of one that it derives from.
+    /// "This syntax shall not be used for the access, ddt_nature, or idt_nature attributes
+    /// of a nature, nor any other attribute whose value is not a constant expression."
+    ///
+    /// Not supported, and an error: an attribute that the discipline overrides
+    /// (`flow.abstol = 10u;`, 3.6.2), and one of a nature that derives from the nature of a
+    /// discipline (`nature n : d.flow`), where the value of the nature would be the wrong
+    /// one; a value with a function or a name in it; and a net of a discipline without a
+    /// potential, whose port in an instance could not keep its discipline (see
+    /// `render_instance_content` of the flattening).
+    pub fn attr(
+        db: &dyn HirTyDB,
+        discipline: DisciplineId,
+        slot: &Name,
+        name: &Name,
+    ) -> Result<NatureAttrId, PathResolveError> {
+        let data = db.discipline_data(discipline);
+        let info = db.discipline_info(discipline);
+        let kind = if *slot == kw::flow { DisciplineSlot::Flow } else { DisciplineSlot::Potential };
+        let (Some(nature), Some(_)) = (info.slot(kind), info.potential) else {
+            let name = if info.flow.is_none() { slot.clone() } else { kw::potential };
+            return Err(PathResolveError::NotFoundIn { name, scope: data.name.clone() });
+        };
+        let attr = NatureTy::lookup_attr(db, nature, name)?;
+        let chain = std::iter::successors(Some(NatureKey::Decl(nature)), |key| parent_of(db, *key));
+        let over = data.attrs.iter().any(|it| it.kind.slot() == Some(kind) && &it.name == name)
+            || chain.take(64).any(|key| matches!(key, NatureKey::Slot(..)));
+        let body = db.body(attr.into());
+        let calls = body.exprs.iter().any(|it| matches!(it, Expr::Call { .. } | Expr::Path { .. }));
+        let why = match db.nature_attr_ty(attr).filter(|_| !calls) {
+            None => "its value is no constant expression",
+            Some(_) if over => "an override or a parent nature in a discipline is not supported",
+            Some(_) => return Ok(attr),
+        };
+        Err(PathResolveError::NatureAttrNotRead { name: name.clone(), why })
     }
 
     pub fn is_natureless(&self) -> bool {

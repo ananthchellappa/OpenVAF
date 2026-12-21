@@ -103,7 +103,7 @@ use hir_ty::db::HirTyDB;
 use hir_ty::lower::NatureKey;
 use hir_ty::DisciplineTy;
 use syntax::ast::ArgListOwner;
-use syntax::name::{AsName, Name};
+use syntax::name::{kw, AsName, Name};
 use syntax::sourcemap::SourceMap;
 use syntax::{ast, AstNode, ConstExprValue, Parse, SourceFile, SyntaxKind, TextRange, TextSize};
 use tokens::lexer::{LiteralKind, TokenKind};
@@ -3592,6 +3592,16 @@ impl ElabCtx<'_> {
             .filter_map(ast::PortFlow::cast)
             .filter_map(|flow| port_of_flow(&flow))
             .collect();
+        // The nets whose nature the module reads (`a.potential.abstol`, Verilog-AMS 2023,
+        // 5.5.3). The attribute is that of the discipline of the net, and a port is written
+        // as what it is connected to, which can be of another discipline: such a port is a
+        // net of the instance too, declared with its discipline and tied to its net.
+        let nature = |path: ast::Path| match &hir_def::Path::resolve(path)?.segments[..] {
+            [net, slot, _] if *slot == kw::potential || *slot == kw::flow => Some(net.clone()),
+            _ => None,
+        };
+        let paths = target_ast.syntax().descendants().filter_map(ast::Path::cast);
+        let natures: HashSet<Name> = paths.filter_map(nature).collect();
         // The bits of a bus port whose flow it reads (`I(<d[1]>)`), by the name of the
         // bus: `None` for all of them, where an index is no integer literal and has its
         // value where the body is lowered
@@ -3752,12 +3762,13 @@ impl ElabCtx<'_> {
             // that ties it to what it is connected to leads into the instance and has a
             // name: its flow is the flow into the port.
             let read = flow_ports.contains(&*node.name);
+            let nature = natures.contains(&node.name);
             let bound = match port_binding.get(&node.name) {
                 Some(PortBinding::Scalar(text)) => {
                     let own = ground
                         .clone()
                         .or_else(|| self.port_net(own_nets, &node.name, node))
-                        .or_else(|| self.potential_of(node).filter(|_| read));
+                        .or_else(|| self.potential_of(node).filter(|_| read || nature));
                     match own {
                         Some([discipline, access]) => {
                             let net = ident(&format!("{prefix}{}", node.name));
@@ -3838,11 +3849,12 @@ impl ElabCtx<'_> {
                     None => true,
                 })
             };
+            let read_or_nature = read.is_some() || natures.contains(&bus.base_name);
             let own = ground
                 .clone()
                 .or_else(|| first.and_then(|node| self.port_net(own_nets, &bus.base_name, node)))
                 .or_else(|| {
-                    first.and_then(|node| self.potential_of(node)).filter(|_| read.is_some())
+                    first.and_then(|node| self.potential_of(node)).filter(|_| read_or_nature)
                 });
             // The terminals of vector branches that are this port, or a part of it (see
             // `vector_terminals`). In place: the part of one bus that the nets of the
@@ -3906,6 +3918,10 @@ impl ElabCtx<'_> {
                 let net = ident(&format!("{prefix}{}", bus.base_name));
                 self.claim(&target, prefix, &bus.base_name, "bus");
                 self.port_nets.push(format!("{discipline} [{}:{}] {net};", bus.msb, bus.lsb));
+                // the name of the bus by itself, where the nature of the bus is read
+                if natures.contains(&bus.base_name) {
+                    scope.subst.insert(bus.base_name.to_string(), net.clone());
+                }
                 if ground.is_some() {
                     self.port_nets.push(format!("ground [{}:{}] {net};", bus.msb, bus.lsb));
                 }

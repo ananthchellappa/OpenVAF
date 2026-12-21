@@ -14,7 +14,7 @@ use syntax::{AstNode, Parse, SourceFile, TextRange};
 use self::diagnostics::DefDiagnostic;
 use crate::builtin::{insert_builtin_scope, BuiltIn, ParamSysFun};
 use crate::db::HirDefDB;
-use crate::item_tree::{bus_bit_name, ArrayDims, ModuleItem};
+use crate::item_tree::{bus_bit_name, parse_bus_bit_name, ArrayDims, ModuleItem};
 use crate::nameres::diagnostics::PathResolveError;
 use crate::{
     AliasParamId, BlockId, BranchId, DisciplineId, FunctionArgId, FunctionId, GenvarId,
@@ -579,9 +579,19 @@ impl DefMap {
         let start = scope;
 
         let name = &path[0];
+        // "nature_attribute_reference ::= net_identifier . potential_or_flow .
+        // nature_attribute_identifier" (Verilog-AMS 2023, A.8.9): the attribute of the nature
+        // of the potential of a net, or of that of its flow (`a.potential.abstol`, 5.5.3)
+        let attribute = path.len() == 3 && (path[1] == kw::potential || path[1] == kw::flow);
 
         let decl = loop {
-            if let Some(decl) = current_map.scopes[scope].declarations.get(name) {
+            let declarations = &current_map.scopes[scope].declarations;
+            // A bus by its name is one of its bits there: they have one discipline. What
+            // declares the name in a scope further in is found first.
+            let bus = |bit: &&Name| parse_bus_bit_name(bit).is_some_and(|it| &it.0 == name);
+            let net = |bit: &&Name| matches!(declarations[*bit], ScopeDefItem::NodeId(_));
+            let bit = || attribute.then(|| declarations.keys().find(|bit| bus(bit) && net(bit)))?;
+            if let Some(decl) = declarations.get(name).or_else(|| Some(&declarations[bit()?])) {
                 break *decl;
             }
 
@@ -626,6 +636,10 @@ impl DefMap {
 
         let mut instance = None;
         scope = match decl {
+            // a net by its name, or a bus: an element of a bus is no net_identifier
+            ScopeDefItem::NodeId(node) if attribute && parse_bus_bit_name(name).is_none() => {
+                return Ok(ResolvedPath::NatureAttribute(node, path[1].clone(), path[2].clone()));
+            }
             // "The complete path name to any object starts at a top-level module. This path
             // name can be used from any level in the description." (Verilog-AMS 2023, 6.7)
             // A compiled module is the top of what it has: another module of the file is
@@ -932,6 +946,7 @@ fn array_of_instances(
 pub enum ResolvedPath {
     FlowAttriubte { branch: BranchId, name: Name },
     PotentialAttribute { branch: BranchId, name: Name },
+    NatureAttribute(NodeId, Name, Name),
     ScopeDefItem(ScopeDefItem),
 }
 
@@ -939,6 +954,7 @@ impl_display! {
     match ResolvedPath{
         ResolvedPath::FlowAttriubte{..}  => "nature attribute";
         ResolvedPath::PotentialAttribute{..} => "nature attribute";
+        ResolvedPath::NatureAttribute(..) => "nature attribute";
         ResolvedPath::ScopeDefItem(item) => "{}", item.item_kind();
     }
 }

@@ -1,0 +1,72 @@
+error: 'potential' was not found in 'x1'
+   --> /nature_attr_stays.va:32:13
+   |
+32 |         x = x1.potential.abstol; // error: 'potential' was not found in 'x1'
+   |             ^^^^^^^^^^^^^^^^^^^ not found
+
+error: 'potential' was not found in 'blk'
+   --> /nature_attr_stays.va:33:13
+   |
+33 |         x = blk.potential.abstol; // error: 'potential' was not found in 'blk'
+   |             ^^^^^^^^^^^^^^^^^^^^ not found
+
+error: 'potential' was not found in 'stays'
+   --> /nature_attr_stays.va:34:13
+   |
+34 |         x = stays.potential.abstol; // error: 'potential' was not found in 'stays'
+   |             ^^^^^^^^^^^^^^^^^^^^^^ not found
+
+error: expected a scope but found discipline 'electrical'
+   --> /nature_attr_stays.va:35:13
+   |
+35 |         x = electrical.potential.abstol; // error: expected a scope but found discipline 'electrical'
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found nature 'Voltage'
+   --> /nature_attr_stays.va:36:13
+   |
+36 |         x = Voltage.abstol; // error: expected a scope but found nature 'Voltage'
+   |             ^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found node 'a'
+   --> /nature_attr_stays.va:37:13
+   |
+37 |         x = stays.a.potential.abstol; // error: expected a scope but found node 'a'
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found node 'a'
+   --> /nature_attr_stays.va:38:13
+   |
+38 |         x = $root.stays.a.potential.abstol; // error: expected a scope but found node 'a'
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found node 'q'
+   --> /nature_attr_stays.va:39:13
+   |
+39 |         x = x1.q.potential.abstol; // error: expected a scope but found node 'q'
+   |             ^^^^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found parameter 'g'
+   --> /nature_attr_stays.va:40:13
+   |
+40 |         x = g.potential.abstol; // error: expected a scope but found parameter 'g'
+   |             ^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: expected a scope but found variable 'v'
+   --> /nature_attr_stays.va:41:13
+   |
+41 |         x = v.potential.abstol; // error: expected a scope but found variable 'v'
+   |             ^^^^^^^^^^^^^^^^^^ failed to resolve path
+
+error: 'zz' was not found in the current scope
+   --> /nature_attr_stays.va:42:13
+   |
+42 |         x = zz.potential.abstol; // error: 'zz' was not found in the current scope
+   |             ^^^^^^^^^^^^^^^^^^^ not found
+
+error: 'a' was not found in the current scope
+   --> /nature_attr_stays.va:28:13
+   |
+28 |         f = a.potential.abstol * y; // error: 'a' was not found in the current scope
+   |             ^^^^^^^^^^^^^^^^^^ not found
+

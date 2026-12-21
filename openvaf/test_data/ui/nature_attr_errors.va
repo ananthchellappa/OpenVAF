@@ -1,0 +1,74 @@
+// An attribute of the nature of a net as a value (`a.potential.abstol`, Verilog-AMS 2023,
+// 5.5.3: "nature_attribute_reference ::= net_identifier . potential_or_flow .
+// nature_attribute_identifier"): what is refused, each with one error at its place.
+`include "disciplines.vams"
+
+nature Tiny
+    units = "t";
+    access = Vt;
+    abstol = 1e-30;
+    scale = 2.5;
+endnature
+
+nature Derived : Tiny
+    extra = 7;
+endnature
+
+nature One
+    units = "o";
+    access = Fo;
+    abstol = 1;
+endnature
+
+discipline der_d
+    potential Derived;
+    flow One;
+enddiscipline
+
+discipline ovr_d
+    potential Tiny;
+    flow One;
+    flow.abstol = 10u;
+    potential.abstol = 1e-25;
+enddiscipline
+
+discipline potonly_d
+    potential Tiny;
+enddiscipline
+
+discipline charge_d
+    potential Charge;
+enddiscipline
+
+module errors(p, n, a, d, o, v, c);
+    inout p, n, a, d, o, v, c;
+    electrical p, n, a;
+    der_d d;
+    ovr_d o;
+    potonly_d v;
+    charge_d c;
+    electrical [0:1] b;
+    branch (p, n) br;
+    real x;
+    analog begin
+        x = a.potential.access; // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+        x = a.flow.access; // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+        x = a.potential.idt_nature; // error: the attribute 'idt_nature' of the nature of a net cannot be read: its value is no constant expression
+        x = c.potential.ddt_nature; // error: the attribute 'ddt_nature' of the nature of a net cannot be read: its value is no constant expression
+        x = d.potential.access; // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+        x = a.potential.nosuch; // error: 'nosuch' was not found in 'Voltage'
+        x = a.flow.ddt_nature; // error: 'ddt_nature' was not found in 'Current'
+        x = d.potential.nosuch; // error: 'nosuch' was not found in 'Derived'
+        x = d.flow.scale; // error: 'scale' was not found in 'One'
+        x = v.flow.abstol; // error: 'flow' was not found in 'potonly_d'
+        x = c.flow.abstol; // error: 'flow' was not found in 'charge_d'
+        x = o.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: an override or a parent nature in a discipline is not supported
+        x = o.potential.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: an override or a parent nature in a discipline is not supported
+        x = b[0].potential.abstol; // error: expected a scope but found node 'b[0]'
+        x = br.potential.abstol; // error: expected a scope but found branch 'br'
+        x = a.potential.abstol.x; // error: expected a scope but found node 'a'
+        x = a.potential; // error: expected a scope but found node 'a'
+        x = a.voltage.abstol; // error: expected a scope but found node 'a'
+        I(p, n) <+ x * V(p, n);
+    end
+endmodule
