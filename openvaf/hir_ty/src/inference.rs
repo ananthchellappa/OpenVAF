@@ -820,10 +820,14 @@ impl Ctx<'_> {
                 (dst, Type::Real)
             }
             _ => {
-                // the access of a branch whose declaration was refused: that is the error
+                // the access of a branch whose declaration was refused: that is the error,
+                // as is what the syntax check has said of an argument that is none
+                // (`I($root)`)
                 let mut refused = false;
-                self.body.exprs[expr]
-                    .walk_child_exprs(|arg| refused |= self.refused_uses.contains(&arg));
+                self.body.exprs[expr].walk_child_exprs(|arg| {
+                    refused |= self.refused_uses.contains(&arg)
+                        || matches!(self.body.exprs[arg], Expr::Missing)
+                });
                 if !refused {
                     self.result.diagnostics.push(InferenceDiagnostic::InvalidAssignDst {
                         e: expr,

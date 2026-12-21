@@ -1,0 +1,25 @@
+// "hierarchical_identifier ::= [ $root . ] { identifier [ [ constant_expression ] ] . } identifier"
+// (Verilog-AMS 2023, Syntax 6-9): $root stands in front of the first name of a path. Behind a
+// name, or behind another $root, it is an error at its place. (Before, a $root that was the
+// second name of a path was read without what stands in front of it: `zz.$root.g` was `g`.)
+`include "disciplines.vams"
+
+module m(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 4.0;
+    parameter real q = zz.$root.g; // error: $root is only allowed as a prefix
+    analog begin
+        I(p, n) <+ m.$root.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ zz.$root.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ g.$root.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ $root.$root.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ $root.$root.m.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ zz.$root.m.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ aa.bb.$root.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ $root.m.$root.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ g * V(zz.$root.p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ ($param_given(zz.$root.g) ? 1.0 : 2.0) * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ m.$root * V(p, n); // error: $root is only allowed as a prefix
+    end
+endmodule

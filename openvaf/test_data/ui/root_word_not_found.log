@@ -1,0 +1,42 @@
+error: 'root' was not found in the current scope
+   --> /root_word_not_found.va:12:20
+   |
+12 |         I(p, n) <+ root.m.g * V(p, n); // error: 'root' was not found in the current scope
+   |                    ^^^^^^^^ not found
+
+error: 'root' was not found in 'm'
+   --> /root_word_not_found.va:13:20
+   |
+13 |         I(p, n) <+ m.root.g * V(p, n); // error: 'root' was not found in 'm'
+   |                    ^^^^^^^^ not found
+
+error: 'zz' was not found in the current scope
+   --> /root_word_not_found.va:14:20
+   |
+14 |         I(p, n) <+ zz.root.g * V(p, n); // error: 'zz' was not found in the current scope
+   |                    ^^^^^^^^^ not found
+
+error: 'root' was not found in the current scope
+   --> /root_word_not_found.va:15:20
+   |
+15 |         I(p, n) <+ root * V(p, n); // error: 'root' was not found in the current scope
+   |                    ^^^^ not found
+
+error: 'root' was not found in the current scope
+   --> /root_word_not_found.va:16:20
+   |
+16 |         I(p, n) <+ root(1.0) * V(p, n); // error: 'root' was not found in the current scope
+   |                    ^^^^^^^^^ not found
+
+error: 'root' was not found in the current scope
+   --> /root_word_not_found.va:17:26
+   |
+17 |         I(p, n) <+ g * V(root, n); // error: 'root' was not found in the current scope
+   |                          ^^^^ not found
+
+error: 'root' was not found in 'm'
+   --> /root_word_not_found.va:18:29
+   |
+18 |         I(p, n) <+ g * V(p, m.root); // error: 'root' was not found in 'm'
+   |                             ^^^^^^ not found
+

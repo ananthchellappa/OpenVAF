@@ -1,0 +1,30 @@
+// `$root` that is no prefix and the word `root` that names nothing, in a file with an
+// instance: the errors of a file without one, at their places in the file. (Before, the
+// compiler ended without a message at the first `$root` that stands alone, and
+// `root.top.x1.g` was an error at a line of the text that the compiler makes.)
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 3.0;
+    analog begin
+        I(p, n) <+ $root * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ zz.$root.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ root.leaf.g * V(p, n); // error: 'root' was not found in the current scope
+        I(p, n) <+ leaf.root.g * V(p, n); // error: 'root' was not found in 'leaf'
+    end
+endmodule
+
+module top(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 4.0;
+    leaf x1(p, n);
+    analog begin
+        I(p, n) <+ $root * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ x1.$root.g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ root.top.x1.g * V(p, n); // error: 'root' was not found in the current scope
+        I(p, n) <+ x1.root.g * V(p, n); // error: 'root' was not found in 'x1'
+    end
+endmodule

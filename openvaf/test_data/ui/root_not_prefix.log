@@ -1,0 +1,135 @@
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:10:24
+   |
+10 |     parameter real q = $root; // error: $root is only allowed as a prefix
+   |                        ^^^^^
+   |                        |   |
+   |                        |   .<identifier> might be missing here
+   |                        '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:11:36
+   |
+11 |     parameter real r = 1.0 from [0:$root]; // error: $root is only allowed as a prefix
+   |                                    ^^^^^
+   |                                    |   |
+   |                                    |   .<identifier> might be missing here
+   |                                    '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:12:14
+   |
+12 |     real y = $root; // error: $root is only allowed as a prefix
+   |              ^^^^^
+   |              |   |
+   |              |   .<identifier> might be missing here
+   |              '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:13:21
+   |
+13 |     real w[0:1] = '{$root, 1.0}; // error: $root is only allowed as a prefix
+   |                     ^^^^^
+   |                     |   |
+   |                     |   .<identifier> might be missing here
+   |                     '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:20:20
+   |
+20 |         I(p, n) <+ $root * V(p, n); // error: $root is only allowed as a prefix
+   |                    ^^^^^
+   |                    |   |
+   |                    |   .<identifier> might be missing here
+   |                    '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:21:22
+   |
+21 |         I(p, n) <+ f($root) * V(p, n); // error: $root is only allowed as a prefix
+   |                      ^^^^^
+   |                      |   |
+   |                      |   .<identifier> might be missing here
+   |                      '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:22:26
+   |
+22 |         I(p, n) <+ g * V($root); // error: $root is only allowed as a prefix
+   |                          ^^^^^
+   |                          |   |
+   |                          |   .<identifier> might be missing here
+   |                          '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:23:11
+   |
+23 |         I($root) <+ g * V(p, n); // error: $root is only allowed as a prefix
+   |           ^^^^^
+   |           |   |
+   |           |   .<identifier> might be missing here
+   |           '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:24:27
+   |
+24 |         I(p, n) <+ g * I(<$root>); // error: $root is only allowed as a prefix
+   |                           ^^^^^
+   |                           |   |
+   |                           |   .<identifier> might be missing here
+   |                           '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:25:34
+   |
+25 |         I(p, n) <+ ($param_given($root) ? 1.0 : 2.0) * V(p, n); // error: $root is only allowed as a prefix
+   |                                  ^^^^^
+   |                                  |   |
+   |                                  |   .<identifier> might be missing here
+   |                                  '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:26:37
+   |
+26 |         I(p, n) <+ ddx(g * V(p, n), $root); // error: $root is only allowed as a prefix
+   |                                     ^^^^^
+   |                                     |   |
+   |                                     |   .<identifier> might be missing here
+   |                                     '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:27:20
+   |
+27 |         I(p, n) <+ $root(1.0) * V(p, n); // error: $root is only allowed as a prefix
+   |                    ^^^^^
+   |                    |   |
+   |                    |   .<identifier> might be missing here
+   |                    '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:28:13
+   |
+28 |         if ($root) // error: $root is only allowed as a prefix
+   |             ^^^^^
+   |             |   |
+   |             |   .<identifier> might be missing here
+   |             '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:30:17
+   |
+30 |         @(cross($root)) // error: $root is only allowed as a prefix
+   |                 ^^^^^
+   |                 |   |
+   |                 |   .<identifier> might be missing here
+   |                 '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_not_prefix.va:32:23
+   |
+32 |         $strobe("%g", $root); // error: $root is only allowed as a prefix
+   |                       ^^^^^
+   |                       |   |
+   |                       |   .<identifier> might be missing here
+   |                       '$root' must be a prefix
+

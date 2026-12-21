@@ -1,0 +1,34 @@
+// "hierarchical_identifier ::= [ $root . ] { identifier [ [ constant_expression ] ] . } identifier"
+// (Verilog-AMS 2023, Syntax 6-9): $root is the front of a path and nothing else. Each $root
+// of this file stands alone: one error at its place. (Before, the compiler ended there.)
+`include "disciplines.vams"
+
+module m(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 4.0;
+    parameter real q = $root; // error: $root is only allowed as a prefix
+    parameter real r = 1.0 from [0:$root]; // error: $root is only allowed as a prefix
+    real y = $root; // error: $root is only allowed as a prefix
+    real w[0:1] = '{$root, 1.0}; // error: $root is only allowed as a prefix
+    analog function real f;
+        input x;
+        real x;
+        f = 2.0 * x;
+    endfunction
+    analog begin
+        I(p, n) <+ $root * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ f($root) * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ g * V($root); // error: $root is only allowed as a prefix
+        I($root) <+ g * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ g * I(<$root>); // error: $root is only allowed as a prefix
+        I(p, n) <+ ($param_given($root) ? 1.0 : 2.0) * V(p, n); // error: $root is only allowed as a prefix
+        I(p, n) <+ ddx(g * V(p, n), $root); // error: $root is only allowed as a prefix
+        I(p, n) <+ $root(1.0) * V(p, n); // error: $root is only allowed as a prefix
+        if ($root) // error: $root is only allowed as a prefix
+            I(p, n) <+ g * V(p, n);
+        @(cross($root)) // error: $root is only allowed as a prefix
+            ;
+        $strobe("%g", $root); // error: $root is only allowed as a prefix
+    end
+endmodule

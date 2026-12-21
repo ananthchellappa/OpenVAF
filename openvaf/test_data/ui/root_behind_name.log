@@ -1,0 +1,97 @@
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:11:27
+   |
+11 |     parameter real q = zz.$root.g; // error: $root is only allowed as a prefix
+   |                       -   ^^^^^ $root must be a prefix
+   |                       |    
+   |                       perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:13:22
+   |
+13 |         I(p, n) <+ m.$root.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -  ^^^^^ $root must be a prefix
+   |                   |   
+   |                   perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:14:23
+   |
+14 |         I(p, n) <+ zz.$root.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -   ^^^^^ $root must be a prefix
+   |                   |    
+   |                   perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:15:22
+   |
+15 |         I(p, n) <+ g.$root.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -  ^^^^^ $root must be a prefix
+   |                   |   
+   |                   perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:16:26
+   |
+16 |         I(p, n) <+ $root.$root.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -      ^^^^^ $root must be a prefix
+   |                   |       
+   |                   perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:17:26
+   |
+17 |         I(p, n) <+ $root.$root.m.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -      ^^^^^ $root must be a prefix
+   |                   |       
+   |                   perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:18:23
+   |
+18 |         I(p, n) <+ zz.$root.m.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -   ^^^^^ $root must be a prefix
+   |                   |    
+   |                   perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:19:26
+   |
+19 |         I(p, n) <+ aa.bb.$root.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -      ^^^^^ $root must be a prefix
+   |                   |       
+   |                   perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:20:28
+   |
+20 |         I(p, n) <+ $root.m.$root.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -        ^^^^^ $root must be a prefix
+   |                   |         
+   |                   perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:21:29
+   |
+21 |         I(p, n) <+ g * V(zz.$root.p, n); // error: $root is only allowed as a prefix
+   |                         -   ^^^^^ $root must be a prefix
+   |                         |    
+   |                         perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:22:37
+   |
+22 |         I(p, n) <+ ($param_given(zz.$root.g) ? 1.0 : 2.0) * V(p, n); // error: $root is only allowed as a prefix
+   |                                 -   ^^^^^ $root must be a prefix
+   |                                 |    
+   |                                 perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_behind_name.va:23:22
+   |
+23 |         I(p, n) <+ m.$root * V(p, n); // error: $root is only allowed as a prefix
+   |                      ^^^^^
+   |                      |   |
+   |                      |   .<identifier> might be missing here
+   |                      '$root' must be a prefix
+

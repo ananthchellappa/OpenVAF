@@ -1,0 +1,20 @@
+// `root` is no keyword (Verilog-AMS 2023, Table B.1 has no such word), so the bare word in a
+// path is a name: where nothing has that name it is the error of a name that is not found.
+// (Before, the word was `$root`: `root.m.g` was `$root.m.g`, `m.root.g` was `g`, and the word
+// alone ended the compiler.)
+`include "disciplines.vams"
+
+module m(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real g = 4.0;
+    analog begin
+        I(p, n) <+ root.m.g * V(p, n); // error: 'root' was not found in the current scope
+        I(p, n) <+ m.root.g * V(p, n); // error: 'root' was not found in 'm'
+        I(p, n) <+ zz.root.g * V(p, n); // error: 'zz' was not found in the current scope
+        I(p, n) <+ root * V(p, n); // error: 'root' was not found in the current scope
+        I(p, n) <+ root(1.0) * V(p, n); // error: 'root' was not found in the current scope
+        I(p, n) <+ g * V(root, n); // error: 'root' was not found in the current scope
+        I(p, n) <+ g * V(p, m.root); // error: 'root' was not found in 'm'
+    end
+endmodule

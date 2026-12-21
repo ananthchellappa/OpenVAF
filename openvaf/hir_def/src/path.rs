@@ -15,8 +15,21 @@ impl Path {
         Path { is_root_path: false, segments: vec![ident] }
     }
 
+    /// The path that `syntax` is. `$root` by itself is none, and a path with a `$root`
+    /// behind a name is none (`zz.$root.g` is not `g`): "hierarchical_identifier ::= [
+    /// $root . ] { identifier [ [ constant_expression ] ] . } identifier" (Verilog-AMS
+    /// 2023, Syntax 6-9). The syntax check reports both (`$root is only allowed as a
+    /// prefix`).
     pub fn resolve(syntax: ast::Path) -> Option<Path> {
-        let prefix = if let Some(qual) = syntax.qualifier() { Path::resolve(qual) } else { None };
+        let behind_name = syntax.qualifiers().any(|qual| qual.is_misplaced_root());
+        Path::resolve_names(syntax).filter(|path| !behind_name && !path.segments.is_empty())
+    }
+
+    /// The names of `syntax`. For `$root` by itself that is the path without a name, which
+    /// the names behind it are added to.
+    fn resolve_names(syntax: ast::Path) -> Option<Path> {
+        let prefix =
+            if let Some(qual) = syntax.qualifier() { Path::resolve_names(qual) } else { None };
 
         let segment = syntax.segment()?;
 

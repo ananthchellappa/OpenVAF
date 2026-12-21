@@ -1,0 +1,58 @@
+error: $root is only allowed as a prefix
+   --> /root_errors_instance.va:12:20
+   |
+12 |         I(p, n) <+ $root * V(p, n); // error: $root is only allowed as a prefix
+   |                    ^^^^^
+   |                    |   |
+   |                    |   .<identifier> might be missing here
+   |                    '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_errors_instance.va:13:23
+   |
+13 |         I(p, n) <+ zz.$root.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -   ^^^^^ $root must be a prefix
+   |                   |    
+   |                   perhaps you meant to place '$root' here
+
+error: $root is only allowed as a prefix
+   --> /root_errors_instance.va:25:20
+   |
+25 |         I(p, n) <+ $root * V(p, n); // error: $root is only allowed as a prefix
+   |                    ^^^^^
+   |                    |   |
+   |                    |   .<identifier> might be missing here
+   |                    '$root' must be a prefix
+
+error: $root is only allowed as a prefix
+   --> /root_errors_instance.va:26:23
+   |
+26 |         I(p, n) <+ x1.$root.g * V(p, n); // error: $root is only allowed as a prefix
+   |                   -   ^^^^^ $root must be a prefix
+   |                   |    
+   |                   perhaps you meant to place '$root' here
+
+error: 'root' was not found in the current scope
+   --> /root_errors_instance.va:14:20
+   |
+14 |         I(p, n) <+ root.leaf.g * V(p, n); // error: 'root' was not found in the current scope
+   |                    ^^^^^^^^^^^ not found
+
+error: 'root' was not found in 'leaf'
+   --> /root_errors_instance.va:15:20
+   |
+15 |         I(p, n) <+ leaf.root.g * V(p, n); // error: 'root' was not found in 'leaf'
+   |                    ^^^^^^^^^^^ not found
+
+error: 'root' was not found in the current scope
+   --> /root_errors_instance.va:27:20
+   |
+27 |         I(p, n) <+ root.top.x1.g * V(p, n); // error: 'root' was not found in the current scope
+   |                    ^^^^^^^^^^^^^ not found
+
+error: 'root' was not found in 'x1'
+   --> /root_errors_instance.va:28:20
+   |
+28 |         I(p, n) <+ x1.root.g * V(p, n); // error: 'root' was not found in 'x1'
+   |                    ^^^^^^^^^ not found
+

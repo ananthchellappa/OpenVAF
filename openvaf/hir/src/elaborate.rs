@@ -559,9 +559,10 @@ fn ident(name: &str) -> String {
 
 /// Whether the simple identifier `text` is a keyword of the language. "A Verilog-AMS HDL
 /// keyword preceded by an escape character is not interpreted as a keyword." (Verilog-AMS
-/// 2023, 2.8.2): a name can be that of a keyword, and the keyword is no name.
+/// 2023, 2.8.2): a name can be that of a keyword, and the keyword is no name. The word
+/// `root` is a name ([`tokens::keyword`]).
 fn is_keyword(text: &str) -> bool {
-    SyntaxKind::from_keyword(text).is_some()
+    tokens::keyword(text).is_some()
 }
 
 /// A piece of the source for the text of the flattened file, where other text follows it

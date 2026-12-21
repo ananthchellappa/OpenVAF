@@ -92,6 +92,16 @@ impl ast::Path {
             self.qualifier().is_none() && matches!(segment.kind, ast::PathSegmentKind::Name);
         is_valid.then_some(segment.syntax)
     }
+
+    /// Whether the last name of this path is a `$root` that the syntax check reports:
+    /// "hierarchical_identifier ::= [ $root . ] { identifier [ [ constant_expression ] ] . }
+    /// identifier" (Verilog-AMS 2023, Syntax 6-9), so `$root` stands in front of the first
+    /// name of a path. It is no name by itself (`$root`, `m.$root`), and it stands behind
+    /// no name and behind no other `$root` (`zz.$root.g`, `$root.$root.g`).
+    pub fn is_misplaced_root(&self) -> bool {
+        self.segment_kind() == Some(PathSegmentKind::Root)
+            && (self.parent_path().is_none() || self.qualifier().is_some())
+    }
 }
 #[derive(PartialEq, Eq, Debug, Clone)]
 pub struct PathSegment {

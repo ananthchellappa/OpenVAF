@@ -11,6 +11,13 @@ pub enum LexerErrorKind {
     UnexpectedToken,
 }
 
+/// The keyword that the simple identifier `ident` is, if it is one. `root` is none: "Verilog-AMS
+/// reserves the keywords listed in Table B.1." (Verilog-AMS 2023, Annex B), and the table has
+/// no such word. [`SyntaxKind::ROOT_KW`] is the token of `$root`, which the grammar names so.
+pub fn keyword(ident: &str) -> Option<SyntaxKind> {
+    SyntaxKind::from_keyword(ident).filter(|kind| *kind != SyntaxKind::ROOT_KW)
+}
+
 impl lexer::TokenKind {
     pub fn to_syntax(self, src: &str) -> (Option<parser::SyntaxKind>, Option<LexerErrorKind>) {
         let token = match self {
@@ -20,7 +27,7 @@ impl lexer::TokenKind {
                 return (Some(SyntaxKind::COMMENT), Some(LexerErrorKind::UnterminatedBlockComment))
             }
             Whitespace => SyntaxKind::WHITESPACE,
-            SimpleIdent => SyntaxKind::from_keyword(src).unwrap_or(SyntaxKind::IDENT),
+            SimpleIdent => keyword(src).unwrap_or(SyntaxKind::IDENT),
             EscapedIdent => SyntaxKind::IDENT,
             SystemCallIdent if src == "$root" => SyntaxKind::ROOT_KW,
             SystemCallIdent => SyntaxKind::SYSFUN,

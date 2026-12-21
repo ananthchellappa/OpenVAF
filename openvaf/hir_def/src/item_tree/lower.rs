@@ -704,8 +704,12 @@ impl Ctx {
         // tree. The parts of a bus among its terminals and the ranges behind its names
         // are not looked at then, and a port branch is not held against what it is
         // declared for, so that it is that one error (`branch (a, b) br[0:1][0:1];`,
-        // `branch (<a[0:1]>) pa;`).
-        let malformed = decl.syntax().descendants().any(|node| node.kind() == SyntaxKind::ERROR);
+        // `branch (<a[0:1]>) pa;`). The same holds where the syntax check has reported a
+        // `$root` that is no prefix in a terminal (`branch ($root, n) br;`).
+        let malformed = decl.syntax().descendants().any(|node| {
+            let root = ast::Path::cast(node.clone()).is_some_and(|it| it.is_misplaced_root());
+            node.kind() == SyntaxKind::ERROR || root
+        });
         // the terminals that are parts of a bus
         let mut parts = [None, None];
         // of two terminals of which one is none, the other one (`BranchForm::rest`)

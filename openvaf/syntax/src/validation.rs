@@ -220,20 +220,14 @@ fn validate_path(path: ast::Path, errors: &mut Vec<SyntaxError>) {
         }
     }
 
-    if path.segment_kind() == Some(PathSegmentKind::Root) && path.parent_path().is_none() {
+    // `$root` that is no name by itself (`$root`, `m.$root`), or that stands behind a name
+    // (`zz.$root.g`): the place in front of the path is where it could stand
+    if path.is_misplaced_root() {
+        let behind = path.parent_path().is_some();
         errors.push(SyntaxError::IllegalRootSegment {
             path_segment: path.segment_token().unwrap().text_range(),
-            prefix: None,
+            prefix: behind.then(|| path.top_path().syntax().text_range()),
         })
-    }
-
-    for qual in path.qualifiers() {
-        if qual.qualifier().is_some() && path.segment_kind() == Some(PathSegmentKind::Root) {
-            errors.push(SyntaxError::IllegalRootSegment {
-                path_segment: path.segment_token().unwrap().text_range(),
-                prefix: Some(path.top_path().syntax().text_range()),
-            })
-        }
     }
 }
 

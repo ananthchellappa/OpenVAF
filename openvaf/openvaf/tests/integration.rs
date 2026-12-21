@@ -54,6 +54,7 @@ mod port_flow;
 mod random;
 mod react_ref;
 mod repeat;
+mod root_name;
 mod signal_flow;
 mod simparam;
 mod small_signal;
@@ -3111,6 +3112,11 @@ harness! {
         Test::new("vector_branch_mfactor", &vector_branch::mfactor),
         Test::new("vector_branch_ddt", &vector_branch::ddt_on_an_element),
         Test::new("vector_branch_potential_of_zero", &vector_branch::potential_of_zero),
-        Test::new("vector_branch_noise_in_an_instance", &vector_branch::noise_in_an_instance)
+        Test::new("vector_branch_noise_in_an_instance", &vector_branch::noise_in_an_instance),
+        Test::new("root_name_items", &root_name::items),
+        Test::new("root_name_instances", &root_name::instances),
+        Test::new("root_name_many", &root_name::many),
+        Test::new("root_name_refused", &root_name::refused),
+        Test::new("root_name_controls", &root_name::controls)
     ]
 }
