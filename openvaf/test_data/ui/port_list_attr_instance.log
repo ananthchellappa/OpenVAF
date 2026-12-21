@@ -1,0 +1,6 @@
+error: unexpected token identifier; expected 'input', 'output' or 'inout'
+  --> /port_list_attr_instance.va:6:21
+  |
+6 | module leaf((* k *) p, n); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+  |                     ^ expected 'input', 'output' or 'inout'
+

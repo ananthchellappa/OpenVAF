@@ -1,0 +1,12 @@
+error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   --> /nature_attr_flow_only_instance.va:10:23
+   |
+10 |     analog I(p, n) <+ c.flow.abstol * V(p, n); // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   |                       ^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   --> /nature_attr_flow_only_instance.va:19:23
+   |
+19 |     analog I(p, n) <+ k.flow.abstol * V(p, n); // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   |                       ^^^^^^^^^^^^^ failed to resolve path
+

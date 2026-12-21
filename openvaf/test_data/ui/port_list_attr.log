@@ -1,0 +1,48 @@
+error: unexpected token identifier; expected 'input', 'output' or 'inout'
+  --> /port_list_attr.va:8:22
+  |
+8 | module first((* k *) a, b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+  |                      ^ expected 'input', 'output' or 'inout'
+
+error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   --> /port_list_attr.va:14:26
+   |
+14 | module second(a, (* k *) b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   |                          ^ expected 'input', 'output' or 'inout'
+
+error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   --> /port_list_attr.va:20:20
+   |
+20 | module empty((* *) a, b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   |                    ^ expected 'input', 'output' or 'inout'
+
+error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   --> /port_list_attr.va:26:39
+   |
+26 | module value((* k = 1 + 2, j = "s" *) a, b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   |                                       ^ expected 'input', 'output' or 'inout'
+
+error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   --> /port_list_attr.va:32:28
+   |
+32 | module two((* k *) (* j *) a, b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   |                            ^ expected 'input', 'output' or 'inout'
+
+error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   --> /port_list_attr.va:38:21
+   |
+38 | module both((* k *) a, (* j = 2 *) b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+   |                     ^ expected 'input', 'output' or 'inout'
+
+error: unexpected token ')'; expected 'input', 'output' or 'inout'
+   --> /port_list_attr.va:44:20
+   |
+44 | module none((* k *)); // error: unexpected token ')'; expected 'input', 'output' or 'inout'
+   |                    ^ expected 'input', 'output' or 'inout'
+
+error: unexpected token ','; expected 'input', 'output' or 'inout'
+   --> /port_list_attr.va:49:21
+   |
+49 | module comma((* k *), b); // error: unexpected token ','; expected 'input', 'output' or 'inout'
+   |                     ^ expected 'input', 'output' or 'inout'
+

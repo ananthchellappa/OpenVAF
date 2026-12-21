@@ -1,0 +1,42 @@
+// An attribute of the nature of a net of a discipline without a potential (`current c;`,
+// `c.flow.abstol`; Verilog-AMS 2023, 5.5.3): it is not read, and the error says what is not
+// supported, once at its place. An attribute that cannot be read of any net, and one that
+// the nature does not have, have the messages of any net. A slot that the discipline does
+// not have is not found in it, as before.
+`include "disciplines.vams"
+
+nature Huge
+    units = "hg";
+    access = Hg;
+    abstol = 1e30;
+endnature
+
+discipline huge_d
+    flow Huge;
+enddiscipline
+
+module flow_only(p, n, f);
+    inout p, n, f;
+    electrical p, n;
+    current f;
+    current c;
+    huge_d h;
+    current [1:0] w;
+    voltage v;
+    parameter real g = c.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+    real x;
+    analog begin
+        x = c.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+        x = c.flow.units == "A" ? 1.0 : 2.0; // error: the attribute 'units' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+        x = h.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+        x = f.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+        x = w.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+        x = c.flow.access; // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+        x = c.flow.nosuch; // error: 'nosuch' was not found in 'Current'
+        x = c.potential.abstol; // error: 'potential' was not found in 'current'
+        x = h.potential.abstol; // error: 'potential' was not found in 'huge_d'
+        x = v.flow.abstol; // error: 'flow' was not found in 'voltage'
+        x = v.potential.abstol + p.flow.abstol + g;
+        I(p, n) <+ x * V(p, n);
+    end
+endmodule

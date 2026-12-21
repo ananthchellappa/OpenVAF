@@ -1,0 +1,20 @@
+// An attribute of the nature of a net of a discipline without a potential (Verilog-AMS 2023,
+// 5.5.3), in a file with an instantiation: the errors are reported at their places in the
+// file as it is written, once for a module and not for each of its instances.
+`include "disciplines.vams"
+
+module leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    current c;
+    analog I(p, n) <+ c.flow.abstol * V(p, n); // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+endmodule
+
+module top(p, n);
+    inout p, n;
+    electrical p, n;
+    current k;
+    leaf x1(p, n);
+    leaf x2(p, n);
+    analog I(p, n) <+ k.flow.abstol * V(p, n); // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+endmodule

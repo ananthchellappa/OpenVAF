@@ -274,7 +274,9 @@ impl DisciplineTy {
     /// discipline (`nature n : d.flow`), where the value of the nature would be the wrong
     /// one; a value with a function or a name in it; and a net of a discipline without a
     /// potential, whose port in an instance could not keep its discipline (see
-    /// `render_instance_content` of the flattening).
+    /// `render_instance_content` of the flattening). The error says which of these it is.
+    /// A slot that the discipline does not have (`v.flow.abstol` with `voltage v;`) is not
+    /// found in it.
     pub fn attr(
         db: &dyn HirTyDB,
         discipline: DisciplineId,
@@ -284,8 +286,8 @@ impl DisciplineTy {
         let data = db.discipline_data(discipline);
         let info = db.discipline_info(discipline);
         let kind = if *slot == kw::flow { DisciplineSlot::Flow } else { DisciplineSlot::Potential };
-        let (Some(nature), Some(_)) = (info.slot(kind), info.potential) else {
-            let name = if info.flow.is_none() { slot.clone() } else { kw::potential };
+        let Some(nature) = info.slot(kind) else {
+            let name = slot.clone();
             return Err(PathResolveError::NotFoundIn { name, scope: data.name.clone() });
         };
         let attr = NatureTy::lookup_attr(db, nature, name)?;
@@ -294,8 +296,11 @@ impl DisciplineTy {
             || chain.take(64).any(|key| matches!(key, NatureKey::Slot(..)));
         let body = db.body(attr.into());
         let calls = body.exprs.iter().any(|it| matches!(it, Expr::Call { .. } | Expr::Path { .. }));
+        // an attribute that could be read, of a net whose discipline has a flow alone
+        let no_potential = "a net of a discipline without a potential is not supported";
         let why = match db.nature_attr_ty(attr).filter(|_| !calls) {
             None => "its value is no constant expression",
+            Some(_) if info.potential.is_none() => no_potential,
             Some(_) if over => "an override or a parent nature in a discipline is not supported",
             Some(_) => return Ok(attr),
         };

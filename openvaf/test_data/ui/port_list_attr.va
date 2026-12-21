@@ -1,0 +1,58 @@
+// An attribute instance in the list of ports of a module. The standard has one in front of
+// the declaration of a port ("{attribute_instance} inout_declaration", Verilog-AMS 2023,
+// A.1.3) and none in front of a name of the list ("list_of_ports ::= ( port { , port } )"):
+// one error at what follows it, and the name stays a port. One error for a list, as for
+// any statement. Before, such a text ended the compiler (a panic of the parser).
+`include "disciplines.vams"
+
+module first((* k *) a, b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module second(a, (* k *) b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module empty((* *) a, b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module value((* k = 1 + 2, j = "s" *) a, b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module two((* k *) (* j *) a, b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module both((* k *) a, (* j = 2 *) b); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module none((* k *)); // error: unexpected token ')'; expected 'input', 'output' or 'inout'
+    real x;
+    analog x = 1.0;
+endmodule
+
+module comma((* k *), b); // error: unexpected token ','; expected 'input', 'output' or 'inout'
+    inout b;
+    electrical b;
+    analog I(b) <+ V(b);
+endmodule
+
+// in front of the declaration of a port, as before
+module ansi((* k *) inout electrical a, (* j = 2 *) (* m *) inout electrical b);
+    analog I(a, b) <+ V(a, b);
+endmodule

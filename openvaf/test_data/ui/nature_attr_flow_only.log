@@ -1,0 +1,66 @@
+error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   --> /nature_attr_flow_only.va:29:13
+   |
+29 |         x = c.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   |             ^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'units' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   --> /nature_attr_flow_only.va:30:13
+   |
+30 |         x = c.flow.units == "A" ? 1.0 : 2.0; // error: the attribute 'units' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   |             ^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   --> /nature_attr_flow_only.va:31:13
+   |
+31 |         x = h.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   |             ^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   --> /nature_attr_flow_only.va:32:13
+   |
+32 |         x = f.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   |             ^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   --> /nature_attr_flow_only.va:33:13
+   |
+33 |         x = w.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   |             ^^^^^^^^^^^^^ failed to resolve path
+
+error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   --> /nature_attr_flow_only.va:34:13
+   |
+34 |         x = c.flow.access; // error: the attribute 'access' of the nature of a net cannot be read: its value is no constant expression
+   |             ^^^^^^^^^^^^^ failed to resolve path
+
+error: 'nosuch' was not found in 'Current'
+   --> /nature_attr_flow_only.va:35:13
+   |
+35 |         x = c.flow.nosuch; // error: 'nosuch' was not found in 'Current'
+   |             ^^^^^^^^^^^^^ not found
+
+error: 'potential' was not found in 'current'
+   --> /nature_attr_flow_only.va:36:13
+   |
+36 |         x = c.potential.abstol; // error: 'potential' was not found in 'current'
+   |             ^^^^^^^^^^^^^^^^^^ not found
+
+error: 'potential' was not found in 'huge_d'
+   --> /nature_attr_flow_only.va:37:13
+   |
+37 |         x = h.potential.abstol; // error: 'potential' was not found in 'huge_d'
+   |             ^^^^^^^^^^^^^^^^^^ not found
+
+error: 'flow' was not found in 'voltage'
+   --> /nature_attr_flow_only.va:38:13
+   |
+38 |         x = v.flow.abstol; // error: 'flow' was not found in 'voltage'
+   |             ^^^^^^^^^^^^^ not found
+
+error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   --> /nature_attr_flow_only.va:26:24
+   |
+26 |     parameter real g = c.flow.abstol; // error: the attribute 'abstol' of the nature of a net cannot be read: a net of a discipline without a potential is not supported
+   |                        ^^^^^^^^^^^^^ failed to resolve path
+

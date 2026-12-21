@@ -1,0 +1,17 @@
+// An attribute instance in the list of ports of a module (Verilog-AMS 2023, A.1.3), in a
+// file with an instantiation: the error is reported at its place in the file as it is
+// written, once for the module and not for each of its instances.
+`include "disciplines.vams"
+
+module leaf((* k *) p, n); // error: unexpected token identifier; expected 'input', 'output' or 'inout'
+    inout p, n;
+    electrical p, n;
+    analog I(p, n) <+ V(p, n);
+endmodule
+
+module top(p, n);
+    inout p, n;
+    electrical p, n;
+    leaf x1(p, n);
+    leaf x2(p, n);
+endmodule

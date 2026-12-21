@@ -3157,6 +3157,8 @@ harness! {
         Test::new("based_numbers_instances", &based_numbers::instances),
         Test::new("based_numbers_standard", &based_numbers::standard),
         Test::new("based_numbers_controls", &based_numbers::controls),
-        Test::new("based_numbers_refused", &based_numbers::refused)
+        Test::new("based_numbers_refused", &based_numbers::refused),
+        Test::new("based_numbers_bus_bits", &based_numbers::bus_bits),
+        Test::new("based_numbers_bus_paths", &based_numbers::bus_paths)
     ]
 }

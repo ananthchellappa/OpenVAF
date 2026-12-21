@@ -42,9 +42,20 @@ fn module_ports(p: &mut Parser) {
         let expected = if p.at(IDENT) || p.at_ts(DIRECTION_TS) || p.at(T!["(*"]) {
             let m = p.start();
             if !eat_name(p) {
-                let m = p.start();
+                let decl = p.start();
                 attrs(p, MODULE_PORTS_RECOVERY.union(DIRECTION_TS));
-                port_decl::<true>(p, m)
+                // An attribute instance stands in front of the declaration of a port
+                // ("{attribute_instance} inout_declaration", Verilog-AMS 2023, A.1.3) and
+                // not in front of a name of the list ("list_of_ports ::= ( port { , port } )"):
+                // what follows it without a direction is an error, and is read as the list
+                // goes on, so that a name stays a port. (Before, the parser ended there.)
+                if !p.at_ts(DIRECTION_TS) {
+                    p.error(p.unexpected_tokens_msg(vec![T![input], T![output], T![inout]]));
+                    decl.abandon(p);
+                    m.abandon(p);
+                    continue;
+                }
+                port_decl::<true>(p, decl)
             }
             m.complete(p, MODULE_PORT);
             vec![T![,], T![')']]

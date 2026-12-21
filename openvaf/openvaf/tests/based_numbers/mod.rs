@@ -751,3 +751,271 @@ pub fn refused() -> Result<()> {
     report(&wrong, 3 * REFUSED.len());
     Ok(())
 }
+
+/// A module with the bus port `d` of the range `range` and the port `q`: 2 S from the bit
+/// that the index `low` selects to `q`, and 3 S from the bit that `high` selects. The
+/// indices stand as [`texts`] reads them.
+fn bus_leaf(name: &str, range: &str, low: &str, high: &str) -> String {
+    format!(
+        "module {name}(d, q);\n    inout [{range}] d;\n    inout q;\n    electrical [{range}] \
+         d;\n    electrical q;\n    analog begin\n        I(d[{low}], q) <+ 2 * V(d[{low}], \
+         q);\n        I(d[{high}], q) <+ 3 * V(d[{high}], q);\n    end\nendmodule\n"
+    )
+}
+
+/// The module `name` with the bus port `c` of the range `range`, the port `n` and the
+/// items `items`: its first node is `c[0]`
+fn bus_top(name: &str, range: &str, items: &str) -> String {
+    format!(
+        "module {name}(c, n);\n    inout [{range}] c;\n    inout n;\n    electrical [{range}] \
+         c;\n    electrical n;\n{items}endmodule\n"
+    )
+}
+
+/// The rows of [`check`] for modules whose names are made
+fn hand(rows: &[(String, f64)]) -> Vec<(&str, f64)> {
+    rows.iter().map(|(name, hand)| (name.as_str(), *hand)).collect()
+}
+
+/// The forms of a literal as the index of a bit of a bus: the name of the case, the literal
+/// for 0 and the literal for 1
+const INDEX_FORMS: &[(&str, &str, &str)] = &[
+    ("unsized", "'h0", "'h1"),
+    ("sized", "1'b0", "1'b1"),
+    ("sized_decimal", "2'd0", "2'd1"),
+    ("signed", "'sh0", "'sh1"),
+    ("signed_sized", "2'sb00", "2'sb01"),
+    ("upper", "'H0", "1'B1"),
+    ("upper_signed", "'SD0", "2'SH1"),
+    ("blanks", "'h 0", "1 'b 1"),
+    ("blanks_around", " 4 'sd 0 ", "  2 'h 1  "),
+    ("tabs", "'h\t0", "1\t'b\t1"),
+    ("underscores", "'b0_0", "8'h0_1"),
+    ("octal", "'o0", "3'o1"),
+    ("cut", "1'b10", "1'h3"),
+    ("comment", "1 /* c */ 'b0", "1 /* c */ 'b1"),
+    ("wide", "32'h0000_0000", "32'sh0000_0001"),
+    ("beside_a_decimal", "0", "'h1"),
+    ("decimal_beside", "'d0", "1"),
+];
+
+/// The forms with a minus in front, and of a signed number that is negative: the name of
+/// the case, the literal for 0 and the literal for -1
+const NEGATIVE_FORMS: &[(&str, &str, &str)] = &[
+    ("minus_unsized", "'h0", "-'h1"),
+    ("minus_sized", "1'b0", "-1'b1"),
+    ("minus_blanks", " 'd 0 ", " - 2 'sd 1 "),
+    ("signed_bit", "1'sb0", "1'sb1"),
+    ("signed_hex", "4'sh0", "4'shf"),
+    ("signed_32_bits", "'sh0", "'shffff_ffff"),
+    ("minus_zero", "-'h0", "-'sh1"),
+];
+
+/// A literal with a base as the index of a bit of a bus port, in a module that is
+/// instantiated with the port at nets that are not the bits of one bus in their order (a
+/// concatenation, scalar nets, a port that is left open), one, two and three levels down
+/// and in 8 and 64 instances. There the flattening reads the index from the text of the
+/// module, and the bit that an integer literal selects is the net at its place: the
+/// instance is what it is with the decimal number. Before, the literal was no integer
+/// literal there, and the file was refused without a place (`... selects a bit of it with
+/// an index that is not an integer literal`).
+pub fn bus_bits() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let mut wrong = Vec::new();
+    let concatenation = |name: &str, leaf: &str| {
+        module(name, &format!("    electrical [1:0] w;\n    {leaf} x1({{p, w[1]}}, n);\n"))
+    };
+
+    // The forms of the literal, the port at `{p, w[1]}`: bit 1 is `p`, 3 S
+    let mut text = String::new();
+    let mut rows: Vec<(String, f64)> = Vec::new();
+    for &(name, zero, one) in INDEX_FORMS {
+        let leaf = format!("leaf_{name}");
+        text += &bus_leaf(&leaf, "1:0", &lit(zero, 0), &lit(one, 1));
+        text += &concatenation(&format!("top_{name}"), &leaf);
+        rows.push((format!("top_{name}"), 3.0));
+    }
+    let mut count = check("bus_bits_forms", &text, &hand(&rows), &mut wrong)?;
+
+    // A minus in front and a signed number that is negative, the bus `[0:-1]`: bit 0 is
+    // `p`, 2 S. The minus of a negative number, the bus `[1:0]`: bit 1 is `p`, 3 S.
+    let mut text = String::new();
+    let mut rows: Vec<(String, f64)> = Vec::new();
+    for &(name, zero, minus_one) in NEGATIVE_FORMS {
+        let leaf = format!("leaf_{name}");
+        text += &bus_leaf(&leaf, "0:-1", &lit(zero, 0), &format!("#[{minus_one}|-1]#"));
+        text += &concatenation(&format!("top_{name}"), &leaf);
+        rows.push((format!("top_{name}"), 2.0));
+    }
+    for (name, one) in [("minus_of_minus_one", "-1'sb1"), ("minus_of_32_bits", "- 'shffff_ffff")] {
+        let leaf = format!("leaf_{name}");
+        text += &bus_leaf(&leaf, "1:0", &lit("'o0", 0), &lit(one, 1));
+        text += &concatenation(&format!("top_{name}"), &leaf);
+        rows.push((format!("top_{name}"), 3.0));
+    }
+    count += check("bus_bits_minus", &text, &hand(&rows), &mut wrong)?;
+
+    // What the port is connected to: a bus in its order, the bits of one bus in the other
+    // order, a part of a bus, scalar nets, one net twice, nothing, and by name
+    let leaf = bus_leaf("leaf", "1:0", &lit("'h0", 0), &lit("1'b1", 1));
+    let text = leaf.clone()
+        + &bus_top("at_a_bus", "1:0", "    leaf x1(c, n);\n")
+        + &bus_top("other_order", "1:0", "    leaf x1({c[0], c[1]}, n);\n")
+        + &bus_top("at_a_part", "3:0", "    leaf x1(c[1:0], n);\n")
+        + &module("scalars", "    electrical e;\n    leaf x1({p, e}, n);\n")
+        + &module("scalars_other_order", "    electrical e;\n    leaf x1({e, p}, n);\n")
+        + &module("one_net_twice", "    leaf x1({p, p}, n);\n")
+        + &module("open", "    leaf x1(, n);\n    analog I(p, n) <+ 7 * V(p, n);\n")
+        + &module("by_name", "    electrical [1:0] w;\n    leaf x1(.q(n), .d({p, w[1]}));\n");
+    let rows = [
+        ("at_a_bus", 2.0),
+        ("other_order", 3.0),
+        ("at_a_part", 2.0),
+        ("scalars", 3.0),
+        ("scalars_other_order", 2.0),
+        ("one_net_twice", 5.0),
+        ("open", 7.0),
+        ("by_name", 3.0),
+    ];
+    count += check("bus_bits_connections", &text, &rows, &mut wrong)?;
+
+    // Two and three levels: the concatenation at the top, with an index of its own in the
+    // module between (5 S more at bit 1), and at the lowest instantiation
+    let mid = |name: &str, items: &str| {
+        format!(
+            "module {name}(d, q);\n    inout [1:0] d;\n    inout q;\n    electrical [1:0] d;\n    \
+             electrical q;\n{items}endmodule\n"
+        )
+    };
+    let own = format!(
+        "    leaf x1(d, q);\n    analog I(d[{}], q) <+ 5 * V(d[{}], q);\n",
+        lit("'h1", 1),
+        lit("1'b1", 1)
+    );
+    let mut text = leaf
+        + &mid("mid", "    leaf x1(d, q);\n")
+        + &mid("mid_own", &own)
+        + &mid("mid2", "    mid y1(d, q);\n")
+        + &mid("mid_other_order", "    leaf x1({d[0], d[1]}, q);\n")
+        + &mid("mid2_other_order", "    mid_other_order y1(d, q);\n")
+        + &concatenation("two", "mid")
+        + &concatenation("two_own", "mid_own")
+        + &concatenation("three", "mid2")
+        + &bus_top("three_inner", "1:0", "    mid2_other_order z1(c, n);\n");
+    // 8 and 64 instances, of four modules with another form of the literal each
+    let forms = [("'h0", "'h1"), ("1'b0", "1'b1"), ("2 'sd 0", "2 'sb 01"), ("'O0", "8'H0_1")];
+    for (k, (zero, one)) in forms.into_iter().enumerate() {
+        text += &bus_leaf(&format!("leaf{k}"), "1:0", &lit(zero, 0), &lit(one, 1));
+    }
+    for n in [8usize, 64] {
+        let units: String =
+            (0..n).map(|k| format!("    leaf{} x{k}({{p, w[1]}}, n);\n", k % 4)).collect();
+        text += &module(&format!("many{n}"), &format!("    electrical [1:0] w;\n{units}"));
+    }
+    let rows = [
+        ("two", 3.0),
+        ("two_own", 8.0),
+        ("three", 3.0),
+        ("three_inner", 3.0),
+        ("many8", 24.0),
+        ("many64", 192.0),
+    ];
+    count += check("bus_bits_levels", &text, &rows, &mut wrong)?;
+    report(&wrong, count);
+    Ok(())
+}
+
+/// A literal with a base as the index of a bit of a bus port of an instance in a path
+/// (`x1.d['h1]`), of an element of the branch of a bus port in a path (`x1.pd['h1]`) and in
+/// the module of the instance (`I(pd['h0])`): the module is what it is with the decimal
+/// number. Before, the path was refused without a place where the port is at a
+/// concatenation (`... a path leads to one bit of it that an integer selects`), the path to
+/// an element everywhere, and the element in the module of the instance was read as an
+/// index that is no integer literal is, with every bit of the port behind a branch.
+///
+/// The modules that read the flow of an element have no conductance by hand here: it
+/// needs the unknown of that flow. They have the bytes of their twins.
+pub fn bus_paths() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let mut wrong = Vec::new();
+    // `x1.d[1]` is `p` at `{p, w[1]}`: 3 S of the instance and 4 S for each path
+    let path = |name: &str, indices: &[&str]| {
+        let reads: Vec<String> =
+            indices.iter().map(|index| format!("V(x1.d[{}], n)", lit(index, 1))).collect();
+        module(
+            name,
+            &format!(
+                "    electrical [1:0] w;\n    leaf x1({{p, w[1]}}, n);\n    analog I(p, n) <+ 4 * \
+                 ({});\n",
+                reads.join(" + ")
+            ),
+        )
+    };
+    // `x1.d[-1]` is `p` at `{w[1], p}` with the bus `[0:-1]`: 3 S and 4 S
+    let minus = |name: &str, index: &str| {
+        module(
+            name,
+            &format!(
+                "    electrical [1:0] w;\n    leaf_minus x1({{w[1], p}}, n);\n    analog I(p, n) \
+                 <+ 4 * V(x1.d[#[{index}|-1]#], n);\n"
+            ),
+        )
+    };
+    let text = bus_leaf("leaf", "1:0", "0", "1")
+        + &bus_leaf("leaf_minus", "0:-1", "0", "-1")
+        + &path("bit", &["'h1"])
+        + &path("bit_forms", &["'h1", " 1 'b 1 ", "2'sb01", "'H1"])
+        + &minus("bit_minus", "-1'b1")
+        + &minus("bit_signed", "1'sb1")
+        + &bus_top(
+            "bit_at_a_bus",
+            "1:0",
+            &format!(
+                "    leaf x1(c, n);\n    analog I(c[0], n) <+ 4 * V(x1.d[{}], n);\n",
+                lit("1'b0", 0)
+            ),
+        );
+    let rows = [
+        ("bit", 7.0),
+        ("bit_forms", 19.0),
+        ("bit_minus", 7.0),
+        ("bit_signed", 7.0),
+        ("bit_at_a_bus", 6.0),
+    ];
+    let mut count = check("bus_paths_bits", &text, &rows, &mut wrong)?;
+
+    // the branch of the bus port: `pd[0]` is the leftmost bit, `d[1]`
+    let branch = |name: &str, read: &str| {
+        format!(
+            "module {name}(d, q);\n    inout [1:0] d;\n    inout q;\n    electrical [1:0] d;\n    \
+             electrical q;\n    branch (<d>) pd;\n    analog begin\n        I(d[0], q) <+ 2 * \
+             V(d[0], q){read};\n        I(d[1], q) <+ 3 * V(d[1], q);\n    end\nendmodule\n"
+        )
+    };
+    let text = branch("leaf", "")
+        + &module(
+            "element_by_a_path",
+            &format!(
+                "    electrical [1:0] w;\n    leaf x1({{p, w[1]}}, n);\n    analog I(p, n) <+ 0.5 \
+                 * I(x1.pd[{}]);\n",
+                lit("'h1", 1)
+            ),
+        );
+    count += check("bus_paths_element", &text, &[], &mut wrong)?;
+
+    let text = branch("leaf", &format!(" + 0.5 * I(pd[{}])", lit("'h0", 0)))
+        + &bus_top("element_at_a_bus", "1:0", "    leaf x1(c, n);\n")
+        + &module(
+            "element_at_a_concatenation",
+            "    electrical [1:0] w;\n    leaf x1({p, w[1]}, n);\n",
+        );
+    count += check("bus_paths_in_the_module", &text, &[], &mut wrong)?;
+    report(&wrong, count);
+    Ok(())
+}

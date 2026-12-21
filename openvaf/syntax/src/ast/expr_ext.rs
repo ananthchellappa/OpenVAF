@@ -335,6 +335,24 @@ impl ast::Literal {
         let size = tokens().find(|it| it.kind() == SyntaxKind::INT_NUMBER);
         Some(based_int(size.as_ref().map(|it| it.text()), based.text()))
     }
+
+    /// The value of an integer literal by the text of its tokens, with or without a minus
+    /// in front: a decimal number (`1`, `-1`) or an integer with a base (`'h1`, `2 'sb 01`,
+    /// `-1'b1`), whose tokens are its size, if it has one, and the base with the digits.
+    /// `None` for anything else, and for a number that has no value as an integer. It is
+    /// for a pass that reads the text of a module by its tokens, as the flattening reads
+    /// the index of a bit of a bus port: the number is there what it is in the syntax tree.
+    pub fn int(tokens: &[&str]) -> Option<i32> {
+        match *tokens {
+            ["-", ref rest @ ..] if rest.first() != Some(&"-") => Self::int(rest)?.checked_neg(),
+            // an apostrophe that no base follows is a token of its own, and no number
+            [.., "'"] => None,
+            [based] if based.starts_with('\'') => based_int(None, based).ok(),
+            [size, based] if based.starts_with('\'') => based_int(Some(size), based).ok(),
+            [number] => number.parse().ok(),
+            _ => None,
+        }
+    }
 }
 
 /// The value of an integer with a base: "a based constant, which shall be composed of up to

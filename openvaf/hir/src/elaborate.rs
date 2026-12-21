@@ -586,19 +586,16 @@ fn node_name(net: &str) -> Name {
 }
 
 /// The index that `text` starts with, if it is an integer literal with or without a minus
-/// (`[1]`, `[ -1 ]`): its value, and its length in `text`
+/// (`[1]`, `[ -1 ]`), a decimal number or an integer with a base (`['h1]`, `[ - 2 'sd 1 ]`,
+/// see [`ast::Literal::int`]): its value, and its length in `text`. An integer literal has
+/// no bracket, so the first one that closes is the end of the index.
 fn literal_index(text: &str) -> Option<(i32, usize)> {
     let spans = token_spans(text);
     let mut tokens = spans.iter().filter(|span| !is_trivia(span.2));
     tokens.next().filter(|span| span.2 == TokenKind::OpenBracket)?;
-    let mut literal = tokens.next()?;
-    let negative = literal.2 == TokenKind::Minus;
-    if negative {
-        literal = tokens.next()?;
-    }
-    let close = tokens.next().filter(|span| span.2 == TokenKind::CloseBracket)?;
-    let index: i32 = text[literal.0..literal.1].parse().ok()?;
-    Some((if negative { -index } else { index }, close.1))
+    let close = spans.iter().find(|span| span.2 == TokenKind::CloseBracket)?;
+    let index = tokens.take_while(|span| span.0 < close.0).map(|span| &text[span.0..span.1]);
+    Some((ast::Literal::int(&index.collect::<Vec<_>>())?, close.1))
 }
 
 /// Reads `base[bit]`, the net of a bit of a bus as `bind_port` writes it
@@ -932,7 +929,10 @@ struct BitSelect {
     range: Range<usize>,
     /// The place of the index, without the space around it
     index: Range<usize>,
-    /// The bit, if the index is an integer literal, with or without a minus
+    /// The bit, if the index is an integer literal, with or without a minus: a decimal
+    /// number or an integer with a base (`d[1]`, `d[-1]`, `d['h1]`, `d[ - 2 'sd 1 ]`). "The
+    /// second form specifies a based constant" (Verilog-AMS 2023, 2.6.1) of an integer, and
+    /// it selects the bit that its value selects.
     literal: Option<i32>,
 }
 
@@ -1019,13 +1019,7 @@ fn bus_port_selects(
         }
 
         let token = |i: usize| &text[spans[i].0..spans[i].1];
-        let literal = match index[..] {
-            [literal] => token(literal).parse().ok(),
-            [minus, literal] if spans[minus].2 == TokenKind::Minus => {
-                token(literal).parse::<i32>().ok().map(|bit| -bit)
-            }
-            _ => None,
-        };
+        let literal = ast::Literal::int(&index.iter().map(|&i| token(i)).collect::<Vec<_>>());
         selects.push(BitSelect {
             port,
             range: start..spans[close].1,
