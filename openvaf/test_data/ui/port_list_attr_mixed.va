@@ -1,0 +1,13 @@
+// An attribute instance in front of a name, in a list of ports that also has a declaration:
+// the error of the attribute instance (port_list_attr.va) at the name, and the error of a
+// list with names and declarations (port_list_mixed.va), both at their places in the file.
+// The name has its direction and its discipline in the body: without them it is two more
+// errors, the ones of a port that is not declared. Before, the first error was followed
+// by a panic of the compiler.
+`include "disciplines.vams"
+
+module m1_declaration_first(inout electrical a, (* k *) b);
+    inout b;
+    electrical b;
+    analog I(a, b) <+ V(a, b);
+endmodule

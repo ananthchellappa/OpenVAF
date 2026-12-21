@@ -1,0 +1,46 @@
+error: module header contains mix of port references and port declarations
+  --> /port_list_mixed.va:9:23
+  |
+9 | module m1_one_each(a, inout electrical b); // error: module header contains mix of port references and port declarations
+  |                    -  ^^^^^^^^^^^^^^^^^^ port declaration not allowed
+  |                    |   
+  |                    found reference here
+  |
+  = either declare all ports directly in the header: module example(inout foo, inout bar);
+  = or only reference ports in the header: module example(foo,bar);
+
+error: module header contains mix of port references and port declarations
+   --> /port_list_mixed.va:15:29
+   |
+15 | module m2_names_first(a, b, inout electrical c); // error: module header contains mix of port references and port declarations
+   |                       -  -  ^^^^^^^^^^^^^^^^^^ port declaration not allowed
+   |                       |  |   
+   |                       |  found reference here
+   |                       found reference here
+   |
+   = either declare all ports directly in the header: module example(inout foo, inout bar);
+   = or only reference ports in the header: module example(foo,bar);
+
+error: module header contains mix of port references and port declarations
+   --> /port_list_mixed.va:21:24
+   |
+21 | module m3_two_names(a, inout electrical b, c); // error: module header contains mix of port references and port declarations
+   |                     -  ^^^^^^^^^^^^^^^^^^^^^ port declaration not allowed
+   |                     |   
+   |                     found reference here
+   |
+   = either declare all ports directly in the header: module example(inout foo, inout bar);
+   = or only reference ports in the header: module example(foo,bar);
+
+error: module header contains mix of port references and port declarations
+   --> /port_list_mixed.va:27:31
+   |
+27 | module m4_two_declarations(a, inout electrical b, inout electrical [1:0] c); // error: module header contains mix of port references and port declarations
+   |                            -  ^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^^ port declaration not allowed
+   |                            |  |                    
+   |                            |  port declaration not allowed
+   |                            found reference here
+   |
+   = either declare all ports directly in the header: module example(inout foo, inout bar);
+   = or only reference ports in the header: module example(foo,bar);
+

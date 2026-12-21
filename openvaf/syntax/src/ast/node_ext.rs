@@ -220,13 +220,15 @@ impl ast::ModulePort {
     }
 }
 
+// A name and a declaration of the list are each inside a `ModulePort` node, not children of
+// the list itself.
 impl ast::ModulePorts {
-    pub fn declarations(&self) -> AstChildren<ast::PortDecl> {
-        support::children(self.syntax())
+    pub fn declarations(&self) -> impl Iterator<Item = ast::PortDecl> {
+        self.ports().filter_map(|port| support::child(port.syntax()))
     }
 
-    pub fn names(&self) -> AstChildren<ast::Name> {
-        support::children(self.syntax())
+    pub fn names(&self) -> impl Iterator<Item = ast::Name> {
+        self.ports().filter_map(|port| support::child(port.syntax()))
     }
 }
 

@@ -1,0 +1,25 @@
+// Control of port_list_mixed.va: a list of names and a list of declarations compile as
+// they did, and a second name behind a declaration is a port of that declaration.
+`include "disciplines.vams"
+
+module m1_names(a, b);
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module m2_declarations(inout electrical a, inout electrical b);
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module m3_two_names(inout electrical a, b);
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module m4_top(p, n);
+    inout p, n;
+    electrical p, n;
+    m1_names x1(p, n);
+    m2_declarations x2(p, n);
+    m3_two_names x3(p, n);
+endmodule

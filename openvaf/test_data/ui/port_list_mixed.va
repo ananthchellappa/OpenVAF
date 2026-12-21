@@ -1,0 +1,38 @@
+// A list of ports with names and with declarations. A module has a list of names, whose
+// directions stand in its body ("list_of_ports ::= ( port { , port } )", Verilog-AMS 2023,
+// A.1.3), or a list of declarations ("( port_declaration { , port_declaration } )"): both
+// in one list are one error, with a place at each name and at each declaration, once for a
+// module that is instantiated. Before, such a list ended the compiler (the report had no
+// place).
+`include "disciplines.vams"
+
+module m1_one_each(a, inout electrical b); // error: module header contains mix of port references and port declarations
+    inout a;
+    electrical a;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module m2_names_first(a, b, inout electrical c); // error: module header contains mix of port references and port declarations
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b) + V(c, b);
+endmodule
+
+module m3_two_names(a, inout electrical b, c); // error: module header contains mix of port references and port declarations
+    inout a;
+    electrical a;
+    analog I(a, b) <+ V(a, b) + V(c, b);
+endmodule
+
+module m4_two_declarations(a, inout electrical b, inout electrical [1:0] c); // error: module header contains mix of port references and port declarations
+    inout a;
+    electrical a;
+    analog I(a, b) <+ V(a, b) + V(c[0], b);
+endmodule
+
+module m5_top(p, n);
+    inout p, n;
+    electrical p, n;
+    m1_one_each x1(p, n);
+    m1_one_each x2(p, n);
+endmodule
