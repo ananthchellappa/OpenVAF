@@ -1,10 +1,14 @@
 use std::alloc::{alloc_zeroed, handle_alloc_error, Layout};
 use std::cell::Cell;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::BTreeMap;
 use std::ffi::{c_char, CStr};
 use std::fmt::Debug;
+use std::hash::{Hash, Hasher};
 use std::mem::{align_of, size_of, swap};
 use std::panic::catch_unwind;
 use std::process::exit;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::{ptr, slice};
 
@@ -670,9 +674,44 @@ impl OsdiInstance {
     // }
 }
 
+/// The library at `path`, loaded. The loader of the system gives the library that it already
+/// has for a file name, whatever the file holds by now: a library that is built again at the
+/// same place would be the one that was loaded first, and a test would look at that one. A
+/// file that has changed since it was loaded here is therefore loaded from a copy with a name
+/// of its own; an unchanged one is the library that is loaded already.
+///
+/// # Safety
+/// `path` must be an OSDI 0.5 library compiled by OpenVAF
+unsafe fn loaded(path: &Utf8Path) -> Result<&'static Library> {
+    static LOADED: Mutex<BTreeMap<String, (u64, &'static Library)>> = Mutex::new(BTreeMap::new());
+    static COPIES: AtomicUsize = AtomicUsize::new(0);
+
+    let mut hasher = DefaultHasher::new();
+    std::fs::read(path)?.hash(&mut hasher);
+    let content = hasher.finish();
+    let mut loaded = LOADED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let lib = match loaded.get(path.as_str()) {
+        Some((known, lib)) if *known == content => return Ok(*lib),
+        None => Library::new(path.as_str())?,
+        Some(_) => {
+            let n = COPIES.fetch_add(1, Ordering::Relaxed);
+            let copy = std::env::temp_dir()
+                .join(format!("openvaf_loaded_{}_{n}.osdi", std::process::id()));
+            std::fs::copy(path, &copy)?;
+            let lib = Library::new(&copy);
+            // the library stays loaded without its file; where the system does not let go of
+            // a loaded file the copy stays
+            let _ = std::fs::remove_file(&copy);
+            lib?
+        }
+    };
+    let lib: &'static Library = Box::leak(Box::new(lib));
+    loaded.insert(path.as_str().to_owned(), (content, lib));
+    Ok(lib)
+}
+
 pub unsafe fn load_osdi_lib(path: &Utf8Path) -> Result<&'static [OsdiDescriptor]> {
-    let lib = Library::new(path.as_str())?;
-    let lib = Box::leak(Box::new(lib));
+    let lib = loaded(path)?;
 
     let major_version: &u32 = *lib.get(b"OSDI_VERSION_MAJOR\0")?;
     let minor_version: &u32 = *lib.get(b"OSDI_VERSION_MINOR\0")?;
@@ -723,7 +762,7 @@ pub struct NdaTables {
 /// # Safety
 /// `path` must be an OSDI 0.5 library compiled by OpenVAF
 pub unsafe fn load_nda_tables(path: &Utf8Path) -> Result<NdaTables> {
-    let lib = Box::leak(Box::new(Library::new(path.as_str())?));
+    let lib = loaded(path)?;
     unsafe fn table<T>(lib: &Library, name: &[u8], len: &[u8]) -> &'static [T] {
         match (lib.get::<*const T>(name), lib.get::<*const u32>(len)) {
             (Ok(ptr), Ok(len)) => slice::from_raw_parts(*ptr, **len as usize),
@@ -782,7 +821,7 @@ unsafe fn set_file_entries(lib: &Library, given: FileEntries) -> FileEntries {
 /// # Safety
 /// `path` must be an OSDI 0.5 library compiled by OpenVAF
 pub unsafe fn provide_file_entries(path: &Utf8Path, given: FileEntries) -> Result<FileEntries> {
-    let lib = Box::leak(Box::new(Library::new(path.as_str())?));
+    let lib = loaded(path)?;
     Ok(set_file_entries(lib, given))
 }
 
@@ -928,7 +967,7 @@ type OsdiMonitor =
 /// # Safety
 /// `path` must be an OSDI 0.5 library compiled by OpenVAF
 pub unsafe fn provide_monitor(path: &Utf8Path, given: bool) -> Result<bool> {
-    let lib = Box::leak(Box::new(Library::new(path.as_str())?));
+    let lib = loaded(path)?;
     let Ok(ptr) = lib.get::<*mut Option<OsdiMonitor>>(b"osdi_monitor\0") else {
         return Ok(false);
     };
