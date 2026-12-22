@@ -1,0 +1,27 @@
+error[L026]: without -s '$fopen' in the statement of 'initial_step' is not limited to that event
+   --> /file_task_in_event_denied.va:10:30
+   |
+10 |         @(initial_step) fd = $fopen("a.txt"); // denied: file_task_in_event compact
+   |                              ^^^^^^^^^^^^^^^ a file task: it calls the simulator in every evaluation that reaches it
+   |
+   = without -s the statement of a global event (initial_step, final_step) runs in every evaluation that reaches it
+   = help: compile with -s (--hidden-state): the statement then runs only at its event
+
+error[L026]: without -s '$fdisplay' in the statement of 'initial_step' is not limited to that event
+   --> /file_task_in_event_denied.va:11:25
+   |
+11 |         @(initial_step) $fdisplay(fd, "x"); // denied: file_task_in_event compact
+   |                         ^^^^^^^^^^^^^^^^^^ a file task: it calls the simulator in every evaluation that reaches it
+   |
+   = without -s the statement of a global event (initial_step, final_step) runs in every evaluation that reaches it
+   = help: compile with -s (--hidden-state): the statement then runs only at its event
+
+error[L026]: without -s '$fclose' in the statement of 'final_step' is not limited to that event
+   --> /file_task_in_event_denied.va:12:23
+   |
+12 |         @(final_step) $fclose(fd); // denied: file_task_in_event compact
+   |                       ^^^^^^^^^^^ a file task: it calls the simulator in every evaluation that reaches it
+   |
+   = without -s the statement of a global event (initial_step, final_step) runs in every evaluation that reaches it
+   = help: compile with -s (--hidden-state): the statement then runs only at its event
+

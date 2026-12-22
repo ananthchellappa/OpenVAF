@@ -8,6 +8,7 @@ use basedb::{AstIdMap, BaseDB, FileId};
 pub use body::BodyValidationDiagnostic;
 use hir_def::body::BodySourceMap;
 use hir_def::db::HirDefDB;
+use hir_def::expr::GlobalEvent;
 use hir_def::nameres::ScopeDefItem;
 use hir_def::{
     DisciplineAttr, ExprId, FunctionId, ItemLoc, ItemTree, ItemTreeNode, Lookup, NatureAttr,
@@ -140,14 +141,20 @@ impl BodyValidationDiagnosticWrapped<'_> {
     /// it, of which the last makes the read. "note: 'f' calls 'g', which reads
     /// '$temperature'"
     fn reads_note(&self, via: &[FunctionId], name: &dyn std::fmt::Display) -> String {
+        self.chain_note(via, name, "reads")
+    }
+
+    /// The note of a function that reaches `name` through the functions `via`; `verb` is
+    /// what the last of them does with it
+    fn chain_note(&self, via: &[FunctionId], name: &dyn std::fmt::Display, verb: &str) -> String {
         let name_of = |fun| format!("'{}'", self.db.function_data(fun).name);
         let mut chain = name_of(via[0]);
         for (i, &fun) in via[1..].iter().enumerate() {
             chain.push_str(if i == 0 { " calls " } else { ", which calls " });
             chain.push_str(&name_of(fun));
         }
-        chain.push_str(if via.len() == 1 { " reads" } else { ", which reads" });
-        format!("note: {chain} '{name}'")
+        chain.push_str(if via.len() == 1 { " " } else { ", which " });
+        format!("note: {chain}{verb} '{name}'")
     }
 
     /// The place of `expr` in the source. `None` for an expression that the compiler made
@@ -286,6 +293,13 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
             BodyValidationDiagnostic::SameNetTwice(_, stmt) => {
                 let src = self.body_sm.lint_src(stmt, lints::builtin::access_same_net);
                 Some((lints::builtin::access_same_net, src))
+            }
+            // as for a value from an event statement: an attribute on the statement of the
+            // call, on a block around it or on the event control statement
+            BodyValidationDiagnostic::FileTaskInEvent { stmt, event_stmt, .. } => {
+                let lint = lints::builtin::file_task_in_event;
+                let src = self.event_value_lint_src(stmt, event_stmt, lint, root_file);
+                Some((lint, src))
             }
             _ => None,
         }
@@ -1002,6 +1016,43 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     .with_message("an access function with the same net twice".to_owned())
                     .with_labels(Vec::from_iter(self.expr_label(expr, LabelStyle::Primary, label)))
                     .with_notes(vec!["info: \"The operands of an expression shall be unique to define a valid branch.\" (Verilog-AMS 2023, 4.4)".to_owned()])
+            }
+            BodyValidationDiagnostic::FileTaskInEvent {
+                expr, ref task, event, ref via, ..
+            } => {
+                let event = match event {
+                    GlobalEvent::InitialStep => "initial_step",
+                    GlobalEvent::FinalStep => "final_step",
+                };
+                // what is true of every such call: whether an evaluation reaches the call
+                // (a condition, an event statement around it) is not looked at
+                let mut notes = Vec::new();
+                if !via.is_empty() {
+                    notes.push(self.chain_note(via, task, "runs"));
+                }
+                notes.push(
+                    "without -s the statement of a global event (initial_step, final_step) \
+                     runs in every evaluation that reaches it"
+                        .to_owned(),
+                );
+                notes.push(
+                    "help: compile with -s (--hidden-state): the statement then runs only at \
+                     its event"
+                        .to_owned(),
+                );
+                let label = if via.is_empty() {
+                    "a file task: it calls the simulator in every evaluation that reaches it"
+                } else {
+                    "this call runs a file task in every evaluation that reaches it"
+                };
+                let label = label.to_owned();
+                Report::warning()
+                    .with_message(format!(
+                        "without -s '{task}' in the statement of '{event}' is not limited to \
+                         that event"
+                    ))
+                    .with_labels(Vec::from_iter(self.expr_label(expr, LabelStyle::Primary, label)))
+                    .with_notes(notes)
             }
             BodyValidationDiagnostic::TrivialBranchAccess { branch, expr, across, .. } => {
                 let FileSpan { range, file } = self.expr_src(expr);

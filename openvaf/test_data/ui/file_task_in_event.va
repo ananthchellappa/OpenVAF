@@ -1,0 +1,161 @@
+`include "disciplines.vams"
+// A file task in the statement of a global event (initial_step, final_step), in a module that is
+// compiled without -s: without -s that statement runs in every evaluation, and the file task
+// with it, one call of the simulator in each. It is the lint `file_task_in_event`, a warning by
+// default, at the call; with -s there is none, and the statement of a monitored event (cross,
+// above, timer, absdelta) gets none in either mode. A line with the comment "warns: <lint>
+// compact" gets one warning of the lint where the file is compiled without -s, a line with
+// "denied: <lint> compact" one error, and no other line gets one (hir/tests/data_tests.rs).
+module ev_tasks(a, b);
+    inout a, b;
+    electrical a, b;
+    integer fd;
+    analog begin
+        @(initial_step) fd = $fopen("a.txt"); // warns: file_task_in_event compact
+        @(initial_step) $fdisplay(fd, "x"); // warns: file_task_in_event compact
+        @(initial_step) $fwrite(fd, "x"); // warns: file_task_in_event compact
+        @(initial_step) $fstrobe(fd, "x"); // warns: file_task_in_event compact
+        @(initial_step) $fmonitor(fd, "x"); // warns: file_task_in_event compact
+        @(initial_step) $fdebug(fd, "x"); // warns: file_task_in_event compact
+        @(initial_step) $fclose(fd); // warns: file_task_in_event compact
+        @(final_step) fd = $fopen("b.txt"); // warns: file_task_in_event compact
+        @(final_step) $fdisplay(fd, "x"); // warns: file_task_in_event compact
+        @(final_step) $fwrite(fd, "x"); // warns: file_task_in_event compact
+        @(final_step) $fstrobe(fd, "x"); // warns: file_task_in_event compact
+        @(final_step) $fmonitor(fd, "x"); // warns: file_task_in_event compact
+        @(final_step) $fdebug(fd, "x"); // warns: file_task_in_event compact
+        @(final_step) $fclose(fd); // warns: file_task_in_event compact
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+
+// A list of events with a global event in it, a global event with a list of analyses, and
+// a block: every call of the block, also under a condition, and two calls of one statement.
+module ev_lists(a, b);
+    inout a, b;
+    electrical a, b;
+    integer fd;
+    analog begin
+        @(initial_step or cross(V(a, b) - 0.5, +1)) $fdisplay(1, "x"); // warns: file_task_in_event compact
+        @(cross(V(a, b) - 0.5, +1) or final_step) $fdisplay(1, "x"); // warns: file_task_in_event compact
+        @(initial_step or final_step) $fdisplay(1, "x"); // warns: file_task_in_event compact
+        @(initial_step("tran")) $fdisplay(1, "x"); // warns: file_task_in_event compact
+        @(final_step("ac", "noise")) $fclose(1); // warns: file_task_in_event compact
+        @(initial_step) begin
+            fd = $fopen("c.txt"); // warns: file_task_in_event compact
+            if (fd != 0) begin
+                $fdisplay(fd, "x"); // warns: file_task_in_event compact
+                $fclose(fd); // warns: file_task_in_event compact
+            end
+            fd = $fopen("d.txt") + $fopen("e.txt"); // warns: file_task_in_event compact // warns: file_task_in_event compact
+        end
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+
+// Through an analog function that the statement calls: at the call, with the first file
+// task of the function.
+module ev_function(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function integer opened;
+        input q;
+        integer q;
+        begin
+            opened = $fopen("f.txt");
+            $fdisplay(opened, "q=%d", q);
+        end
+    endfunction
+    analog function integer through;
+        input q;
+        integer q;
+        begin
+            through = opened(q) + 1;
+        end
+    endfunction
+    analog function real plain;
+        input q;
+        real q;
+        begin
+            plain = 2.0 * q;
+        end
+    endfunction
+    integer k;
+    real x;
+    analog begin
+        @(initial_step) k = opened(1); // warns: file_task_in_event compact
+        @(final_step) k = through(2); // warns: file_task_in_event compact
+        @(initial_step) x = plain(1.5);
+        k = opened(3);
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule
+
+// No lint: in the analog block, under a condition, in the statement of a monitored event,
+// also through a function; and a display task in the statement of a global event.
+module ev_none(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function integer opened;
+        input q;
+        integer q;
+        begin
+            opened = $fopen("f.txt");
+        end
+    endfunction
+    integer fd, k;
+    analog begin
+        fd = $fopen("g.txt");
+        $fdisplay(fd, "x");
+        @(cross(V(a, b) - 0.5, +1)) $fdisplay(fd, "x");
+        @(above(V(a, b) - 0.5)) $fwrite(fd, "x");
+        @(timer(1e-9)) $fstrobe(fd, "x");
+        @(absdelta(V(a, b), 0.1)) $fdebug(fd, "x");
+        @(cross(V(a, b) - 0.25, -1)) k = opened(4);
+        if (V(a, b) > 0)
+            $fclose(fd);
+        @(initial_step) $strobe("x");
+        @(final_step) $display("x %d", fd);
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+
+// The level of the lint set by an attribute: on the event control statement, on the
+// statement of the call, on a block around either, and on the module.
+module ev_levels(a, b);
+    inout a, b;
+    electrical a, b;
+    analog begin
+        (* openvaf_allow = "file_task_in_event" *) @(initial_step) $fdisplay(1, "x");
+        (* openvaf_warn = "file_task_in_event" *) @(initial_step) $fdisplay(1, "x"); // warns: file_task_in_event compact
+        (* openvaf_deny = "file_task_in_event" *) @(final_step) $fclose(1); // denied: file_task_in_event compact
+        @(initial_step) begin
+            (* openvaf_allow = "file_task_in_event" *) $fdisplay(1, "x");
+            $fdisplay(1, "y"); // warns: file_task_in_event compact
+        end
+        (* openvaf_allow = "file_task_in_event" *) begin
+            @(initial_step) $fdisplay(1, "x");
+        end
+        @(final_step) begin
+            (* openvaf_deny = "file_task_in_event" *) begin
+                $fclose(1); // denied: file_task_in_event compact
+            end
+        end
+        (* openvaf_deny = "file_task_in_event" *) @(final_step) begin
+            (* openvaf_allow = "file_task_in_event" *) begin
+                $fclose(2);
+            end
+        end
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+
+(* openvaf_allow = "file_task_in_event" *) module ev_allowed(a, b);
+    inout a, b;
+    electrical a, b;
+    analog begin
+        @(initial_step) $fdisplay(1, "x");
+        @(final_step) $fclose(1);
+        I(a, b) <+ V(a, b);
+    end
+endmodule

@@ -387,12 +387,15 @@ pub fn table_callbacks<'ll>(
     }
 }
 
+/// `module` is the name of the module, which `%m` prints where the simulator passes no
+/// name of the instance (see [`print_callback`])
 pub fn general_callbacks<'ll>(
     intern: &HirInterner,
     builder: &mut mir_llvm::Builder<'_, '_, 'll>,
     ret_flags: &'ll llvm_sys::LLVMValue,
     handle: &'ll llvm_sys::LLVMValue,
     simparam: &'ll llvm_sys::LLVMValue,
+    module: &str,
 ) -> TiVec<FuncRef, Option<CallbackFun<'ll>>> {
     let ptr_ty = builder.cx.ty_ptr();
     intern
@@ -497,23 +500,23 @@ pub fn general_callbacks<'ll>(
                         num_state: 0,
                     })
                 }
-                CallBackKind::Print { kind, arg_tys } => {
-                    let (fun, fun_ty) = print_callback(builder.cx, *kind, arg_tys, false);
+                // The display tasks, and the file tasks that write: the function of the
+                // latter calls the entry of the simulator with the handle of the function
+                // that is built, if the simulator has the entry. A text with `%m` also
+                // takes the simulation parameters of that function, for the name.
+                CallBackKind::Print { kind, arg_tys }
+                | CallBackKind::FileWrite { kind, arg_tys } => {
+                    let file = matches!(call, CallBackKind::FileWrite { .. });
+                    let (fun, fun_ty) = print_callback(builder.cx, *kind, arg_tys, file, module);
+                    let state = if has_instance_name(arg_tys) {
+                        vec![handle, simparam]
+                    } else {
+                        vec![handle]
+                    };
                     CallbackFun::Prebuilt(BuiltCallbackFun {
                         fun_ty,
                         fun,
-                        state: Box::new([handle]),
-                        num_state: 0,
-                    })
-                }
-                // The file tasks: the function calls the entry of the simulator with the
-                // handle of the function that is built, if the simulator has the entry
-                CallBackKind::FileWrite { kind, arg_tys } => {
-                    let (fun, fun_ty) = print_callback(builder.cx, *kind, arg_tys, true);
-                    CallbackFun::Prebuilt(BuiltCallbackFun {
-                        fun_ty,
-                        fun,
-                        state: Box::new([handle]),
+                        state: state.into_boxed_slice(),
                         num_state: 0,
                     })
                 }
@@ -707,6 +710,11 @@ fn log_level(kind: DisplayKind) -> u32 {
     }
 }
 
+/// Whether the text of a display task has `%m` ([`FmtArgKind::InstanceName`])
+fn has_instance_name(arg_tys: &[FmtArg]) -> bool {
+    arg_tys.iter().any(|arg| arg.kind == FmtArgKind::InstanceName)
+}
+
 /// The function of a display task: it makes the text and passes it to `osdi_log`.
 ///
 /// With `file` that of a file task that writes ([`CallBackKind::FileWrite`]): the
@@ -714,19 +722,31 @@ fn log_level(kind: DisplayKind) -> u32 {
 /// `osdi_fwrite(handle, descriptor, text, level)`, allocated with malloc for the simulator
 /// as that of `osdi_log`. Nothing is made and nothing is called where the simulator left
 /// the entry null, and nothing is called where the text cannot be made.
+///
+/// A text with `%m` ([`has_instance_name`]): the simulation parameters of the function of
+/// the library that calls stand behind the handle, and the name is what `instance_name`
+/// of stdlib.c finds in them, or `module`, the name of the module. The task passes no
+/// value for it.
 fn print_callback<'ll>(
     cx: &CodegenCx<'_, 'll>,
     kind: hir_lower::fmt::DisplayKind,
     arg_tys: &[FmtArg],
     file: bool,
+    module: &str,
 ) -> (&'ll llvm_sys::LLVMValue, &'ll llvm_sys::LLVMType) {
-    let mut args = vec![cx.ty_ptr(), cx.ty_ptr()];
+    let mut args = vec![cx.ty_ptr()];
+    if has_instance_name(arg_tys) {
+        args.push(cx.ty_ptr());
+    }
+    let fmt_idx = args.len() as u32;
+    args.push(cx.ty_ptr());
     if file {
         args.push(cx.ty_int());
     }
     // the values of the format stand behind the handle, the format and the descriptor
     let first_val = args.len() as u32;
-    args.extend(arg_tys.iter().map(|arg| lltype(&arg.ty, cx)));
+    let values = arg_tys.iter().filter(|arg| arg.kind != FmtArgKind::InstanceName);
+    args.extend(values.map(|arg| lltype(&arg.ty, cx)));
     let fun_ty = cx.ty_func(&args, cx.ty_void());
     let name = cx.local_callback_name();
     let fun = cx.declare_int_fn(&name, fun_ty);
@@ -783,17 +803,13 @@ fn print_callback<'ll>(
             LLVMPositionBuilderAtEnd(llbuilder, none_bb);
             llvm_sys::core::LLVMBuildRetVoid(llbuilder);
             LLVMPositionBuilderAtEnd(llbuilder, fmt_bb);
-            Some((entry, none_bb, LLVMGetParam(NonNull::from(fun).as_ptr(), 2)))
+            Some((entry, none_bb, LLVMGetParam(NonNull::from(fun).as_ptr(), fmt_idx + 1)))
         } else {
             None
         };
         let handle = LLVMGetParam(NonNull::from(fun).as_ptr(), 0);
-        let fmt_lit = LLVMGetParam(NonNull::from(fun).as_ptr(), 1);
-        let mut args = vec![
-            cx.const_null_ptr(),
-            cx.const_usize(0),
-            &*LLVMGetParam(NonNull::from(fun).as_ptr(), 1),
-        ];
+        let fmt_lit = LLVMGetParam(NonNull::from(fun).as_ptr(), fmt_idx);
+        let mut args = vec![cx.const_null_ptr(), cx.const_usize(0), &*fmt_lit];
 
         let exp_table = cx.get_declared_value("EXP").expect("constant EXP missing from stdlib");
         let exp_table_ty = cx.ty_array(cx.ty_double(), 11);
@@ -807,8 +823,30 @@ fn print_callback<'ll>(
         let fmt_binary_ty = cx.ty_func(&[cx.ty_int(), cx.ty_int()], cx.ty_ptr());
         let mut free = Vec::new();
 
-        for (i, arg) in arg_tys.iter().enumerate() {
-            let val = LLVMGetParam(NonNull::from(fun).as_ptr(), i as u32 + first_val);
+        let mut next_val = first_val;
+        for arg in arg_tys.iter() {
+            if arg.kind == FmtArgKind::InstanceName {
+                let instance_name = cx
+                    .get_func_by_name("instance_name")
+                    .expect("instance_name missing from stdlib");
+                let instance_name_ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr()], cx.ty_ptr());
+                let mut vals = [
+                    LLVMGetParam(NonNull::from(fun).as_ptr(), 1),
+                    NonNull::from(cx.const_str_uninterned(module)).as_ptr(),
+                ];
+                let name = LLVMBuildCall2(
+                    llbuilder,
+                    NonNull::from(instance_name_ty).as_ptr(),
+                    NonNull::from(instance_name).as_ptr(),
+                    vals.as_mut_ptr(),
+                    2,
+                    UNNAMED,
+                );
+                args.push(&*name);
+                continue;
+            }
+            let val = LLVMGetParam(NonNull::from(fun).as_ptr(), next_val);
+            next_val += 1;
             match arg.kind {
                 FmtArgKind::Binary { min_digits } => {
                     let min_digits = NonNull::from(cx.const_int(min_digits as i32)).as_ptr();
@@ -878,6 +916,7 @@ fn print_callback<'ll>(
                     args.push(&*scale_char);
                 }
                 FmtArgKind::Other => args.push(&*val),
+                FmtArgKind::InstanceName => unreachable!("it has no value"),
             }
         }
         let (fun_ty, fun) = cx.intrinsic("snprintf").unwrap();

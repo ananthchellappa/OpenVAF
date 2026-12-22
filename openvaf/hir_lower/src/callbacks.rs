@@ -4,7 +4,7 @@ use hir::{Node, Parameter, TableDim};
 use lasso::Spur;
 use mir::{FunctionSignature, Param};
 
-use crate::fmt::{DisplayKind, FmtArg};
+use crate::fmt::{num_values, DisplayKind, FmtArg};
 use crate::LimitState;
 
 #[derive(Debug, Clone, Copy, Hash, Eq, PartialEq)]
@@ -305,7 +305,7 @@ impl CallBackKind {
             },
             CallBackKind::Print { kind, arg_tys: args } => FunctionSignature {
                 name: format!("{:?})", kind),
-                params: args.len() as u16 + 1,
+                params: num_values(args) + 1,
                 returns: 0,
                 has_sideeffects: true,
             },
@@ -439,7 +439,7 @@ impl CallBackKind {
             },
             CallBackKind::FileWrite { kind, arg_tys: args } => FunctionSignature {
                 name: format!("$fwrite[{kind:?}]"),
-                params: args.len() as u16 + 2,
+                params: num_values(args) + 2,
                 returns: 0,
                 has_sideeffects: true,
             },

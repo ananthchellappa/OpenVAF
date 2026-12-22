@@ -29,6 +29,14 @@ fn cli_lints(file: &Path) -> Vec<(String, LintLevel)> {
             ("event_value_not_kept".to_owned(), LintLevel::Deny),
             ("event_value_not_solved".to_owned(), LintLevel::Allow),
         ],
+        // --allow file_task_in_event
+        Some("file_task_in_event_allowed") => {
+            vec![("file_task_in_event".to_owned(), LintLevel::Allow)]
+        }
+        // --deny file_task_in_event
+        Some("file_task_in_event_denied") => {
+            vec![("file_task_in_event".to_owned(), LintLevel::Deny)]
+        }
         _ => Vec::new(),
     }
 }
@@ -144,6 +152,13 @@ fn flow_probe_test(file: &Path) -> Result {
 /// `-s` and without, and both are compiled.
 fn access_same_net_test(file: &Path) -> Result {
     lint_lines_test(file, &["access_same_net"], false)
+}
+
+/// A UI test of the lint `file_task_in_event` (`file_task_in_event*.va`), a file task in the
+/// statement of a global event, with the comments of [`event_value_test`]. The lint is
+/// raised without `-s` only; both modes are compiled.
+fn file_task_in_event_test(file: &Path) -> Result {
+    lint_lines_test(file, &["file_task_in_event"], false)
 }
 
 /// The lines of `file` with a `// warns: <lint>` or `// denied: <lint>` comment, and no other
@@ -1259,6 +1274,14 @@ fn is_access_same_net_test(file: &Path) -> bool {
             .map_or(false, |stem| stem.starts_with("access_same_net"))
 }
 
+fn is_file_task_in_event_test(file: &Path) -> bool {
+    is_va_file(file)
+        && file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map_or(false, |stem| stem.starts_with("file_task_in_event"))
+}
+
 fn is_param_const_test(file: &Path) -> bool {
     is_va_file(file)
         && file
@@ -1275,6 +1298,7 @@ harness! {
     Test::from_dir_filtered("contribution_discarded", &contribution_discarded_test, &is_contribution_discarded_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("flow_probe", &flow_probe_test, &is_flow_probe_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("access_same_net", &access_same_net_test, &is_access_same_net_test, &ignore_never, &openvaf_test_data("ui")),
+    Test::from_dir_filtered("file_task_in_event", &file_task_in_event_test, &is_file_task_in_event_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("param_const", &param_const_test, &is_param_const_test, &ignore_never, &openvaf_test_data("ui")),
     Test::new("event_value_nested_loops", &event_value_nested_loops),
     Test::new("contribution_discarded_nested_loops", &contribution_discarded_nested_loops),

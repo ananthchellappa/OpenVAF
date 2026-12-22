@@ -22,6 +22,10 @@ pub enum FmtArgKind {
         min_digits: u32,
     },
     EngineerReal,
+    /// `%m`: the name of the instance. The task passes no value for it: the library reads
+    /// the name where the task runs (see `instance_name` in stdlib.c), so the text depends
+    /// on nothing that the module computes.
+    InstanceName,
     Other,
 }
 
@@ -54,6 +58,12 @@ impl From<Type> for FmtArg {
 pub struct FmtArg {
     pub ty: Type,
     pub kind: FmtArgKind,
+}
+
+/// The number of values that a task passes for `args`: one for each but the name of the
+/// instance ([`FmtArgKind::InstanceName`])
+pub fn num_values(args: &[FmtArg]) -> u16 {
+    args.iter().filter(|arg| arg.kind != FmtArgKind::InstanceName).count() as u16
 }
 
 impl BodyLoweringCtx<'_, '_, '_> {
@@ -97,8 +107,14 @@ impl BodyLoweringCtx<'_, '_, '_> {
                                 fmt_lit.push_str("%%");
                                 continue;
                             }
+                            // the name is a value of the text and no part of the
+                            // format: a `%` in it stays as it is
                             'm' | 'M' => {
-                                fmt_lit.push_str(self.path);
+                                fmt_lit.push_str("%s");
+                                arg_tys.push(FmtArg {
+                                    ty: Type::String,
+                                    kind: FmtArgKind::InstanceName,
+                                });
                                 continue;
                             }
                             'l' | 'L' => {

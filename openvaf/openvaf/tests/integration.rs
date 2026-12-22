@@ -56,6 +56,7 @@ mod noise_table;
 mod not_written;
 mod output_vars;
 mod param_dependence;
+mod percent_m;
 mod port_flow;
 mod random;
 mod react_ref;
@@ -3174,6 +3175,19 @@ harness! {
         Test::new("file_tasks_counts", &file_tasks::counts),
         Test::new("file_tasks_entries_unset", &file_tasks::entries_unset),
         Test::new("file_tasks_symbols", &file_tasks::symbols),
-        Test::new("file_tasks_handles", &file_tasks::handles)
+        Test::new("file_tasks_handles", &file_tasks::handles),
+        Test::new("percent_m_names", &percent_m::names),
+        Test::new("percent_m_escaped", &percent_m::escaped),
+        Test::new("percent_m_instances", &percent_m::instances),
+        Test::new("percent_m_file_tasks", &percent_m::file_tasks),
+        Test::new("percent_m_setup", &percent_m::setup),
+        Test::new("percent_m_defaults", &percent_m::defaults),
+        Test::new("percent_m_no_paras", &percent_m::no_paras),
+        Test::new("percent_m_places", &percent_m::places),
+        Test::new("percent_m_beside_simparam_str", &percent_m::beside_simparam_str),
+        Test::new("percent_m_counts", &percent_m::counts),
+        Test::new("percent_m_kinds", &percent_m::kinds),
+        Test::new("percent_m_among_conversions", &percent_m::among_conversions),
+        Test::new("percent_m_width_refused", &percent_m::width_refused)
     ]
 }

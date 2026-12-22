@@ -29,18 +29,22 @@ use crate::load::{
 
 /// Without `-s`, with it, and with `-O 0`: what it is called, `compact`, and whether the
 /// code is not optimized
-const MODES: [(&str, bool, bool); 3] =
+pub(crate) const MODES: [(&str, bool, bool); 3] =
     [("", true, false), (" (-s)", false, false), (" (-O 0)", true, true)];
 
 /// The module `name` with the ports `p` and `n` and the items `items`
-fn module(name: &str, items: &str) -> String {
+pub(crate) fn module(name: &str, items: &str) -> String {
     format!("module {name}(p, n);\n    inout p, n;\n    electrical p, n;\n{items}endmodule\n")
 }
 
 /// The modules of `text`, compiled in the mode `mode` of [`MODES`] from the file of the
 /// case `case` and loaded with the three entries of the mock simulator, and where the
 /// library is
-fn load(case: &str, text: &str, mode: usize) -> Result<(&'static [OsdiDescriptor], Utf8PathBuf)> {
+pub(crate) fn load(
+    case: &str,
+    text: &str,
+    mode: usize,
+) -> Result<(&'static [OsdiDescriptor], Utf8PathBuf)> {
     let (flag, compact, unoptimized) = MODES[mode];
     let file = Utf8PathBuf::try_from(std::env::temp_dir())?
         .join(format!("openvaf_file_tasks_{case}_{mode}.va"));
@@ -61,7 +65,7 @@ fn load(case: &str, text: &str, mode: usize) -> Result<(&'static [OsdiDescriptor
     Ok((libs, lib_file))
 }
 
-fn find(libs: &'static [OsdiDescriptor], name: &str) -> Result<&'static OsdiDescriptor> {
+pub(crate) fn find(libs: &'static [OsdiDescriptor], name: &str) -> Result<&'static OsdiDescriptor> {
     libs.iter()
         .find(|desc| unsafe { osdi_str(desc.name) } == name)
         .ok_or_else(|| format!("no module {name}").into())
@@ -168,13 +172,18 @@ const TRAN: EvalFlags = EvalFlags::ANALYSIS_TRAN;
 fn no_params(_: &OsdiModel) {}
 
 /// Compares what was found with what was written by hand, and says where they differ
-fn same<T: PartialEq + std::fmt::Debug>(what: &str, found: &T, hand: &T, wrong: &mut Vec<String>) {
+pub(crate) fn same<T: PartialEq + std::fmt::Debug>(
+    what: &str,
+    found: &T,
+    hand: &T,
+    wrong: &mut Vec<String>,
+) {
     if found != hand {
         wrong.push(format!("{what}:\n   found {found:?}\n by hand {hand:?}"));
     }
 }
 
-fn report(wrong: &[String], count: usize) {
+pub(crate) fn report(wrong: &[String], count: usize) {
     assert!(
         wrong.is_empty(),
         "{} of {count} checks are not as expected:\n{}",

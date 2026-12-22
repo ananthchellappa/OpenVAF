@@ -113,7 +113,8 @@
  *   accepted. It is LOG_LVL_DEBUG for $fdebug: the text is written at once.
  *   No other bit of lvl is set. msg is allocated with malloc() for the
  *   simulator, which frees it, as the text of osdi_log without LOG_FMT_ERR.
- *   Where the text cannot be made (no memory) the library does not call.
+ *   Where the text cannot be made (it is too long for the C library, or
+ *   there is no memory) the library does not call.
  * What the library promises: one call for each execution of the statement,
  * in the function of the library in which the statement runs (eval() for a
  * statement of the analog block), with the handle of that call and with the
@@ -163,6 +164,10 @@ typedef struct OsdiLimFunction {
   void *func_ptr;
 }OsdiLimFunction;
 
+/* names_str may hold "instance", the name of the instance for which the
+ * function is called (the empty string, or no such entry, where there is
+ * none): %m in the text of a display task or of a file task prints it, and
+ * the name of the module where there is none. */
 typedef struct OsdiSimParas {
   char **names;
   double *vals;

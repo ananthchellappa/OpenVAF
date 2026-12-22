@@ -133,6 +133,28 @@ char *simparam_str(void *params_, void *handle, uint32_t *flags, char *name) {
   return "�";
 }
 
+// The name that %m prints (Verilog-AMS 2023, 9.4.4): the string simulation
+// parameter "instance" of the call in which the task runs, and the name of the
+// module where the simulator passes no such string or an empty one, or no
+// simulation parameters at all (a set-up without $simparam never read them).
+// That is no error, unlike a string that $simparam$str does not find: nothing
+// is logged and no flag is set.
+char *instance_name(void *params_, char *module) {
+  OsdiSimParas *params = params_;
+  for (int i = 0; params && params->names_str && params->vals_str &&
+                  params->names_str[i];
+       i++) {
+    char *p1, *p2;
+    int eq;
+    SCMP(p1, p2, params->names_str[i], "instance", eq);
+    if (eq) {
+      char *name = params->vals_str[i];
+      return name && *name ? name : module;
+    }
+  }
+  return module;
+}
+
 void push_error(OsdiInitError **dst, uint32_t *len, uint32_t *cap,
                 OsdiInitError err) {
   if (*dst == NULL) {

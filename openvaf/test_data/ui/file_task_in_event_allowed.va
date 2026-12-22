@@ -1,0 +1,14 @@
+`include "disciplines.vams"
+// The lint file_task_in_event allowed as the command line does: this file is compiled with
+// --allow file_task_in_event (see cli_lints in hir/tests/data_tests.rs). No diagnostic.
+module ev_cli_allowed(a, b);
+    inout a, b;
+    electrical a, b;
+    integer fd;
+    analog begin
+        @(initial_step) fd = $fopen("a.txt");
+        @(initial_step) $fdisplay(fd, "x");
+        @(final_step) $fclose(fd);
+        I(a, b) <+ V(a, b);
+    end
+endmodule

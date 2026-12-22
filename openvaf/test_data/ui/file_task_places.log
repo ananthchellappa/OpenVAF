@@ -56,6 +56,26 @@ error: '$fopen' is not allowed in analog initial block
    |
    = note: 'through' calls 'opened', which reads '$fopen'
 
+warning[L026]: without -s '$fmonitor' in the statement of 'initial_step' is not limited to that event
+   --> /file_task_places.va:66:25
+   |
+66 |         @(initial_step) $fmonitor(fd, "x");
+   |                         ^^^^^^^^^^^^^^^^^^ a file task: it calls the simulator in every evaluation that reaches it
+   |
+   = without -s the statement of a global event (initial_step, final_step) runs in every evaluation that reaches it
+   = help: compile with -s (--hidden-state): the statement then runs only at its event
+   = file_task_in_event is set to warn by default
+
+warning[L026]: without -s '$fclose' in the statement of 'final_step' is not limited to that event
+   --> /file_task_places.va:67:23
+   |
+67 |         @(final_step) $fclose(fd);
+   |                       ^^^^^^^^^^^ a file task: it calls the simulator in every evaluation that reaches it
+   |
+   = without -s the statement of a global event (initial_step, final_step) runs in every evaluation that reaches it
+   = help: compile with -s (--hidden-state): the statement then runs only at its event
+   = file_task_in_event is set to warn by default
+
 error: '$fopen' is not allowed in constants
    --> /file_task_places.va:31:28
    |

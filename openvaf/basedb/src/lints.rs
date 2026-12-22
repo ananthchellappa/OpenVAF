@@ -211,5 +211,9 @@ pub mod builtin {
         // 2023, 4.4, Table 4-16). A warning and no error: modules that compiled before have
         // such accesses (modules of the tests `hier_paths_generated` and `instance_arrays`)
         pub const access_same_net = LintData{default_lvl: Warn, documentation_id: 25};
+        // a file task in the statement of a global event (initial_step, final_step) of a
+        // module that is compiled without `-s`: without `-s` that statement runs in every
+        // evaluation that reaches it, and the file task calls the simulator in each
+        pub const file_task_in_event = LintData{default_lvl: Warn, documentation_id: 26};
     }
 }

@@ -2,7 +2,7 @@ use std::mem::replace;
 
 use ahash::{HashMap, HashSet};
 use hir_def::body::Body;
-use hir_def::expr::{CaseCond, Event};
+use hir_def::expr::{CaseCond, Event, GlobalEvent};
 use hir_def::nameres::{function_vars, var_function, ArrayElems, DefMapSource, ScopeDefItem};
 use hir_def::{
     BranchId, BuiltIn, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId, Literal, Lookup,
@@ -190,6 +190,21 @@ pub enum BodyValidationDiagnostic {
     /// where one node is not one net (a path into an instance, before the flattening) is
     /// known where the diagnostics are collected.
     SameNetTwice(ExprId, StmtId),
+
+    /// The lint `file_task_in_event`: the file task `task` is called at `expr` (in the
+    /// statement `stmt`) in the statement of the event control `event_stmt`, which has the
+    /// global event `event`, in a module that is compiled without `-s`: that statement then
+    /// runs in every evaluation, and the task with it. With `via` the call at `expr` is
+    /// one of an analog function, and `via` are the functions from it to the one that has
+    /// the task ([`file_task_in`]).
+    FileTaskInEvent {
+        expr: ExprId,
+        stmt: StmtId,
+        event_stmt: StmtId,
+        task: Name,
+        event: GlobalEvent,
+        via: Vec<FunctionId>,
+    },
 
     /// A call in the function `fun` that leads back to `fun`: `callee` is the function that
     /// is called at `expr`, and `via` are the functions from `callee` on, each called by
@@ -395,6 +410,7 @@ impl BodyValidationDiagnostic {
             ctx,
             in_repeat: None,
             in_refused_event_control: false,
+            global_event: None,
             non_const_dominator: Box::default(),
             contributed: Vec::new(),
             flow_reads: Vec::new(),
@@ -531,6 +547,10 @@ struct BodyValidator<'a> {
     /// Whether what is validated is the statement of an event control that was refused
     /// (`ctx` is then not `BodyCtx::EventControl`): a trigger there is in its place
     in_refused_event_control: bool,
+    /// Whether what is validated is the statement of an event control with a global event,
+    /// in a module that is compiled without `-s`: the event, and the event control
+    /// statement. Without `-s` that statement runs in every evaluation.
+    global_event: Option<(GlobalEvent, StmtId)>,
     non_const_dominator: Box<[ExprId]>,
     /// The branches of the module that this body contributes to, a potential or a flow, in
     /// the order of the first contribution. The unnamed branch between two nets is one
@@ -642,7 +662,15 @@ impl BodyValidator<'_> {
                         }
                     }
                 }
+                // without `-s` one global event in the list makes the statement run in
+                // every evaluation; the statement of other events runs at its events
+                let global = events.iter().find_map(|event| match *event {
+                    Event::Global { kind, .. } if !self.db.full_semantics() => Some((kind, stmt)),
+                    _ => None,
+                });
+                let old_global = replace(&mut self.global_event, global);
                 self.validate_stmt(body);
+                self.global_event = old_global;
                 self.ctx = old;
                 return;
             }
@@ -1279,12 +1307,18 @@ impl ExprValidator<'_, '_> {
             }
         }
 
-        // a file task of the function, where the place of the call allows none
+        // a file task of the function, where the place of the call allows none, or where
+        // it runs in every evaluation
         if self.refuses_file_task() {
             let mut visited = HashSet::default();
             if let Some((name, via)) = file_task_in(self.parent.db, fun, &mut visited) {
                 let kind = IllegalCtxAccessKind::BuiltinInFunction { name, via };
                 self.report_illegal_access(kind, expr)
+            }
+        } else if self.parent.global_event.is_some() {
+            let mut visited = HashSet::default();
+            if let Some((task, via)) = file_task_in(self.parent.db, fun, &mut visited) {
+                self.report_file_task_in_event(expr, task, via)
             }
         }
 
@@ -1315,6 +1349,22 @@ impl ExprValidator<'_, '_> {
         let is_range = self.parent.body.entry_stmts.first() != Some(&self.stmt);
         let data = self.parent.db.param_data(param);
         !(is_range && data.elem.as_ref().map_or(false, |elem| elem.pos != 0))
+    }
+
+    /// The lint `file_task_in_event` for the call `expr` of the file task `task`, or of an
+    /// analog function that has it (`via`), in the statement of a global event
+    fn report_file_task_in_event(&mut self, expr: ExprId, task: Name, via: Vec<FunctionId>) {
+        if let Some((event, event_stmt)) = self.parent.global_event {
+            let stmt = self.stmt;
+            self.report(BodyValidationDiagnostic::FileTaskInEvent {
+                expr,
+                stmt,
+                event_stmt,
+                task,
+                event,
+                via,
+            })
+        }
     }
 
     /// Whether a file task is refused here ([`BodyCtx::allow_file_task`]). The range of
@@ -1427,6 +1477,11 @@ impl ExprValidator<'_, '_> {
                 },
                 expr,
             ),
+            // in the statement of a global event without `-s`: in every evaluation
+            _ if is_file_task(call) && self.parent.global_event.is_some() => {
+                let task = name.as_ref().and_then(|p| p.as_ident()).unwrap();
+                self.report_file_task_in_event(expr, task, Vec::new())
+            }
             // The value of a parameter is computed where the model is set up: without a
             // temperature, a time and the ports of an instance. "[...] the initializer,
             // shall be a constant expression, that is, an expression containing only

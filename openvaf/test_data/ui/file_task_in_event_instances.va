@@ -1,0 +1,29 @@
+`include "disciplines.vams"
+// A file task in the statement of a global event, in a module that other modules of the
+// file instantiate: one warning of the lint file_task_in_event at the call, where it is
+// written, however many instances the file has (the comments are those of
+// file_task_in_event.va).
+module ev_leaf(a, b);
+    inout a, b;
+    electrical a, b;
+    analog begin
+        @(initial_step) $fdisplay(1, "leaf"); // warns: file_task_in_event compact
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+
+module ev_mid(a, b);
+    inout a, b;
+    electrical a, b;
+    ev_leaf x1(a, b);
+    ev_leaf x2(a, b);
+endmodule
+
+module ev_top(a, b);
+    inout a, b;
+    electrical a, b;
+    ev_mid y1(a, b);
+    analog begin
+        @(final_step) $fclose(1); // warns: file_task_in_event compact
+    end
+endmodule

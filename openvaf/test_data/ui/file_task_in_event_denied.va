@@ -1,0 +1,17 @@
+`include "disciplines.vams"
+// The lint file_task_in_event denied as the command line does: this file is compiled with
+// --deny file_task_in_event (see cli_lints in hir/tests/data_tests.rs). An error for each
+// call where the file is compiled without -s, none with -s.
+module ev_cli_denied(a, b);
+    inout a, b;
+    electrical a, b;
+    integer fd;
+    analog begin
+        @(initial_step) fd = $fopen("a.txt"); // denied: file_task_in_event compact
+        @(initial_step) $fdisplay(fd, "x"); // denied: file_task_in_event compact
+        @(final_step) $fclose(fd); // denied: file_task_in_event compact
+        @(cross(V(a, b) - 0.5, +1)) $fdisplay(fd, "y");
+        $fdisplay(fd, "z");
+        I(a, b) <+ V(a, b);
+    end
+endmodule
