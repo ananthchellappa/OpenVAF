@@ -9,7 +9,10 @@ pub use hir_def::{/*expr::CaseCond,*/ BuiltIn, Case, ExprId, Literal, ParamSysFu
 use hir_ty::db::HirTyDB;
 use hir_ty::inference;
 use hir_ty::types::{Signature, Ty};
+use syntax::ast;
 pub use syntax::ast::{BinaryOp, UnaryOp};
+use syntax::name::AsName;
+use syntax::{AstNode, TextRange};
 
 use crate::{
     Branch, BranchWrite, CompilationDB, Function, FunctionArg, NamedEvent, NatureAttribute, Node,
@@ -135,6 +138,58 @@ impl<'a> BodyRef<'a> {
         let line = db.line_index(span.file).line_col(span.range.start()).line;
         let path = db.file_path(span.file);
         Some((path.name().unwrap_or_else(|| path.to_string()), line + 1))
+    }
+
+    /// What `%m` prints behind the name of the instance of the simulator in the display
+    /// task whose text is the string `expr`: one `.name` for each level between the
+    /// compiled module and the task that is known here. "the hierarchical name of the
+    /// module, task, function, or named block which invokes the system task" (Verilog-AMS
+    /// 2023, 9.4.4), and "each module instance and named begin-end block define a new
+    /// branch of the hierarchy" (6.7).
+    ///
+    /// From the outside in: the instances of modules inside the compiled module on the way
+    /// down to the module whose text holds the task (`x1`, an element of an array as
+    /// `z[0]`), the analog function whose text holds the task, and the named blocks around
+    /// the task. They are read from where the task is written: a function is one level
+    /// wherever it is called from, and what has no name (an unnamed block, a conditional,
+    /// a loop, the statement of an event) is none.
+    ///
+    /// The names are those of the source. Where the instantiations are flattened, the
+    /// text of an instance stands in the module under other names (`x1__blk`): the
+    /// flattening says which instance has a place of that text, and what a name that it
+    /// wrote there is in the source (`Hierarchy` in `elaborate.rs`).
+    pub fn levels_below_instance(&self, db: &CompilationDB, expr: ExprId) -> String {
+        let root_file = db.compilation_unit().root_file();
+        let Some(src) = db.body_source_map(self.id).expr_map_back[expr].clone() else {
+            return String::new();
+        };
+        let parse = db.parse(root_file);
+        let task = src.to_node(parse.tree().syntax());
+        // the place of a piece of the syntax tree in the flattened file
+        let flattened = db.hierarchy();
+        let sm = (!flattened.is_empty()).then(|| db.sourcemap(root_file));
+        let place = |range: TextRange| {
+            let span = parse.to_file_span(range, sm.as_deref()?);
+            (span.file == root_file).then(|| span.range.start())
+        };
+        let source = |name: ast::Name| {
+            let at = place(name.syntax().text_range());
+            let source = at.and_then(|at| flattened.name(at));
+            source.map_or_else(|| name.as_name().to_string(), str::to_owned)
+        };
+        // from the inside out
+        let mut levels = Vec::new();
+        for node in task.syntax().ancestors() {
+            if let Some(function) = ast::Function::cast(node.clone()) {
+                levels.extend(function.name().map(source));
+                break;
+            }
+            let scope = ast::BlockStmt::cast(node).and_then(|block| block.block_scope());
+            levels.extend(scope.and_then(|scope| scope.name()).map(source));
+        }
+        let instance = place(task.syntax().text_range()).map(|at| flattened.instance(at));
+        levels.extend(instance.filter(|path| !path.is_empty()).map(str::to_owned));
+        levels.iter().rev().map(|level| format!(".{level}")).collect()
     }
 
     pub fn entry(&self) -> &'a [StmtId] {

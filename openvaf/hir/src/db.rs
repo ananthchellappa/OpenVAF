@@ -14,6 +14,7 @@ use salsa::ParallelDatabase;
 use stdx::Upcast;
 use typed_index_collections::TiSlice;
 
+use crate::elaborate::Hierarchy;
 use crate::CompilationUnit;
 
 #[salsa::database(BaseDatabase, InternDatabase, HirDefDatabase, HirTyDatabase)]
@@ -24,6 +25,9 @@ pub struct CompilationDB {
     /// The file as it was written. It is the root file unless its instantiations were
     /// flattened (`crate::elaborate`), which makes a text of its own the root file.
     source_file: FileId,
+    /// What the flattening knows of the places of that text: empty for a file that is
+    /// not flattened
+    hierarchy: Arc<Hierarchy>,
 }
 
 impl Upcast<dyn HirDefDB> for CompilationDB {
@@ -108,6 +112,16 @@ impl CompilationDB {
         self.source_file
     }
 
+    /// The instances and the names of the source at the places of the root file, where
+    /// its instantiations were flattened
+    pub(crate) fn hierarchy(&self) -> &Hierarchy {
+        &self.hierarchy
+    }
+
+    pub(crate) fn set_hierarchy(&mut self, hierarchy: Hierarchy) {
+        self.hierarchy = Arc::new(hierarchy);
+    }
+
     pub fn new<'a>(
         root_file: VfsPath,
         contents: Result<Vec<u8>, io::Error>,
@@ -129,6 +143,7 @@ impl CompilationDB {
             vfs: Arc::new(RwLock::new(vfs)),
             root_file,
             source_file: root_file,
+            hierarchy: Arc::default(),
         };
 
         let include_dirs: Result<Arc<[_]>> =
@@ -194,6 +209,7 @@ impl ParallelDatabase for CompilationDB {
             vfs: self.vfs.clone(),
             root_file: self.root_file,
             source_file: self.source_file,
+            hierarchy: self.hierarchy.clone(),
         };
 
         salsa::Snapshot::new(db)

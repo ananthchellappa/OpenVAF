@@ -3188,6 +3188,17 @@ harness! {
         Test::new("percent_m_counts", &percent_m::counts),
         Test::new("percent_m_kinds", &percent_m::kinds),
         Test::new("percent_m_among_conversions", &percent_m::among_conversions),
-        Test::new("percent_m_width_refused", &percent_m::width_refused)
+        Test::new("percent_m_width_refused", &percent_m::width_refused),
+        Test::new("percent_m_levels_examples", &percent_m::levels::examples),
+        Test::new("percent_m_levels_blocks", &percent_m::levels::blocks),
+        Test::new("percent_m_levels_functions", &percent_m::levels::functions),
+        Test::new("percent_m_levels_defaults", &percent_m::levels::defaults),
+        Test::new("percent_m_levels_instances", &percent_m::levels::instances),
+        Test::new("percent_m_levels_user_names", &percent_m::levels::user_names),
+        Test::new("percent_m_levels_escaped", &percent_m::levels::escaped),
+        Test::new("percent_m_levels_counts", &percent_m::levels::counts),
+        Test::new("percent_m_levels_directives", &percent_m::levels::directives),
+        Test::new("percent_m_levels_renamed", &percent_m::levels::renamed),
+        Test::new("percent_m_levels_twins", &percent_m::levels::twins)
     ]
 }

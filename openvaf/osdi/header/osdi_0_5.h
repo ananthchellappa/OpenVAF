@@ -167,7 +167,9 @@ typedef struct OsdiLimFunction {
 /* names_str may hold "instance", the name of the instance for which the
  * function is called (the empty string, or no such entry, where there is
  * none): %m in the text of a display task or of a file task prints it, and
- * the name of the module where there is none. */
+ * the name of the module where there is none. The module itself writes the
+ * levels below that instance behind it (an instance inside the module, an
+ * analog function, a named block). */
 typedef struct OsdiSimParas {
   char **names;
   double *vals;

@@ -11,9 +11,9 @@
 //! The name is a value of the text and no part of the format: a `%` in it stays as it is.
 //! It does not depend on the operating point: a task that the set-up of the instance runs
 //! (its other arguments are known there) stays there, and prints the name that the set-up
-//! is given. Nothing is appended below the instance of the simulator: a task in a module
-//! that the module instantiates, in a named block or in an analog function prints the
-//! same name.
+//! is given. What stands below the instance of the simulator and is known where the
+//! module is compiled follows the name: the instances of modules inside the module, the
+//! analog function and the named blocks around the task (see [`levels`]).
 //!
 //! Each call of the mock simulator has its own handle (`hm`, `hi`, `he`) and its own string
 //! parameters; what the library logs is compared with texts that are written by hand.
@@ -33,6 +33,8 @@ use crate::load::{
     LOG_LVL_WARN,
 };
 use crate::mock_sim::MockSimulation;
+
+pub mod levels;
 
 /// The string simulation parameters of one call, name and value: `None` for a simulator
 /// that passes null pointers for both lists
@@ -522,7 +524,7 @@ pub fn setup() -> Result<()> {
 /// An analog function with `%m` that the default value of a parameter calls. The default
 /// of a parameter of the model is worked out by `setup_model`, where there is no instance:
 /// the name of the module. That of a parameter of the instance is worked out by
-/// `setup_instance`: the name of the instance.
+/// `setup_instance`: the name of the instance. The name of the function follows either.
 pub fn defaults() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -562,12 +564,12 @@ pub fn defaults() -> Result<()> {
         for (at, (strs, [of_model, of_instance, of_eval])) in cases.iter().enumerate() {
             let ran = run(desc, *strs, &[0.25], &no_params)?;
             let what = format!("pm_def{flag}, case {at}");
-            let hand = shown("hm", &[&format!("fn [{of_model}] x=1.5\n")]);
+            let hand = shown("hm", &[&format!("fn [{of_model}.f] x=1.5\n")]);
             same(&format!("{what}: setup_model"), &ran.model, &hand, &mut wrong);
             let hand = shown(
                 "hi",
                 &[
-                    &format!("fn [{of_instance}] x=2.5\n"),
+                    &format!("fn [{of_instance}.f] x=2.5\n"),
                     &format!("const [{of_instance}|{of_instance}]\n"),
                     &format!("par [{of_instance}] g=0.001\n"),
                 ],
@@ -608,7 +610,7 @@ pub fn no_paras() -> Result<()> {
         desc.setup_model(handle(c"hm"), model.data, ptr::null_mut(), &mut res);
         let found = take_log();
         desc.check_init_result(res)?;
-        let hand = shown("hm", &["fn [pm_nopar] x=1.5\n"]);
+        let hand = shown("hm", &["fn [pm_nopar.f] x=1.5\n"]);
         same(&format!("pm_nopar{flag}: setup_model"), &found, &hand, &mut wrong);
 
         let instance = model.new_instance();
@@ -639,9 +641,9 @@ pub fn no_paras() -> Result<()> {
 }
 
 /// `%m` in a named block, in an analog function and in a module that the module
-/// instantiates one, two and three levels down: the name of the instance of the simulator,
-/// with nothing appended; the name of the module that the simulator instantiates where it
-/// passes none.
+/// instantiates one, two and three levels down: the name of the instance of the simulator
+/// (the name of the module that the simulator instantiates where it passes none), and
+/// behind it the instances, the function and the blocks down to the task.
 pub fn places() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -674,14 +676,18 @@ pub fn places() -> Result<()> {
     // the module and its texts at 0.25 V, with NAME for the name
     let rows: [(&str, &[&str]); 7] = [
         ("pm_leaf", &["leaf 1 [NAME] v=0.25\n"]),
-        ("pm_named", &["blk 5 [NAME] v=0.25\n", "inner [NAME] v=0.25\n"]),
-        ("pm_function", &["fn [NAME] x=0.25\n", "fn [NAME] x=0.5\n"]),
-        ("pm_one", &["leaf 11 [NAME] v=0.25\n"]),
-        ("pm_mid", &["leaf 21 [NAME] v=0.25\n", "leaf 22 [NAME] v=0.25\n"]),
-        ("pm_down2", &["leaf 31 [NAME] v=0.25\n", "leaf 32 [NAME] v=0.25\n"]),
+        ("pm_named", &["blk 5 [NAME.blk] v=0.25\n", "inner [NAME.blk.inner] v=0.25\n"]),
+        ("pm_function", &["fn [NAME.logged] x=0.25\n", "fn [NAME.logged] x=0.5\n"]),
+        ("pm_one", &["leaf 11 [NAME.x1] v=0.25\n"]),
+        ("pm_mid", &["leaf 21 [NAME.x1] v=0.25\n", "leaf 22 [NAME.x2] v=0.25\n"]),
+        ("pm_down2", &["leaf 31 [NAME.y1.x1] v=0.25\n", "leaf 32 [NAME.y1.x2] v=0.25\n"]),
         (
             "pm_down3",
-            &["leaf 31 [NAME] v=0.25\n", "leaf 32 [NAME] v=0.25\n", "leaf 11 [NAME] v=0.25\n"],
+            &[
+                "leaf 31 [NAME.z1.y1.x1] v=0.25\n",
+                "leaf 32 [NAME.z1.y1.x2] v=0.25\n",
+                "leaf 11 [NAME.z2.x1] v=0.25\n",
+            ],
         ),
     ];
     let (mut wrong, mut count) = (Vec::new(), 0);

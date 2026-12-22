@@ -125,6 +125,75 @@ impl std::fmt::Display for InstantiationError {
 
 impl std::error::Error for InstantiationError {}
 
+/// What the flattened file does not say of its text and `%m` prints ("the hierarchical
+/// name of the module, task, function, or named block which invokes the system task",
+/// Verilog-AMS 2023, 9.4.4): the items of an instance are items of the module there, under
+/// other names. The places are those of the flattened file. It is kept beside the file:
+/// the text is what it was, and no place of it moves.
+#[derive(Debug, Default)]
+pub(crate) struct Hierarchy {
+    /// Where the text of an instance begins and where it ends, in the order of the file:
+    /// the place, and the instance whose text follows, as the names of the instances from
+    /// the module down to it with periods between them (`y1.x1`, `z[0]`). Empty for the
+    /// text of the module itself.
+    instances: Vec<(TextSize, String)>,
+    /// The named blocks and the analog functions that are written with another name than
+    /// their own (`x1__blk`): by the place of that name, the name in the source
+    names: HashMap<TextSize, String>,
+}
+
+impl Hierarchy {
+    /// The file is not flattened, or none of its modules has an instance
+    pub(crate) fn is_empty(&self) -> bool {
+        self.instances.is_empty() && self.names.is_empty()
+    }
+
+    /// The instance whose text has the place `at`: empty for the text of a module itself
+    pub(crate) fn instance(&self, at: TextSize) -> &str {
+        let behind = self.instances.partition_point(|(start, _)| *start <= at);
+        behind.checked_sub(1).map_or("", |last| &self.instances[last].1)
+    }
+
+    /// The name in the source of the block or function whose name is written at `at`, if
+    /// it is written with another one
+    pub(crate) fn name(&self, at: TextSize) -> Option<&str> {
+        self.names.get(&at).map(String::as_str)
+    }
+}
+
+/// Takes the marks of the levels (see [`ElabCtx::level_mark`]) out of `text`, the text of
+/// the flattened file: the text without them, and what they say of its places.
+fn take_levels(text: &str, mark: char, levels: &[String]) -> (String, Hierarchy) {
+    let mut out = String::with_capacity(text.len());
+    let mut hierarchy = Hierarchy::default();
+    // the instances whose text is being read, from the module down
+    let mut open: Vec<&String> = Vec::new();
+    let mut pieces = text.split(mark);
+    out.push_str(pieces.next().unwrap_or_default());
+    while let (Some(said), Some(behind)) = (pieces.next(), pieces.next()) {
+        let at = TextSize::of(out.as_str());
+        let (kind, number) = said.split_at(said.len().min(1));
+        let level = number.parse().ok().and_then(|number: usize| levels.get(number));
+        match (kind, level) {
+            ("<", Some(path)) => {
+                open.push(path);
+                hierarchy.instances.push((at, path.clone()));
+            }
+            (">", None) => {
+                open.pop();
+                let around = open.last().map_or_else(String::new, |path| (*path).clone());
+                hierarchy.instances.push((at, around));
+            }
+            ("=", Some(name)) => {
+                hierarchy.names.insert(at, name.clone());
+            }
+            _ => unreachable!("a mark of the levels says {said:?}"),
+        }
+        out.push_str(behind);
+    }
+    (out, hierarchy)
+}
+
 /// Counts the errors among the diagnostics of a file, and prints nothing
 struct ErrorCount(usize);
 
@@ -146,6 +215,7 @@ impl DiagnosticSink for ErrorCount {
 pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result<()> {
     let root_file = db.source_file();
     db.set_root_file(root_file);
+    db.set_hierarchy(Hierarchy::default());
     let tree = db.item_tree(root_file);
 
     let has_any_instantiation = tree
@@ -222,7 +292,9 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
     // none that this pass writes itself: a letter, a digit, a sign or white space
     let used: HashSet<char> = text.chars().collect();
     let free = |c: &char| !(c.is_ascii_graphic() || c.is_ascii_whitespace() || used.contains(c));
-    let Some(mark) = ('\u{1}'..=char::MAX).find(free) else {
+    let mut marks = ('\u{1}'..=char::MAX).filter(free);
+    // the second one begins a piece of text that is written into the file: no white space
+    let (Some(mark), Some(level_mark)) = (marks.next(), marks.find(|c| !c.is_whitespace())) else {
         anyhow::bail!("the file has every character: none is left to mark a path with");
     };
 
@@ -250,6 +322,8 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
         path_elements: HashMap::new(),
         tag,
         mark,
+        level_mark,
+        levels: Vec::new(),
     };
 
     let mut out = String::new();
@@ -289,6 +363,7 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
     let base_name = root_path.rsplit(['/', '\\']).next().unwrap_or(root_path.as_str()).to_owned();
     // virtual paths must start with '/' (VfsPath::new_virtual_path)
     let synth_name = format!("/{}__elaborated.va", base_name);
+    let (out, hierarchy) = take_levels(&out, ctx.level_mark, &ctx.levels);
     let file_id = db.vfs().write().add_virt_file(&synth_name, out.into());
 
     let include_dirs = db.include_dirs(root_file);
@@ -299,6 +374,7 @@ pub(crate) fn elaborate_instantiations(db: &mut CompilationDB) -> anyhow::Result
     db.set_global_lint_overwrites(file_id, overwrites);
 
     db.set_root_file(file_id);
+    db.set_hierarchy(hierarchy);
     Ok(())
 }
 
@@ -407,6 +483,17 @@ struct ElabCtx<'a> {
     /// A character that the file does not have and that this pass does not write: it marks
     /// the paths in the text that this pass writes (see [`PATH_NAME`])
     mark: char,
+    /// Another such character. It marks what [`Hierarchy`] is made of in the text that
+    /// this pass writes, each time with the mark again behind what it says: `<` and a
+    /// number where the text of the instance `levels[number]` begins, `>` where it ends,
+    /// and `=` and a number in front of a name that is written for the block or function
+    /// `levels[number]` of the source. [`take_levels`] takes them out of the text of the
+    /// file, whose places are known then. A mark says nothing of the source itself, where
+    /// a name can have any character: a piece of text with one is read as it is without.
+    level_mark: char,
+    /// What those marks stand for: the instance as its names with periods between them
+    /// (see [`ElabCtx::path`]), the name of the block or function
+    levels: Vec<String>,
 }
 
 /// What has a name of the module that is being flattened
@@ -2992,7 +3079,9 @@ impl ElabCtx<'_> {
                 other => {
                     let base = usize::from(other.syntax().text_range().start());
                     let text = other.syntax().text().to_string();
-                    out.push_str(&render_with_holes(&text, &scope.inner_holes(&text, base), scope));
+                    let mut holes = scope.inner_holes(&text, base);
+                    self.mark_level_names(&other, &text, scope, &mut holes);
+                    out.push_str(&render_with_holes(&text, &holes, scope));
                 }
             }
             out.push('\n');
@@ -4084,7 +4173,52 @@ impl ElabCtx<'_> {
         out.push_str(&body);
         out.push_str(&self.implicit_declarations(target_id, prefix));
         self.inner.pop();
+        // where the text of the instance begins and where it ends (see `level_mark`)
+        let mark = self.level_mark;
+        let out = format!("{mark}<{}{mark}{out}{mark}>{mark}", self.levels.len());
+        self.levels.push(self.path.join("."));
         out
+    }
+
+    /// Marks the names of the analog function and of the named blocks of `item` that are
+    /// written with another name than their own (see [`ElabCtx::level_mark`]), in `holes`,
+    /// what is written for pieces of the text `text` of the item. Such a name is one of an
+    /// inner scope that gets a new name, which `holes` has already, or a name of the
+    /// module of an instance, which is written with the names of the instances in front
+    /// of it (`scope.subst`): that one is written through a hole here, as the same text.
+    fn mark_level_names(
+        &mut self,
+        item: &ast::ModuleItem,
+        text: &str,
+        scope: &Scope,
+        holes: &mut Vec<(Range<usize>, String)>,
+    ) {
+        let base = item.syntax().text_range().start();
+        let declared = |node: syntax::SyntaxNode| match ast::Function::cast(node.clone()) {
+            Some(function) => function.name(),
+            None => ast::BlockScope::cast(node)?.name(),
+        };
+        let names: Vec<ast::Name> = item.syntax().descendants().filter_map(declared).collect();
+        for name in names {
+            let place = rel_range(base, name.syntax().text_range());
+            let source = name.as_name();
+            // the name alone, as the tokens of the text have it
+            let token = text.get(place.clone()).filter(|raw| !raw.contains(char::is_whitespace));
+            if token.map(Name::resolve).as_ref() != Some(&source) {
+                continue;
+            }
+            let hole = match holes.iter().position(|(hole, _)| *hole == place) {
+                Some(hole) => hole,
+                None => {
+                    let Some(flat) = scope.subst.get(&*source) else { continue };
+                    holes.push((place, flat.clone()));
+                    holes.len() - 1
+                }
+            };
+            let mark = self.level_mark;
+            holes[hole].1 = format!("{mark}={}{mark}{}", self.levels.len(), holes[hole].1);
+            self.levels.push(source.to_string());
+        }
     }
 
     /// Top-level entry for one module declared directly in the source
@@ -8045,6 +8179,108 @@ endmodule
         ] {
             assert_eq!(top.matches(text).count(), 1, "{text}: {top}");
         }
+    }
+
+    // What `Hierarchy` says of the places of a flattened file, for `%m`: at every name of
+    // a named block and of an analog function in the text, the name that is written there,
+    // the instance whose text it is (nothing for the module itself) and the name in the
+    // source where the flattening wrote another one (`-` where it did not). A name of the
+    // module of an instance has the names of the instances in front of its own; the block
+    // `p` in a block of `leaf` has a name of its own kind, since the port `q` is written
+    // as the net `p` there; `x1__lb2` is a name of the source. The text has no mark.
+    #[test]
+    fn the_hierarchy_of_a_flattened_file() {
+        let source = r#"`include "disciplines.vams"
+module leaf(q, r);
+    inout q, r;
+    electrical q, r;
+    analog function real f;
+        input x;
+        real x;
+        begin : fb
+            f = x;
+        end
+    endfunction
+    analog begin : lb
+        begin : p
+            I(q, r) <+ f(V(q, r));
+        end
+    end
+endmodule
+module mid(p, n);
+    inout p, n;
+    electrical p, n;
+    leaf x1(p, n);
+    leaf z[0:1](p, n);
+    analog begin : own
+        begin : x1__lb2
+            I(p, n) <+ V(p, n);
+        end
+    end
+endmodule
+module outer(p, n);
+    inout p, n;
+    electrical p, n;
+    mid y1(p, n);
+endmodule
+"#;
+        let db = CompilationDB::new_virtual(source).unwrap();
+        assert_eq!(db.compilation_unit().test_diagnostics(&db), "");
+        let out = db.parse(db.compilation_unit().root_file()).tree().syntax().text().to_string();
+        assert!(!out.contains(|c: char| c.is_control() && !c.is_whitespace()), "{out}");
+        let mut found = Vec::new();
+        for intro in ["begin : ", "function real "] {
+            for (at, _) in out.match_indices(intro) {
+                let at = at + intro.len();
+                let written = out[at..].split([';', '\n']).next().unwrap();
+                let place = TextSize::from(at as u32);
+                let (instance, name) = (db.hierarchy().instance(place), db.hierarchy().name(place));
+                found.push((at, format!("{written} | {instance} | {}", name.unwrap_or("-"))));
+            }
+        }
+        found.sort();
+        let found: Vec<&str> = found.iter().map(|(_, line)| &**line).collect();
+        let hand = [
+            // module leaf
+            "f |  | -",
+            "fb |  | -",
+            "lb |  | -",
+            "p |  | -",
+            // module mid
+            "x1__f | x1 | f",
+            "fb | x1 | -",
+            "x1__lb | x1 | lb",
+            "x1__p__h0 | x1 | p",
+            "z_0__f | z[0] | f",
+            "fb | z[0] | -",
+            "z_0__lb | z[0] | lb",
+            "z_0__p__h0 | z[0] | p",
+            "z_1__f | z[1] | f",
+            "fb | z[1] | -",
+            "z_1__lb | z[1] | lb",
+            "z_1__p__h0 | z[1] | p",
+            "own |  | -",
+            "x1__lb2 |  | -",
+            // module outer
+            "y1__x1__f | y1.x1 | f",
+            "fb | y1.x1 | -",
+            "y1__x1__lb | y1.x1 | lb",
+            "y1__x1__p__h0 | y1.x1 | p",
+            "y1__z_0__f | y1.z[0] | f",
+            "fb | y1.z[0] | -",
+            "y1__z_0__lb | y1.z[0] | lb",
+            "y1__z_0__p__h0 | y1.z[0] | p",
+            "y1__z_1__f | y1.z[1] | f",
+            "fb | y1.z[1] | -",
+            "y1__z_1__lb | y1.z[1] | lb",
+            "y1__z_1__p__h0 | y1.z[1] | p",
+            "y1__own | y1 | own",
+            "x1__lb2 | y1 | -",
+        ];
+        assert_eq!(found, hand, "{out}");
+        // behind the text of an instance the place is the module's again
+        let end = TextSize::of(out.as_str());
+        assert_eq!(db.hierarchy().instance(end), "");
     }
 
     // The items of an instance are items of the module that has it where the instances

@@ -83,6 +83,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
         let mut call_args = vec![GRAVESTONE];
         let mut arg_tys = Vec::new();
 
+        // what `%m` prints behind the name of the instance, once the task has one
+        let mut levels: Option<String> = None;
+
         let mut i = 0;
         if file {
             // the descriptor stands behind the format, in front of its values
@@ -108,9 +111,15 @@ impl BodyLoweringCtx<'_, '_, '_> {
                                 continue;
                             }
                             // the name is a value of the text and no part of the
-                            // format: a `%` in it stays as it is
+                            // format: a `%` in it stays as it is. The levels below the
+                            // instance are known here and are text of the format, where
+                            // a `%` of a name is written twice.
                             'm' | 'M' => {
                                 fmt_lit.push_str("%s");
+                                let (body, db) = (self.body, self.ctx.db);
+                                fmt_lit.push_str(levels.get_or_insert_with(|| {
+                                    body.levels_below_instance(db, expr).replace('%', "%%")
+                                }));
                                 arg_tys.push(FmtArg {
                                     ty: Type::String,
                                     kind: FmtArgKind::InstanceName,
