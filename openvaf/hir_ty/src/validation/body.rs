@@ -494,6 +494,14 @@ impl BodyCtx {
     fn allow_var_ref(self) -> bool {
         !matches!(self, Self::Const | Self::ConstOrAnalysis)
     }
+
+    /// A file task ([`is_file_task`]) calls the simulator, which owns the files, in the
+    /// evaluation in which its statement runs: it stands in the analog block or in an
+    /// analog function. No evaluation runs an analog initial block, the first value of a
+    /// variable or the value of a parameter.
+    fn allow_file_task(self) -> bool {
+        !matches!(self, Self::AnalogInitialBlock | Self::Const | Self::ConstOrAnalysis)
+    }
 }
 
 impl_display! {
@@ -1271,6 +1279,15 @@ impl ExprValidator<'_, '_> {
             }
         }
 
+        // a file task of the function, where the place of the call allows none
+        if self.refuses_file_task() {
+            let mut visited = HashSet::default();
+            if let Some((name, via)) = file_task_in(self.parent.db, fun, &mut visited) {
+                let kind = IllegalCtxAccessKind::BuiltinInFunction { name, via };
+                self.report_illegal_access(kind, expr)
+            }
+        }
+
         let (kind, allow_const) = match self.parent.owner {
             DefWithBodyId::ModuleId { initial: true, .. } => {
                 (IllegalRandomKind::AnalogInitial, false)
@@ -1298,6 +1315,14 @@ impl ExprValidator<'_, '_> {
         let is_range = self.parent.body.entry_stmts.first() != Some(&self.stmt);
         let data = self.parent.db.param_data(param);
         !(is_range && data.elem.as_ref().map_or(false, |elem| elem.pos != 0))
+    }
+
+    /// Whether a file task is refused here ([`BodyCtx::allow_file_task`]). The range of
+    /// an array of parameters is validated once for each element: it is reported for
+    /// the first one, see [`Self::is_param_value`].
+    fn refuses_file_task(&self) -> bool {
+        !self.parent.ctx.allow_file_task()
+            && (!matches!(self.parent.owner, DefWithBodyId::ParamId(_)) || self.is_param_value())
     }
 
     /// Constant expression: literals and parameters combined with operators
@@ -1396,6 +1421,12 @@ impl ExprValidator<'_, '_> {
                     expr,
                 )
             }
+            _ if is_file_task(call) && self.refuses_file_task() => self.report_illegal_access(
+                IllegalCtxAccessKind::Builtin {
+                    name: name.as_ref().and_then(|p| p.as_ident()).unwrap(),
+                },
+                expr,
+            ),
             // The value of a parameter is computed where the model is set up: without a
             // temperature, a time and the ports of an instance. "[...] the initializer,
             // shall be a constant expression, that is, an expression containing only
@@ -1751,6 +1782,51 @@ fn is_simulation_value(call: BuiltIn, args: &[ExprId]) -> bool {
         BuiltIn::vt => args.is_empty(),
         _ => false,
     }
+}
+
+/// Whether `call` is a file task that is supported (Verilog-AMS 2023, 9.5): `$fopen`,
+/// `$fclose` and the tasks that write to a file
+fn is_file_task(call: BuiltIn) -> bool {
+    matches!(
+        call,
+        BuiltIn::fopen
+            | BuiltIn::fclose
+            | BuiltIn::fdisplay
+            | BuiltIn::fwrite
+            | BuiltIn::fstrobe
+            | BuiltIn::fmonitor
+            | BuiltIn::fdebug
+    )
+}
+
+/// The first file task ([`is_file_task`]) in `fun` or in a function it calls, by its
+/// name, and the functions from `fun` to the one that has it, each called by the one
+/// before it. `None` if there is none. The rule goes by the text of the function, as
+/// that of [`const_read`]. (A file task in the first value of a variable of a function is
+/// refused there.)
+fn file_task_in(
+    db: &dyn HirTyDB,
+    fun: FunctionId,
+    visited: &mut HashSet<FunctionId>,
+) -> Option<(Name, Vec<FunctionId>)> {
+    if !visited.insert(fun) {
+        return None;
+    }
+    let owner = DefWithBodyId::FunctionId(fun);
+    let (body, infer) = (db.body(owner), db.inference_result(owner));
+    // in the order of the source, so that the same task is named in every run
+    body.exprs.iter_enumerated().find_map(|(expr, data)| match infer.resolved_calls.get(&expr) {
+        Some(&ResolvedFun::User { func, .. }) => {
+            let (name, mut via) = file_task_in(db, func, visited)?;
+            via.insert(0, fun);
+            Some((name, via))
+        }
+        Some(&ResolvedFun::BuiltIn(builtin)) if is_file_task(builtin) => {
+            let Expr::Call { fun: Some(name), .. } = data else { return None };
+            Some((name.as_ident()?, vec![fun]))
+        }
+        _ => None,
+    })
 }
 
 /// What an analog function reads that the place of a call of it does not have

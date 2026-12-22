@@ -24,7 +24,7 @@ const ANALOG_OPERATORS: [&str; 16] = [
     "transition",
 ];
 
-const UNSUPPORTED: [&str; 27] = [
+const UNSUPPORTED: [&str; 20] = [
     "simprobe",
     "analog_node_alias",
     "analog_port_alias",
@@ -34,12 +34,6 @@ const UNSUPPORTED: [&str; 27] = [
     "zi_np",
     "zi_zd",
     "zi_zp",
-    "fclose",
-    "fopen",
-    "fdisplay",
-    "fwrite",
-    "fstrobe",
-    "fmonitor",
     "fgets",
     "fscanf",
     "swrite",
@@ -51,7 +45,6 @@ const UNSUPPORTED: [&str; 27] = [
     "fflush",
     "ferror",
     "feof",
-    "fdebug",
 ];
 
 const ANALOG_OPERATORS_SYSFUN: [&str; 1] = ["$limit"];

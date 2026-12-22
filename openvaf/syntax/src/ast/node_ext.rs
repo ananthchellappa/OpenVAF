@@ -485,6 +485,11 @@ impl ast::Call {
     /// Verilog-AMS 2023, 9.4.1: "Each argument can be a quoted string, an expression
     /// which returns a value, or a null argument." and "Any null argument produces a
     /// single space character in the display."
+    ///
+    /// So for the file tasks that write, which "accept the same type of arguments as the
+    /// tasks upon which they are based, with one exception: The first argument shall be
+    /// either a multichannel descriptor or a file descriptor" (9.5.2): a null argument in
+    /// the place of the descriptor is a string where an integer is expected.
     pub fn takes_null_display_args(&self) -> bool {
         let fun = match self.function_ref() {
             Some(ast::FunctionRef::SysFun(fun)) => fun.sysfun_token(),
@@ -492,7 +497,18 @@ impl ast::Call {
         };
         matches!(
             fun.as_ref().map(|fun| fun.text()),
-            Some("$strobe" | "$display" | "$write" | "$monitor" | "$debug")
+            Some(
+                "$strobe"
+                    | "$display"
+                    | "$write"
+                    | "$monitor"
+                    | "$debug"
+                    | "$fdisplay"
+                    | "$fwrite"
+                    | "$fstrobe"
+                    | "$fmonitor"
+                    | "$fdebug"
+            )
         )
     }
 }

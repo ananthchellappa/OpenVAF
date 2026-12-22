@@ -1,0 +1,108 @@
+error: '$fopen' is not allowed in analog initial block
+   --> /file_task_places.va:41:14
+   |
+41 |         fd = $fopen("i.txt"); // error: '$fopen' is not allowed in analog initial block
+   |              ^^^^^^^^^^^^^^^ not allowed here
+
+error: '$fdisplay' is not allowed in analog initial block
+   --> /file_task_places.va:42:9
+   |
+42 |         $fdisplay(1, "i"); // error: '$fdisplay' is not allowed in analog initial block
+   |         ^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$fwrite' is not allowed in analog initial block
+   --> /file_task_places.va:43:9
+   |
+43 |         $fwrite(1, "i"); // error: '$fwrite' is not allowed in analog initial block
+   |         ^^^^^^^^^^^^^^^ not allowed here
+
+error: '$fstrobe' is not allowed in analog initial block
+   --> /file_task_places.va:44:9
+   |
+44 |         $fstrobe(1, "i"); // error: '$fstrobe' is not allowed in analog initial block
+   |         ^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$fmonitor' is not allowed in analog initial block
+   --> /file_task_places.va:45:9
+   |
+45 |         $fmonitor(1, "i"); // error: '$fmonitor' is not allowed in analog initial block
+   |         ^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$fdebug' is not allowed in analog initial block
+   --> /file_task_places.va:46:9
+   |
+46 |         $fdebug(1, "i"); // error: '$fdebug' is not allowed in analog initial block
+   |         ^^^^^^^^^^^^^^^ not allowed here
+
+error: '$fclose' is not allowed in analog initial block
+   --> /file_task_places.va:47:9
+   |
+47 |         $fclose(1); // error: '$fclose' is not allowed in analog initial block
+   |         ^^^^^^^^^^ not allowed here
+
+error: '$fopen' is not allowed in analog initial block
+   --> /file_task_places.va:48:13
+   |
+48 |         k = opened(5); // error: '$fopen' is not allowed in analog initial block
+   |             ^^^^^^^^^ not allowed here
+   |
+   = note: 'opened' reads '$fopen'
+
+error: '$fopen' is not allowed in analog initial block
+   --> /file_task_places.va:49:13
+   |
+49 |         k = through(6); // error: '$fopen' is not allowed in analog initial block
+   |             ^^^^^^^^^^ not allowed here
+   |
+   = note: 'through' calls 'opened', which reads '$fopen'
+
+error: '$fopen' is not allowed in constants
+   --> /file_task_places.va:31:28
+   |
+31 |     parameter integer p0 = $fopen("p.txt"); // error: '$fopen' is not allowed in constants
+   |                            ^^^^^^^^^^^^^^^ not allowed here
+
+error: '$fopen' is not allowed in constants
+   --> /file_task_places.va:32:28
+   |
+32 |     parameter integer p1 = opened(1); // error: '$fopen' is not allowed in constants
+   |                            ^^^^^^^^^ not allowed here
+   |
+   = note: 'opened' reads '$fopen'
+
+error: '$fopen' is not allowed in constants
+   --> /file_task_places.va:33:28
+   |
+33 |     parameter integer p2 = through(2) from [0:inf); // error: '$fopen' is not allowed in constants
+   |                            ^^^^^^^^^^ not allowed here
+   |
+   = note: 'through' calls 'opened', which reads '$fopen'
+
+error: '$fopen' is not allowed in constants
+   --> /file_task_places.va:35:18
+   |
+35 |     integer v0 = $fopen("v.txt", "w"); // error: '$fopen' is not allowed in constants
+   |                  ^^^^^^^^^^^^^^^^^^^^ not allowed here
+
+error: '$fopen' is not allowed in constants
+   --> /file_task_places.va:36:18
+   |
+36 |     integer v1 = opened(3); // error: '$fopen' is not allowed in constants
+   |                  ^^^^^^^^^ not allowed here
+   |
+   = note: 'opened' reads '$fopen'
+
+error: '$fopen' is not allowed in constants
+   --> /file_task_places.va:37:18
+   |
+37 |     integer v2 = through(4); // error: '$fopen' is not allowed in constants
+   |                  ^^^^^^^^^^ not allowed here
+   |
+   = note: 'through' calls 'opened', which reads '$fopen'
+
+error: '$fopen' is not allowed in constants
+   --> /file_task_places.va:62:25
+   |
+62 |             integer u = $fopen("u.txt"); // error: '$fopen' is not allowed in constants
+   |                         ^^^^^^^^^^^^^^^ not allowed here
+

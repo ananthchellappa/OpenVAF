@@ -230,6 +230,21 @@ impl<'a> OsdiModule<'a> {
         format!("local parameter {name} is out of bounds\n")
     }
 
+    /// Whether a function of the module calls an entry of the file tasks
+    /// ([`FILE_ENTRIES`]): the library has the three pointers then
+    pub fn uses_file_tasks(&self) -> bool {
+        [self.intern, &self.init.intern, self.model_param_intern].iter().any(|intern| {
+            intern.callbacks.iter().any(|kind| {
+                matches!(
+                    kind,
+                    CallBackKind::FileOpen { .. }
+                        | CallBackKind::FileClose
+                        | CallBackKind::FileWrite { .. }
+                )
+            })
+        })
+    }
+
     /// The module keeps the offset of an `idt(expr, ic, assert)` call site, which is
     /// hidden state in a compact model too
     pub fn has_idt_offset(&self) -> bool {
@@ -483,7 +498,31 @@ pub fn general_callbacks<'ll>(
                     })
                 }
                 CallBackKind::Print { kind, arg_tys } => {
-                    let (fun, fun_ty) = print_callback(builder.cx, *kind, arg_tys);
+                    let (fun, fun_ty) = print_callback(builder.cx, *kind, arg_tys, false);
+                    CallbackFun::Prebuilt(BuiltCallbackFun {
+                        fun_ty,
+                        fun,
+                        state: Box::new([handle]),
+                        num_state: 0,
+                    })
+                }
+                // The file tasks: the function calls the entry of the simulator with the
+                // handle of the function that is built, if the simulator has the entry
+                CallBackKind::FileWrite { kind, arg_tys } => {
+                    let (fun, fun_ty) = print_callback(builder.cx, *kind, arg_tys, true);
+                    CallbackFun::Prebuilt(BuiltCallbackFun {
+                        fun_ty,
+                        fun,
+                        state: Box::new([handle]),
+                        num_state: 0,
+                    })
+                }
+                CallBackKind::FileOpen { .. } | CallBackKind::FileClose => {
+                    let typed = match call {
+                        CallBackKind::FileOpen { typed } => Some(*typed),
+                        _ => None,
+                    };
+                    let (fun, fun_ty) = file_callback(builder.cx, typed);
                     CallbackFun::Prebuilt(BuiltCallbackFun {
                         fun_ty,
                         fun,
@@ -558,12 +597,135 @@ fn print_module_ir(cx: &CodegenCx, message: &str) {
     }
 }*/
 
+/// The entries that a simulator provides for the file tasks (Verilog-AMS 2023, 9.5):
+/// global pointers of a library that uses a file task, null until the simulator fills
+/// them, as it fills `osdi_log` (see the header)
+///
+///     uint32_t (*osdi_fopen)(void *handle, const char *name, const char *type);
+///     void (*osdi_fclose)(void *handle, uint32_t descriptor);
+///     void (*osdi_fwrite)(void *handle, uint32_t descriptor, char *msg, uint32_t lvl);
+pub const FILE_ENTRIES: [&str; 3] = ["osdi_fopen", "osdi_fclose", "osdi_fwrite"];
+
+/// What the entry `name` of [`FILE_ENTRIES`] points to, read in the block of `llbuilder`,
+/// and whether it is null. The pointer is declared in the module that calls it; the
+/// library defines it once (`compile`).
+unsafe fn load_file_entry(
+    cx: &CodegenCx<'_, '_>,
+    llbuilder: *mut llvm_sys::LLVMBuilder,
+    name: &str,
+) -> (*mut LLVMValue, *mut LLVMValue) {
+    let global = cx.get_declared_value(name).unwrap_or_else(|| {
+        cx.define_global(name, cx.ty_ptr()).unwrap_or_else(|| unreachable!("{name} is defined"))
+    });
+    let entry = LLVMBuildLoad2(
+        llbuilder,
+        NonNull::from(cx.ty_ptr()).as_ptr(),
+        NonNull::from(global).as_ptr(),
+        UNNAMED,
+    );
+    let is_null = LLVMBuildICmp(
+        llbuilder,
+        LLVMIntPredicate::LLVMIntEQ,
+        entry,
+        NonNull::from(cx.const_null_ptr()).as_ptr(),
+        UNNAMED,
+    );
+    (entry, is_null)
+}
+
+/// The function of `$fopen(name)` (`typed` is `Some(false)`), of `$fopen(name, type)`
+/// (`Some(true)`) and of `$fclose(descriptor)` (`None`), with the handle in front of the
+/// arguments. It calls `osdi_fopen(handle, name, type)`, with a null pointer for the type
+/// that is not given, or `osdi_fclose(handle, descriptor)`. Where the simulator left the
+/// entry null it calls nothing, and `$fopen` is 0: "a zero is returned for the mcd or fd"
+/// of a file that cannot be opened (9.5.1).
+fn file_callback<'ll>(
+    cx: &CodegenCx<'_, 'll>,
+    typed: Option<bool>,
+) -> (&'ll llvm_sys::LLVMValue, &'ll llvm_sys::LLVMType) {
+    let (ptr, int) = (cx.ty_ptr(), cx.ty_int());
+    let (fun_ty, entry_ty) = match typed {
+        Some(true) => (cx.ty_func(&[ptr, ptr, ptr], int), cx.ty_func(&[ptr, ptr, ptr], int)),
+        Some(false) => (cx.ty_func(&[ptr, ptr], int), cx.ty_func(&[ptr, ptr, ptr], int)),
+        None => (cx.ty_func(&[ptr, int], cx.ty_void()), cx.ty_func(&[ptr, int], cx.ty_void())),
+    };
+    let name = cx.local_callback_name();
+    let fun = cx.declare_int_fn(&name, fun_ty);
+    unsafe {
+        let llfun = NonNull::from(fun).as_ptr();
+        let block =
+            || LLVMAppendBasicBlockInContext(NonNull::from(cx.llcx).as_ptr(), llfun, UNNAMED);
+        let (entry_bb, call_bb, exit_bb) = (block(), block(), block());
+        let llbuilder = llvm_sys::core::LLVMCreateBuilderInContext(NonNull::from(cx.llcx).as_ptr());
+
+        LLVMPositionBuilderAtEnd(llbuilder, entry_bb);
+        let entry_name = if typed.is_some() { FILE_ENTRIES[0] } else { FILE_ENTRIES[1] };
+        let (entry, is_null) = load_file_entry(cx, llbuilder, entry_name);
+        LLVMBuildCondBr(llbuilder, is_null, exit_bb, call_bb);
+
+        LLVMPositionBuilderAtEnd(llbuilder, call_bb);
+        let mut args = vec![LLVMGetParam(llfun, 0), LLVMGetParam(llfun, 1)];
+        match typed {
+            Some(true) => args.push(LLVMGetParam(llfun, 2)),
+            Some(false) => args.push(NonNull::from(cx.const_null_ptr()).as_ptr()),
+            None => (),
+        }
+        let res = LLVMBuildCall2(
+            llbuilder,
+            NonNull::from(entry_ty).as_ptr(),
+            entry,
+            args.as_mut_ptr(),
+            args.len() as u32,
+            UNNAMED,
+        );
+        LLVMBuildBr(llbuilder, exit_bb);
+
+        LLVMPositionBuilderAtEnd(llbuilder, exit_bb);
+        if typed.is_some() {
+            let descriptor = LLVMBuildPhi(llbuilder, NonNull::from(int).as_ptr(), UNNAMED);
+            let mut vals = [NonNull::from(cx.const_int(0)).as_ptr(), res];
+            let mut blocks = [entry_bb, call_bb];
+            LLVMAddIncoming(descriptor, vals.as_mut_ptr(), blocks.as_mut_ptr(), 2);
+            llvm_sys::core::LLVMBuildRet(llbuilder, descriptor);
+        } else {
+            llvm_sys::core::LLVMBuildRetVoid(llbuilder);
+        }
+        llvm_sys::core::LLVMDisposeBuilder(llbuilder);
+    }
+    (fun, fun_ty)
+}
+
+/// The level of the text of a display task or of a file task
+fn log_level(kind: DisplayKind) -> u32 {
+    match kind {
+        DisplayKind::Debug => LOG_LVL_DEBUG,
+        DisplayKind::Display | DisplayKind::Monitor => LOG_LVL_DISPLAY,
+        DisplayKind::Info => LOG_LVL_INFO,
+        DisplayKind::Warn => LOG_LVL_WARN,
+        DisplayKind::Error => LOG_LVL_ERR,
+        DisplayKind::Fatal => LOG_LVL_FATAL,
+    }
+}
+
+/// The function of a display task: it makes the text and passes it to `osdi_log`.
+///
+/// With `file` that of a file task that writes ([`CallBackKind::FileWrite`]): the
+/// descriptor stands behind the format, and the text goes to
+/// `osdi_fwrite(handle, descriptor, text, level)`, allocated with malloc for the simulator
+/// as that of `osdi_log`. Nothing is made and nothing is called where the simulator left
+/// the entry null, and nothing is called where the text cannot be made.
 fn print_callback<'ll>(
     cx: &CodegenCx<'_, 'll>,
     kind: hir_lower::fmt::DisplayKind,
     arg_tys: &[FmtArg],
+    file: bool,
 ) -> (&'ll llvm_sys::LLVMValue, &'ll llvm_sys::LLVMType) {
     let mut args = vec![cx.ty_ptr(), cx.ty_ptr()];
+    if file {
+        args.push(cx.ty_int());
+    }
+    // the values of the format stand behind the handle, the format and the descriptor
+    let first_val = args.len() as u32;
     args.extend(arg_tys.iter().map(|arg| lltype(&arg.ty, cx)));
     let fun_ty = cx.ty_func(&args, cx.ty_void());
     let name = cx.local_callback_name();
@@ -606,6 +768,25 @@ fn print_callback<'ll>(
         let llbuilder = llvm_sys::core::LLVMCreateBuilderInContext(NonNull::from(cx.llcx).as_ptr());
 
         LLVMPositionBuilderAtEnd(llbuilder, entry_bb);
+        // a file task: the entry of the simulator, and the block that returns without it
+        let file_entry = if file {
+            let block = || {
+                LLVMAppendBasicBlockInContext(
+                    NonNull::from(cx.llcx).as_ptr(),
+                    NonNull::from(fun).as_ptr(),
+                    UNNAMED,
+                )
+            };
+            let (fmt_bb, none_bb) = (block(), block());
+            let (entry, is_null) = load_file_entry(cx, llbuilder, FILE_ENTRIES[2]);
+            LLVMBuildCondBr(llbuilder, is_null, none_bb, fmt_bb);
+            LLVMPositionBuilderAtEnd(llbuilder, none_bb);
+            llvm_sys::core::LLVMBuildRetVoid(llbuilder);
+            LLVMPositionBuilderAtEnd(llbuilder, fmt_bb);
+            Some((entry, none_bb, LLVMGetParam(NonNull::from(fun).as_ptr(), 2)))
+        } else {
+            None
+        };
         let handle = LLVMGetParam(NonNull::from(fun).as_ptr(), 0);
         let fmt_lit = LLVMGetParam(NonNull::from(fun).as_ptr(), 1);
         let mut args = vec![
@@ -627,7 +808,7 @@ fn print_callback<'ll>(
         let mut free = Vec::new();
 
         for (i, arg) in arg_tys.iter().enumerate() {
-            let val = LLVMGetParam(NonNull::from(fun).as_ptr(), i as u32 + 2);
+            let val = LLVMGetParam(NonNull::from(fun).as_ptr(), i as u32 + first_val);
             match arg.kind {
                 FmtArgKind::Binary { min_digits } => {
                     let min_digits = NonNull::from(cx.const_int(min_digits as i32)).as_ptr();
@@ -786,61 +967,75 @@ fn print_callback<'ll>(
         //print_module_ir(cx, "After building the write block");
 
         LLVMPositionBuilderAtEnd(llbuilder, err_bb);
-        LLVMBuildBr(llbuilder, exit_bb);
+        if let Some((entry, none_bb, descriptor)) = file_entry {
+            // no text: nothing is written. The text of the simulator is always one that
+            // it frees, so the format is not passed in its place as to `osdi_log`.
+            LLVMBuildBr(llbuilder, none_bb);
 
-        // Print IR after building the error block
-        //print_module_ir(cx, "After building the error block");
+            // osdi_fwrite(handle, descriptor, text, level)
+            LLVMPositionBuilderAtEnd(llbuilder, exit_bb);
+            let (ptr_ty, int) = (cx.ty_ptr(), cx.ty_int());
+            let entry_ty = cx.ty_func(&[ptr_ty, int, ptr_ty, int], cx.ty_void());
+            let lvl = NonNull::from(cx.const_unsigned_int(log_level(kind))).as_ptr();
+            let mut args = [handle, descriptor, ptr, lvl];
+            LLVMBuildCall2(
+                llbuilder,
+                NonNull::from(entry_ty).as_ptr(),
+                entry,
+                args.as_mut_ptr(),
+                4,
+                UNNAMED,
+            );
+        } else {
+            LLVMBuildBr(llbuilder, exit_bb);
 
-        LLVMPositionBuilderAtEnd(llbuilder, exit_bb);
-        let flags = LLVMBuildPhi(llbuilder, NonNull::from(cx.ty_int()).as_ptr(), UNNAMED);
-        let lvl = match kind {
-            DisplayKind::Debug => LOG_LVL_DEBUG,
-            DisplayKind::Display | DisplayKind::Monitor => LOG_LVL_DISPLAY,
-            DisplayKind::Info => LOG_LVL_INFO,
-            DisplayKind::Warn => LOG_LVL_WARN,
-            DisplayKind::Error => LOG_LVL_ERR,
-            DisplayKind::Fatal => LOG_LVL_FATAL,
-        };
-        let lvl_and_err = lvl | LOG_FMT_ERR;
-        let lvl = cx.const_unsigned_int(lvl);
-        let lvl_and_err = cx.const_unsigned_int(lvl_and_err);
+            // Print IR after building the error block
+            //print_module_ir(cx, "After building the error block");
 
-        let lvl_val = lvl as *const llvm_sys::LLVMValue as *mut _;
-        let lvl_and_err_val = lvl_and_err as *const llvm_sys::LLVMValue as *mut _;
-        let mut incoming_values: [*mut llvm_sys::LLVMValue; 2] = [lvl_val, lvl_and_err_val];
-        let incoming_values_ptr = &mut incoming_values as *mut [*mut llvm_sys::LLVMValue]
-            as *mut *mut llvm_sys::LLVMValue;
+            LLVMPositionBuilderAtEnd(llbuilder, exit_bb);
+            let flags = LLVMBuildPhi(llbuilder, NonNull::from(cx.ty_int()).as_ptr(), UNNAMED);
+            let lvl = log_level(kind);
+            let lvl_and_err = lvl | LOG_FMT_ERR;
+            let lvl = cx.const_unsigned_int(lvl);
+            let lvl_and_err = cx.const_unsigned_int(lvl_and_err);
 
-        let mut incoming_blocks = [write_bb, err_bb];
-        LLVMAddIncoming(flags, incoming_values_ptr, incoming_blocks.as_mut_ptr(), 2);
+            let lvl_val = lvl as *const llvm_sys::LLVMValue as *mut _;
+            let lvl_and_err_val = lvl_and_err as *const llvm_sys::LLVMValue as *mut _;
+            let mut incoming_values: [*mut llvm_sys::LLVMValue; 2] = [lvl_val, lvl_and_err_val];
+            let incoming_values_ptr = &mut incoming_values as *mut [*mut llvm_sys::LLVMValue]
+                as *mut *mut llvm_sys::LLVMValue;
 
-        let msg = LLVMBuildPhi(llbuilder, NonNull::from(cx.ty_ptr()).as_ptr(), UNNAMED);
-        //  print_module_ir(cx, "After building the PHI block");
+            let mut incoming_blocks = [write_bb, err_bb];
+            LLVMAddIncoming(flags, incoming_values_ptr, incoming_blocks.as_mut_ptr(), 2);
 
-        // Fix for second LLVMAddIncoming call
-        let mut incoming_values = [ptr, fmt_lit];
-        let mut incoming_blocks = [write_bb, err_bb];
-        LLVMAddIncoming(msg, incoming_values.as_mut_ptr(), incoming_blocks.as_mut_ptr(), 2);
+            let msg = LLVMBuildPhi(llbuilder, NonNull::from(cx.ty_ptr()).as_ptr(), UNNAMED);
+            //  print_module_ir(cx, "After building the PHI block");
 
-        let fun_ptr = cx.get_declared_value("osdi_log").expect("symbol osdi_log is missing");
-        let fun_ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr(), cx.ty_int()], cx.ty_void());
-        let fun = LLVMBuildLoad2(
-            llbuilder,
-            NonNull::from(cx.ty_ptr()).as_ptr(),
-            NonNull::from(fun_ptr).as_ptr(),
-            UNNAMED,
-        );
+            // Fix for second LLVMAddIncoming call
+            let mut incoming_values = [ptr, fmt_lit];
+            let mut incoming_blocks = [write_bb, err_bb];
+            LLVMAddIncoming(msg, incoming_values.as_mut_ptr(), incoming_blocks.as_mut_ptr(), 2);
 
-        // Fix for LLVMBuildCall2
-        let mut args = [handle, msg, flags];
-        LLVMBuildCall2(
-            llbuilder,
-            NonNull::from(fun_ty).as_ptr(),
-            fun,
-            args.as_mut_ptr(),
-            3,
-            UNNAMED,
-        );
+            let fun_ptr = cx.get_declared_value("osdi_log").expect("symbol osdi_log is missing");
+            let fun_ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr(), cx.ty_int()], cx.ty_void());
+            let fun = LLVMBuildLoad2(
+                llbuilder,
+                NonNull::from(cx.ty_ptr()).as_ptr(),
+                NonNull::from(fun_ptr).as_ptr(),
+                UNNAMED,
+            );
+
+            // Fix for LLVMBuildCall2
+            let mut args = [handle, msg, flags];
+            LLVMBuildCall2(
+                llbuilder,
+                NonNull::from(fun_ty).as_ptr(),
+                fun,
+                args.as_mut_ptr(),
+                3,
+                UNNAMED,
+            );
+        }
         llvm_sys::core::LLVMBuildRetVoid(llbuilder);
         llvm_sys::core::LLVMDisposeBuilder(llbuilder);
     }

@@ -33,7 +33,9 @@ pub fn needs_local_symbols(target: &Target) -> bool {
 
 /// Symbols a simulator looks up in an OSDI library (dlsym).
 fn is_osdi_interface(name: &str) -> bool {
-    name.starts_with("OSDI_") || name == "osdi_log"
+    name.starts_with("OSDI_")
+        || name == "osdi_log"
+        || crate::compilation_unit::FILE_ENTRIES.contains(&name)
 }
 
 /// Suffix of the hidden definition behind an exported OSDI interface symbol.

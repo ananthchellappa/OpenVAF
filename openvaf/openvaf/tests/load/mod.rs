@@ -692,6 +692,9 @@ pub unsafe fn load_osdi_lib(path: &Utf8Path) -> Result<&'static [OsdiDescriptor]
     {
         osdi_log_ptr.write(osdi_log)
     }
+    // a library that uses a file task is given the three entries, as by a simulator that
+    // has them
+    set_file_entries(lib, FileEntries::ALL);
     if let Ok(osdi_lim_table) = lib.get(b"OSDI_LIM_TABLE\0") {
         let lim_table_base: *mut OsdiLimFunction = *osdi_lim_table;
         let lim_table_len: &u32 = *lib.get(b"OSDI_LIM_TABLE_LEN\0")?;
@@ -732,6 +735,149 @@ pub unsafe fn load_nda_tables(path: &Utf8Path) -> Result<NdaTables> {
         disciplines: table(lib, b"OSDI_DISCIPLINES\0", b"OSDI_DISCIPLINES_LEN\0"),
         attributes: table(lib, b"OSDI_ATTRIBUTES\0", b"OSDI_ATTRIBUTES_LEN\0"),
     })
+}
+
+/// Which of the three entries of the file tasks (Verilog-AMS 2023, 9.5) a library is given,
+/// or has: `osdi_fopen`, `osdi_fclose` and `osdi_fwrite`, global pointers of a library that
+/// uses a file task. A simulator sets those that it has and leaves the others null.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileEntries {
+    pub open: bool,
+    pub close: bool,
+    pub write: bool,
+}
+
+impl FileEntries {
+    pub const ALL: FileEntries = FileEntries { open: true, close: true, write: true };
+    pub const NONE: FileEntries = FileEntries { open: false, close: false, write: false };
+}
+
+type OsdiFopen = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> u32;
+type OsdiFclose = unsafe extern "C" fn(*mut c_void, u32);
+type OsdiFwrite = unsafe extern "C" fn(*mut c_void, u32, *mut c_char, u32);
+
+/// Gives `lib` the entries of `given` and makes the others null. Returns which of the
+/// three symbols the library has.
+unsafe fn set_file_entries(lib: &Library, given: FileEntries) -> FileEntries {
+    let mut has = FileEntries::NONE;
+    if let Ok(ptr) = lib.get::<*mut Option<OsdiFopen>>(b"osdi_fopen\0") {
+        ptr.write(given.open.then_some(osdi_fopen as OsdiFopen));
+        has.open = true;
+    }
+    if let Ok(ptr) = lib.get::<*mut Option<OsdiFclose>>(b"osdi_fclose\0") {
+        ptr.write(given.close.then_some(osdi_fclose as OsdiFclose));
+        has.close = true;
+    }
+    if let Ok(ptr) = lib.get::<*mut Option<OsdiFwrite>>(b"osdi_fwrite\0") {
+        ptr.write(given.write.then_some(osdi_fwrite as OsdiFwrite));
+        has.write = true;
+    }
+    has
+}
+
+/// Gives the library at `path`, which is loaded, the entries of `given` and makes the
+/// others null, as a simulator that has only those. Returns which of the three symbols
+/// the library has.
+///
+/// # Safety
+/// `path` must be an OSDI 0.5 library compiled by OpenVAF
+pub unsafe fn provide_file_entries(path: &Utf8Path, given: FileEntries) -> Result<FileEntries> {
+    let lib = Box::leak(Box::new(Library::new(path.as_str())?));
+    Ok(set_file_entries(lib, given))
+}
+
+/// A call of one of the three entries of the file tasks, as a module made it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileCall {
+    /// `osdi_fopen(handle, name, type)`: `ty` is `None` for a null pointer, `returned` is
+    /// what the mock simulator answered
+    Open { handle: String, name: String, ty: Option<String>, returned: u32 },
+    /// `osdi_fclose(handle, descriptor)`
+    Close { handle: String, descriptor: u32 },
+    /// `osdi_fwrite(handle, descriptor, msg, lvl)`
+    Write { handle: String, descriptor: u32, text: String, lvl: u32 },
+}
+
+/// The calls of the file entries since [`record_files`], and what `osdi_fopen` answers
+struct FileRecord {
+    calls: Vec<FileCall>,
+    answers: Vec<u32>,
+    opened: usize,
+}
+
+static FILES: Mutex<Option<FileRecord>> = Mutex::new(None);
+
+/// Starts to record the calls of the entries of the file tasks, in their order.
+/// `osdi_fopen` answers with `answers` in turn, and with the last of them once they are
+/// used up (0 if there is none; 0 also while nothing is recorded).
+pub fn record_files(answers: &[u32]) {
+    *FILES.lock().unwrap() =
+        Some(FileRecord { calls: Vec::new(), answers: answers.to_vec(), opened: 0 });
+}
+
+/// The number of calls recorded since [`record_files`]
+pub fn files_recorded() -> usize {
+    FILES.lock().unwrap().as_ref().map_or(0, |record| record.calls.len())
+}
+
+/// Returns the calls recorded since [`record_files`] and stops recording
+pub fn take_files() -> Vec<FileCall> {
+    FILES.lock().unwrap().take().map_or_else(Vec::new, |record| record.calls)
+}
+
+unsafe fn handle_name(handle: *mut c_void) -> String {
+    CStr::from_ptr(handle as *const c_char).to_string_lossy().into_owned()
+}
+
+unsafe extern "C" fn osdi_fopen(
+    handle: *mut c_void,
+    name: *const c_char,
+    ty: *const c_char,
+) -> u32 {
+    let call = catch_unwind(|| {
+        let text = |ptr: *const c_char| CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        let mut files = FILES.lock().unwrap();
+        let Some(record) = files.as_mut() else { return 0 };
+        let returned = match record.answers.get(record.opened) {
+            Some(&answer) => answer,
+            None => record.answers.last().copied().unwrap_or(0),
+        };
+        record.opened += 1;
+        record.calls.push(FileCall::Open {
+            handle: handle_name(handle),
+            name: text(name),
+            ty: (!ty.is_null()).then(|| text(ty)),
+            returned,
+        });
+        returned
+    });
+    call.unwrap_or(0)
+}
+
+unsafe extern "C" fn osdi_fclose(handle: *mut c_void, descriptor: u32) {
+    let _ = catch_unwind(|| {
+        if let Some(record) = FILES.lock().unwrap().as_mut() {
+            record.calls.push(FileCall::Close { handle: handle_name(handle), descriptor });
+        }
+    });
+}
+
+unsafe extern "C" fn osdi_fwrite(handle: *mut c_void, descriptor: u32, msg: *mut c_char, lvl: u32) {
+    let _ = catch_unwind(|| {
+        if let Some(record) = FILES.lock().unwrap().as_mut() {
+            record.calls.push(FileCall::Write {
+                handle: handle_name(handle),
+                descriptor,
+                text: CStr::from_ptr(msg).to_string_lossy().into_owned(),
+                lvl,
+            });
+        }
+    });
+    // The text is the simulator's, as that of `osdi_log` without LOG_FMT_ERR: allocated
+    // with malloc by the module, freed here. Not on Windows, see `osdi_log`.
+    if cfg!(not(windows)) {
+        libc::free(msg as *mut c_void);
+    }
 }
 
 /// A message that a module passed to `osdi_log`

@@ -67,6 +67,69 @@
 #define LOG_LVL_FATAL 5
 #define LOG_FMT_ERR 16
 
+/*
+ * The log function and the entries of the file tasks. They are found by
+ * name, as global pointers of the library, and are no part of the
+ * descriptor.
+ *
+ * Every library has the global pointer
+ *   void (*osdi_log)(void *handle, char *msg, uint32_t lvl);
+ * with the value NULL. The simulator sets it when it loads the library.
+ * handle is the pointer that the simulator passed to the function of the
+ * library that makes the call (setup_model(), setup_instance(), eval());
+ * the library does not read what it points to. lvl is one of LOG_LVL_* and
+ * may have LOG_FMT_ERR. Without LOG_FMT_ERR msg is the text, allocated with
+ * malloc() by the library for the simulator: the simulator frees it with
+ * free() (if it shares the C runtime of the library), and nobody else does.
+ * With LOG_FMT_ERR the library could not make the text: msg is a format
+ * string of the library itself, which the simulator must not free.
+ *
+ * The file tasks (Verilog-AMS 2023, 9.5): $fopen, $fclose, $fdisplay,
+ * $fwrite, $fstrobe, $fmonitor and $fdebug. The simulator owns the files:
+ * it opens and closes them, knows which descriptor is which file, and
+ * decides when a text is written ("the file write operations shall not be
+ * performed unless the iteration is accepted", 9.5.9). The library keeps no
+ * file, no table and no text. A library with a file task that can run has
+ * three more global pointers with the value NULL, which the simulator sets
+ * as it sets osdi_log; a library without a file task has none of the three
+ * symbols:
+ *   uint32_t (*osdi_fopen)(void *handle, const char *name, const char *type);
+ *   void (*osdi_fclose)(void *handle, uint32_t descriptor);
+ *   void (*osdi_fwrite)(void *handle, uint32_t descriptor, char *msg,
+ *                       uint32_t lvl);
+ * - osdi_fopen: name is the name of the file as the module has it. type is
+ *   NULL for $fopen(name), which asks for a multichannel descriptor, and the
+ *   type string ("w", "a", "r+" ...) for $fopen(name, type), which asks for
+ *   a file descriptor. Both strings are valid during the call only. What
+ *   the function returns is the value of $fopen in the module, bit for bit;
+ *   0 says that the file was not opened.
+ * - osdi_fclose: descriptor is the argument of $fclose.
+ * - osdi_fwrite: descriptor is the first argument of the task. msg is the
+ *   text that the display task of the same name without f makes of the
+ *   other arguments, with its line end: $fwrite has none, a task without
+ *   further arguments is a line end alone, and $fwrite without them the
+ *   empty text. lvl is LOG_LVL_DISPLAY for $fdisplay, $fwrite, $fstrobe and
+ *   $fmonitor: the simulator writes the text only if the iteration is
+ *   accepted. It is LOG_LVL_DEBUG for $fdebug: the text is written at once.
+ *   No other bit of lvl is set. msg is allocated with malloc() for the
+ *   simulator, which frees it, as the text of osdi_log without LOG_FMT_ERR.
+ *   Where the text cannot be made (no memory) the library does not call.
+ * What the library promises: one call for each execution of the statement,
+ * in the function of the library in which the statement runs (eval() for a
+ * statement of the analog block), with the handle of that call and with the
+ * descriptor exactly as the module has it. The library does not interpret
+ * a descriptor (multichannel descriptors that are or-ed together and bit 31
+ * arrive as they are, and so do 0, a descriptor that is not open and the
+ * standard output, bit 0 of 9.5.1: what is done with them is the
+ * simulator's), does not remember what is open and neither merges nor
+ * leaves out a call. A module that runs $fopen in every evaluation
+ * therefore calls osdi_fopen in every eval(); so does the statement of
+ * `@(initial_step)` in a module with MODULEFLAG_COMPACT.
+ * A simulator without such an entry leaves the pointer NULL. The library
+ * tests each pointer before each call: $fopen is 0 then, and $fclose and
+ * the tasks that write do nothing.
+ */
+
 #define INIT_ERR_OUT_OF_BOUNDS 1
 
 #define ATTR_TYPE_STR 0

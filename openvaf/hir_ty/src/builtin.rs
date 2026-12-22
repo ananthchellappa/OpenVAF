@@ -279,6 +279,9 @@ bultins! {
 
     fn BASIC_IO(Val(Integer)) -> Integer;
 
+    // "$fclose ( multi_channel_descriptor ) ;" (Verilog-AMS 2023, Syntax 9-2): a task
+    fn FCLOSE(Val(Integer)) -> Void;
+
      FOPEN = {
         fn FOPEN_NO_MODE(Val(String)) -> Integer;
         fn FOPEN_MODE(Val(String), Val(String)) -> Integer;
@@ -519,7 +522,6 @@ copied_builtins! {
 
     REWIND = BASIC_IO
     FEOF = BASIC_IO
-    FCLOSE = BASIC_IO
     FTELL = BASIC_IO
 
     STOP = FINISH

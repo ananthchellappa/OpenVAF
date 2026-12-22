@@ -68,7 +68,15 @@ pub fn stub_callbacks<'ll>(
                 | CallBackKind::NoiseTable(_) => {
                     CallbackFun::Prebuilt(cx.const_callback(&[cx.ty_double()], cx.const_real(0.0)))
                 }
+                // no simulator provides the entries of the file tasks here: `$fopen` is 0,
+                // as where a simulator left its entry null, and nothing is written or closed
+                CallBackKind::FileOpen { typed } => {
+                    let params = vec![cx.ty_ptr(); 1 + usize::from(*typed)];
+                    CallbackFun::Prebuilt(cx.const_callback(&params, cx.const_int(0)))
+                }
                 CallBackKind::Print { .. }
+                | CallBackKind::FileClose
+                | CallBackKind::FileWrite { .. }
                 | CallBackKind::ParamInfo(_, _)
                 | CallBackKind::BuiltinLimit { .. }
                 | CallBackKind::StoreLimit(_)

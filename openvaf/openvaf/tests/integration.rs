@@ -28,6 +28,7 @@ mod display;
 mod escaped;
 mod events;
 mod expressions;
+mod file_tasks;
 mod first_value;
 mod flow_probe;
 mod function_params;
@@ -3161,6 +3162,18 @@ harness! {
         Test::new("based_numbers_bus_bits", &based_numbers::bus_bits),
         Test::new("based_numbers_bus_paths", &based_numbers::bus_paths),
         Test::new("based_numbers_conditional", &based_numbers::conditional),
-        Test::new("based_numbers_minus_of_the_least", &based_numbers::minus_of_the_least)
+        Test::new("based_numbers_minus_of_the_least", &based_numbers::minus_of_the_least),
+        Test::new("file_tasks_hisim_form", &file_tasks::hisim_form),
+        Test::new("file_tasks_kinds", &file_tasks::kinds),
+        Test::new("file_tasks_formats", &file_tasks::formats),
+        Test::new("file_tasks_types", &file_tasks::types),
+        Test::new("file_tasks_names", &file_tasks::names),
+        Test::new("file_tasks_events", &file_tasks::events),
+        Test::new("file_tasks_descriptors", &file_tasks::descriptors),
+        Test::new("file_tasks_places", &file_tasks::places),
+        Test::new("file_tasks_counts", &file_tasks::counts),
+        Test::new("file_tasks_entries_unset", &file_tasks::entries_unset),
+        Test::new("file_tasks_symbols", &file_tasks::symbols),
+        Test::new("file_tasks_handles", &file_tasks::handles)
     ]
 }

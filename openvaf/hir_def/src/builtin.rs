@@ -187,12 +187,6 @@ impl BuiltIn {
             | BuiltIn::zi_np
             | BuiltIn::zi_zd
             | BuiltIn::zi_zp
-            | BuiltIn::fclose
-            | BuiltIn::fopen
-            | BuiltIn::fdisplay
-            | BuiltIn::fwrite
-            | BuiltIn::fstrobe
-            | BuiltIn::fmonitor
             | BuiltIn::fgets
             | BuiltIn::fscanf
             | BuiltIn::swrite
@@ -203,8 +197,7 @@ impl BuiltIn {
             | BuiltIn::ftell
             | BuiltIn::fflush
             | BuiltIn::ferror
-            | BuiltIn::feof
-            | BuiltIn::fdebug => true,
+            | BuiltIn::feof => true,
             _ => false,
         }
     }

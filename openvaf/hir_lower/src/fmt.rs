@@ -58,11 +58,27 @@ pub struct FmtArg {
 
 impl BodyLoweringCtx<'_, '_, '_> {
     pub fn ins_display(&mut self, kind: DisplayKind, newline: bool, args: &[ExprId]) {
+        self.ins_display_to(kind, newline, args, false)
+    }
+
+    /// A file task that writes: `args` are the descriptor and then what the display task
+    /// of the same name without `f` takes (Verilog-AMS 2023, 9.5.2). The text is that of
+    /// the display task; the descriptor goes with it as the module has it.
+    pub fn ins_file_display(&mut self, kind: DisplayKind, newline: bool, args: &[ExprId]) {
+        self.ins_display_to(kind, newline, args, true)
+    }
+
+    fn ins_display_to(&mut self, kind: DisplayKind, newline: bool, args: &[ExprId], file: bool) {
         let mut fmt_lit = String::new();
         let mut call_args = vec![GRAVESTONE];
         let mut arg_tys = Vec::new();
 
         let mut i = 0;
+        if file {
+            // the descriptor stands behind the format, in front of its values
+            call_args.push(self.lower_expr(args[0]));
+            i = 1;
+        }
 
         while let Some(&expr) = args.get(i) {
             i += 1;
@@ -187,9 +203,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
 
         call_args[0] = self.ctx.sconst(&fmt_lit);
-        self.ctx.system_task(
-            CallBackKind::Print { kind, arg_tys: arg_tys.into_boxed_slice() },
-            &call_args,
-        );
+        let arg_tys = arg_tys.into_boxed_slice();
+        let kind = if file {
+            CallBackKind::FileWrite { kind, arg_tys }
+        } else {
+            CallBackKind::Print { kind, arg_tys }
+        };
+        self.ctx.system_task(kind, &call_args);
     }
 }

@@ -718,6 +718,35 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 GRAVESTONE
             }
 
+            // The file tasks (Verilog-AMS 2023, 9.5). The simulator owns the files: the
+            // module calls it where the statement runs (`CallBackKind::FileOpen`). An
+            // `$fopen` gives a value that is kept from one call to the next, so in a
+            // statement of the set-up it runs at the event only (`LoweringCtx::call`);
+            // the others are system tasks.
+            BuiltIn::fopen => {
+                let typed = args.len() == 2;
+                let call_args: Vec<Value> = args.iter().map(|&arg| self.lower_expr(arg)).collect();
+                self.ctx.call1(CallBackKind::FileOpen { typed }, &call_args)
+            }
+            BuiltIn::fclose => {
+                let descriptor = self.lower_expr(args[0]);
+                self.ctx.system_task(CallBackKind::FileClose, &[descriptor]);
+                GRAVESTONE
+            }
+            BuiltIn::fwrite => {
+                self.ins_file_display(DisplayKind::Display, false, args);
+                GRAVESTONE
+            }
+            // as `$display`, `$strobe` and `$monitor` above: a text at every execution
+            BuiltIn::fdisplay | BuiltIn::fstrobe | BuiltIn::fmonitor => {
+                self.ins_file_display(DisplayKind::Display, true, args);
+                GRAVESTONE
+            }
+            BuiltIn::fdebug => {
+                self.ins_file_display(DisplayKind::Debug, true, args);
+                GRAVESTONE
+            }
+
             BuiltIn::warning => {
                 self.ins_display(DisplayKind::Warn, true, args);
                 GRAVESTONE

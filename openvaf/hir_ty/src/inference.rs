@@ -1509,6 +1509,15 @@ impl Ctx<'_> {
             | BuiltIn::error
             | BuiltIn::info
             | BuiltIn::fatal => self.infere_display(stmt, args),
+            // "These counterpart tasks [...] accept the same type of arguments as the tasks
+            // upon which they are based, with one exception: The first argument shall be
+            // either a multichannel descriptor or a file descriptor" (Verilog-AMS 2023,
+            // 9.5.2)
+            BuiltIn::fdisplay
+            | BuiltIn::fwrite
+            | BuiltIn::fstrobe
+            | BuiltIn::fmonitor
+            | BuiltIn::fdebug => self.infere_display(stmt, &args[1..]),
 
             _ => (),
         }

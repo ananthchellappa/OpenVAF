@@ -341,6 +341,8 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 // a system task: left out where the values are computed
                 // (`system_task`)
                 CallBackKind::Print { .. }
+                | CallBackKind::FileWrite { .. }
+                | CallBackKind::FileClose
                 | CallBackKind::SetRetFlag(_)
                 | CallBackKind::Discontinuity { .. } => debug_assert!(!stmt.values_only),
                 // a value that reading it does not change

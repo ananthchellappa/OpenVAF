@@ -1,0 +1,71 @@
+`include "disciplines.vams"
+// Where a file task stands (Verilog-AMS 2023, 9.5): in the analog block and in an analog
+// function that the analog block calls. It runs in the evaluation in which its statement
+// runs, so it is refused where no evaluation runs: in an analog initial block, in the
+// first value of a variable and in the value of a parameter, also through a function.
+module file_task_places(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function integer opened;
+        input q;
+        integer q;
+        begin
+            opened = $fopen("f.txt");
+            $fdisplay(opened, "q=%d", q);
+        end
+    endfunction
+    analog function integer through;
+        input q;
+        integer q;
+        begin
+            through = opened(q) + 1;
+        end
+    endfunction
+    analog function real plain;
+        input q;
+        real q;
+        begin
+            plain = 2.0 * q;
+        end
+    endfunction
+    parameter integer p0 = $fopen("p.txt"); // error: '$fopen' is not allowed in constants
+    parameter integer p1 = opened(1); // error: '$fopen' is not allowed in constants
+    parameter integer p2 = through(2) from [0:inf); // error: '$fopen' is not allowed in constants
+    parameter real p3 = plain(1.5);
+    integer v0 = $fopen("v.txt", "w"); // error: '$fopen' is not allowed in constants
+    integer v1 = opened(3); // error: '$fopen' is not allowed in constants
+    integer v2 = through(4); // error: '$fopen' is not allowed in constants
+    real v3 = plain(2.5);
+    integer fd, k;
+    analog initial begin
+        fd = $fopen("i.txt"); // error: '$fopen' is not allowed in analog initial block
+        $fdisplay(1, "i"); // error: '$fdisplay' is not allowed in analog initial block
+        $fwrite(1, "i"); // error: '$fwrite' is not allowed in analog initial block
+        $fstrobe(1, "i"); // error: '$fstrobe' is not allowed in analog initial block
+        $fmonitor(1, "i"); // error: '$fmonitor' is not allowed in analog initial block
+        $fdebug(1, "i"); // error: '$fdebug' is not allowed in analog initial block
+        $fclose(1); // error: '$fclose' is not allowed in analog initial block
+        k = opened(5); // error: '$fopen' is not allowed in analog initial block
+        k = through(6); // error: '$fopen' is not allowed in analog initial block
+        k = k + p0 + p1 + p2 + v0 + v1 + v2;
+    end
+    analog begin
+        // accepted: in the analog block, under a condition, in a loop, in a named block, at
+        // an event, in a function
+        fd = $fopen("a.txt");
+        if (V(a, b) > 0)
+            $fdisplay(fd, "x");
+        for (k = 0; k < 2; k = k + 1)
+            $fwrite(fd, "%d", k);
+        begin : blk
+            integer t;
+            integer u = $fopen("u.txt"); // error: '$fopen' is not allowed in constants
+            t = opened(7) + u;
+            $fstrobe(t, "x");
+        end
+        @(initial_step) $fmonitor(fd, "x");
+        @(final_step) $fclose(fd);
+        k = through(8);
+        I(a, b) <+ (p3 + v3) * V(a, b);
+    end
+endmodule

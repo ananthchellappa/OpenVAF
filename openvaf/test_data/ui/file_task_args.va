@@ -1,0 +1,72 @@
+`include "disciplines.vams"
+// What the file tasks take (Verilog-AMS 2023, 9.5): the number and the types of their
+// arguments, and behind the descriptor what a display task takes (9.4)
+module file_task_args(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string fname = "p.txt";
+    integer fd, k;
+    real x;
+    string s;
+    analog begin
+        x = V(a, b);
+        k = 3;
+        s = "t";
+
+        // accepted: the name as a literal, a parameter and a variable, with a type and without
+        fd = $fopen("a.txt");
+        fd = $fopen(fname, "w");
+        fd = $fopen(s, s);
+        $fopen("unread.txt");
+        // accepted: a descriptor that is a number, a variable, an expression
+        $fdisplay(fd, "%d %g %s %m %%", k, x, s);
+        $fwrite(1, "%5d|%-5d|%05d", k, k, k);
+        $fstrobe(fd | 1, x > 0, !k, , s);
+        $fmonitor(fd);
+        $fdebug(fd, "%r", x);
+        $fclose(fd);
+        $fclose(fd | 2);
+
+        // the number of arguments
+        fd = $fopen(); // error: invalid argument count: expected at least 1 arguments but found 0
+        fd = $fopen("a", "w", "x"); // error: invalid argument count: expected at most 2 arguments but found 3
+        $fclose(); // error: invalid argument count: expected 1 arguments but found 0
+        $fclose(fd, 2); // error: invalid argument count: expected 1 arguments but found 2
+        $fdisplay(); // error: invalid argument count: expected at least 1 arguments but found 0
+        $fwrite(); // error: invalid argument count: expected at least 1 arguments but found 0
+        $fstrobe(); // error: invalid argument count: expected at least 1 arguments but found 0
+        $fmonitor(); // error: invalid argument count: expected at least 1 arguments but found 0
+        $fdebug(); // error: invalid argument count: expected at least 1 arguments but found 0
+
+        // the name and the type are strings
+        fd = $fopen(5); // error: type mismatch: expected string value or string value but found integer literal
+        fd = $fopen(x); // error: type mismatch: expected string value or string value but found real variable reference
+        fd = $fopen("a", 2); // error: type mismatch: expected string value but found integer literal
+        fd = $fopen(s, x); // error: type mismatch: expected string value but found real variable reference
+
+        // the descriptor is an integer
+        $fclose("a"); // error: type mismatch: expected integer value but found string literal
+        $fclose(x); // error: type mismatch: expected integer value but found real variable reference
+        $fdisplay("a"); // error: type mismatch: expected integer value but found string literal
+        $fwrite(x, "t"); // error: type mismatch: expected integer value but found real variable reference
+        $fstrobe(s, "t"); // error: type mismatch: expected integer value but found string variable reference
+        $fmonitor(1.5, "t"); // error: type mismatch: expected integer value but found real literal
+        $fdebug(2.0); // error: type mismatch: expected integer value but found real literal
+
+        // behind the descriptor: the format and its arguments, as for a display task
+        $fdisplay(fd, "%q", k); // error: failed to parse format specifier; unexpected character q
+        $fdisplay(fd, "%d"); // error: $display system task is missing an argument
+        $fwrite(fd, "%d", x); // error: type mismatch: expected integer value but found real variable reference
+        $fstrobe(fd, "%s", k); // error: type mismatch: expected string value but found integer variable reference
+        $fmonitor(fd, "%5", k); // error: failed to parse format specifier; unexpected end of literal
+        $fdebug(fd, "%4096d", k); // error: the field width 4096 of a format specifier is larger than 4095
+        $fdisplay(fd, '{1.0, 2.0}); // error: an assignment pattern cannot be an argument of a system task
+        $fwrite(fd, "%+d", k); // error: failed to parse format specifier; unexpected character d
+
+        // $fclose is a task: it has no value
+        k = $fclose(fd); // error: type mismatch: expected integer value but found void value
+        x = $fclose(fd); // error: type mismatch: expected real value but found void value
+        if ($fclose(fd)) k = 1; // error: type mismatch: expected integer value but found void value
+        I(a, b) <+ V(a, b);
+    end
+endmodule

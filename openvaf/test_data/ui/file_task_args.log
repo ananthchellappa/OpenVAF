@@ -1,0 +1,199 @@
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /file_task_args.va:31:14
+   |
+31 |         fd = $fopen(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |              ^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at most 2 arguments but found 3
+   --> /file_task_args.va:32:14
+   |
+32 |         fd = $fopen("a", "w", "x"); // error: invalid argument count: expected at most 2 arguments but found 3
+   |              ^^^^^^^^^^^^^^^^^^^^^ expected at most 2 arguments
+
+error: invalid argument count: expected 1 arguments but found 0
+   --> /file_task_args.va:33:9
+   |
+33 |         $fclose(); // error: invalid argument count: expected 1 arguments but found 0
+   |         ^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected 1 arguments but found 2
+   --> /file_task_args.va:34:9
+   |
+34 |         $fclose(fd, 2); // error: invalid argument count: expected 1 arguments but found 2
+   |         ^^^^^^^^^^^^^^ expected 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /file_task_args.va:35:9
+   |
+35 |         $fdisplay(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |         ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /file_task_args.va:36:9
+   |
+36 |         $fwrite(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |         ^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /file_task_args.va:37:9
+   |
+37 |         $fstrobe(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |         ^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /file_task_args.va:38:9
+   |
+38 |         $fmonitor(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |         ^^^^^^^^^^^ expected at least 1 arguments
+
+error: invalid argument count: expected at least 1 arguments but found 0
+   --> /file_task_args.va:39:9
+   |
+39 |         $fdebug(); // error: invalid argument count: expected at least 1 arguments but found 0
+   |         ^^^^^^^^^ expected at least 1 arguments
+
+error: type mismatch: expected string value or string value but found integer literal
+   --> /file_task_args.va:42:21
+   |
+42 |         fd = $fopen(5); // error: type mismatch: expected string value or string value but found integer literal
+   |                     ^ expected string value or string value
+
+error: type mismatch: expected string value or string value but found real variable reference
+   --> /file_task_args.va:43:21
+   |
+43 |         fd = $fopen(x); // error: type mismatch: expected string value or string value but found real variable reference
+   |                     ^ expected string value or string value
+
+error: type mismatch: expected string value but found integer literal
+   --> /file_task_args.va:44:26
+   |
+44 |         fd = $fopen("a", 2); // error: type mismatch: expected string value but found integer literal
+   |                          ^ expected string value
+
+error: type mismatch: expected string value but found real variable reference
+   --> /file_task_args.va:45:24
+   |
+45 |         fd = $fopen(s, x); // error: type mismatch: expected string value but found real variable reference
+   |                        ^ expected string value
+
+error: type mismatch: expected integer value but found string literal
+   --> /file_task_args.va:48:17
+   |
+48 |         $fclose("a"); // error: type mismatch: expected integer value but found string literal
+   |                 ^^^ expected integer value
+
+error: type mismatch: expected integer value but found real variable reference
+   --> /file_task_args.va:49:17
+   |
+49 |         $fclose(x); // error: type mismatch: expected integer value but found real variable reference
+   |                 ^ expected integer value
+
+error: type mismatch: expected integer value but found string literal
+   --> /file_task_args.va:50:19
+   |
+50 |         $fdisplay("a"); // error: type mismatch: expected integer value but found string literal
+   |                   ^^^ expected integer value
+
+error: type mismatch: expected integer value but found real variable reference
+   --> /file_task_args.va:51:17
+   |
+51 |         $fwrite(x, "t"); // error: type mismatch: expected integer value but found real variable reference
+   |                 ^ expected integer value
+
+error: type mismatch: expected integer value but found string variable reference
+   --> /file_task_args.va:52:18
+   |
+52 |         $fstrobe(s, "t"); // error: type mismatch: expected integer value but found string variable reference
+   |                  ^ expected integer value
+
+error: type mismatch: expected integer value but found real literal
+   --> /file_task_args.va:53:19
+   |
+53 |         $fmonitor(1.5, "t"); // error: type mismatch: expected integer value but found real literal
+   |                   ^^^ expected integer value
+
+error: type mismatch: expected integer value but found real literal
+   --> /file_task_args.va:54:17
+   |
+54 |         $fdebug(2.0); // error: type mismatch: expected integer value but found real literal
+   |                 ^^^ expected integer value
+
+error: failed to parse format specifier; unexpected character q
+   --> /file_task_args.va:57:25
+   |
+57 |         $fdisplay(fd, "%q", k); // error: failed to parse format specifier; unexpected character q
+   |                         ^ unexpected character in fmt specifier
+   |
+   = help: expected '-', '+', ' ', '#', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', 
+     '.', 'e', 'E', 'f', 'F', 'g', 'G', 'r', 'R', '%', 'm', 'M', 'l', 'L', 'd', 'D', 'h', 'H', 
+     'o', 'O', 'b', 'B', 'c', 'C', 's' or 'S'
+
+error: $display system task is missing an argument
+   --> /file_task_args.va:58:24
+   |
+58 |         $fdisplay(fd, "%d"); // error: $display system task is missing an argument
+   |                        ^^ value for this fmt specifier is missing
+
+error: type mismatch: expected integer value but found real variable reference
+   --> /file_task_args.va:59:27
+   |
+59 |         $fwrite(fd, "%d", x); // error: type mismatch: expected integer value but found real variable reference
+   |                      --   ^ expected integer value
+   |                      |     
+   |                      help: expected because of this fmt specifier
+
+error: type mismatch: expected string value but found integer variable reference
+   --> /file_task_args.va:60:28
+   |
+60 |         $fstrobe(fd, "%s", k); // error: type mismatch: expected string value but found integer variable reference
+   |                       --   ^ expected string value
+   |                       |     
+   |                       help: expected because of this fmt specifier
+
+error: failed to parse format specifier; unexpected end of literal
+   --> /file_task_args.va:61:24
+   |
+61 |         $fmonitor(fd, "%5", k); // error: failed to parse format specifier; unexpected end of literal
+   |                        ^^ unexpected end of fmt specifier
+
+error: the field width 4096 of a format specifier is larger than 4095
+   --> /file_task_args.va:62:23
+   |
+62 |         $fdebug(fd, "%4096d", k); // error: the field width 4096 of a format specifier is larger than 4095
+   |                       ^^^^^ at most 4095
+
+error: an assignment pattern cannot be an argument of a system task
+   --> /file_task_args.va:63:23
+   |
+63 |         $fdisplay(fd, '{1.0, 2.0}); // error: an assignment pattern cannot be an argument of a system task
+   |                       ^^^^^^^^^^^ assignment pattern
+   |
+   = help: give the values one by one, each as an argument
+
+error: failed to parse format specifier; unexpected character d
+   --> /file_task_args.va:64:24
+   |
+64 |         $fwrite(fd, "%+d", k); // error: failed to parse format specifier; unexpected character d
+   |                        ^ unexpected character in fmt specifier
+   |
+   = help: expected '-', '+', ' ', '#', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', 
+     '.', 'e', 'E', 'f', 'F', 'g', 'G', 'r' or 'R'
+
+error: type mismatch: expected integer value but found void value
+   --> /file_task_args.va:67:13
+   |
+67 |         k = $fclose(fd); // error: type mismatch: expected integer value but found void value
+   |             ^^^^^^^^^^^ expected integer value
+
+error: type mismatch: expected real value but found void value
+   --> /file_task_args.va:68:13
+   |
+68 |         x = $fclose(fd); // error: type mismatch: expected real value but found void value
+   |             ^^^^^^^^^^^ expected real value
+
+error: type mismatch: expected integer value but found void value
+   --> /file_task_args.va:69:13
+   |
+69 |         if ($fclose(fd)) k = 1; // error: type mismatch: expected integer value but found void value
+   |             ^^^^^^^^^^^ expected integer value
+

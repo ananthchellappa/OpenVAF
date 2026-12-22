@@ -36,7 +36,7 @@ use stdx::{impl_debug_display, impl_idx_from};
 use target::spec::Target;
 use typed_indexmap::TiSet;
 
-use crate::compilation_unit::{new_codegen, OsdiCompilationUnit, OsdiModule};
+use crate::compilation_unit::{new_codegen, OsdiCompilationUnit, OsdiModule, FILE_ENTRIES};
 use crate::metadata::osdi_0_5::OsdiTys;
 use crate::metadata::{osdi_attribute_c_align, OsdiLimFunction};
 
@@ -508,6 +508,14 @@ pub fn compile<'a>(
                 NonNull::from(osdi_log).as_ptr(),
                 llvm_sys::LLVMDLLStorageClass::LLVMDLLExportStorageClass,
             );
+        }
+
+        // The entries of the file tasks: null pointers that the simulator fills, as it
+        // fills `osdi_log`. Only a library with a module that uses a file task has them.
+        if osdi_modules.iter().any(|module| module.uses_file_tasks()) {
+            for name in FILE_ENTRIES {
+                cx.export_val(name, cx.ty_ptr(), cx.const_null_ptr(), false);
+            }
         }
 
         debug_assert!(llmod.verify_and_print());

@@ -128,6 +128,22 @@ pub enum CallBackKind {
         site: u32,
         at: u32,
     },
+    /// `$fopen(name)` and, if `typed`, `$fopen(name, type)` (Verilog-AMS 2023, 9.5.1):
+    /// takes the name, and the type, and returns the descriptor. The simulator owns the
+    /// files: the module asks it through `osdi_fopen`, in the evaluation in which the
+    /// statement runs, and has 0 where the simulator has no such entry.
+    FileOpen {
+        typed: bool,
+    },
+    /// `$fclose(descriptor)`: tells the simulator through `osdi_fclose`
+    FileClose,
+    /// A file task that writes (`$fdisplay`, `$fwrite`, `$fstrobe`, `$fmonitor`, `$fdebug`;
+    /// 9.5.2): as [`CallBackKind::Print`], with the descriptor behind the format. The text
+    /// goes to the simulator through `osdi_fwrite`.
+    FileWrite {
+        kind: DisplayKind,
+        arg_tys: Box<[FmtArg]>,
+    },
 }
 
 /// The number of values that a [`CallBackKind::TableStore`] takes
@@ -407,6 +423,26 @@ impl CallBackKind {
                 returns: 1,
                 has_sideeffects: false,
             },
+            // each execution of a file task is one call of the simulator: no two calls
+            // are one, and none is left out because nothing reads its value
+            CallBackKind::FileOpen { typed } => FunctionSignature {
+                name: if *typed { "$fopen[type]" } else { "$fopen" }.to_owned(),
+                params: 1 + u16::from(*typed),
+                returns: 1,
+                has_sideeffects: true,
+            },
+            CallBackKind::FileClose => FunctionSignature {
+                name: "$fclose".to_owned(),
+                params: 1,
+                returns: 0,
+                has_sideeffects: true,
+            },
+            CallBackKind::FileWrite { kind, arg_tys: args } => FunctionSignature {
+                name: format!("$fwrite[{kind:?}]"),
+                params: args.len() as u16 + 2,
+                returns: 0,
+                has_sideeffects: true,
+            },
         }
     }
     pub fn is_noise(&self) -> bool {
@@ -428,6 +464,12 @@ impl CallBackKind {
                 | CallBackKind::SimParamStr
                 | CallBackKind::Discontinuity { .. }
                 | CallBackKind::BuiltinLimit { .. }
+                // A file task runs in the evaluation in which its statement runs, whatever
+                // its arguments are: the set-up of an instance, which has what does not
+                // depend on the operating point, does not run it in its place.
+                | CallBackKind::FileOpen { .. }
+                | CallBackKind::FileClose
+                | CallBackKind::FileWrite { .. }
         )
     }
 

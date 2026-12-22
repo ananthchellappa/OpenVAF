@@ -2639,7 +2639,7 @@ Display tasks
 =============
 `$strobe`, `$display`, `$write`, `$debug` and the severity tasks `$info`, `$warning`, `$error` and `$fatal` take a list of arguments: strings with format specifications, values, and for the first four also null arguments (Verilog-AMS 2023, 9.4).
 
-- The formats are `%d`, `%h`, `%o`, `%b`, `%c` and `%s`, the real formats `%e`, `%f`, `%g` and `%r`, `%m` for the name of the instance and `%%` for a percent sign. `%l` prints a placeholder.
+- The formats are `%d`, `%h`, `%o`, `%b`, `%c` and `%s`, the real formats `%e`, `%f`, `%g` and `%r`, `%m` and `%%` for a percent sign. `%m` prints the name of the module that the simulator instantiates, which is fixed when the module is compiled: an instance `n1` of the module `dispev` prints `dispev`, and so does a task of a module that `dispev` instantiates (measured). The standard has "the hierarchical name of the module, task, function, or named block which invokes the system task" there (9.4.4). `%l` prints a placeholder.
 - `%d` prints an integer in as many characters as it has, so `%0d`, the form of the standard's example ("%0d means write int in minimum width", 3.4.8), prints the same. So do `%0h`, `%0o` and `%0b`.
 - A field width in front of an integer or string format is what C makes of it: `%5d` prints at least five characters with the value at the right, `%-5d` with the value at the left, `%05d` fills with zeros. This holds for `d`, `h`, `o` and `b` (`%08b` prints eight binary digits). A string and a character take a width and a `-` and are never filled with zeros: `%8s`, `%-8s`, `%3c`.
 - The other flags of C (`+`, a space, `#`), a `*` and a precision go with the real formats only, which "have the full formatting capabilities available in the C language" (9.4.3): `%+08.3f`, `%*.*g`.
@@ -2647,6 +2647,7 @@ Display tasks
 - A value without a format is printed in decimal if it is an integer, as `%g` if it is a real, and as it is if it is a string. A comparison or a logical value (`x > 0`, `!k`, `a && b`) is the integer 1 or 0. A space is put in front of such a value unless the text before it ends in one.
 - A null argument is one space: `$strobe("a", , "b");` prints `a b` ("Any null argument produces a single space character in the display.", 9.4.1). One comma behind the last argument is ignored, as in every call. The severity tasks take no null argument.
 - An assignment pattern is not an argument of a system task (4.2.14): `$strobe('{1.0, 2.0});` is an error. Give the values one by one.
+- `$monitor` gives its text at every evaluation, as `$strobe` does, and `$fmonitor` as `$fstrobe` (measured): not only "if the variable or an expression in the argument list changes value compared with the last accepted step" (9.4.1).
 
 Before, `%0d` and every field width in front of an integer or string format were refused ("failed to parse format specifier; unexpected character d"), a comparison or an assignment pattern as an argument without a format stopped the compiler (a panic in `hir_lower/src/fmt.rs`), and a null argument was an error.
 
@@ -3099,7 +3100,12 @@ What the examples of the standard have and the compiler does not read
 The analog examples that the standard prints were compiled, each as a file (470 files with their wrappers). What they need and no section above names, with what the compiler says of it today:
 
 - Paramsets (`paramset ... endparamset`, 6.4): `unexpected token identifier; expected 'discipline', 'nature' or 'module'`.
-- The file functions (9.5): `$fopen`, `$fclose`, `$fdisplay`, `$fwrite`, `$fstrobe`, `$fgets`, `$fscanf`, `$sscanf`, `$ftell`, `$fseek`, `$rewind`, `$fflush`, `$ferror` and `$feof` are `function 'feof' is currently not supported by OpenVAF`, each with its name; `$fscanf` and `$sscanf` as a value have a `type mismatch` in front of it.
+- The file functions (9.5): `$fopen`, `$fclose`, `$fdisplay`, `$fwrite`, `$fstrobe`, `$fmonitor` and `$fdebug` compile, in the analog block and in an analog function that it calls. What stands behind the descriptor is checked and made into a text as for the display task of the same name without `f`.
+  - The simulator owns the files. A library in which one of these tasks can run has three global pointers, `osdi_fopen`, `osdi_fclose` and `osdi_fwrite` (the comment in `openvaf/osdi/header/osdi_0_5.h` has their declarations and the contract), which the simulator sets as it sets `osdi_log`. The library calls them once for each execution of the statement, in the evaluation that reaches it, with the descriptor as the module has it. A simulator that has no such entry leaves the pointer null: `$fopen` is 0 then, and the other tasks do nothing.
+  - The name of the file is a string literal, a string parameter or a string variable. `%m` in a name is not expanded.
+  - Without `-s` the statement of an event runs in every evaluation, a file task in it as well: a module that opens or closes a file under `@(initial_step)` or `@(final_step)` is to be compiled with `-s`.
+  - A file task in an `analog initial` block, in the first value of a variable or in the value of a parameter is one error at the call (`'$fopen' is not allowed in analog initial block`, `'$fopen' is not allowed in constants`), also through a function. `$fclose` has no value.
+  - `$fgets`, `$fscanf`, `$sscanf`, `$swrite`, `$sformat`, `$ftell`, `$fseek`, `$rewind`, `$fflush`, `$ferror` and `$feof` are `function 'feof' is currently not supported by OpenVAF`, each with its name; `$fscanf` and `$sscanf` as a value have a `type mismatch` in front of it. Tests: `file_tasks_*` (mock simulator), the ui tests `file_task_*.va`.
 - `$simprobe` (9.16): `function 'simprobe' is currently not supported by OpenVAF`.
 - `$analog_node_alias` and `$analog_port_alias` (9.20): the same message with their names.
 - An initial value in the declaration of a net (`electrical a = 5.0;`, 3.6.3.2): `unexpected token '='; expected ',' or ';'`.

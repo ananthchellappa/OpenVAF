@@ -31,6 +31,9 @@ pub struct MockSimulation {
     pub simparams: Vec<(std::ffi::CString, f64)>,
     /// The same with the string parameters, for `$simparam$str`
     pub simparams_str: Vec<(std::ffi::CString, std::ffi::CString)>,
+    /// The handle that an evaluation is given: the name of the instance, which the
+    /// callbacks of the mock simulator record
+    pub handle: &'static std::ffi::CStr,
 }
 impl MockSimulation {
     fn new() -> MockSimulation {
@@ -57,6 +60,7 @@ impl MockSimulation {
             dt: 0.0,
             simparams: Vec::new(),
             simparams_str: Vec::new(),
+            handle: c"foo",
         }
     }
 
@@ -301,7 +305,7 @@ impl OsdiInstance {
             dt: sim.dt,
         };
         let flags = self.descriptor.eval(
-            b"foo\0".as_ptr() as *mut c_void,
+            sim.handle.as_ptr() as *mut c_void,
             self.data,
             model.data,
             &mut sim_info,
