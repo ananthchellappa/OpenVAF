@@ -154,13 +154,21 @@ fn refusal(root_file: &Utf8Path, compact: bool) -> Option<String> {
         .map(|err| format!("{err:#}"))
 }
 
+/// The library that [`compile_opts`] names for `root_file`
+fn lib_file_of(root_file: &Utf8Path, compact: bool) -> Utf8PathBuf {
+    // A library stays loaded until the test process exits, and Windows does not let the linker
+    // overwrite a loaded library: the builds with and without -s go to different files.
+    root_file.with_extension(if compact { "osdi" } else { "full.osdi" })
+}
+
 fn compile_opts(root_file: &Utf8Path, compact: bool) -> openvaf::Opts {
+    let lib_file = lib_file_of(root_file, compact);
     openvaf::Opts {
         defines: Vec::new(),
         codegen_opts: Vec::new(),
         lints: Vec::new(),
         input: root_file.to_path_buf(),
-        output: CompilationDestination::Path { lib_file: root_file.with_extension("osdi") },
+        output: CompilationDestination::Path { lib_file },
         include: Vec::new(),
         opt_lvl: LLVMCodeGenOptLevel::LLVMCodeGenLevelAggressive,
         target: Target::host_target().expect(
@@ -2533,7 +2541,8 @@ fn dead_code_test() -> Result<()> {
         Storage,
         /// a flag of the module: the simulator signals a step that no statement waits for
         Flag,
-        /// both, for the stored values of an `idt` with a reset
+        /// both, for the stored values of an `idt` with a reset, and with `-s` for those of
+        /// `transition`, `slew` and `last_crossing`
         StorageAndFlag,
         /// a state of `$limit`
         State,
@@ -2687,7 +2696,15 @@ fn dead_code_test() -> Result<()> {
                     (false, false, true) => Some(State),
                     _ => None,
                 };
-                if with != without || found != Some(*left) {
+                // with `-s` an operator that keeps values from one time point to the next
+                // has its storage and the flags for it also where it is never reached
+                let keeps = ["transition(", "slew(", "last_crossing("];
+                let left = if !compact && keeps.iter().any(|operator| dead.contains(operator)) {
+                    StorageAndFlag
+                } else {
+                    *left
+                };
+                if with != without || found != Some(left) {
                     failures.push(format!(
                         "compact = {compact}, order {order}: {dead} changes the module of: \
                          {live}\n    with    {with:?} {rest:?}\n    without {without:?} \

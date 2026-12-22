@@ -488,7 +488,7 @@ pub fn collisions() -> Result<()> {
             let source = src(items);
             std::fs::write(&root_file, &source)?;
             // a library of an earlier run is none of this one
-            let _ = std::fs::remove_file(root_file.with_extension("osdi"));
+            let _ = std::fs::remove_file(crate::lib_file_of(&root_file, compact));
             let what = format!("compact={compact} {items:?}");
             let Some(said) = refusal(&root_file, compact) else {
                 let compiled = crate::compiles(&root_file, compact);
@@ -507,7 +507,7 @@ pub fn collisions() -> Result<()> {
                 wrong.push(format!("{what}: not one message: {said}"));
             } else if !said.contains(&format!("--> {root_file}:{line}:")) {
                 wrong.push(format!("{what}: not at line {line}: {said}"));
-            } else if root_file.with_extension("osdi").exists() {
+            } else if crate::lib_file_of(&root_file, compact).exists() {
                 wrong.push(format!("{what}: a library was written"));
             }
         }
@@ -689,7 +689,7 @@ fn generated_difference(seed: u64, high: usize, compact: bool) -> Result<(bool, 
     let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
         .join(format!("openvaf_instance_names_generated_{compact}_{seed}.va"));
     std::fs::write(&root_file, made_text(&all))?;
-    let _ = std::fs::remove_file(root_file.with_extension("osdi"));
+    let _ = std::fs::remove_file(crate::lib_file_of(&root_file, compact));
 
     // the names that two items of a module have where its instances are flattened
     let mut twice = Vec::new();
@@ -716,7 +716,7 @@ fn generated_difference(seed: u64, high: usize, compact: bool) -> Result<(bool, 
         let wrong = named.is_empty()
             || named.iter().any(|name| !twice.iter().any(|other| other == name))
             || said.matches("-->").count() != named.len()
-            || root_file.with_extension("osdi").exists();
+            || crate::lib_file_of(&root_file, compact).exists();
         return Ok((true, wrong.then(|| format!("{twice:?} have two items each: {said}"))));
     }
     if let Some(said) = said {

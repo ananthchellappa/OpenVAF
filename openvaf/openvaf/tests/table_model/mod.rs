@@ -1982,7 +1982,7 @@ pub fn the_call_in_a_message() -> Result<()> {
                 let root_file = dir.join("tm.va");
                 std::fs::write(&root_file, src("", stmts)).unwrap();
                 assert!(crate::compiles(&root_file, compact), "compact={compact}");
-                let lib = std::fs::read(root_file.with_extension("osdi")).unwrap();
+                let lib = std::fs::read(crate::lib_file_of(&root_file, compact)).unwrap();
                 std::fs::remove_dir_all(&dir).unwrap();
                 lib
             })

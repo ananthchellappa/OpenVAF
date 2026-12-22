@@ -327,7 +327,7 @@ fn refuses(name: &str, wrong: &[(&str, &str)]) -> Result<()> {
             assert_eq!(said.matches("-->").count(), 1, "{what}");
             let line = 1 + source.lines().position(|line| line.trim() == *inst).unwrap();
             assert!(said.contains(&format!("--> {root_file}:{line}:")), "{what}");
-            assert!(!root_file.with_extension("osdi").exists(), "{what}");
+            assert!(!crate::lib_file_of(&root_file, compact).exists(), "{what}");
         }
     }
     Ok(())
@@ -470,7 +470,7 @@ pub fn not_a_net() -> Result<()> {
             assert_eq!(said.matches("-->").count(), 1, "{what}");
             let line = 1 + source.lines().position(|line| line.trim() == *place).unwrap();
             assert!(said.contains(&format!("--> {root_file}:{line}:")), "{what}");
-            assert!(!root_file.with_extension("osdi").exists(), "{what}");
+            assert!(!crate::lib_file_of(&root_file, compact).exists(), "{what}");
         }
     }
     Ok(())

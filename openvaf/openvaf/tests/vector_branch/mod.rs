@@ -1955,7 +1955,7 @@ fn refused_at_the_instantiation(file: &str, src: &str, said: &[&str]) -> Result<
         let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
             .join(format!("openvaf_vector_branch_{file}_{compact}.va"));
         std::fs::write(&root_file, src)?;
-        let lib_file = root_file.with_extension("osdi");
+        let lib_file = crate::lib_file_of(&root_file, compact);
         let _ = std::fs::remove_file(&lib_file);
         let error = std::panic::catch_unwind(|| refusal(&root_file, compact))
             .unwrap_or_else(|_| panic!("compact={compact} {file}: the compiler panics"))

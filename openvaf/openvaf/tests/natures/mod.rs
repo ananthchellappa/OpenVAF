@@ -108,7 +108,7 @@ pub fn tables_test() -> Result<()> {
     std::fs::write(&root_file, SRC)?;
     let desc = compile_and_load(&root_file);
     // SAFETY: compiled by OpenVAF above
-    let tables = unsafe { load_nda_tables(&root_file.with_extension("osdi"))? };
+    let tables = unsafe { load_nda_tables(&crate::lib_file_of(&root_file, true))? };
 
     // real natures in order of appearance, then the hidden natures in discipline order
     assert_eq!(

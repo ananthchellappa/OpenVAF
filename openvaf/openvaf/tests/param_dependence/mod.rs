@@ -1739,6 +1739,11 @@ fn chain_note(len: usize, name: &str) -> String {
 /// What the compiler does with the source `src`, written to `<dir>/<stem>.va`: `None` if
 /// it refuses it with its diagnostics, else what it does instead ([`not_refused`]); the
 /// diagnostics; and the files that it has left beside the source. All of them are removed.
+/// The file name of the library that the compiler writes for the source `{stem}.va`
+fn library_name(stem: &str, compact: bool) -> String {
+    crate::lib_file_of(camino::Utf8Path::new(&format!("{stem}.va")), compact).into_string()
+}
+
 fn outcome_of(
     dir: &camino::Utf8Path,
     stem: &str,
@@ -2314,7 +2319,7 @@ pub fn const_function_accepted() -> Result<()> {
             );
             let stem = format!("openvaf_param_const_function_accepted_{name}_{compact}");
             let (outcome, diagnostics, left) = outcome_of(&dir, &stem, &src, compact)?;
-            let library = format!("{stem}.osdi");
+            let library = library_name(&stem, compact);
             let compiled = outcome.as_deref() == Some("compiled");
             if !compiled || !diagnostics.is_empty() || left != [library] {
                 let outcome = outcome.unwrap_or_else(|| "refused".to_owned());
@@ -4379,7 +4384,8 @@ pub fn const_function_fatal() -> Result<()> {
                     count += 1;
                     // a default value compiles, to the library and nothing else
                     let as_expected = if FATAL_DEFAULT_PLACES.contains(&m) {
-                        outcome.as_deref() == Some("compiled") && left == [format!("{stem}.osdi")]
+                        outcome.as_deref() == Some("compiled")
+                            && left == [library_name(&stem, compact)]
                     } else {
                         outcome.is_none() && left.is_empty()
                     };
