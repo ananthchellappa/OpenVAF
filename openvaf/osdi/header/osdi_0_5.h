@@ -129,6 +129,92 @@
  * A simulator without such an entry leaves the pointer NULL. The library
  * tests each pointer before each call: $fopen is 0 then, and $fclose and
  * the tasks that write do nothing.
+ *
+ * $monitor and $fmonitor (Verilog-AMS 2023, 9.4.1 and 9.5.2) show their
+ * text for an accepted step only "if the variable or an expression in the
+ * argument list changes value compared with the last accepted step". Which
+ * step is accepted and what a task showed last is the simulator's
+ * knowledge: the simulator compares and remembers, the library keeps
+ * nothing. A library in which such a task can run in eval() has one more
+ * global pointer with the value NULL, which the simulator sets as it sets
+ * osdi_log; a library without such a task has no such symbol:
+ *   void (*osdi_monitor)(void *handle, uint32_t file, uint32_t descriptor,
+ *                        char *msg, uint32_t site, const void *key,
+ *                        uint32_t key_len);
+ * The library calls it once for each execution of the task in eval(), in
+ * the place of the call that $strobe or $fstrobe makes, never beside it:
+ * - file is 0 for $monitor and 1 for $fmonitor. descriptor is the first
+ *   argument of $fmonitor as the module has it, and 0 for $monitor.
+ * - msg is the text that $strobe makes of the arguments, with its line
+ *   end, allocated with malloc() for the simulator, which frees it in
+ *   every case, also when it drops the text.
+ * - site is the number of the task in the module, counted from 0 and fixed
+ *   when the module is compiled. Every copy that the compiler makes of a
+ *   task has a number of its own: a task in an analog function for each
+ *   call of the function, a task in a loop over a genvar for each turn, a
+ *   task of a module that is instantiated inside the module for each
+ *   instance. A task in a loop that runs when the module runs is one site
+ *   that is called several times in one eval(), in the order of execution.
+ *   A simulator need not see every number: a $monitor that the set-up
+ *   runs (see below) and a task that the compiler removes have one too.
+ * - key and key_len are what the simulator compares: key_len bytes at key,
+ *   valid during the call only. key_len may be 0, and key may be NULL then.
+ *   Two calls of a site have the same key_len and the same bytes exactly
+ *   when no value of the argument list changed, an argument that is
+ *   $abstime itself left out ("with the exception of the $abstime or
+ *   $realtime system functions", 9.4.1). The simulator compares the bytes
+ *   and never reads them: what they are is the library's own matter and
+ *   may change without a change of this contract. Today they are the
+ *   values of the list in their order, without each argument that is
+ *   $abstime itself, each as the format takes it (an integer under %g is
+ *   the real of that value): a real as its 8 bytes, with -0 as +0 and
+ *   every NaN as one NaN, an integer as its 4 bytes, a string as its bytes
+ *   and a NUL,
+ *   in the byte order of the machine, with nothing between them and
+ *   nothing for a literal format string, a null argument and %m. An
+ *   expression that contains $abstime is a value like any other. Reals
+ *   that differ in one bit differ. For $fmonitor the 4 bytes of the
+ *   descriptor stand in front, so that a task whose descriptor now names
+ *   another file counts as changed and writes its line there.
+ * What a simulator that sets the entry is to do with a call: hold it like
+ * a display text until the step is accepted. At acceptance, for each held
+ * call in the order of the calls: its identity is the instance, site, and
+ * how many calls of this site came before it in the same eval(). If no key is
+ * stored for that identity, or the stored key differs in its length or in
+ * a byte, msg is printed (written to descriptor if file is 1) and the key
+ * is stored; otherwise msg is dropped. So a task shows its text at the
+ * first accepted step of an analysis that reaches it and then where a
+ * value changed, and a task without arguments shows one line. descriptor
+ * is no part of the identity. A rejected step, an iteration of a homotopy
+ * and a point that did not converge store nothing; their calls are
+ * dropped. A task that a step does not reach keeps its stored key. Where
+ * more than one eval() prints at one accepted point (an evaluation after
+ * an event), the comparison is made and the key stored at each of them.
+ * The stored keys are forgotten where an analysis starts, not where a
+ * stopped transient goes on. A DC sweep keeps them from point to point,
+ * each point being an accepted step; the operating point inside ac, noise,
+ * pz and tf is the one accepted point of that analysis. The entry may be
+ * called from several threads at once for different instances, as
+ * osdi_log is.
+ * A simulator that knows nothing of this leaves the pointer NULL. The
+ * library tests the pointer before each call, and where it is NULL it
+ * makes the call that it made before there was such an entry:
+ * osdi_log(handle, msg, LOG_LVL_DISPLAY) for $monitor and
+ * osdi_fwrite(handle, descriptor, msg, LOG_LVL_DISPLAY) for $fmonitor
+ * (nothing where that pointer is NULL too). The text is then shown for
+ * every accepted step, as that of $strobe. Where the text cannot be made,
+ * or there is no memory for a key with a string, the library does what
+ * $strobe and $fstrobe do where the text cannot be made, with the entry
+ * and without it.
+ * A $monitor that the compiler moves to the set-up, as it moves a $strobe
+ * (the set-up knows its arguments and whether the task is reached: a
+ * constant or a parameter outside a condition on a potential, for example,
+ * but not $simparam() or analysis()), gives its text through osdi_log in
+ * setup_instance() or setup_model(): osdi_monitor is called from eval()
+ * only. $fmonitor runs in eval()
+ * whatever its arguments are, as the other file tasks do. Nothing else of
+ * the interface changes with this entry: no field of the descriptor, no
+ * version, no value and no bit of lvl.
  */
 
 #define INIT_ERR_OUT_OF_BOUNDS 1

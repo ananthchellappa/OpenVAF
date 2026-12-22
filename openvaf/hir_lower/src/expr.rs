@@ -709,8 +709,16 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 self.ins_display(DisplayKind::Display, false, args);
                 GRAVESTONE
             }
-            BuiltIn::display | BuiltIn::strobe | BuiltIn::monitor => {
+            BuiltIn::display | BuiltIn::strobe => {
                 self.ins_display(DisplayKind::Display, true, args);
+                GRAVESTONE
+            }
+            // The text of `$strobe` at every execution. The simulator knows which step is
+            // accepted and what the task showed last: it is told which task this is and
+            // what to compare (`DisplayKind::Monitor`), and shows the text or not.
+            BuiltIn::monitor => {
+                let site = self.ctx.new_monitor_site();
+                self.ins_display(DisplayKind::Monitor(site), true, args);
                 GRAVESTONE
             }
             BuiltIn::debug => {
@@ -738,8 +746,13 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 GRAVESTONE
             }
             // as `$display`, `$strobe` and `$monitor` above: a text at every execution
-            BuiltIn::fdisplay | BuiltIn::fstrobe | BuiltIn::fmonitor => {
+            BuiltIn::fdisplay | BuiltIn::fstrobe => {
                 self.ins_file_display(DisplayKind::Display, true, args);
+                GRAVESTONE
+            }
+            BuiltIn::fmonitor => {
+                let site = self.ctx.new_monitor_site();
+                self.ins_file_display(DisplayKind::Monitor(site), true, args);
                 GRAVESTONE
             }
             BuiltIn::fdebug => {

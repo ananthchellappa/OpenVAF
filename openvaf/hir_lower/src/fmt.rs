@@ -1,4 +1,4 @@
-use hir::{ExprId, Literal, Type};
+use hir::{BuiltIn, Expr, ExprId, Literal, ResolvedFun, Type};
 use mir::GRAVESTONE;
 
 use crate::body::BodyLoweringCtx;
@@ -12,7 +12,12 @@ pub enum DisplayKind {
     Warn,
     Error,
     Fatal,
-    Monitor,
+    /// `$monitor` and `$fmonitor`: the text of `$strobe`, which the simulator shows where a
+    /// value of the argument list changed (Verilog-AMS 2023, 9.4.1). The number is that of
+    /// the task among the monitors of the module, in the order in which they are lowered:
+    /// the site that the simulator is told (`osdi_monitor` in the header). Each lowering
+    /// of a statement is a task of its own.
+    Monitor(u32),
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
@@ -50,7 +55,7 @@ fn int_fmt_spec(spec: &str) -> (String, Option<u32>) {
 
 impl From<Type> for FmtArg {
     fn from(ty: Type) -> FmtArg {
-        FmtArg { ty, kind: FmtArgKind::Other }
+        FmtArg { ty, kind: FmtArgKind::Other, time: false }
     }
 }
 
@@ -58,6 +63,12 @@ impl From<Type> for FmtArg {
 pub struct FmtArg {
     pub ty: Type,
     pub kind: FmtArgKind,
+    /// In the list of a monitor ([`DisplayKind::Monitor`]): the argument is the call
+    /// `$abstime` itself. The task does not print because of it ("with the exception of
+    /// the $abstime or $realtime system functions", 9.4.1), so it is in the text and not
+    /// in what the simulator compares. Only the lowering knows it: behind it the time is a
+    /// value like any other.
+    pub time: bool,
 }
 
 /// The number of values that a task passes for `args`: one for each but the name of the
@@ -76,6 +87,13 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// the display task; the descriptor goes with it as the module has it.
     pub fn ins_file_display(&mut self, kind: DisplayKind, newline: bool, args: &[ExprId]) {
         self.ins_display_to(kind, newline, args, true)
+    }
+
+    /// Whether `expr` is the call `$abstime` in the list of a monitor, see [`FmtArg::time`]
+    fn is_monitored_time(&self, kind: DisplayKind, expr: ExprId) -> bool {
+        let abstime = ResolvedFun::BuiltIn(BuiltIn::abstime);
+        matches!(kind, DisplayKind::Monitor(_))
+            && matches!(self.body.get_expr(expr), Expr::Call { fun, .. } if fun == abstime)
     }
 
     fn ins_display_to(&mut self, kind: DisplayKind, newline: bool, args: &[ExprId], file: bool) {
@@ -123,6 +141,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                                 arg_tys.push(FmtArg {
                                     ty: Type::String,
                                     kind: FmtArgKind::InstanceName,
+                                    time: false,
                                 });
                                 continue;
                             }
@@ -138,7 +157,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
                         let mut spec = String::new();
                         while !c.is_ascii_alphabetic() {
                             if c == '*' {
-                                arg_tys.push(Type::Integer.into());
+                                let time = self.is_monitored_time(kind, args[i]);
+                                arg_tys.push(FmtArg { time, ..Type::Integer.into() });
                                 call_args.push(self.lower_expr(args[i]));
                                 i += 1;
                             }
@@ -157,7 +177,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                                     FmtArgKind::Other
                                 };
 
-                                FmtArg { ty: Type::Real, kind }
+                                FmtArg { ty: Type::Real, kind, time: false }
                             }
                             'd' | 'D' | 'h' | 'H' | 'o' | 'O' => {
                                 let (spec, zeros) = int_fmt_spec(&spec);
@@ -179,7 +199,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                                 fmt_lit.push_str(&spec);
                                 fmt_lit.push('s');
                                 let kind = FmtArgKind::Binary { min_digits: zeros.unwrap_or(0) };
-                                FmtArg { ty: Type::Integer, kind }
+                                FmtArg { ty: Type::Integer, kind, time: false }
                             }
                             // a character and a string are not filled with zeros
                             'c' | 'C' => {
@@ -195,7 +215,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
                             _ => unreachable!("format specification %{spec}{c}"),
                         };
 
-                        arg_tys.push(ty);
+                        let time = self.is_monitored_time(kind, args[i]);
+                        arg_tys.push(FmtArg { time, ..ty });
                         call_args.push(self.lower_expr(args[i]));
                         i += 1;
                     } else {
@@ -219,7 +240,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     _ => unreachable!(),
                 }
 
-                arg_tys.push(ty.into());
+                let time = self.is_monitored_time(kind, expr);
+                arg_tys.push(FmtArg { time, ..ty.into() });
                 call_args.push(self.lower_expr(expr));
             }
         }

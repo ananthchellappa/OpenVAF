@@ -359,8 +359,15 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         builder.params = params;
 
         let module_name = module.info.module.name(self.db);
-        builder.callbacks =
-            general_callbacks(intern, &mut builder, ret_flags, handle, simparam, &module_name);
+        builder.callbacks = general_callbacks(
+            intern,
+            &mut builder,
+            ret_flags,
+            handle,
+            simparam,
+            &module_name,
+            module.runs_monitor(),
+        );
         table_callbacks(
             module,
             self.db,

@@ -243,6 +243,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             unsafe { &*handle },
             unsafe { &*simparam },
             &module_name,
+            // a monitor that the set-up runs gives its text as `$strobe` does
+            false,
         );
         for (call_id, call) in intern.callbacks.iter_enumerated() {
             if let CallBackKind::ParamInfo(ParamInfoKind::Invalid, param) = call {
@@ -624,6 +626,8 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
             unsafe { &*handle },
             unsafe { &*simparam },
             &module_name,
+            // a monitor that the set-up runs gives its text as `$strobe` does
+            false,
         );
         table_callbacks(
             module,

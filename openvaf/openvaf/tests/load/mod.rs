@@ -864,17 +864,107 @@ unsafe extern "C" fn osdi_fclose(handle: *mut c_void, descriptor: u32) {
 
 unsafe extern "C" fn osdi_fwrite(handle: *mut c_void, descriptor: u32, msg: *mut c_char, lvl: u32) {
     let _ = catch_unwind(|| {
+        let text = CStr::from_ptr(msg).to_string_lossy().into_owned();
+        if let Some(calls) = CALLS.lock().unwrap().as_mut() {
+            let text = text.clone();
+            calls.push(SimCall::Write { handle: handle_name(handle), descriptor, lvl, text });
+        }
         if let Some(record) = FILES.lock().unwrap().as_mut() {
             record.calls.push(FileCall::Write {
                 handle: handle_name(handle),
                 descriptor,
-                text: CStr::from_ptr(msg).to_string_lossy().into_owned(),
+                text,
                 lvl,
             });
         }
     });
     // The text is the simulator's, as that of `osdi_log` without LOG_FMT_ERR: allocated
     // with malloc by the module, freed here. Not on Windows, see `osdi_log`.
+    if cfg!(not(windows)) {
+        libc::free(msg as *mut c_void);
+    }
+}
+
+/// A text that a library handed the mock simulator, through `osdi_log`, `osdi_fwrite` or
+/// `osdi_monitor`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SimCall {
+    /// `osdi_log(handle, msg, lvl)`
+    Log { handle: String, lvl: u32, text: String },
+    /// `osdi_fwrite(handle, descriptor, msg, lvl)`
+    Write { handle: String, descriptor: u32, lvl: u32, text: String },
+    /// `osdi_monitor(handle, file, descriptor, msg, site, key, key_len)`: `key` holds the
+    /// `key_len` bytes
+    Monitor { handle: String, file: u32, descriptor: u32, text: String, site: u32, key: Vec<u8> },
+}
+
+/// The texts of the three entries since [`record_calls`], in the order of the calls
+static CALLS: Mutex<Option<Vec<SimCall>>> = Mutex::new(None);
+
+/// Starts to record the texts that modules hand over through `osdi_log`, `osdi_fwrite` and
+/// `osdi_monitor`, in the order of the calls
+pub fn record_calls() {
+    *CALLS.lock().unwrap() = Some(Vec::new());
+}
+
+/// The number of texts recorded since [`record_calls`]
+pub fn calls_recorded() -> usize {
+    CALLS.lock().unwrap().as_ref().map_or(0, Vec::len)
+}
+
+/// Returns the texts recorded since [`record_calls`] and stops recording
+pub fn take_calls() -> Vec<SimCall> {
+    CALLS.lock().unwrap().take().unwrap_or_default()
+}
+
+type OsdiMonitor =
+    unsafe extern "C" fn(*mut c_void, u32, u32, *mut c_char, u32, *const c_void, u32);
+
+/// Gives the library at `path`, which is loaded, the entry `osdi_monitor` of the mock
+/// simulator if `given`, and makes the pointer null otherwise, as a simulator that knows
+/// nothing of it leaves it. Returns whether the library has the symbol: a library in which
+/// a `$monitor` or `$fmonitor` can run in an evaluation has it (see the header).
+///
+/// # Safety
+/// `path` must be an OSDI 0.5 library compiled by OpenVAF
+pub unsafe fn provide_monitor(path: &Utf8Path, given: bool) -> Result<bool> {
+    let lib = Box::leak(Box::new(Library::new(path.as_str())?));
+    let Ok(ptr) = lib.get::<*mut Option<OsdiMonitor>>(b"osdi_monitor\0") else {
+        return Ok(false);
+    };
+    ptr.write(given.then_some(osdi_monitor as OsdiMonitor));
+    Ok(true)
+}
+
+/// The entry of `$monitor` and `$fmonitor` of the mock simulator: it records the call. It
+/// compares nothing and shows nothing.
+unsafe extern "C" fn osdi_monitor(
+    handle: *mut c_void,
+    file: u32,
+    descriptor: u32,
+    msg: *mut c_char,
+    site: u32,
+    key: *const c_void,
+    key_len: u32,
+) {
+    let _ = catch_unwind(|| {
+        if let Some(calls) = CALLS.lock().unwrap().as_mut() {
+            // with a length of 0 the pointer may be null
+            let key = match key_len {
+                0 => Vec::new(),
+                len => slice::from_raw_parts(key as *const u8, len as usize).to_vec(),
+            };
+            calls.push(SimCall::Monitor {
+                handle: handle_name(handle),
+                file,
+                descriptor,
+                text: CStr::from_ptr(msg).to_string_lossy().into_owned(),
+                site,
+                key,
+            });
+        }
+    });
+    // the text is the simulator's in every case, as that of `osdi_fwrite`
     if cfg!(not(windows)) {
         libc::free(msg as *mut c_void);
     }
@@ -949,6 +1039,9 @@ unsafe fn osdi_log_impl(handle: *mut c_void, msg: *const c_char, lvl: u32) {
     let msg = CStr::from_ptr(msg).to_str().expect("all OSDI strings must be valid utf-8");
     if let Some(log) = LOG.lock().unwrap().as_mut() {
         log.push(LogMessage { handle: instance.to_owned(), lvl, msg: msg.to_owned() });
+    }
+    if let Some(calls) = CALLS.lock().unwrap().as_mut() {
+        calls.push(SimCall::Log { handle: instance.to_owned(), lvl, text: msg.to_owned() });
     }
 
     if (lvl & LOG_FMT_ERR) == 0 {

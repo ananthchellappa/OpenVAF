@@ -63,6 +63,7 @@ impl<'a, 'll> CodegenCx<'a, 'll> {
         }
 
         ifn!("strcmp", fn(t_str, t_str) -> t_i32);
+        ifn!("strlen", fn(t_str) -> t_isize);
         ifn!("llvm.round.f64", fn(t_f64) -> t_f64);
         ifn!("llvm.fptosi.sat.i32.f64", fn(t_f64) -> t_i32);
 

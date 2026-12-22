@@ -48,6 +48,7 @@ mod local_params;
 mod loops;
 mod math;
 mod mock_sim;
+mod monitor;
 mod nature_attrs;
 mod natures;
 mod networks;
@@ -3199,6 +3200,35 @@ harness! {
         Test::new("percent_m_levels_counts", &percent_m::levels::counts),
         Test::new("percent_m_levels_directives", &percent_m::levels::directives),
         Test::new("percent_m_levels_renamed", &percent_m::levels::renamed),
-        Test::new("percent_m_levels_twins", &percent_m::levels::twins)
+        Test::new("percent_m_levels_twins", &percent_m::levels::twins),
+        Test::new("monitor_values", &monitor::values),
+        Test::new("monitor_values_unset", &monitor::values_unset),
+        Test::new("monitor_lists", &monitor::lists),
+        Test::new("monitor_lists_unset", &monitor::lists_unset),
+        Test::new("monitor_time", &monitor::time),
+        Test::new("monitor_time_unset", &monitor::time_unset),
+        Test::new("monitor_bits", &monitor::bits),
+        Test::new("monitor_bits_unset", &monitor::bits_unset),
+        Test::new("monitor_sites", &monitor::sites),
+        Test::new("monitor_sites_unset", &monitor::sites_unset),
+        Test::new("monitor_sites_again", &monitor::sites_again),
+        Test::new("monitor_events", &monitor::events),
+        Test::new("monitor_events_unset", &monitor::events_unset),
+        Test::new("monitor_constants", &monitor::constants),
+        Test::new("monitor_mixed", &monitor::mixed),
+        Test::new("monitor_mixed_unset", &monitor::mixed_unset),
+        Test::new("monitor_beside", &monitor::beside),
+        Test::new("monitor_beside_unset", &monitor::beside_unset),
+        Test::new("monitor_twins", &monitor::twins),
+        Test::new("monitor_twins_unset", &monitor::twins_unset),
+        Test::new("monitor_counts", &monitor::counts),
+        Test::new("monitor_counts_unset", &monitor::counts_unset),
+        Test::new("monitor_handles", &monitor::handles),
+        Test::new("monitor_handles_unset", &monitor::handles_unset),
+        Test::new("monitor_entries", &monitor::entries),
+        Test::new("monitor_entries_unset", &monitor::entries_unset),
+        Test::new("monitor_symbols", &monitor::symbols),
+        Test::new("monitor_sweep", &monitor::sweep),
+        Test::new("monitor_sweep_unset", &monitor::sweep_unset)
     ]
 }

@@ -36,7 +36,9 @@ use stdx::{impl_debug_display, impl_idx_from};
 use target::spec::Target;
 use typed_indexmap::TiSet;
 
-use crate::compilation_unit::{new_codegen, OsdiCompilationUnit, OsdiModule, FILE_ENTRIES};
+use crate::compilation_unit::{
+    new_codegen, OsdiCompilationUnit, OsdiModule, FILE_ENTRIES, MONITOR_ENTRY,
+};
 use crate::metadata::osdi_0_5::OsdiTys;
 use crate::metadata::{osdi_attribute_c_align, OsdiLimFunction};
 
@@ -516,6 +518,11 @@ pub fn compile<'a>(
             for name in FILE_ENTRIES {
                 cx.export_val(name, cx.ty_ptr(), cx.const_null_ptr(), false);
             }
+        }
+        // The entry of `$monitor` and `$fmonitor`, in the same way: only a library with a
+        // module in which such a task can run in an evaluation has it.
+        if osdi_modules.iter().any(|module| module.runs_monitor()) {
+            cx.export_val(MONITOR_ENTRY, cx.ty_ptr(), cx.const_null_ptr(), false);
         }
 
         debug_assert!(llmod.verify_and_print());

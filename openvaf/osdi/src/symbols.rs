@@ -36,6 +36,7 @@ fn is_osdi_interface(name: &str) -> bool {
     name.starts_with("OSDI_")
         || name == "osdi_log"
         || crate::compilation_unit::FILE_ENTRIES.contains(&name)
+        || name == crate::compilation_unit::MONITOR_ENTRY
 }
 
 /// Suffix of the hidden definition behind an exported OSDI interface symbol.

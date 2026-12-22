@@ -475,6 +475,14 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         sites.count() as u32
     }
 
+    /// The number of a new `$monitor` or `$fmonitor`, from 0 in the order in which the
+    /// tasks are lowered ([`DisplayKind::Monitor`](crate::fmt::DisplayKind::Monitor)). A
+    /// task that is left out ([`Self::leaves_out_system_task`]) uses no number up.
+    pub fn new_monitor_site(&mut self) -> u32 {
+        let monitors = self.intern.callbacks.raw.iter().filter_map(CallBackKind::monitor_site);
+        monitors.count() as u32
+    }
+
     pub fn dec_callback(&mut self, kind: CallBackKind) -> FuncRef {
         let data = kind.signature();
         let (func_ref, changed) = self.intern.callbacks.ensure(kind);

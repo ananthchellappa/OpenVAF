@@ -480,6 +480,16 @@ impl CallBackKind {
     pub fn tracked(&self) -> bool {
         !matches!(self, CallBackKind::Print { .. })
     }
+
+    /// The number of the task if this is a `$monitor` or an `$fmonitor`
+    /// ([`DisplayKind::Monitor`])
+    pub fn monitor_site(&self) -> Option<u32> {
+        match *self {
+            CallBackKind::Print { kind: DisplayKind::Monitor(site), .. }
+            | CallBackKind::FileWrite { kind: DisplayKind::Monitor(site), .. } => Some(site),
+            _ => None,
+        }
+    }
 }
 
 /// A call of `noise_table`, or of `noise_table_log` if `log` (Verilog-AMS 2023, 4.6.4.3
