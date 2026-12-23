@@ -2,7 +2,7 @@ use std::alloc::{alloc_zeroed, handle_alloc_error, Layout};
 use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, CStr, CString};
 use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
 use std::mem::{align_of, size_of, swap};
@@ -143,7 +143,11 @@ impl OsdiDescriptor {
     }
 
     pub fn new_model(&'static self) -> OsdiModel {
-        OsdiModel { data: alloc(self.model_size as usize), descriptor: self }
+        OsdiModel {
+            data: alloc(self.model_size as usize),
+            descriptor: self,
+            setup_paras: SetupParas::default(),
+        }
     }
 }
 
@@ -201,9 +205,81 @@ unsafe fn dealloc(ptr: *mut c_void, size: usize) {
     std::alloc::dealloc(ptr as *mut u8, layout)
 }
 
+/// The simulation parameters that a set-up is given (the `OsdiSimParas` of `setup_model` and
+/// of `setup_instance`): the real ones and the string ones, each with its name. They are
+/// not those of an evaluation, which the mock simulator has (`MockSimulation::simparams`).
+/// Empty unless a test fills them: the set-up then gets two lists with nothing but their
+/// end.
+#[derive(Debug, Default, Clone)]
+pub struct SetupParas {
+    pub reals: Vec<(CString, f64)>,
+    pub strs: Vec<(CString, CString)>,
+}
+
+impl SetupParas {
+    /// Gives the real parameter `name` the value `val`
+    pub fn set_real(&mut self, name: &str, val: f64) {
+        let name = CString::new(name).unwrap();
+        match self.reals.iter_mut().find(|(known, _)| *known == name) {
+            Some(entry) => entry.1 = val,
+            None => self.reals.push((name, val)),
+        }
+    }
+
+    /// Gives the string parameter `name` the value `val`
+    pub fn set_str(&mut self, name: &str, val: &str) {
+        let name = CString::new(name).unwrap();
+        let val = CString::new(val).unwrap();
+        match self.strs.iter_mut().find(|(known, _)| *known == name) {
+            Some(entry) => entry.1 = val,
+            None => self.strs.push((name, val)),
+        }
+    }
+
+    /// The lists as a call takes them. They point into `self`.
+    fn lists(&self) -> ParaLists {
+        let end = ptr::null_mut();
+        let ptrs = |texts: &mut dyn Iterator<Item = &CString>| -> Vec<*mut c_char> {
+            texts.map(|text| text.as_ptr() as *mut c_char).chain([end]).collect()
+        };
+        ParaLists {
+            names: ptrs(&mut self.reals.iter().map(|(name, _)| name)),
+            vals: self.reals.iter().map(|(_, val)| *val).collect(),
+            names_str: ptrs(&mut self.strs.iter().map(|(name, _)| name)),
+            vals_str: ptrs(&mut self.strs.iter().map(|(_, val)| val)),
+        }
+    }
+}
+
+/// The lists of [`SetupParas`] for one call: the names end with a null pointer
+struct ParaLists {
+    names: Vec<*mut c_char>,
+    vals: Vec<f64>,
+    names_str: Vec<*mut c_char>,
+    vals_str: Vec<*mut c_char>,
+}
+
+impl ParaLists {
+    /// What the call is given. Without a parameter of a kind that is what the set-up was
+    /// given before there were such lists: the end of the names and no values.
+    fn raw(&mut self) -> OsdiSimParas {
+        let vals = if self.vals.is_empty() { ptr::null_mut() } else { self.vals.as_mut_ptr() };
+        let vals_str =
+            if self.vals_str.len() == 1 { ptr::null_mut() } else { self.vals_str.as_mut_ptr() };
+        OsdiSimParas {
+            names: self.names.as_mut_ptr(),
+            vals,
+            names_str: self.names_str.as_mut_ptr(),
+            vals_str,
+        }
+    }
+}
+
 pub struct OsdiModel {
     pub descriptor: &'static OsdiDescriptor,
     pub data: *mut c_void,
+    /// The simulation parameters that `setup_model()` is given
+    pub setup_paras: SetupParas,
 }
 
 impl Drop for OsdiModel {
@@ -215,12 +291,8 @@ impl Drop for OsdiModel {
 
 impl OsdiModel {
     pub fn process_params(&self) -> Result<()> {
-        let mut sim_params = OsdiSimParas {
-            names: &mut ptr::null_mut(),
-            vals: ptr::null_mut(),
-            names_str: &mut ptr::null_mut(),
-            vals_str: ptr::null_mut(),
-        };
+        let mut lists = self.setup_paras.lists();
+        let mut sim_params = lists.raw();
 
         let mut res =
             OsdiInitInfo { flags: 0, num_errors: 0, errors: ptr::null_mut(), entity_seed: 0 };
@@ -334,6 +406,7 @@ impl OsdiModel {
             descriptor: self.descriptor,
             data: alloc(self.descriptor.instance_size as usize),
             entity_seed: 0,
+            setup_paras: SetupParas::default(),
         }
     }
 }
@@ -343,6 +416,8 @@ pub struct OsdiInstance {
     pub data: *mut c_void,
     /// Passed to `setup_instance()` (seeds the random number generators)
     pub entity_seed: u32,
+    /// The simulation parameters that `setup_instance()` is given
+    pub setup_paras: SetupParas,
 }
 
 impl Drop for OsdiInstance {
@@ -456,12 +531,8 @@ impl OsdiInstance {
         connected_terminals: u32,
         temp: f64,
     ) -> Result<Vec<u32>> {
-        let mut sim_params = OsdiSimParas {
-            names: &mut ptr::null_mut(),
-            vals: ptr::null_mut(),
-            names_str: &mut ptr::null_mut(),
-            vals_str: ptr::null_mut(),
-        };
+        let mut lists = self.setup_paras.lists();
+        let mut sim_params = lists.raw();
 
         let mut res = OsdiInitInfo {
             flags: INIT_HIDDEN_STATE,
@@ -494,12 +565,8 @@ impl OsdiInstance {
         temp: f64,
         init_hidden_state: bool,
     ) -> Result<()> {
-        let mut sim_params = OsdiSimParas {
-            names: &mut ptr::null_mut(),
-            vals: ptr::null_mut(),
-            names_str: &mut ptr::null_mut(),
-            vals_str: ptr::null_mut(),
-        };
+        let mut lists = self.setup_paras.lists();
+        let mut sim_params = lists.raw();
         let mut res = OsdiInitInfo {
             flags: if init_hidden_state { INIT_HIDDEN_STATE } else { 0 },
             num_errors: 0,

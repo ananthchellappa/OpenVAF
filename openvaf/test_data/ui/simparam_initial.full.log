@@ -1,0 +1,81 @@
+warning[L015]: call to $simparam in an analog initial block is evaluated when the instance is set up
+   --> /simparam_initial.va:22:13
+   |
+22 |         x = $simparam("gmin", 1e-12); // warns: variant_const_simparam full
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ call to $simparam in an analog initial block
+   |
+   = help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis
+   = variant_const_simparam is set to warn by default
+
+warning[L015]: call to $simparam in an analog initial block is evaluated when the instance is set up
+   --> /simparam_initial.va:23:13
+   |
+23 |         y = $simparam("iniLim"); // warns: variant_const_simparam full
+   |             ^^^^^^^^^^^^^^^^^^^ call to $simparam in an analog initial block
+   |
+   = help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis
+   = variant_const_simparam is set to warn by default
+
+warning[L015]: call to $simparam in an analog initial block is evaluated when the instance is set up
+   --> /simparam_initial.va:24:13
+   |
+24 |         s = $simparam$str("analysis_type"); // warns: variant_const_simparam full
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to $simparam in an analog initial block
+   |
+   = help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis
+   = variant_const_simparam is set to warn by default
+
+warning[L015]: call to $simparam in an analog initial block is evaluated when the instance is set up
+   --> /simparam_initial.va:25:13
+   |
+25 |         if ($simparam("sourceScaleFactor", 1.0) > 0.5) // warns: variant_const_simparam full
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to $simparam in an analog initial block
+   |
+   = help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis
+   = variant_const_simparam is set to warn by default
+
+warning[L015]: call to $simparam in an analog initial block is evaluated when the instance is set up
+   --> /simparam_initial.va:28:23
+   |
+28 |             z = 2.0 * $simparam("gdev", 0.0); // warns: variant_const_simparam full
+   |                       ^^^^^^^^^^^^^^^^^^^^^^ call to $simparam in an analog initial block
+   |
+   = help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis
+   = variant_const_simparam is set to warn by default
+
+warning[L015]: call to $simparam in an analog initial block is evaluated when the instance is set up
+   --> /simparam_initial.va:29:25
+   |
+29 |         for (i = 0; i < $simparam("n", 3.0); i = i + 1) // warns: variant_const_simparam full
+   |                         ^^^^^^^^^^^^^^^^^^^ call to $simparam in an analog initial block
+   |
+   = help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis
+   = variant_const_simparam is set to warn by default
+
+warning[L015]: call to $simparam in an analog initial block is evaluated when the instance is set up
+   --> /simparam_initial.va:31:17
+   |
+31 |         z = z + $simparam(nm, 1e-12); // warns: variant_const_simparam full
+   |                 ^^^^^^^^^^^^^^^^^^^^ call to $simparam in an analog initial block
+   |
+   = help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis
+   = variant_const_simparam is set to warn by default
+
+warning[L015]: call to $simparam in an analog initial block is evaluated when the instance is set up
+   --> /simparam_initial.va:32:26
+   |
+32 |         $swrite(t, "%g", $simparam("reltol", 1e-3)); // warns: variant_const_simparam full
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^ call to $simparam in an analog initial block
+   |
+   = help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis
+   = variant_const_simparam is set to warn by default
+
+warning[L015]: call to $simparam in an analog initial block is evaluated when the instance is set up
+   --> /simparam_initial.va:33:29
+   |
+33 |         $display("g=%g %s", $simparam("gmin", 1e-12), t); // warns: variant_const_simparam full
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^ call to $simparam in an analog initial block
+   |
+   = help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis
+   = variant_const_simparam is set to warn by default
+

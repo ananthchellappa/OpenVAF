@@ -48,9 +48,9 @@ fn is_weak_allowed_callback(cb: &CallBackKind) -> bool {
     matches!(
         cb,
         CallBackKind::Analysis
-            | CallBackKind::SimParam
-            | CallBackKind::SimParamOpt
-            | CallBackKind::SimParamStr
+            | CallBackKind::SimParam { .. }
+            | CallBackKind::SimParamOpt { .. }
+            | CallBackKind::SimParamStr { .. }
     )
 }
 

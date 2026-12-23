@@ -209,9 +209,9 @@
  * A $monitor that the compiler moves to the set-up, as it moves a $strobe
  * (the set-up knows its arguments and whether the task is reached: a
  * constant or a parameter outside a condition on a potential, for example,
- * but not $simparam() or analysis()), gives its text through osdi_log in
- * setup_instance() or setup_model(): osdi_monitor is called from eval()
- * only. $fmonitor runs in eval()
+ * but not analysis() or a $simparam() that an evaluation reads), gives its
+ * text through osdi_log in setup_instance() or setup_model(): osdi_monitor
+ * is called from eval() only. $fmonitor runs in eval()
  * whatever its arguments are, as the other file tasks do. Nothing else of
  * the interface changes with this entry: no field of the descriptor, no
  * version, no value and no bit of lvl.

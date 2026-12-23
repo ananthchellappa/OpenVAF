@@ -161,6 +161,14 @@ fn file_task_in_event_test(file: &Path) -> Result {
     lint_lines_test(file, &["file_task_in_event"], false)
 }
 
+/// A UI test of the lint `variant_const_simparam` in an analog initial block
+/// (`simparam_initial*.va`), with the comments of [`event_value_test`]. The lint is raised
+/// there with `-s` only, where the set-up of the instance runs the block; both modes are
+/// compiled, and the diagnostics with `-s` are recorded in `<name>.full.log`.
+fn simparam_initial_test(file: &Path) -> Result {
+    lint_lines_test(file, &["variant_const_simparam"], true)
+}
+
 /// The lines of `file` with a `// warns: <lint>` or `// denied: <lint>` comment, and no other
 /// line, get a diagnostic of one of `lints`, compiled as a compact model and with full
 /// Verilog-A semantics (see [`event_value_test`]). `full_log` records the diagnostics of
@@ -1282,6 +1290,14 @@ fn is_file_task_in_event_test(file: &Path) -> bool {
             .map_or(false, |stem| stem.starts_with("file_task_in_event"))
 }
 
+fn is_simparam_initial_test(file: &Path) -> bool {
+    is_va_file(file)
+        && file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map_or(false, |stem| stem.starts_with("simparam_initial"))
+}
+
 fn is_param_const_test(file: &Path) -> bool {
     is_va_file(file)
         && file
@@ -1300,6 +1316,7 @@ harness! {
     Test::from_dir_filtered("access_same_net", &access_same_net_test, &is_access_same_net_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("file_task_in_event", &file_task_in_event_test, &is_file_task_in_event_test, &ignore_never, &openvaf_test_data("ui")),
     Test::from_dir_filtered("param_const", &param_const_test, &is_param_const_test, &ignore_never, &openvaf_test_data("ui")),
+    Test::from_dir_filtered("simparam_initial", &simparam_initial_test, &is_simparam_initial_test, &ignore_never, &openvaf_test_data("ui")),
     Test::new("event_value_nested_loops", &event_value_nested_loops),
     Test::new("contribution_discarded_nested_loops", &contribution_discarded_nested_loops),
     Test::new("vector_branch_not_supported", &vector_branch_not_supported),

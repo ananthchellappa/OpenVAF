@@ -991,7 +991,10 @@ impl<'a> MirBuilder<'a> {
                 let val = body_ctx.ctx.lower_var_init(var);
                 body_ctx.ctx.def_place(PlaceKind::Var(var), val);
             }
+            // with full Verilog-A semantics the set-up of the instance runs the block
+            body_ctx.ctx.initial_block = !self.compact;
             body_ctx.lower_entry_stmts();
+            body_ctx.ctx.initial_block = false;
             for &var in self.hidden_state {
                 let mut val = body_ctx.ctx.use_place(PlaceKind::Var(var));
                 // also for constants: the value must be an instruction that init computes

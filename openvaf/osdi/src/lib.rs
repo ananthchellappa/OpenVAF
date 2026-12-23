@@ -24,7 +24,7 @@ use base_n::CASE_INSENSITIVE;
 use camino::{Utf8Path, Utf8PathBuf};
 use hir::{CompilationDB, ParamSysFun, Type};
 use hir_def::db::HirDefDB;
-use hir_lower::{CallBackKind, HirInterner, ParamKind};
+use hir_lower::{CallBackKind, HirInterner, ParamKind, PlaceKind};
 use lasso::Rodeo;
 use llvm_sys::target::{LLVMABISizeOfType, LLVMDisposeTargetData};
 use llvm_sys::target_machine::LLVMCodeGenOptLevel;
@@ -95,6 +95,10 @@ pub enum CompileError {
     AlwaysFatal { module: String, param: String },
     /// The same for a loop that is never left (see [`NotCompiled::ParamNeverEnds`])
     ParamNeverEnds { module: String, param: String },
+    /// The initial value of a kept variable, or the seed of a random number generator,
+    /// is not known where the instance is set up (see [`NotCompiled::NoInitialValue`]).
+    /// `what` names it: `'x'` for the variable `x`.
+    NoInitialValue { module: String, what: String },
     /// An object file of the library cannot be written: the folder of the library is
     /// read-only, the disk is full, a folder has the name of the file. `reason` is what the
     /// system says. No object file is left behind.
@@ -114,6 +118,10 @@ impl std::fmt::Display for CompileError {
             CompileError::ParamNeverEnds { module, param } => write!(
                 f,
                 "the value or the range of parameter '{param}' of module '{module}' never ends"
+            ),
+            CompileError::NoInitialValue { module, what } => write!(
+                f,
+                "the initial value of {what} of module '{module}' is not known when the instance is set up"
             ),
             CompileError::NotWritten { file, reason } => {
                 write!(f, "the object file {file} cannot be written: {reason}")
@@ -136,6 +144,10 @@ impl CompileError {
             ],
             CompileError::ParamNeverEnds { .. } => vec![
                 "a loop of an analog function that it calls is never left whatever the parameters are: the set-up of the model would not end"
+                    .to_owned(),
+            ],
+            CompileError::NoInitialValue { .. } => vec![
+                "with -s a variable that keeps its value gets its initial value from the set-up of the instance; assign it under @(initial_step) instead"
                     .to_owned(),
             ],
             CompileError::NotWritten { .. } => Vec::new(),
@@ -195,6 +207,13 @@ pub fn compile<'a>(
                     }
                     NotCompiled::ParamNeverEnds(param) => {
                         CompileError::ParamNeverEnds { module, param: param.name(db) }
+                    }
+                    NotCompiled::NoInitialValue(place) => {
+                        let what = match place {
+                            PlaceKind::HiddenStateInit(var) => format!("'{}'", var.name(db)),
+                            _ => "the seed of a random number generator".to_owned(),
+                        };
+                        CompileError::NoInitialValue { module, what }
                     }
                 }
             })?;

@@ -1,0 +1,17 @@
+`include "disciplines.vams"
+module m_case(a, b);
+  inout a, b;
+  electrical a, b;
+  parameter real p = 1.0;
+  real x;
+  analog initial begin
+    case ($rtoi($simparam("k", 1.0)))
+      1: x = 3.0;
+      default: x = 4.0;
+    endcase
+  end
+  analog begin
+    @(cross(V(a) - 0.6, 0)) x = 1.0;
+    I(a, b) <+ 1e-3 * V(a, b) * (1.0 + x);
+  end
+endmodule

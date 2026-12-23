@@ -1,0 +1,22 @@
+`include "disciplines.vams"
+`include "constants.vams"
+module aif_simparam_str(a, b);
+  inout a, b;
+  electrical a, b;
+  parameter real p = 1.0;
+  parameter integer q = 3;
+  integer sd;
+  analog function string f;
+    input v;
+    string v;
+    f = v;
+  endfunction
+  string x;
+  analog initial begin
+    x = f($simparam$str("cwd"));
+  end
+  analog begin
+    @(cross(V(a) - 0.6, 0)) x = "crossed";
+    I(a, b) <+ 1e-3 * V(a, b) * (1.0 + ((x == "crossed") ? 1.0 : 0.0));
+  end
+endmodule

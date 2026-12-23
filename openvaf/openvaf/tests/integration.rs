@@ -64,6 +64,7 @@ mod react_ref;
 mod repeat;
 mod root_name;
 mod signal_flow;
+mod siminit;
 mod simparam;
 mod small_signal;
 mod strings;
@@ -3260,6 +3261,28 @@ harness! {
         Test::new("swrite_unread", &swrite::unread),
         Test::new("swrite_file_name", &swrite::file_name),
         Test::new("swrite_nulls", &swrite::nulls),
-        Test::new("swrite_owners", &swrite::owners)
+        Test::new("swrite_owners", &swrite::owners),
+        Test::new("siminit_default", &siminit::default),
+        Test::new("siminit_setup_value", &siminit::setup_value),
+        Test::new("siminit_event_kept", &siminit::event_kept),
+        Test::new("siminit_str", &siminit::string),
+        Test::new("siminit_swrite", &siminit::swrite),
+        Test::new("siminit_first_value", &siminit::first_value),
+        Test::new("siminit_not_merged", &siminit::not_merged),
+        Test::new("siminit_first_value_not_merged", &siminit::first_value_not_merged),
+        Test::new("siminit_param_twin", &siminit::param_twin),
+        Test::new("siminit_not_kept", &siminit::not_kept),
+        Test::new("siminit_compact_same", &siminit::compact_same),
+        Test::new("siminit_unknown", &siminit::unknown),
+        Test::new("siminit_display", &siminit::display),
+        Test::new("siminit_again", &siminit::again),
+        Test::new("siminit_places", &siminit::places),
+        Test::new("siminit_q1_sources", &siminit::q1_sources),
+        Test::new("siminit_two_modules", &siminit::two_modules),
+        Test::new("siminit_table", &siminit::table),
+        Test::new("siminit_table_of_setup", &siminit::table_of_setup),
+        Test::new("siminit_setup_text", &siminit::setup_text),
+        Test::new("siminit_no_initial_value", &siminit::no_initial_value),
+        Test::new("siminit_block_value", &siminit::block_value)
     ]
 }

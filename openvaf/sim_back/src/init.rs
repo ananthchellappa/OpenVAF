@@ -3,7 +3,7 @@ use std::hash::BuildHasherDefault;
 use ahash::{AHashMap, AHashSet};
 use bitset::{BitSet, SparseBitMatrix};
 use hir::{CompilationDB, Type};
-use hir_lower::{HirInterner, ParamKind, PlaceKind};
+use hir_lower::{CallBackKind, HirInterner, ParamKind, PlaceKind};
 use indexmap::IndexMap;
 use mir::builder::InstBuilder;
 use mir::cursor::{Cursor, FuncCursor};
@@ -41,7 +41,11 @@ pub struct Initialization {
 }
 
 impl Initialization {
-    pub(super) fn new(cx: &mut Context<'_>, gvn: GVN) -> Initialization {
+    /// `Err`: the place of an initial value of the hidden state that the set-up cannot
+    /// work out, because it depends on the operating point ([`PlaceKind::HiddenStateInit`]
+    /// of a variable, [`PlaceKind::RandomInit`] of a seed). The module is not compiled
+    /// then (see [`NotCompiled::NoInitialValue`](crate::NotCompiled::NoInitialValue)).
+    pub(super) fn new(cx: &mut Context<'_>, gvn: GVN) -> Result<Initialization, PlaceKind> {
         // The values of the hidden state variables after the analog initial blocks
         // are computed and stored in the accepted state slots by init only.
         let hidden_state_init: Vec<_> = cx
@@ -79,10 +83,10 @@ impl Initialization {
             builder.split_block(bb);
         }
         let (collapse_implicit, collapse_flags) = builder.build_init_itern();
-        builder.build_hidden_state_init(hidden_state_init);
+        builder.build_hidden_state_init(hidden_state_init)?;
         builder.build_init_cache(&gvn, &collapse_flags);
         builder.optimize(collapse_implicit);
-        builder.init
+        Ok(builder.init)
     }
 }
 
@@ -247,8 +251,25 @@ impl<'a> Builder<'a> {
         // consideratinos required for optbarriers.
         let is_output = self.func.dfg.insts[inst].opcode() == Opcode::OptBarrier
             && self.output_values.contains(self.func.dfg.first_result(inst));
+        // What the set-up asks the simulator with `$simparam` is cached like a value that
+        // is written to a variable: the evaluation, whose simulation parameters are its
+        // own, reads what the set-up was given and never asks again. Without this the
+        // call stayed in the evaluation where a call with a side effect that stays there
+        // as well read its result (what `$table_model` stores for the instance).
+        let asked_at_setup = match self.func.dfg.insts[inst] {
+            InstructionData::Call { func_ref, .. } => {
+                self.intern.callbacks[func_ref].asked_at_setup()
+            }
+            _ => false,
+        };
         let cache_inst = !is_output
-            && self.func.dfg.inst_results(inst).iter().any(|val| self.func.dfg.tag(*val).is_some());
+            && (asked_at_setup
+                || self
+                    .func
+                    .dfg
+                    .inst_results(inst)
+                    .iter()
+                    .any(|val| self.func.dfg.tag(*val).is_some()));
 
         if is_output {
             cov_mark::hit!(op_independent_output);
@@ -326,6 +347,11 @@ impl<'a> Builder<'a> {
                     place.ty(self.db)
                 } else if collapse_flags.contains(&val) {
                     Type::Bool
+                } else if self.func.dfg.func_ref(old_inst).is_some_and(|cb| {
+                    matches!(self.intern.callbacks[cb], CallBackKind::SimParamStr { .. })
+                }) {
+                    // the text that the set-up was given for `$simparam$str`
+                    Type::String
                 } else {
                     Type::Real
                 };
@@ -424,15 +450,26 @@ impl<'a> Builder<'a> {
         (collapse_implicit, collapse_flags)
     }
 
-    fn build_hidden_state_init(&mut self, hidden_state_init: Vec<(PlaceKind, Value)>) {
+    /// `Err`: the first of the places whose value was not copied to init.
+    ///
+    /// What an analog initial block and a first value hold does not depend on the
+    /// operating point as a rule, so the value was copied: a potential, a flow, the time
+    /// and the analysis are refused in the block, and what it asks the simulator with
+    /// `$simparam` is a call of the set-up. Three things that depend on it pass the
+    /// validation: the time as a first value (`real x = $abstime;`, where the standard has
+    /// "real_identifier = constant_expression", Verilog-AMS 2023, A.2.2.1), `analysis()` or
+    /// `$abstime` in an analog function that the block calls, and `$abstime` in one that a
+    /// first value calls. Such a value has no place in the set-up, and the caller gives
+    /// the module up with an error that names the place.
+    fn build_hidden_state_init(
+        &mut self,
+        hidden_state_init: Vec<(PlaceKind, Value)>,
+    ) -> Result<(), PlaceKind> {
         for (kind, val) in hidden_state_init {
-            // Analog initial blocks are operating point independent, so the
-            // value was copied to init
-            let val = *self.val_map.get(&val).unwrap_or_else(|| {
-                unreachable!("{kind:?} depends on the operating point");
-            });
+            let val = *self.val_map.get(&val).ok_or(kind)?;
             self.hidden_state_init.insert(val);
             self.init.intern.outputs.insert(kind, val.into());
         }
+        Ok(())
     }
 }

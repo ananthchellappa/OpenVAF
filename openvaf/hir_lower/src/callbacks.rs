@@ -42,9 +42,25 @@ pub enum CallBackKind {
         kind: DisplayKind,
         arg_tys: Box<[FmtArg]>,
     },
-    SimParam,
-    SimParamOpt,
-    SimParamStr,
+    /// `$simparam(name)`. `at_setup`: a call that the set-up of the instance makes, with the
+    /// simulation parameters that `setup_instance` is given: in the first value of a
+    /// variable, and in an analog initial block of a module that is compiled with full
+    /// Verilog-A semantics, where the block runs once ("The analog initial block is
+    /// executed once for each analysis", Verilog-AMS 2023, 5.2.1). Such a call does not
+    /// depend on the operating point. It is another callback than a call of the analog
+    /// block with the same arguments, which an evaluation makes with its own simulation
+    /// parameters: the two are never made one value.
+    SimParam {
+        at_setup: bool,
+    },
+    /// `$simparam(name, default)`
+    SimParamOpt {
+        at_setup: bool,
+    },
+    /// `$simparam$str(name)`
+    SimParamStr {
+        at_setup: bool,
+    },
     Derivative(Param),
     NodeDerivative(Node),
     ParamInfo(ParamInfoKind, Parameter),
@@ -269,20 +285,20 @@ impl RandomGen {
 impl CallBackKind {
     pub fn signature(&self) -> FunctionSignature {
         match self {
-            CallBackKind::SimParam => FunctionSignature {
-                name: "simparam".to_owned(),
+            CallBackKind::SimParam { at_setup } => FunctionSignature {
+                name: if *at_setup { "setup_simparam" } else { "simparam" }.to_owned(),
                 params: 1,
                 returns: 1,
                 has_sideeffects: false,
             },
-            CallBackKind::SimParamOpt => FunctionSignature {
-                name: "simparam_opt".to_owned(),
+            CallBackKind::SimParamOpt { at_setup } => FunctionSignature {
+                name: if *at_setup { "setup_simparam_opt" } else { "simparam_opt" }.to_owned(),
                 params: 2,
                 returns: 1,
                 has_sideeffects: false,
             },
-            CallBackKind::SimParamStr => FunctionSignature {
-                name: "simparam_str".to_owned(),
+            CallBackKind::SimParamStr { at_setup } => FunctionSignature {
+                name: if *at_setup { "setup_simparam_str" } else { "simparam_str" }.to_owned(),
                 params: 1,
                 returns: 1,
                 has_sideeffects: false,
@@ -471,11 +487,12 @@ impl CallBackKind {
     pub fn op_dependent(&self) -> bool {
         matches!(
             self,
-            CallBackKind::SimParam
-                | CallBackKind::SimParamOpt
+            // what an evaluation asks the simulator: not what the set-up asks it
+            CallBackKind::SimParam { at_setup: false }
+                | CallBackKind::SimParamOpt { at_setup: false }
                 | CallBackKind::StoreLimit(_)
                 | CallBackKind::Analysis
-                | CallBackKind::SimParamStr
+                | CallBackKind::SimParamStr { at_setup: false }
                 | CallBackKind::Discontinuity { .. }
                 | CallBackKind::BuiltinLimit { .. }
                 // A file task runs in the evaluation in which its statement runs, whatever
@@ -484,6 +501,17 @@ impl CallBackKind {
                 | CallBackKind::FileOpen { .. }
                 | CallBackKind::FileClose
                 | CallBackKind::FileWrite { .. }
+        )
+    }
+
+    /// Whether this is a call of `$simparam` or `$simparam$str` that the set-up of the
+    /// instance makes ([`CallBackKind::SimParam`])
+    pub fn asked_at_setup(&self) -> bool {
+        matches!(
+            self,
+            CallBackKind::SimParam { at_setup: true }
+                | CallBackKind::SimParamOpt { at_setup: true }
+                | CallBackKind::SimParamStr { at_setup: true }
         )
     }
 

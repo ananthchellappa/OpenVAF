@@ -1,0 +1,16 @@
+`include "disciplines.vams"
+module m_loop_bound(a, b);
+  inout a, b;
+  electrical a, b;
+  parameter real p = 1.0;
+  real x;
+  integer i;
+  analog initial begin
+    x = 0.0;
+    for (i = 0; i < $simparam("n", 3.0); i = i + 1) x = x + 1.0;
+  end
+  analog begin
+    @(cross(V(a) - 0.6, 0)) x = 1.0;
+    I(a, b) <+ 1e-3 * V(a, b) * (1.0 + x);
+  end
+endmodule

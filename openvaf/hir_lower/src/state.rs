@@ -63,6 +63,10 @@ impl HirInterner {
     /// Returns the value of each replaced variable after initialization. The values
     /// are passed through optbarriers placed at the end of the initialization so
     /// that they can be kept alive and tracked through optimization.
+    ///
+    /// For a module with full Verilog-A semantics, the only kind that keeps a variable:
+    /// the set-up of the instance runs the analog initial blocks, and what they ask the
+    /// simulator with `$simparam` is a call of the set-up ([`crate::CallBackKind::SimParam`]).
     pub fn insert_init_state(
         &mut self,
         db: &CompilationDB,
@@ -98,7 +102,9 @@ impl HirInterner {
         }
         let body = module.analog_initial_block(db);
         let path = module.name(db);
+        ctx.initial_block = true;
         BodyLoweringCtx { ctx: &mut ctx, body: body.borrow(), path: &path }.lower_entry_stmts();
+        ctx.initial_block = false;
 
         let mut init = AHashMap::default();
         for (var, param) in vars {

@@ -1,0 +1,14 @@
+`include "disciplines.vams"
+module m_block_var(a, b);
+  inout a, b;
+  electrical a, b;
+  parameter real p = 1.0;
+  analog begin
+    begin : blk
+      real x = $simparam("gmin", 1e-12);
+      @(cross(V(a) - 0.6, 0)) x = 1.0;
+      I(a, b) <+ x * V(a, b);
+    end
+    I(a, b) <+ 1e-3 * V(a, b) * (1.0 + 0.0);
+  end
+endmodule

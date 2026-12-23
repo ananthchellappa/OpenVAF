@@ -1,0 +1,52 @@
+// The lint `variant_const_simparam` in an analog initial block. With full Verilog-A
+// semantics (`-s`) the block runs once, where the instance is set up: a call of `$simparam`
+// or `$simparam$str` in it is answered by what the simulator gives the set-up. The lint
+// warns of each call, but for the names that the compiler takes as fixed, as it does in a
+// constant. Without `-s` the block is a part of every evaluation and nothing is warned of.
+// A call in an analog function that the block calls is not found, and a call of the analog
+// block is none of this.
+`include "disciplines.vams"
+module simparam_initial(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string nm = "gmin";
+    real x, y, z;
+    string s, t;
+    integer i;
+    analog function real f;
+        input v;
+        real v;
+        f = v * $simparam("gmin", 1e-12);
+    endfunction
+    analog initial begin
+        x = $simparam("gmin", 1e-12); // warns: variant_const_simparam full
+        y = $simparam("iniLim"); // warns: variant_const_simparam full
+        s = $simparam$str("analysis_type"); // warns: variant_const_simparam full
+        if ($simparam("sourceScaleFactor", 1.0) > 0.5) // warns: variant_const_simparam full
+            z = f(2.0);
+        else
+            z = 2.0 * $simparam("gdev", 0.0); // warns: variant_const_simparam full
+        for (i = 0; i < $simparam("n", 3.0); i = i + 1) // warns: variant_const_simparam full
+            z = z + 1.0;
+        z = z + $simparam(nm, 1e-12); // warns: variant_const_simparam full
+        $swrite(t, "%g", $simparam("reltol", 1e-3)); // warns: variant_const_simparam full
+        $display("g=%g %s", $simparam("gmin", 1e-12), t); // warns: variant_const_simparam full
+        // the names that the compiler takes as fixed
+        y = y + $simparam("tnom", 27.0) + $simparam("scale", 1.0);
+        y = y + $simparam("simulatorVersion", 0.0) + $simparam("simulatorSubversion", 0.0);
+        y = y + $simparam("minr", 1e-3) + $simparam("imelt") + $simparam("shrink", 1.0);
+        y = y + $simparam("imax", 1.0) + $simparam("rthresh", 1.0);
+        t = $simparam$str("cwd");
+        t = $simparam$str("module");
+        t = $simparam$str("instance");
+        t = $simparam$str("path");
+        // allowed by an attribute of the statement
+        (* openvaf_allow = "variant_const_simparam" *) x = x + $simparam("gmin", 1e-12);
+    end
+    analog begin
+        x = x + $simparam("gmin", 1e-12);
+        if ($simparam$str("analysis_type") == "dc")
+            x = x + 1.0;
+        I(a, b) <+ (x + y + z) * V(a, b);
+    end
+endmodule

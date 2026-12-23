@@ -1,0 +1,14 @@
+`include "disciplines.vams"
+module m_str_cmp(a, b);
+  inout a, b;
+  electrical a, b;
+  parameter real p = 1.0;
+  real x;
+  analog initial begin
+    x = ($simparam$str("cwd") == "/") ? 3.0 : 4.0;
+  end
+  analog begin
+    @(cross(V(a) - 0.6, 0)) x = 1.0;
+    I(a, b) <+ 1e-3 * V(a, b) * (1.0 + x);
+  end
+endmodule

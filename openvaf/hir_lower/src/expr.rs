@@ -1018,21 +1018,23 @@ impl BodyLoweringCtx<'_, '_, '_> {
             BuiltIn::temperature => self.ctx.use_param(ParamKind::Temperature),
             BuiltIn::simparam => {
                 let arg0 = self.lower_expr(args[0]);
+                let at_setup = self.ctx.asks_at_setup();
                 match_signature! {signature:
-                    SIMPARAM_NO_DEFAULT => self.ctx.call1(CallBackKind::SimParam, &[arg0]),
+                    SIMPARAM_NO_DEFAULT => {
+                        self.ctx.call1(CallBackKind::SimParam { at_setup }, &[arg0])
+                    },
                     SIMPARAM_DEFAULT => {
                         let arg1 = self.lower_expr(args[1]);
+                        let with_default = CallBackKind::SimParamOpt { at_setup };
                         if self.is_number(arg1, 8) {
-                            self.ctx.call1(CallBackKind::SimParamOpt, &[arg0, arg1])
+                            self.ctx.call1(with_default, &[arg0, arg1])
                         } else {
                             // Where the simulator does not have the parameter, the value is
                             // that of the default expression, with its derivatives: the
                             // result of the call has none. The simulator has the parameter
                             // if the call gives the same value for two defaults.
-                            let with_zero =
-                                self.ctx.call1(CallBackKind::SimParamOpt, &[arg0, F_ZERO]);
-                            let with_one =
-                                self.ctx.call1(CallBackKind::SimParamOpt, &[arg0, F_ONE]);
+                            let with_zero = self.ctx.call1(with_default.clone(), &[arg0, F_ZERO]);
+                            let with_one = self.ctx.call1(with_default, &[arg0, F_ONE]);
                             let known = self.ctx.ins().feq(with_zero, with_one);
                             self.ctx.make_select(known, |_, known| {
                                 if known {
@@ -1047,7 +1049,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
             }
             BuiltIn::simparam_str => {
                 let arg0 = self.lower_expr(args[0]);
-                self.ctx.call1(CallBackKind::SimParamStr, &[arg0])
+                let at_setup = self.ctx.asks_at_setup();
+                self.ctx.call1(CallBackKind::SimParamStr { at_setup }, &[arg0])
             }
             BuiltIn::param_given => self
                 .ctx

@@ -1,0 +1,20 @@
+`include "disciplines.vams"
+module r14a(a, b);
+  inout a, b;
+  electrical a, b;
+  parameter integer k = 5;
+  (* desc = "s" *) string s;
+  (* desc = "t" *) string t;
+  (* desc = "x" *) real x;
+  analog initial begin
+    s = $simparam$str("cwd");
+  end
+  analog begin
+    @(cross(V(a) - 0.6, 0)) begin
+      s = "crossed";
+      x = 1.0;
+    end
+    t = s;
+    I(a, b) <+ 1e-3 * V(a, b) * (1.0 + 0.0 * x);
+  end
+endmodule

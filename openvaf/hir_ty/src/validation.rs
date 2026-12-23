@@ -776,26 +776,32 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     ),
                 }
             }
-            BodyValidationDiagnostic::ConstSimparam { known, expr, .. } => {
+            BodyValidationDiagnostic::ConstSimparam { known, initial, expr, .. } => {
                 let FileSpan { range, file } = self.expr_src(expr);
-
-                let mut res = Report::warning()
-                    .with_message(
-                        "call to $simparam in a constant is evaluated before the simulation"
-                            .to_owned(),
+                let (message, label, help) = if initial {
+                    (
+                        "call to $simparam in an analog initial block is evaluated when the instance is set up",
+                        "call to $simparam in an analog initial block",
+                        "help: the value is what the simulator gives the set-up of the instance; assign it under @(initial_step) for the value of the analysis",
                     )
-                    .with_labels(vec![Label {
+                } else {
+                    (
+                        "call to $simparam in a constant is evaluated before the simulation",
+                        "call to $simparam in a constant",
+                        "help: the value of paramaeters like \"gmin\' or \"sourceScaleFactor\" may vary between iterations",
+                    )
+                };
+
+                let mut res =
+                    Report::warning().with_message(message.to_owned()).with_labels(vec![Label {
                         style: LabelStyle::Primary,
                         file_id: file,
                         range: range.into(),
-                        message: "call to $simparam in a constant".to_owned(),
+                        message: label.to_owned(),
                     }]);
 
                 if !known {
-                    res = res.with_notes(vec![
-                        "help: the value of paramaeters like \"gmin\' or \"sourceScaleFactor\" may vary between iterations"
-                            .to_owned(),
-                    ])
+                    res = res.with_notes(vec![help.to_owned()])
                 }
 
                 res

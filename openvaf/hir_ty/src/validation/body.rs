@@ -154,8 +154,13 @@ pub enum BodyValidationDiagnostic {
 
     IllegalCtxAccess(IllegalCtxAccess),
 
+    /// A call of `$simparam` or `$simparam$str` that is answered where the model or the
+    /// instance is set up: in a constant and, with `initial`, in an analog initial block
+    /// of a module with full Verilog-A semantics (`-s`), which the set-up of the instance
+    /// runs. `known`: the name is one that the compiler takes as fixed.
     ConstSimparam {
         known: bool,
+        initial: bool,
         expr: ExprId,
         stmt: StmtId,
     },
@@ -1666,9 +1671,14 @@ impl ExprValidator<'_, '_> {
                 }
             }
             (func @ (BuiltIn::simparam | BuiltIn::simparam_str), _) => {
+                // With full Verilog-A semantics the set-up of the instance runs the analog
+                // initial block: a call in it is answered there, as one in a constant is
+                let initial = self.parent.ctx == BodyCtx::AnalogInitialBlock
+                    && self.parent.db.full_semantics();
+                let at_setup = self.parent.ctx == BodyCtx::Const || initial;
                 // a call without the name of the parameter: inference has reported it, and
                 // that is all there is to say about it
-                if let (BodyCtx::Const, Some(&param)) = (self.parent.ctx, args.first()) {
+                if let (true, Some(&param)) = (at_setup, args.first()) {
                     let known = if let Expr::Literal(Literal::String(name)) =
                         &self.parent.body.exprs[param]
                     {
@@ -1693,6 +1703,7 @@ impl ExprValidator<'_, '_> {
 
                     self.report(BodyValidationDiagnostic::ConstSimparam {
                         known,
+                        initial,
                         expr,
                         stmt: self.stmt,
                     });

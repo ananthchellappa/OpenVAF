@@ -88,6 +88,10 @@ pub struct LoweringCtx<'a, 'c> {
     /// The functions whose variables are getting their initial values for such a call,
     /// the innermost last
     pub(crate) var_inits: Vec<hir::Function>,
+    /// Lowering an analog initial block that the set-up of the instance runs: that of a
+    /// module with full Verilog-A semantics (`-s`). Without them the block is a part of
+    /// every evaluation.
+    pub(crate) initial_block: bool,
     /// Lowering, for the set-up of the model, the value or the range of a parameter that
     /// is kept with the instance ([`HirInterner::insert_model_param_init`]). The set-up of
     /// each instance works it out again, with the values of the instance, and it is the
@@ -183,6 +187,7 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             param_value: false,
             first_value: false,
             var_inits: Vec::new(),
+            initial_block: false,
             model_copy: false,
             abandon: None,
             stopped: Vec::new(),
@@ -346,9 +351,9 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 | CallBackKind::SetRetFlag(_)
                 | CallBackKind::Discontinuity { .. } => debug_assert!(!stmt.values_only),
                 // a value that reading it does not change
-                CallBackKind::SimParam
-                | CallBackKind::SimParamOpt
-                | CallBackKind::SimParamStr
+                CallBackKind::SimParam { .. }
+                | CallBackKind::SimParamOpt { .. }
+                | CallBackKind::SimParamStr { .. }
                 | CallBackKind::Analysis
                 | CallBackKind::StrFormat { .. }
                 | CallBackKind::Derivative(_)
@@ -364,6 +369,15 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             self.intern.callback_uses[func].push(res)
         }
         res
+    }
+
+    /// Whether a `$simparam` or a `$simparam$str` that is lowered here is a call of the
+    /// set-up of the instance ([`CallBackKind::SimParam`]): in the first value of a
+    /// variable and in an analog initial block that the set-up runs, also in an analog
+    /// function that is called there. Not in the value of a parameter: it is worked out
+    /// in a function of its own, in which every call is one of the set-up.
+    pub(crate) fn asks_at_setup(&self) -> bool {
+        self.first_value || self.initial_block
     }
 
     /// A system task: a call that tells the simulator something and gives no value (a

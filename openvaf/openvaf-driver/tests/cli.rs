@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 
 use mini_harness::{harness, Result};
-use stdx::{ignore_never, project_root};
+use stdx::{ignore_never, openvaf_test_data, project_root};
 
 // Adapted from
 // https://github.com/rust-lang/cargo/blob/485670b3983b52289a2f353d589c57fae2f60f82/tests/testsuite/support/mod.rs#L507
@@ -900,8 +900,162 @@ endmodule
     Ok(())
 }
 
+/// A variable that is kept from one evaluation to the next (`-s`) and whose value after the
+/// initialisation asks the simulator for a parameter: `$simparam` or `$simparam$str` in an
+/// analog initial block, or in the first value of the variable. The set-up of the instance
+/// reads it. The compiler writes the library with the status 0, with `-s` and without, says
+/// nothing of a panic, and leaves no crash log in the folder of the temporary files.
+fn simparam_at_setup() -> Result {
+    let openvaf = cargo_bin("openvaf-r");
+    let dir = target_dir().join("cli_simparam_at_setup");
+    let _ = std::fs::remove_dir_all(&dir);
+    // a crash log goes to the folder of the temporary files: one of this test
+    let tmp = dir.join("tmp");
+    std::fs::create_dir_all(&tmp)?;
+    let sources = openvaf_test_data("siminit");
+    for name in [
+        "ai_simparam",
+        "ai_simparam_opt",
+        "ai_simparam_str",
+        "aisw_simparam_opt",
+        "sp_first_value",
+        "r14a",
+    ] {
+        for flags in [&["-O", "0"][..], &["-s", "-O", "0"]] {
+            let lib = dir.join(format!("{name}.osdi"));
+            let _ = std::fs::remove_file(&lib);
+            let out = std::process::Command::new(&openvaf)
+                .env("TMPDIR", &tmp)
+                .env("TMP", &tmp)
+                .env("TEMP", &tmp)
+                .args(flags)
+                .arg("-o")
+                .arg(&lib)
+                .arg(sources.join(format!("{name}.va")))
+                .output()?;
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(0), "{name} {flags:?}: {stderr}");
+            assert!(lib.exists(), "{name} {flags:?}: no library: {stderr}");
+            assert!(
+                !stderr.contains("panicked") && !stderr.contains("crashed"),
+                "{name} {flags:?}: {stderr}"
+            );
+        }
+    }
+    let left: Vec<_> = std::fs::read_dir(&tmp)?
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|file| file.starts_with("openvaf-crash"))
+        .collect();
+    assert!(left.is_empty(), "crash logs: {left:?}");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A variable that is kept from one evaluation to the next (`-s`) and whose initial value
+/// the set-up of the instance cannot know: the time as its first value, `analysis()` or
+/// `$abstime` in an analog function that the analog initial block calls, and `$abstime` in
+/// one that the first value calls (the validation lets these pass; `analysis()` in a
+/// function that a first value calls it refuses). With `-s` that is an error with the
+/// status of an error of the source, which names the variable and the module once and says
+/// what to write instead: no panic, no crash log in the folder of the temporary files, no
+/// library. Without `-s` the library is written, as before.
+fn no_initial_value() -> Result {
+    const BY_ANALYSIS: &str =
+        "    analog function real fa;\n        input v;\n        real v;\n        \
+                               fa = analysis(\"dc\") ? v : 2.0 * v;\n    endfunction\n";
+    const BY_TIME: &str =
+        "    analog function real ft;\n        input v;\n        real v;\n        \
+                           ft = v + $abstime;\n    endfunction\n";
+    const MESSAGE: &str =
+        "error: the initial value of 'x' of module 'm' is not known when the instance is set up";
+    const NOTE: &str = "with -s a variable that keeps its value gets its initial value from the \
+                        set-up of the instance; assign it under @(initial_step) instead";
+    let cases = [
+        ("time", "    real x = $abstime;\n".to_owned()),
+        ("block_analysis", format!("{BY_ANALYSIS}    real x;\n    analog initial x = fa(1.0);\n")),
+        ("block_time", format!("{BY_TIME}    real x;\n    analog initial x = ft(1.0);\n")),
+        ("first_time", format!("{BY_TIME}    real x = ft(1.0);\n")),
+    ];
+    let openvaf = cargo_bin("openvaf-r");
+    let dir = target_dir().join("cli_no_initial_value");
+    let _ = std::fs::remove_dir_all(&dir);
+    // a crash log goes to the folder of the temporary files: one of this test
+    let tmp = dir.join("tmp");
+    std::fs::create_dir_all(&tmp)?;
+    let modes: [(&[&str], bool); 4] =
+        [(&["-s"], false), (&["-s", "-O", "0"], false), (&[], true), (&["-O", "0"], true)];
+    let mut wrong = Vec::new();
+    for (name, items) in &cases {
+        let source = dir.join(format!("{name}.va"));
+        let lib = dir.join(format!("{name}.osdi"));
+        let src = format!(
+            "`include \"disciplines.vams\"\nmodule m(a, b);\n    inout a, b;\n    electrical a, \
+             b;\n{items}    analog begin\n        @(cross(V(a) - 10.0, 0)) x = 5.0;\n        I(a, b) \
+             <+ x * V(a, b);\n    end\nendmodule\n"
+        );
+        std::fs::write(&source, src)?;
+        for (flags, compiled) in modes {
+            let _ = std::fs::remove_file(&lib);
+            let out = std::process::Command::new(&openvaf)
+                .env("TMPDIR", &tmp)
+                .env("TMP", &tmp)
+                .env("TEMP", &tmp)
+                .args(flags)
+                .arg("-o")
+                .arg(&lib)
+                .arg(&source)
+                .output()?;
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            // the text without the colours of a terminal
+            let plain: String = {
+                let mut plain = String::new();
+                let mut rest = &*stderr;
+                while let Some(at) = rest.find("\u{1b}[") {
+                    plain.push_str(&rest[..at]);
+                    let end = rest[at..].find('m').map_or(rest.len(), |end| at + end + 1);
+                    rest = &rest[end..];
+                }
+                plain + rest
+            };
+            let status = out.status.code();
+            let what = format!("{name} {flags:?}: status {status:?}: {}", plain.trim());
+            let quiet = !plain.contains("panicked") && !plain.contains("crashed");
+            let as_expected = if compiled {
+                status == Some(0) && lib.exists() && quiet && !plain.contains("error")
+            } else {
+                status == Some(65)
+                    && !lib.exists()
+                    && quiet
+                    && plain.matches(MESSAGE).count() == 1
+                    && plain.matches("the initial value of").count() == 1
+                    && plain.contains(NOTE)
+            };
+            if !as_expected {
+                wrong.push(what);
+            }
+        }
+        let _ = std::fs::remove_file(&lib);
+    }
+    let left: Vec<_> = std::fs::read_dir(&tmp)?
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|file| file.starts_with("openvaf-crash"))
+        .collect();
+    assert!(left.is_empty(), "crash logs: {left:?}");
+    // nothing but the sources is in the folder
+    let left: Vec<_> = std::fs::read_dir(&dir)?
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|file| !file.ends_with(".va") && file != "tmp")
+        .collect();
+    assert!(left.is_empty(), "left beside the sources: {left:?}");
+    assert!(wrong.is_empty(), "{} cases are not as expected:\n{}", wrong.len(), wrong.join("\n"));
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 harness! {
     Test::new("cli::link_diode", &link_diode),
+    Test::new("cli::simparam_at_setup", &simparam_at_setup),
+    Test::new("cli::no_initial_value", &no_initial_value),
     Test::new("cli::exit_status", &exit_status),
     Test::new("cli::fatal_in_param", &fatal_in_param),
     Test::new("cli::event_value_lints", &event_value_lints),

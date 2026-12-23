@@ -218,6 +218,19 @@ pub enum NotCompiled {
     /// left, whatever the parameters are. A `$fatal` beside the loop, which a parameter
     /// decides, does not make it one of [`Self::AlwaysFatal`].
     ParamNeverEnds(Parameter),
+    /// With full Verilog-A semantics: the value that a variable which is kept from one
+    /// evaluation to the next has after the initialisation (its first value and the
+    /// analog initial blocks), or the seed of a random number generator
+    /// ([`PlaceKind::HiddenStateInit`], [`PlaceKind::RandomInit`]), is not known where the
+    /// instance is set up: it depends on the operating point. The set-up, which gives the
+    /// hidden state its initial values, cannot work it out. What leads here passes the
+    /// validation: the time as the first value of the variable (`real x = $abstime;`; the
+    /// syntax of the standard is "real_identifier = constant_expression", Verilog-AMS
+    /// 2023, A.2.2.1, and the time is no constant expression), `analysis()` or `$abstime`
+    /// in an analog function that an analog initial block calls, and `$abstime` in one
+    /// that a first value calls. Without `-s` these are compiled: nothing is kept, and
+    /// every evaluation works the value out.
+    NoInitialValue(PlaceKind),
 }
 
 impl From<NeverEnds> for NotCompiled {
@@ -414,7 +427,22 @@ impl<'a> CompiledModule<'a> {
         // are kept that do not depend on op.
         // This removes all instructions that do not depend on op from module MIR.
         cx.refresh_op_dependent_insts();
-        let mut init = Initialization::new(&mut cx, gvn);
+        let mut init = Initialization::new(&mut cx, gvn).map_err(NotCompiled::NoInitialValue)?;
+        // What the set-up asks the simulator with `$simparam` is no call of an evaluation:
+        // the evaluation reads what the set-up was given. A call that the set-up cannot
+        // make is not meant, one that depends on the operating point (under `analysis()`
+        // in an analog function that the analog initial block calls): it stays a call of
+        // the evaluation.
+        debug_assert!(!cx.func.layout.blocks().any(|bb| {
+            cx.func.layout.block_insts(bb).any(|inst| match cx.func.dfg.insts[inst] {
+                InstructionData::Call { func_ref, .. } => {
+                    cx.intern.callbacks[func_ref].asked_at_setup()
+                        && usize::from(inst) < cx.op_dependent_insts.domain_size()
+                        && !cx.op_dependent_insts.contains(inst)
+                }
+                _ => false,
+            })
+        }));
         // Build node collapse pairs
         let node_collapse = NodeCollapse::new(&init, &dae_system, &cx);
         debug_assert!(cx.func.validate());

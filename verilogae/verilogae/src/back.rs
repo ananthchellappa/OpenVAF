@@ -58,9 +58,9 @@ pub fn stub_callbacks<'ll>(
         .iter()
         .map(|kind| {
             let res = match kind {
-                CallBackKind::SimParam => sim_param_stub(cx),
-                CallBackKind::SimParamOpt => sim_param_opt_stub(cx),
-                CallBackKind::SimParamStr => sim_param_str_stub(cx),
+                CallBackKind::SimParam { .. } => sim_param_stub(cx),
+                CallBackKind::SimParamOpt { .. } => sim_param_opt_stub(cx),
+                CallBackKind::SimParamStr { .. } => sim_param_str_stub(cx),
                 CallBackKind::Derivative(_)
                 | CallBackKind::NodeDerivative(_)
                 | CallBackKind::TimeDerivative

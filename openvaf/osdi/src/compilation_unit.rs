@@ -426,7 +426,7 @@ pub fn general_callbacks<'ll>(
         .iter()
         .map(|call| {
             let cb = match call {
-                CallBackKind::SimParam => {
+                CallBackKind::SimParam { .. } => {
                     let fun = builder
                         .cx
                         .get_func_by_name("simparam")
@@ -442,7 +442,7 @@ pub fn general_callbacks<'ll>(
                         num_state: 0,
                     })
                 }
-                CallBackKind::SimParamOpt => {
+                CallBackKind::SimParamOpt { .. } => {
                     let fun = builder
                         .cx
                         .get_func_by_name("simparam_opt")
@@ -458,7 +458,7 @@ pub fn general_callbacks<'ll>(
                         num_state: 0,
                     })
                 }
-                CallBackKind::SimParamStr => {
+                CallBackKind::SimParamStr { .. } => {
                     let fun = builder
                         .cx
                         .get_func_by_name("simparam_str")
