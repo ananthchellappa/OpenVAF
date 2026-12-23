@@ -144,6 +144,14 @@ pub enum CallBackKind {
         kind: DisplayKind,
         arg_tys: Box<[FmtArg]>,
     },
+    /// `$swrite` and `$sformat` (9.5.3): the text that [`CallBackKind::Print`] with the
+    /// same format and values prints, as a value. The call returns the string, whose
+    /// memory the library owns (`str_intern` in stdlib.c). It tells the simulator nothing
+    /// and keeps nothing that a module can see: equal operands give an equal text, so the
+    /// call has no side effect and stands where its operands are known.
+    StrFormat {
+        arg_tys: Box<[FmtArg]>,
+    },
 }
 
 /// The number of values that a [`CallBackKind::TableStore`] takes
@@ -442,6 +450,12 @@ impl CallBackKind {
                 params: num_values(args) + 2,
                 returns: 0,
                 has_sideeffects: true,
+            },
+            CallBackKind::StrFormat { arg_tys: args } => FunctionSignature {
+                name: "swrite".to_owned(),
+                params: num_values(args) + 1,
+                returns: 1,
+                has_sideeffects: false,
             },
         }
     }

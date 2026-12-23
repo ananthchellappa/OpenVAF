@@ -1,0 +1,44 @@
+`include "disciplines.vams"
+// A conversion of a format that has no value: the error names the task that was called.
+// A line with an annotation gets exactly the error of the annotation, and no other line gets one.
+module fmt_missing_arg(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer k = 3;
+    real x;
+    string str;
+    analog begin
+        x = V(a, b);
+
+        // the display tasks
+        $display("%d %d", k); // error: $display system task is missing an argument
+        $write("%d %d", k); // error: $write system task is missing an argument
+        $strobe("%d %d", k); // error: $strobe system task is missing an argument
+        $monitor("%d %d", k); // error: $monitor system task is missing an argument
+        $debug("%d %d", k); // error: $debug system task is missing an argument
+
+        // the file tasks
+        $fdisplay(1, "%d %d", k); // error: $fdisplay system task is missing an argument
+        $fwrite(1, "%d %d", k); // error: $fwrite system task is missing an argument
+        $fstrobe(1, "%d %d", k); // error: $fstrobe system task is missing an argument
+        $fmonitor(1, "%d %d", k); // error: $fmonitor system task is missing an argument
+        $fdebug(1, "%d %d", k); // error: $fdebug system task is missing an argument
+
+        // the severity tasks
+        $info("%d %d", k); // error: $info system task is missing an argument
+        $warning("%d %d", k); // error: $warning system task is missing an argument
+        $error("%d %d", k); // error: $error system task is missing an argument
+        $fatal(0, "%d %d", k); // error: $fatal system task is missing an argument
+
+        // the tasks that give a string the text
+        $swrite(str, "%d %d", k); // error: $swrite system task is missing an argument
+        $sformat(str, "%d %d", k); // error: $sformat system task is missing an argument
+
+        // the value behind a width and a precision that are arguments
+        $strobe("%*g", 5); // error: $strobe system task is missing an argument
+        $sformat(str, "x=%*.*f", 8, 3); // error: $sformat system task is missing an argument
+        // the second format of a list
+        $swrite(str, "%d", k, " %g"); // error: $swrite system task is missing an argument
+        I(a, b) <+ x;
+    end
+endmodule

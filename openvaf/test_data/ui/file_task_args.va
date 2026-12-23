@@ -55,7 +55,7 @@ module file_task_args(a, b);
 
         // behind the descriptor: the format and its arguments, as for a display task
         $fdisplay(fd, "%q", k); // error: failed to parse format specifier; unexpected character q
-        $fdisplay(fd, "%d"); // error: $display system task is missing an argument
+        $fdisplay(fd, "%d"); // error: $fdisplay system task is missing an argument
         $fwrite(fd, "%d", x); // error: type mismatch: expected integer value but found real variable reference
         $fstrobe(fd, "%s", k); // error: type mismatch: expected string value but found integer variable reference
         $fmonitor(fd, "%5", k); // error: failed to parse format specifier; unexpected end of literal

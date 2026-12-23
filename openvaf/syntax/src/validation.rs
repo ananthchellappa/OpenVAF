@@ -420,18 +420,19 @@ fn validate_branch_decl(decl: ast::BranchDecl, errors: &mut Vec<SyntaxError>) {
 /// unless the function takes one there.
 fn validate_null_args(call: ast::Call, errors: &mut Vec<SyntaxError>) {
     let (Some(fun), Some(arg_list)) = (call.function_ref(), call.arg_list()) else { return };
-    let illegal: Vec<_> = match nullable_args(&call) {
+    let illegal: Vec<_> = match (nullable_args(&call), call.null_display_args()) {
         // A position behind the last argument of the function is not an argument that
         // must be given: the list is too long, which the check of the argument count
         // reports.
-        Some((nullable, num_args)) => arg_list
+        (Some((nullable, num_args)), _) => arg_list
             .null_args()
             .filter(|(pos, _)| !nullable.contains(pos) && *pos < num_args)
             .collect(),
-        // any argument of a display task may be null: it is one space
-        None if call.takes_null_display_args() => Vec::new(),
+        // any argument of a display task may be null: it is one space. The string that
+        // `$swrite` gives the text stands in front of them and must be given.
+        (None, Some(first)) => arg_list.null_args().filter(|(pos, _)| *pos < first).collect(),
         // one comma behind the last argument is ignored
-        None => {
+        (None, None) => {
             let zeros = call.takes_null_zeros().then_some(1);
             arg_list.null_args_but_trailing_comma().filter(|(pos, _)| Some(*pos) != zeros).collect()
         }

@@ -479,8 +479,9 @@ impl ast::Call {
         )
     }
 
-    /// Whether this is a call of a display task, any argument of which may be a null
-    /// argument.
+    /// The position of the first argument of this call that is an argument of a display
+    /// task, any of which may be a null argument: 0 in a call of a display task. `None` in
+    /// any other call.
     ///
     /// Verilog-AMS 2023, 9.4.1: "Each argument can be a quoted string, an expression
     /// which returns a value, or a null argument." and "Any null argument produces a
@@ -490,25 +491,25 @@ impl ast::Call {
     /// tasks upon which they are based, with one exception: The first argument shall be
     /// either a multichannel descriptor or a file descriptor" (9.5.2): a null argument in
     /// the place of the descriptor is a string where an integer is expected.
-    pub fn takes_null_display_args(&self) -> bool {
+    ///
+    /// And for `$swrite`, which "is based on the $fwrite family of tasks and accepts the
+    /// same type of arguments as the tasks upon which it is based, with one exception: The
+    /// first argument to $swrite shall be a string variable to which the resulting string
+    /// shall be written" (9.5.3). That variable must be given: the arguments behind it may
+    /// be null. `$sformat` takes no null argument: its second argument is the format, and
+    /// each conversion of the format takes a value.
+    pub fn null_display_args(&self) -> Option<usize> {
         let fun = match self.function_ref() {
             Some(ast::FunctionRef::SysFun(fun)) => fun.sysfun_token(),
             _ => None,
         };
-        matches!(
-            fun.as_ref().map(|fun| fun.text()),
+        match fun.as_ref().map(|fun| fun.text()) {
             Some(
-                "$strobe"
-                    | "$display"
-                    | "$write"
-                    | "$monitor"
-                    | "$debug"
-                    | "$fdisplay"
-                    | "$fwrite"
-                    | "$fstrobe"
-                    | "$fmonitor"
-                    | "$fdebug"
-            )
-        )
+                "$strobe" | "$display" | "$write" | "$monitor" | "$debug" | "$fdisplay" | "$fwrite"
+                | "$fstrobe" | "$fmonitor" | "$fdebug",
+            ) => Some(0),
+            Some("$swrite") => Some(1),
+            _ => None,
+        }
     }
 }

@@ -1,0 +1,24 @@
+error: $strobe system task is missing an argument
+  --> /fmt_missing_width.va:9:19
+  |
+9 |         $strobe("%*g");
+  |                   ^ value for this fmt specifier is missing
+
+error: $strobe system task is missing an argument
+  --> /fmt_missing_width.va:9:18
+  |
+9 |         $strobe("%*g");
+  |                  ^^^ value for this fmt specifier is missing
+
+error: $sformat system task is missing an argument
+   --> /fmt_missing_width.va:10:27
+   |
+10 |         $sformat(str, "%*.*f", 8);
+   |                           ^ value for this fmt specifier is missing
+
+error: $sformat system task is missing an argument
+   --> /fmt_missing_width.va:10:24
+   |
+10 |         $sformat(str, "%*.*f", 8);
+   |                        ^^^^^ value for this fmt specifier is missing
+

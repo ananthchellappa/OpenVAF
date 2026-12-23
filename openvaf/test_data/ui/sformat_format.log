@@ -1,0 +1,56 @@
+error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   --> /sformat_format.va:26:23
+   |
+26 |         $sformat(str, fmt, x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   |                       ^^^ no string literal
+   |
+   = help: '$swrite' takes such a string as a value: its text is printed, and its conversions are not read
+
+error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   --> /sformat_format.va:27:23
+   |
+27 |         $sformat(str, pf, x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   |                       ^^ no string literal
+   |
+   = help: '$swrite' takes such a string as a value: its text is printed, and its conversions are not read
+
+error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   --> /sformat_format.va:28:23
+   |
+28 |         $sformat(str, sel ? "x=%g" : "y=%g", x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   |                       ^^^^^^^^^^^^^^^^^^^^^ no string literal
+   |
+   = help: '$swrite' takes such a string as a value: its text is printed, and its conversions are not read
+
+error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   --> /sformat_format.va:29:23
+   |
+29 |         $sformat(str, fa[0], x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   |                       ^^^^^ no string literal
+   |
+   = help: '$swrite' takes such a string as a value: its text is printed, and its conversions are not read
+
+error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   --> /sformat_format.va:30:23
+   |
+30 |         $sformat(str, pick(sel), x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   |                       ^^^^^^^^^ no string literal
+   |
+   = help: '$swrite' takes such a string as a value: its text is printed, and its conversions are not read
+
+error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   --> /sformat_format.va:31:23
+   |
+31 |         $sformat(str, fmt); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   |                       ^^^ no string literal
+   |
+   = help: '$swrite' takes such a string as a value: its text is printed, and its conversions are not read
+
+error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   --> /sformat_format.va:32:23
+   |
+32 |         $sformat(str, str, x, x, x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+   |                       ^^^ no string literal
+   |
+   = help: '$swrite' takes such a string as a value: its text is printed, and its conversions are not read
+

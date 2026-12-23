@@ -1,5 +1,5 @@
 use hir::{BuiltIn, Expr, ExprId, Literal, ResolvedFun, Type};
-use mir::GRAVESTONE;
+use mir::{Value, GRAVESTONE};
 
 use crate::body::BodyLoweringCtx;
 use crate::callbacks::CallBackKind;
@@ -97,20 +97,52 @@ impl BodyLoweringCtx<'_, '_, '_> {
     }
 
     fn ins_display_to(&mut self, kind: DisplayKind, newline: bool, args: &[ExprId], file: bool) {
-        let mut fmt_lit = String::new();
         let mut call_args = vec![GRAVESTONE];
+        let mut first = 0;
+        if file {
+            // the descriptor stands behind the format, in front of its values
+            call_args.push(self.lower_expr(args[0]));
+            first = 1;
+        }
+        let arg_tys = self.fmt_values(kind, newline, args, first, &mut call_args);
+        let kind = if file {
+            CallBackKind::FileWrite { kind, arg_tys }
+        } else {
+            CallBackKind::Print { kind, arg_tys }
+        };
+        self.ctx.system_task(kind, &call_args);
+    }
+
+    /// `$swrite(string, list)` and `$sformat(string, format, list)`: the text that
+    /// `$write(list)` prints, and `$write(format, list)`, as a value ("The $swrite family
+    /// of tasks is based on the $fwrite family of tasks and accepts the same type of
+    /// arguments as the tasks upon which it is based", Verilog-AMS 2023, 9.5.3). `hir_ty`
+    /// has made sure that the format of `$sformat` is a string literal whose conversions
+    /// take every value: a string literal among them is a value.
+    pub fn str_format(&mut self, args: &[ExprId]) -> Value {
+        let mut call_args = vec![GRAVESTONE];
+        let arg_tys = self.fmt_values(DisplayKind::Display, false, args, 1, &mut call_args);
+        self.ctx.call1(CallBackKind::StrFormat { arg_tys }, &call_args)
+    }
+
+    /// The format of C for the arguments of a display task, `args` from `first` on, and
+    /// their values: the format becomes the first of `call_args`, the values are put behind
+    /// what is there. Returns what each conversion of the format takes.
+    fn fmt_values(
+        &mut self,
+        kind: DisplayKind,
+        newline: bool,
+        args: &[ExprId],
+        first: usize,
+        call_args: &mut Vec<Value>,
+    ) -> Box<[FmtArg]> {
+        let mut fmt_lit = String::new();
         let mut arg_tys = Vec::new();
 
         // what `%m` prints behind the name of the instance, once the task has one
         let mut levels: Option<String> = None;
 
-        let mut i = 0;
-        if file {
-            // the descriptor stands behind the format, in front of its values
-            call_args.push(self.lower_expr(args[0]));
-            i = 1;
-        }
-
+        let mut i = first;
         while let Some(&expr) = args.get(i) {
             i += 1;
             // For $fatal skip the first argument
@@ -250,12 +282,6 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
 
         call_args[0] = self.ctx.sconst(&fmt_lit);
-        let arg_tys = arg_tys.into_boxed_slice();
-        let kind = if file {
-            CallBackKind::FileWrite { kind, arg_tys }
-        } else {
-            CallBackKind::Print { kind, arg_tys }
-        };
-        self.ctx.system_task(kind, &call_args);
+        arg_tys.into_boxed_slice()
     }
 }

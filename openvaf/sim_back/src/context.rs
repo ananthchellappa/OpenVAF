@@ -2,8 +2,8 @@ use ahash::{AHashMap, AHashSet};
 use bitset::{BitSet, SparseBitMatrix};
 use hir::{CompilationDB, StmtId, Variable};
 use hir_lower::{
-    EventKind, EventSite, HiddenStateKey, HirInterner, LoweredBlocks, MirBuilder, ParamKind,
-    PlaceKind, SetupStatements,
+    CallBackKind, EventKind, EventSite, HiddenStateKey, HirInterner, LoweredBlocks, MirBuilder,
+    ParamKind, PlaceKind, SetupStatements,
 };
 use lasso::Rodeo;
 use mir::{
@@ -244,7 +244,11 @@ impl<'a> Context<'a> {
         let mut calls: Vec<Inst> = Vec::new();
         for block in func.layout.blocks() {
             for inst in func.layout.block_insts(block) {
-                if matches!(func.dfg.insts[inst], InstructionData::Call { .. }) {
+                if let InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] {
+                    // the text of `$swrite` and `$sformat` follows from its operands
+                    if matches!(intern.callbacks[func_ref], CallBackKind::StrFormat { .. }) {
+                        continue;
+                    }
                     calls.push(inst);
                     tainted.extend(func.dfg.inst_results(inst));
                 }

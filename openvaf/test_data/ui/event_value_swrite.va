@@ -1,0 +1,184 @@
+`include "disciplines.vams"
+
+// `$swrite` and `$sformat` give their first argument a new text as an assignment gives a variable a value
+// (Verilog-AMS 2023, 9.5.3): the lints about a value from the statement of an event know them as one. Each module
+// with a task (t_*) stands behind its twin with an assignment (a_*), and has the warnings of the twin. Compiled in
+// both modes, see event_value_not_kept.va for the annotations.
+
+// (A) The event gives s a text and the contribution reads it: kept with -s, not kept without.
+module a_kept(in, out);
+    inout in, out;
+    electrical in, out;
+    string s;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) s = "f1";    // warns: event_value_not_kept compact
+        V(out) <+ (s == "f1") ? 1.0 : 0.0;
+    end
+endmodule
+
+module t_kept(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter integer k = 1;
+    string s;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) $sformat(s, "f%d", k);    // warns: event_value_not_kept compact
+        V(out) <+ (s == "f1") ? 1.0 : 0.0;
+    end
+endmodule
+
+module t_kept_swrite(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter integer k = 1;
+    string s;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) $swrite(s, "f", k);    // warns: event_value_not_kept compact
+        V(out) <+ (s == "f 1") ? 1.0 : 0.0;
+    end
+endmodule
+
+// (A) An element of an array that an index selects when the module runs: one warning, which names the array.
+module a_elem(in, out);
+    inout in, out;
+    electrical in, out;
+    string sa[0:1];
+    integer i;
+    analog begin
+        i = (V(in) > 0.7) ? 1 : 0;
+        @(cross(V(in) - 0.5, +1)) sa[i] = "hit";    // warns: event_value_not_kept compact
+        V(out) <+ (sa[0] == "hit") ? 1.0 : 0.0;
+    end
+endmodule
+
+module t_elem(in, out);
+    inout in, out;
+    electrical in, out;
+    string sa[0:1];
+    integer i;
+    analog begin
+        i = (V(in) > 0.7) ? 1 : 0;
+        @(cross(V(in) - 0.5, +1)) $sformat(sa[i], "hit");    // warns: event_value_not_kept compact
+        V(out) <+ (sa[0] == "hit") ? 1.0 : 0.0;
+    end
+endmodule
+
+// (B) s is given a text in every evaluation before it is read: the text of the event exists only in the evaluation
+// that runs the statement, with -s and without.
+module a_solved(in, out);
+    inout in, out;
+    electrical in, out;
+    string s;
+    analog begin
+        s = "idle";
+        @(cross(V(in) - 0.5, +1)) s = "f1";    // warns: event_value_not_solved compact full
+        V(out) <+ (s == "f1") ? 1.0 : 0.0;
+    end
+endmodule
+
+// the task is the assignment in front of the read
+module t_solved_first(in, out);
+    inout in, out;
+    electrical in, out;
+    string s;
+    analog begin
+        $sformat(s, "idle");
+        @(cross(V(in) - 0.5, +1)) s = "f1";    // warns: event_value_not_solved compact full
+        V(out) <+ (s == "f1") ? 1.0 : 0.0;
+    end
+endmodule
+
+// the task is the assignment of the event
+module t_solved_event(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter integer k = 1;
+    string s;
+    analog begin
+        s = "idle";
+        @(cross(V(in) - 0.5, +1)) $sformat(s, "f%d", k);    // warns: event_value_not_solved compact full
+        V(out) <+ (s == "f1") ? 1.0 : 0.0;
+    end
+endmodule
+
+// both are tasks
+module t_solved(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter integer k = 1;
+    string s;
+    analog begin
+        $swrite(s, "idle");
+        @(cross(V(in) - 0.5, +1)) $swrite(s, "f", k);    // warns: event_value_not_solved compact full
+        V(out) <+ (s == "f 1") ? 1.0 : 0.0;
+    end
+endmodule
+
+// (A) through another variable: qn is given a text in every evaluation, the event changes it, q takes it over and
+// the contribution reads q. With -s q is hidden state; without -s it is "" in every evaluation.
+module a_through(in, out);
+    inout in, out;
+    electrical in, out;
+    string q, qn;
+    analog begin
+        qn = q;
+        @(cross(V(in) - 0.5, +1)) qn = "t";    // warns: event_value_not_kept compact
+        q = qn;
+        V(out) <+ (q == "t") ? 1.0 : 0.0;
+    end
+endmodule
+
+module t_through(in, out);
+    inout in, out;
+    electrical in, out;
+    string q, qn;
+    analog begin
+        $sformat(qn, "%s", q);
+        @(cross(V(in) - 0.5, +1)) $sformat(qn, "t");    // warns: event_value_not_kept compact
+        $sformat(q, "%s", qn);
+        V(out) <+ (q == "t") ? 1.0 : 0.0;
+    end
+endmodule
+
+// (A) A flag that the event sets, and a text that is made under it and that nothing takes up. (A system task
+// under the flag takes the value up, and the module has no warning: n_flag in event_value_no_warning.va. The two
+// tasks are no such task.)
+module a_flag(in, out);
+    inout in, out;
+    electrical in, out;
+    integer hit;
+    string s;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) hit = 1;    // warns: event_value_not_kept compact
+        if (hit)
+            s = "seen";
+        V(out) <+ V(in);
+    end
+endmodule
+
+module t_flag(in, out);
+    inout in, out;
+    electrical in, out;
+    integer hit;
+    string s;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) hit = 1;    // warns: event_value_not_kept compact
+        if (hit)
+            $sformat(s, "seen");
+        V(out) <+ V(in);
+    end
+endmodule
+
+// No warning: the text of the event is shown in the statement of the event and nothing else reads it.
+module n_shown(in, out);
+    inout in, out;
+    electrical in, out;
+    string s;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) begin
+            $sformat(s, "crossing at %g", $abstime);
+            $strobe("%s", s);
+        end
+        V(out) <+ V(in);
+    end
+endmodule

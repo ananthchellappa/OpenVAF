@@ -103,10 +103,17 @@ impl LowerCtx<'_> {
 
             // A null argument of a display task is one space in what it prints (Verilog-AMS
             // 2023, 9.4.1): it is lowered to the string of that space. One comma behind the
-            // last argument is ignored, as in any other call.
+            // last argument is ignored, as in any other call. In front of the display
+            // arguments of `$swrite` stands the string that gets the text: where that is
+            // null, the validation of the syntax tree has reported it, and the call has no
+            // value (see below).
             ast::Expr::Call(call)
-                if call.takes_null_display_args()
-                    && call.arg_list().map_or(false, |list| list.null_args().next().is_some()) =>
+                if call.null_display_args().map_or(false, |first| {
+                    call.arg_list().map_or(false, |list| {
+                        let mut nulls = list.null_args().map(|(pos, _)| pos).peekable();
+                        nulls.peek().is_some() && nulls.all(|pos| pos >= first)
+                    })
+                }) =>
             {
                 let fun = call.function_ref().and_then(|fun| match fun {
                     FunctionRef::Path(path) => Path::resolve(path),

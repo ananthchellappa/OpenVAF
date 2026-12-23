@@ -389,6 +389,31 @@ impl RandomForm {
     }
 }
 
+/// The argument that a built-in writes: its first one. What knows an assignment asks here.
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub(crate) enum BuiltinWrite {
+    /// The seed of `$random(var)`, `$arandom(var)`, `$dist_*(var, ...)` and
+    /// `$rdist_*(var, ...)`: the call reads the variable and writes the next state of the
+    /// generator to it
+    Seed,
+    /// The string variable of `$swrite` and `$sformat`: the call gives it the text and does
+    /// not read it, as an assignment ("The first argument to $swrite shall be a string
+    /// variable to which the resulting string shall be written", Verilog-AMS 2023, 9.5.3)
+    Text,
+}
+
+impl BuiltinWrite {
+    /// `signature` is what inference recorded for the call, see [`RandomForm::new`]
+    pub(crate) fn new(call: BuiltIn, signature: Option<Signature>) -> Option<BuiltinWrite> {
+        match call {
+            BuiltIn::swrite | BuiltIn::sformat => Some(BuiltinWrite::Text),
+            _ => (RandomForm::new(call, signature.unwrap_or(NO_SIGNATURE))
+                == Some(RandomForm::VarSeed))
+            .then_some(BuiltinWrite::Seed),
+        }
+    }
+}
+
 impl BodyValidationDiagnostic {
     pub fn collect(db: &dyn HirTyDB, def: DefWithBodyId) -> Vec<BodyValidationDiagnostic> {
         let body = db.body(def);
@@ -814,7 +839,6 @@ impl BodyValidator<'_> {
     /// constant index, with an index that is known when the module runs, and of the whole
     /// array.
     fn validate_array_arg_write(&mut self, stmt: StmtId, dst: ExprId) {
-        let DefWithBodyId::FunctionId(fun) = self.owner else { return };
         let written: &[VarId] = match self.infer.assignment_destination.get(&stmt) {
             Some(AssignDst::Var(var)) => std::slice::from_ref(var),
             Some(AssignDst::ArrayElem(elem)) => self.infer.array_selects[elem].elems.vars(),
@@ -824,6 +848,25 @@ impl BodyValidator<'_> {
                 None => return,
             },
         };
+        self.validate_array_arg_vars_write(written, dst)
+    }
+
+    /// As [`Self::validate_array_arg_write`], for the argument `dst` that a built-in writes
+    /// ([`BuiltinWrite`])
+    fn validate_array_arg_dst(&mut self, dst: ExprId) {
+        let written: &[VarId] =
+            match (self.infer.array_selects.get(&dst), &self.infer.expr_types[dst]) {
+                (Some(select), _) => select.elems.vars(),
+                (None, Ty::Var(_, var)) => std::slice::from_ref(var),
+                _ => return,
+            };
+        self.validate_array_arg_vars_write(written, dst)
+    }
+
+    /// The variables `written` are assigned by way of `dst`: an error if one of them is an
+    /// element of an `input` argument that is an array
+    fn validate_array_arg_vars_write(&mut self, written: &[VarId], dst: ExprId) {
+        let DefWithBodyId::FunctionId(fun) = self.owner else { return };
         let fun_info = self.db.function_data(fun);
         for (id, arg) in fun_info.args.iter_enumerated() {
             if arg.is_output {
@@ -1401,6 +1444,7 @@ impl ExprValidator<'_, '_> {
         call: BuiltIn,
         signature: Option<Signature>,
     ) {
+        let writes = BuiltinWrite::new(call, signature);
         if matches!(
             call,
             BuiltIn::random
@@ -1741,6 +1785,15 @@ impl ExprValidator<'_, '_> {
             }
 
             _ => (),
+        }
+
+        // `$swrite` and `$sformat` assign their first argument
+        if let (Some(BuiltinWrite::Text), [dst, vals @ ..]) = (writes, args) {
+            let write = replace(&mut self.write, true);
+            self.validate_expr(*dst);
+            self.write = write;
+            self.parent.validate_array_arg_dst(*dst);
+            args = vals;
         }
 
         for arg in args {

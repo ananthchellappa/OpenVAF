@@ -657,6 +657,17 @@ typedef struct OsdiEvent {
  * - ACCESS_FLAG_SET | ACCESS_FLAG_INSTANCE: NULL, and nothing is given. A
  *   parameter of the model is set for the model.
  */
+
+/*
+ * The string of an output variable, which access() gives as a char *, may be
+ * a text that the library made when the module ran ($swrite and $sformat).
+ * The library owns such a text: it is valid and unchanged for as long as the
+ * library is loaded, also when the instance and the model are gone, and the
+ * simulator neither frees nor changes it through this pointer. Any other
+ * string is what it was before: a literal of the library, or a text that the
+ * simulator gave (a string parameter, $simparam$str), which stays the
+ * simulator's.
+ */
 typedef struct OsdiDescriptor {
   char *name;
 

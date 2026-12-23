@@ -38,19 +38,19 @@ pub mod levels;
 
 /// The string simulation parameters of one call, name and value: `None` for a simulator
 /// that passes null pointers for both lists
-type Strs<'a> = Option<&'a [(&'a str, &'a str)]>;
+pub(crate) type Strs<'a> = Option<&'a [(&'a str, &'a str)]>;
 
 /// No string parameter: the two lists have their end and nothing else
 const NO_STRS: Strs<'static> = Some(&[]);
 
 /// The string parameters `strs`
-fn named<'a>(strs: &'a [(&'a str, &'a str)]) -> Strs<'a> {
+pub(crate) fn named<'a>(strs: &'a [(&'a str, &'a str)]) -> Strs<'a> {
     Some(strs)
 }
 
 /// The simulation parameters of one call: no real parameter, and the string parameters
 /// `strs`. The lists end with a null pointer.
-struct Paras {
+pub(crate) struct Paras {
     _owned: Vec<CString>,
     names: Vec<*mut c_char>,
     vals: Vec<*mut c_char>,
@@ -59,7 +59,7 @@ struct Paras {
 }
 
 impl Paras {
-    fn new(strs: Strs) -> Paras {
+    pub(crate) fn new(strs: Strs) -> Paras {
         let mut paras = Paras {
             _owned: Vec::new(),
             names: Vec::new(),
@@ -79,7 +79,7 @@ impl Paras {
         paras
     }
 
-    fn raw(&mut self) -> OsdiSimParas {
+    pub(crate) fn raw(&mut self) -> OsdiSimParas {
         let (names_str, vals_str) = if self.given {
             (self.names.as_mut_ptr(), self.vals.as_mut_ptr())
         } else {
@@ -89,12 +89,12 @@ impl Paras {
     }
 }
 
-fn handle(name: &CStr) -> *mut c_void {
+pub(crate) fn handle(name: &CStr) -> *mut c_void {
     name.as_ptr() as *mut c_void
 }
 
 /// `setup_model` with the handle `hm` and the string parameters `strs`
-fn setup_model(model: &OsdiModel, strs: Strs) -> Result<()> {
+pub(crate) fn setup_model(model: &OsdiModel, strs: Strs) -> Result<()> {
     let mut paras = Paras::new(strs);
     let mut raw = paras.raw();
     let mut res = OsdiInitInfo { flags: 0, num_errors: 0, errors: ptr::null_mut(), entity_seed: 0 };
@@ -103,7 +103,7 @@ fn setup_model(model: &OsdiModel, strs: Strs) -> Result<()> {
 }
 
 /// `setup_instance` with the handle `hi` and the string parameters `strs`
-fn setup_instance(instance: &OsdiInstance, model: &OsdiModel, strs: Strs) -> Result<()> {
+pub(crate) fn setup_instance(instance: &OsdiInstance, model: &OsdiModel, strs: Strs) -> Result<()> {
     let desc = instance.descriptor;
     let mut paras = Paras::new(strs);
     let mut raw = paras.raw();
@@ -126,7 +126,7 @@ fn setup_instance(instance: &OsdiInstance, model: &OsdiModel, strs: Strs) -> Res
 }
 
 /// The simulation of an instance that is set up
-fn simulation(instance: &OsdiInstance) -> MockSimulation {
+pub(crate) fn simulation(instance: &OsdiInstance) -> MockSimulation {
     let terminals = instance.descriptor.num_terminals;
     instance.mock_nodes(terminals, instance.collapse_nodes(terminals))
 }

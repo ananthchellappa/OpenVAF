@@ -2595,3 +2595,123 @@ double table_noise(double *tab, uint32_t kind, double freq) {
                                    (log10(freq) - log10(f1)) /
                                    (log10(f2) - log10(f1)));
 }
+
+// The texts of `$swrite` and `$sformat` (Verilog-AMS 2023, 9.5.3). A string of a
+// module is a pointer to its characters, and a variable holds it for as long as
+// the instance lives: such a text needs memory that outlives the call that makes
+// it. This part of the library owns that memory. Every text is in a table; a
+// text that is there already is not kept twice, so a module that makes the same
+// texts again and again takes no memory for them. Nothing is freed while the
+// library is loaded: a string that a module, an instance or the simulator holds
+// stays valid and unchanged. The memory of a module that never makes the same
+// text twice grows without a limit.
+//
+// A text is one block: what the table needs, and the characters behind it.
+typedef struct StrText {
+  // the next text in the same place of the table
+  struct StrText *next;
+  uint64_t hash;
+} StrText;
+
+// The table: `str_places` lists of texts (a power of two, or 0 before the first
+// text), and the number of texts in them
+static StrText **str_table;
+static size_t str_places;
+static size_t str_count;
+
+// The table is shared by the threads that evaluate instances of this part of
+// the library: 1 while one of them works on it
+static int str_busy;
+
+static void str_lock(void) {
+  while (__atomic_exchange_n(&str_busy, 1, __ATOMIC_ACQUIRE)) {
+  }
+}
+
+static void str_unlock(void) {
+  __atomic_store_n(&str_busy, 0, __ATOMIC_RELEASE);
+}
+
+// Room for a text of len characters, for str_intern. NULL if len is negative
+// (the text could not be formatted) and without memory.
+char *str_alloc(int len) {
+  if (len < 0) {
+    return NULL;
+  }
+  StrText *block = malloc(sizeof(StrText) + (size_t)len + 1);
+  if (block == NULL) {
+    return NULL;
+  }
+  char *text = (char *)(block + 1);
+  text[0] = '\0';
+  return text;
+}
+
+// The table with twice its places (64 at first). Without memory it stays as it
+// is.
+static void str_grow(void) {
+  size_t places = str_places == 0 ? 64 : 2 * str_places;
+  StrText **table = malloc(places * sizeof(StrText *));
+  if (table == NULL) {
+    return;
+  }
+  for (size_t i = 0; i < places; i++) {
+    table[i] = NULL;
+  }
+  for (size_t i = 0; i < str_places; i++) {
+    StrText *next;
+    for (StrText *block = str_table[i]; block != NULL; block = next) {
+      next = block->next;
+      size_t at = block->hash & (places - 1);
+      block->next = table[at];
+      table[at] = block;
+    }
+  }
+  free(str_table);
+  str_table = table;
+  str_places = places;
+}
+
+// The string of a module for the text `text` of str_alloc, into which `made`
+// characters were written: the text itself, or the equal text that the table
+// has already (`text` is freed then). The empty string if `text` is NULL, if
+// `made` is negative (the text could not be formatted) and without memory for
+// the table. A text ends at its first NUL character, as every string does.
+const char *str_intern(char *text, int made) {
+  if (text == NULL) {
+    return "";
+  }
+  StrText *block = (StrText *)text - 1;
+  if (made < 0) {
+    free(block);
+    return "";
+  }
+  // FNV-1a
+  uint64_t hash = 14695981039346656037ull;
+  for (const unsigned char *c = (const unsigned char *)text; *c != 0; c++) {
+    hash = (hash ^ *c) * 1099511628211ull;
+  }
+  str_lock();
+  if (str_count >= str_places) {
+    str_grow();
+  }
+  if (str_places == 0) {
+    str_unlock();
+    free(block);
+    return "";
+  }
+  size_t at = hash & (str_places - 1);
+  for (StrText *other = str_table[at]; other != NULL; other = other->next) {
+    if (other->hash == hash && strcmp((const char *)(other + 1), text) == 0) {
+      str_unlock();
+      free(block);
+      return (const char *)(other + 1);
+    }
+  }
+  block->hash = hash;
+  block->next = str_table[at];
+  str_table[at] = block;
+  str_count++;
+  str_unlock();
+  return text;
+}

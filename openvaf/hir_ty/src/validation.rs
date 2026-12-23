@@ -21,6 +21,7 @@ pub use types::TypeValidationDiagnostic;
 
 use crate::db::HirTyDB;
 use crate::inference::BranchWrite;
+pub(crate) use crate::validation::body::BuiltinWrite;
 pub use crate::validation::body::RandomForm;
 use crate::validation::body::{BodyCtx, IllegalCtxAccess, IllegalCtxAccessKind, IllegalRandomKind};
 pub use crate::validation::event_value::NotKeptCause;

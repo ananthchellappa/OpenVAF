@@ -1,0 +1,13 @@
+`include "disciplines.vams"
+// A width or a precision of a conversion that is an argument (`*`) and is not given: the error
+// for it and the error for the value, which is missing as well, name the task that was called.
+module fmt_missing_width(a, b);
+    inout a, b;
+    electrical a, b;
+    string str;
+    analog begin
+        $strobe("%*g");
+        $sformat(str, "%*.*f", 8);
+        I(a, b) <+ V(a, b);
+    end
+endmodule

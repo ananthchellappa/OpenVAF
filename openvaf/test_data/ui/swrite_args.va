@@ -1,0 +1,75 @@
+`include "disciplines.vams"
+// The arguments of `$swrite` and `$sformat` (Verilog-AMS 2023, 9.5.3). "The first argument to
+// $swrite shall be a string variable to which the resulting string shall be written"; the
+// others are those of `$write`. "$sformat always interprets its second argument, and only its
+// second argument, as a format string": too few and too many values for it are errors.
+// A line with an annotation gets exactly the error of the annotation, and no other line gets one.
+module swrite_args(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string ps = "p";
+    parameter integer k = 3;
+    integer code;
+    real x;
+    string str;
+    string sa[0:1];
+    analog function string named;
+        input n;
+        input tag;
+        output o;
+        integer n;
+        string tag, o;
+        begin
+            $swrite(o, "o=%d", n);
+            $sformat(named, "n=%d", n);
+            $swrite(tag, "t=%d", n); // error: write to input function argument 'tag'
+        end
+    endfunction
+    analog begin
+        x = V(a, b);
+
+        // the count of the arguments
+        $swrite(); // error: invalid argument count: expected at least 1 arguments but found 0
+        $sformat(str); // error: invalid argument count: expected at least 2 arguments but found 1
+
+        // the string that gets the text is a string variable
+        $swrite(x, "x=%g", x); // error: type mismatch: expected string variable reference but found real variable reference
+        $swrite("lit", "x=%g", x); // error: type mismatch: expected string variable reference but found string literal
+        $swrite(ps, "x=%g", x); // error: type mismatch: expected string variable reference but found string parameter ref
+        $sformat(code, "x=%g", x); // error: type mismatch: expected string variable reference but found integer variable reference
+        $sformat("lit", "x=%g", x); // error: type mismatch: expected string variable reference but found string literal
+
+        // a task has no value
+        code = $swrite(str, "x=%g", x); // error: type mismatch: expected integer value but found void value
+        code = $sformat(str, "x=%g", x); // error: type mismatch: expected integer value but found void value
+
+        // the format of $swrite: that of $write
+        $swrite(str, "x=%q", x); // error: failed to parse format specifier; unexpected character q
+        $swrite(str, "x=%g k=%d", x); // error: $swrite system task is missing an argument
+        $swrite(str, "x=%d", "text"); // error: type mismatch: expected integer value but found string literal
+        $swrite(str, "x=%5d", x); // error: type mismatch: expected integer value but found real variable reference
+        $swrite(str, '{1.0, 2.0}); // error: an assignment pattern cannot be an argument of a system task
+
+        // the format of $sformat
+        $sformat(str, 5, x); // error: type mismatch: expected string value but found integer literal
+        $sformat(str, "x=%q", x); // error: failed to parse format specifier; unexpected character q
+        $sformat(str, "x=%g k=%d", x); // error: $sformat system task is missing an argument
+        $sformat(str, "x=%s", 1.5); // error: type mismatch: expected string value but found real literal
+        $sformat(str, "x=%g", x, k); // error: too many values for the format of '$sformat'
+        $sformat(str, "x=%g", x, " k=%d", k); // error: too many values for the format of '$sformat'
+        $sformat(str, "plain", ps); // error: too many values for the format of '$sformat'
+        // what no assignment can write
+        $swrite(a.potential.units, "x"); // error: invalid destination for assignment
+
+        // accepted
+        $swrite(str);
+        $swrite(sa[0], "x=%g", x, " k=%d", k, ps, x, k);
+        $swrite(sa[code], "%s", str);
+        $swrite(str, "%s|%s", "a%d", "b");
+        $swrite(str, ps, k);
+        $sformat(str, "plain");
+        $sformat(str, "x=%g %s %d%% %m", x, "k=%d", k);
+        $sformat(swrite_args.str, "%s", named(k, ps, sa[1]));
+        I(a, b) <+ V(a, b);
+    end
+endmodule

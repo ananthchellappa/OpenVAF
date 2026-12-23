@@ -3,6 +3,7 @@ use std::borrow::Borrow;
 
 use camino::Utf8Path;
 use hir::Type;
+use hir_lower::fmt::FmtArgKind;
 use hir_lower::{
     CallBackKind, CurrentKind, HiddenStateKey, HirInterner, ParamInfoKind, ParamKind, PlaceKind,
 };
@@ -73,6 +74,16 @@ pub fn stub_callbacks<'ll>(
                 CallBackKind::FileOpen { typed } => {
                     let params = vec![cx.ty_ptr(); 1 + usize::from(*typed)];
                     CallbackFun::Prebuilt(cx.const_callback(&params, cx.const_int(0)))
+                }
+                // the text of `$swrite` and `$sformat`: nothing owns texts here, the
+                // string is empty (`ModelInfo::intern_model` has that string for every
+                // module)
+                CallBackKind::StrFormat { arg_tys } => {
+                    let mut params = vec![cx.ty_ptr()];
+                    let values = arg_tys.iter().filter(|arg| arg.kind != FmtArgKind::InstanceName);
+                    params.extend(values.map(|arg| lltype(&arg.ty, cx)));
+                    let empty_str = cx.const_str_uninterned("");
+                    CallbackFun::Prebuilt(cx.const_callback(&params, empty_str))
                 }
                 CallBackKind::Print { .. }
                 | CallBackKind::FileClose

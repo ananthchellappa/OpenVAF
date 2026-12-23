@@ -1,0 +1,114 @@
+error: $display system task is missing an argument
+   --> /fmt_missing_arg.va:14:22
+   |
+14 |         $display("%d %d", k); // error: $display system task is missing an argument
+   |                      ^^ value for this fmt specifier is missing
+
+error: $write system task is missing an argument
+   --> /fmt_missing_arg.va:15:20
+   |
+15 |         $write("%d %d", k); // error: $write system task is missing an argument
+   |                    ^^ value for this fmt specifier is missing
+
+error: $strobe system task is missing an argument
+   --> /fmt_missing_arg.va:16:21
+   |
+16 |         $strobe("%d %d", k); // error: $strobe system task is missing an argument
+   |                     ^^ value for this fmt specifier is missing
+
+error: $monitor system task is missing an argument
+   --> /fmt_missing_arg.va:17:22
+   |
+17 |         $monitor("%d %d", k); // error: $monitor system task is missing an argument
+   |                      ^^ value for this fmt specifier is missing
+
+error: $debug system task is missing an argument
+   --> /fmt_missing_arg.va:18:20
+   |
+18 |         $debug("%d %d", k); // error: $debug system task is missing an argument
+   |                    ^^ value for this fmt specifier is missing
+
+error: $fdisplay system task is missing an argument
+   --> /fmt_missing_arg.va:21:26
+   |
+21 |         $fdisplay(1, "%d %d", k); // error: $fdisplay system task is missing an argument
+   |                          ^^ value for this fmt specifier is missing
+
+error: $fwrite system task is missing an argument
+   --> /fmt_missing_arg.va:22:24
+   |
+22 |         $fwrite(1, "%d %d", k); // error: $fwrite system task is missing an argument
+   |                        ^^ value for this fmt specifier is missing
+
+error: $fstrobe system task is missing an argument
+   --> /fmt_missing_arg.va:23:25
+   |
+23 |         $fstrobe(1, "%d %d", k); // error: $fstrobe system task is missing an argument
+   |                         ^^ value for this fmt specifier is missing
+
+error: $fmonitor system task is missing an argument
+   --> /fmt_missing_arg.va:24:26
+   |
+24 |         $fmonitor(1, "%d %d", k); // error: $fmonitor system task is missing an argument
+   |                          ^^ value for this fmt specifier is missing
+
+error: $fdebug system task is missing an argument
+   --> /fmt_missing_arg.va:25:24
+   |
+25 |         $fdebug(1, "%d %d", k); // error: $fdebug system task is missing an argument
+   |                        ^^ value for this fmt specifier is missing
+
+error: $info system task is missing an argument
+   --> /fmt_missing_arg.va:28:19
+   |
+28 |         $info("%d %d", k); // error: $info system task is missing an argument
+   |                   ^^ value for this fmt specifier is missing
+
+error: $warning system task is missing an argument
+   --> /fmt_missing_arg.va:29:22
+   |
+29 |         $warning("%d %d", k); // error: $warning system task is missing an argument
+   |                      ^^ value for this fmt specifier is missing
+
+error: $error system task is missing an argument
+   --> /fmt_missing_arg.va:30:20
+   |
+30 |         $error("%d %d", k); // error: $error system task is missing an argument
+   |                    ^^ value for this fmt specifier is missing
+
+error: $fatal system task is missing an argument
+   --> /fmt_missing_arg.va:31:23
+   |
+31 |         $fatal(0, "%d %d", k); // error: $fatal system task is missing an argument
+   |                       ^^ value for this fmt specifier is missing
+
+error: $swrite system task is missing an argument
+   --> /fmt_missing_arg.va:34:26
+   |
+34 |         $swrite(str, "%d %d", k); // error: $swrite system task is missing an argument
+   |                          ^^ value for this fmt specifier is missing
+
+error: $sformat system task is missing an argument
+   --> /fmt_missing_arg.va:35:27
+   |
+35 |         $sformat(str, "%d %d", k); // error: $sformat system task is missing an argument
+   |                           ^^ value for this fmt specifier is missing
+
+error: $strobe system task is missing an argument
+   --> /fmt_missing_arg.va:38:18
+   |
+38 |         $strobe("%*g", 5); // error: $strobe system task is missing an argument
+   |                  ^^^ value for this fmt specifier is missing
+
+error: $sformat system task is missing an argument
+   --> /fmt_missing_arg.va:39:26
+   |
+39 |         $sformat(str, "x=%*.*f", 8, 3); // error: $sformat system task is missing an argument
+   |                          ^^^^^ value for this fmt specifier is missing
+
+error: $swrite system task is missing an argument
+   --> /fmt_missing_arg.va:41:33
+   |
+41 |         $swrite(str, "%d", k, " %g"); // error: $swrite system task is missing an argument
+   |                                 ^^ value for this fmt specifier is missing
+

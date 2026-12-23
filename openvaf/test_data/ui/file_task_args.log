@@ -128,10 +128,10 @@ error: failed to parse format specifier; unexpected character q
      '.', 'e', 'E', 'f', 'F', 'g', 'G', 'r', 'R', '%', 'm', 'M', 'l', 'L', 'd', 'D', 'h', 'H', 
      'o', 'O', 'b', 'B', 'c', 'C', 's' or 'S'
 
-error: $display system task is missing an argument
+error: $fdisplay system task is missing an argument
    --> /file_task_args.va:58:24
    |
-58 |         $fdisplay(fd, "%d"); // error: $display system task is missing an argument
+58 |         $fdisplay(fd, "%d"); // error: $fdisplay system task is missing an argument
    |                        ^^ value for this fmt specifier is missing
 
 error: type mismatch: expected integer value but found real variable reference

@@ -350,6 +350,7 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
                 | CallBackKind::SimParamOpt
                 | CallBackKind::SimParamStr
                 | CallBackKind::Analysis
+                | CallBackKind::StrFormat { .. }
                 | CallBackKind::Derivative(_)
                 | CallBackKind::NodeDerivative(_) => (),
                 // anything else may keep something from one call to the next

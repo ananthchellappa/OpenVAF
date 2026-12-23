@@ -544,6 +544,19 @@ pub fn general_callbacks<'ll>(
                         num_state: 0,
                     })
                 }
+                // The text of `$swrite` and `$sformat` is a value: the function returns
+                // it and tells the simulator nothing, so it takes no handle. A text with
+                // `%m` takes the simulation parameters, as a display task does.
+                CallBackKind::StrFormat { arg_tys } => {
+                    let (fun, fun_ty) = text_callback(builder.cx, arg_tys, module);
+                    let state = if has_instance_name(arg_tys) { vec![simparam] } else { vec![] };
+                    CallbackFun::Prebuilt(BuiltCallbackFun {
+                        fun_ty,
+                        fun,
+                        state: state.into_boxed_slice(),
+                        num_state: 0,
+                    })
+                }
                 CallBackKind::FileOpen { .. } | CallBackKind::FileClose => {
                     let typed = match call {
                         CallBackKind::FileOpen { typed } => Some(*typed),
@@ -853,119 +866,8 @@ fn print_callback<'ll>(
         let fmt_lit = LLVMGetParam(NonNull::from(fun).as_ptr(), fmt_idx);
         let mut args = vec![cx.const_null_ptr(), cx.const_usize(0), &*fmt_lit];
 
-        let exp_table = cx.get_declared_value("EXP").expect("constant EXP missing from stdlib");
-        let exp_table_ty = cx.ty_array(cx.ty_double(), 11);
-        let char_table =
-            cx.get_declared_value("FMT_CHARS").expect("constant FMT_CHARS missing from stdlib");
-        let char_table_ty = cx.ty_array(cx.ty_char(), 11);
-        let fmt_char_idx =
-            cx.get_func_by_name("fmt_char_idx").expect("fmt_char_idx missing from stdlib");
-        let fmt_char_idx_ty = cx.ty_func(&[cx.ty_double()], cx.ty_int());
-        let fmt_binary = cx.get_func_by_name("fmt_binary").expect("fmt_binary missing from stdlib");
-        let fmt_binary_ty = cx.ty_func(&[cx.ty_int(), cx.ty_int()], cx.ty_ptr());
-        let mut free = Vec::new();
-        // the values that the simulator compares for a monitor
-        let mut compared = Vec::new();
-
-        let mut next_val = first_val;
-        for arg in arg_tys.iter() {
-            if arg.kind == FmtArgKind::InstanceName {
-                let instance_name = cx
-                    .get_func_by_name("instance_name")
-                    .expect("instance_name missing from stdlib");
-                let instance_name_ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr()], cx.ty_ptr());
-                let mut vals = [
-                    LLVMGetParam(NonNull::from(fun).as_ptr(), 1),
-                    NonNull::from(cx.const_str_uninterned(module)).as_ptr(),
-                ];
-                let name = LLVMBuildCall2(
-                    llbuilder,
-                    NonNull::from(instance_name_ty).as_ptr(),
-                    NonNull::from(instance_name).as_ptr(),
-                    vals.as_mut_ptr(),
-                    2,
-                    UNNAMED,
-                );
-                args.push(&*name);
-                continue;
-            }
-            let val = LLVMGetParam(NonNull::from(fun).as_ptr(), next_val);
-            next_val += 1;
-            if !arg.time {
-                compared.push((val, &arg.ty));
-            }
-            match arg.kind {
-                FmtArgKind::Binary { min_digits } => {
-                    let min_digits = NonNull::from(cx.const_int(min_digits as i32)).as_ptr();
-                    let mut val_array = [val, min_digits];
-                    let formatted_str = LLVMBuildCall2(
-                        llbuilder,
-                        NonNull::from(fmt_binary_ty).as_ptr(),
-                        NonNull::from(fmt_binary).as_ptr(),
-                        val_array.as_mut_ptr(),
-                        2,
-                        UNNAMED,
-                    );
-                    free.push(formatted_str);
-                    // the text of the number is the argument of the %s that stands for %b
-                    args.push(&*formatted_str);
-                }
-                FmtArgKind::EngineerReal => {
-                    let mut val_array = [val];
-                    let idx = LLVMBuildCall2(
-                        llbuilder,
-                        NonNull::from(fmt_char_idx_ty).as_ptr(),
-                        NonNull::from(fmt_char_idx).as_ptr(),
-                        val_array.as_mut_ptr(),
-                        1,
-                        UNNAMED,
-                    );
-                    let mut idx_array = vec![cx.const_int(0), &*idx];
-                    let exp = LLVMBuildInBoundsGEP2(
-                        llbuilder,
-                        NonNull::from(exp_table_ty).as_ptr(),
-                        NonNull::from(exp_table).as_ptr(),
-                        idx_array.as_mut_ptr() as *mut *mut _,
-                        2,
-                        UNNAMED,
-                    );
-                    let exp = LLVMBuildLoad2(
-                        llbuilder,
-                        NonNull::from(cx.ty_double()).as_ptr(),
-                        exp,
-                        UNNAMED,
-                    );
-                    let num = LLVMBuildFMul(llbuilder, val, exp, UNNAMED);
-                    args.push(&*num);
-                    let mut idx_array = vec![cx.const_int(0), &*idx];
-                    let scale_char = LLVMBuildInBoundsGEP2(
-                        llbuilder,
-                        NonNull::from(char_table_ty).as_ptr(),
-                        NonNull::from(char_table).as_ptr(),
-                        idx_array.as_mut_ptr() as *mut *mut _,
-                        2,
-                        UNNAMED,
-                    );
-                    // %c takes the character itself, promoted to int as C passes a
-                    // char to a variadic function, not its address in FMT_CHARS
-                    let scale_char = LLVMBuildLoad2(
-                        llbuilder,
-                        NonNull::from(cx.ty_char()).as_ptr(),
-                        scale_char,
-                        UNNAMED,
-                    );
-                    let scale_char = LLVMBuildZExt(
-                        llbuilder,
-                        scale_char,
-                        NonNull::from(cx.ty_int()).as_ptr(),
-                        UNNAMED,
-                    );
-                    args.push(&*scale_char);
-                }
-                FmtArgKind::Other => args.push(&*val),
-                FmtArgKind::InstanceName => unreachable!("it has no value"),
-            }
-        }
+        let (free, compared) =
+            fmt_call_values(cx, llbuilder, fun, 1, first_val, arg_tys, module, &mut args);
         let (fun_ty, fun) = cx.intrinsic("snprintf").unwrap();
         // Convert Vec<&LLVMValue> to Vec<*mut LLVMValue>
         let mut raw_args: Vec<*mut LLVMValue> =
@@ -1148,6 +1050,231 @@ fn print_callback<'ll>(
     // Print IR at the end of the function
     //print_module_ir(cx, "Final IR after building the function");
 
+    (fun, fun_ty)
+}
+
+/// What `snprintf` takes behind the format for the values of a display task, put behind
+/// `args` in the block of `llbuilder`: one argument for each conversion of `arg_tys`, two
+/// for `%r`. The values are the parameters of the function `fun` from `first_val` on; the
+/// name of the instance (`%m`) is read from the simulation parameters, its parameter
+/// `name_idx`, and is the name of the module `module` without one. Returns the texts of
+/// the `%b` numbers, which the caller frees, and the values that a monitor compares.
+#[allow(clippy::too_many_arguments)]
+unsafe fn fmt_call_values<'ll, 'a>(
+    cx: &CodegenCx<'_, 'll>,
+    llbuilder: *mut llvm_sys::LLVMBuilder,
+    fun: &'ll llvm_sys::LLVMValue,
+    name_idx: u32,
+    first_val: u32,
+    arg_tys: &'a [FmtArg],
+    module: &str,
+    args: &mut Vec<&'ll llvm_sys::LLVMValue>,
+) -> (Vec<*mut LLVMValue>, Vec<(*mut LLVMValue, &'a Type)>) {
+    let exp_table = cx.get_declared_value("EXP").expect("constant EXP missing from stdlib");
+    let exp_table_ty = cx.ty_array(cx.ty_double(), 11);
+    let char_table =
+        cx.get_declared_value("FMT_CHARS").expect("constant FMT_CHARS missing from stdlib");
+    let char_table_ty = cx.ty_array(cx.ty_char(), 11);
+    let fmt_char_idx =
+        cx.get_func_by_name("fmt_char_idx").expect("fmt_char_idx missing from stdlib");
+    let fmt_char_idx_ty = cx.ty_func(&[cx.ty_double()], cx.ty_int());
+    let fmt_binary = cx.get_func_by_name("fmt_binary").expect("fmt_binary missing from stdlib");
+    let fmt_binary_ty = cx.ty_func(&[cx.ty_int(), cx.ty_int()], cx.ty_ptr());
+    let mut free = Vec::new();
+    // the values that the simulator compares for a monitor
+    let mut compared = Vec::new();
+
+    let mut next_val = first_val;
+    for arg in arg_tys.iter() {
+        if arg.kind == FmtArgKind::InstanceName {
+            let instance_name =
+                cx.get_func_by_name("instance_name").expect("instance_name missing from stdlib");
+            let instance_name_ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_ptr()], cx.ty_ptr());
+            let mut vals = [
+                LLVMGetParam(NonNull::from(fun).as_ptr(), name_idx),
+                NonNull::from(cx.const_str_uninterned(module)).as_ptr(),
+            ];
+            let name = LLVMBuildCall2(
+                llbuilder,
+                NonNull::from(instance_name_ty).as_ptr(),
+                NonNull::from(instance_name).as_ptr(),
+                vals.as_mut_ptr(),
+                2,
+                UNNAMED,
+            );
+            args.push(&*name);
+            continue;
+        }
+        let val = LLVMGetParam(NonNull::from(fun).as_ptr(), next_val);
+        next_val += 1;
+        if !arg.time {
+            compared.push((val, &arg.ty));
+        }
+        match arg.kind {
+            FmtArgKind::Binary { min_digits } => {
+                let min_digits = NonNull::from(cx.const_int(min_digits as i32)).as_ptr();
+                let mut val_array = [val, min_digits];
+                let formatted_str = LLVMBuildCall2(
+                    llbuilder,
+                    NonNull::from(fmt_binary_ty).as_ptr(),
+                    NonNull::from(fmt_binary).as_ptr(),
+                    val_array.as_mut_ptr(),
+                    2,
+                    UNNAMED,
+                );
+                free.push(formatted_str);
+                // the text of the number is the argument of the %s that stands for %b
+                args.push(&*formatted_str);
+            }
+            FmtArgKind::EngineerReal => {
+                let mut val_array = [val];
+                let idx = LLVMBuildCall2(
+                    llbuilder,
+                    NonNull::from(fmt_char_idx_ty).as_ptr(),
+                    NonNull::from(fmt_char_idx).as_ptr(),
+                    val_array.as_mut_ptr(),
+                    1,
+                    UNNAMED,
+                );
+                let mut idx_array = vec![cx.const_int(0), &*idx];
+                let exp = LLVMBuildInBoundsGEP2(
+                    llbuilder,
+                    NonNull::from(exp_table_ty).as_ptr(),
+                    NonNull::from(exp_table).as_ptr(),
+                    idx_array.as_mut_ptr() as *mut *mut _,
+                    2,
+                    UNNAMED,
+                );
+                let exp =
+                    LLVMBuildLoad2(llbuilder, NonNull::from(cx.ty_double()).as_ptr(), exp, UNNAMED);
+                let num = LLVMBuildFMul(llbuilder, val, exp, UNNAMED);
+                args.push(&*num);
+                let mut idx_array = vec![cx.const_int(0), &*idx];
+                let scale_char = LLVMBuildInBoundsGEP2(
+                    llbuilder,
+                    NonNull::from(char_table_ty).as_ptr(),
+                    NonNull::from(char_table).as_ptr(),
+                    idx_array.as_mut_ptr() as *mut *mut _,
+                    2,
+                    UNNAMED,
+                );
+                // %c takes the character itself, promoted to int as C passes a
+                // char to a variadic function, not its address in FMT_CHARS
+                let scale_char = LLVMBuildLoad2(
+                    llbuilder,
+                    NonNull::from(cx.ty_char()).as_ptr(),
+                    scale_char,
+                    UNNAMED,
+                );
+                let scale_char = LLVMBuildZExt(
+                    llbuilder,
+                    scale_char,
+                    NonNull::from(cx.ty_int()).as_ptr(),
+                    UNNAMED,
+                );
+                args.push(&*scale_char);
+            }
+            FmtArgKind::Other => args.push(&*val),
+            FmtArgKind::InstanceName => unreachable!("it has no value"),
+        }
+    }
+    (free, compared)
+}
+
+/// The function of `$swrite` and `$sformat` ([`CallBackKind::StrFormat`]): it makes the
+/// text of the format and its values as [`print_callback`] does and returns it as a string
+/// of the module:
+///
+///     len = snprintf(NULL, 0, format, values...)
+///     text = str_alloc(len)
+///     if (text != NULL) made = snprintf(text, len + 1, format, values...)
+///     return str_intern(text, made)
+///
+/// `str_alloc` and `str_intern` of stdlib.c own the memory: a text that the table of this
+/// part of the library has already is that block, and where the text cannot be made (the
+/// format fails, there is no memory) the string is empty. The simulator is told nothing.
+/// A text with `%m` takes the simulation parameters of the function of the library that
+/// calls, in front of the format.
+fn text_callback<'ll>(
+    cx: &CodegenCx<'_, 'll>,
+    arg_tys: &[FmtArg],
+    module: &str,
+) -> (&'ll llvm_sys::LLVMValue, &'ll llvm_sys::LLVMType) {
+    let mut params = Vec::new();
+    if has_instance_name(arg_tys) {
+        params.push(cx.ty_ptr());
+    }
+    let fmt_idx = params.len() as u32;
+    params.push(cx.ty_ptr());
+    let first_val = params.len() as u32;
+    let values = arg_tys.iter().filter(|arg| arg.kind != FmtArgKind::InstanceName);
+    params.extend(values.map(|arg| lltype(&arg.ty, cx)));
+    let fun_ty = cx.ty_func(&params, cx.ty_ptr());
+    let name = cx.local_callback_name();
+    let fun = cx.declare_int_fn(&name, fun_ty);
+    let str_alloc = cx.get_func_by_name("str_alloc").expect("str_alloc missing from stdlib");
+    let str_alloc_ty = cx.ty_func(&[cx.ty_int()], cx.ty_ptr());
+    let str_intern = cx.get_func_by_name("str_intern").expect("str_intern missing from stdlib");
+    let str_intern_ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_int()], cx.ty_ptr());
+    let (snprintf_ty, snprintf) = cx.intrinsic("snprintf").unwrap();
+
+    unsafe {
+        let built = NonNull::from(fun).as_ptr();
+        let block =
+            || LLVMAppendBasicBlockInContext(NonNull::from(cx.llcx).as_ptr(), built, UNNAMED);
+        let (entry_bb, write_bb, done_bb) = (block(), block(), block());
+        let llbuilder = llvm_sys::core::LLVMCreateBuilderInContext(NonNull::from(cx.llcx).as_ptr());
+        LLVMPositionBuilderAtEnd(llbuilder, entry_bb);
+        let fmt_lit = LLVMGetParam(built, fmt_idx);
+        let mut args = vec![cx.const_null_ptr(), cx.const_usize(0), &*fmt_lit];
+        let (free, _) =
+            fmt_call_values(cx, llbuilder, fun, 0, first_val, arg_tys, module, &mut args);
+        let mut raw_args: Vec<*mut LLVMValue> =
+            args.iter().map(|&arg| NonNull::from(arg).as_ptr()).collect();
+        let call =
+            |ty: &'ll llvm_sys::LLVMType, fun: &'ll LLVMValue, args: &mut [*mut LLVMValue]| {
+                LLVMBuildCall2(
+                    llbuilder,
+                    NonNull::from(ty).as_ptr(),
+                    NonNull::from(fun).as_ptr(),
+                    args.as_mut_ptr(),
+                    args.len() as u32,
+                    UNNAMED,
+                )
+            };
+        let len = call(snprintf_ty, snprintf, &mut raw_args);
+        // NULL where the format failed (a negative length) and without memory
+        let text = call(str_alloc_ty, str_alloc, &mut [len]);
+        let none = LLVMBuildICmp(
+            llbuilder,
+            LLVMIntPredicate::LLVMIntEQ,
+            text,
+            NonNull::from(cx.const_null_ptr()).as_ptr(),
+            UNNAMED,
+        );
+        LLVMBuildCondBr(llbuilder, none, done_bb, write_bb);
+
+        LLVMPositionBuilderAtEnd(llbuilder, write_bb);
+        let size = LLVMBuildAdd(llbuilder, len, NonNull::from(cx.const_int(1)).as_ptr(), UNNAMED);
+        let size = LLVMBuildZExt(llbuilder, size, NonNull::from(cx.ty_size()).as_ptr(), UNNAMED);
+        raw_args[0] = text;
+        raw_args[1] = size;
+        let written = call(snprintf_ty, snprintf, &mut raw_args);
+        LLVMBuildBr(llbuilder, done_bb);
+
+        LLVMPositionBuilderAtEnd(llbuilder, done_bb);
+        let made = LLVMBuildPhi(llbuilder, NonNull::from(cx.ty_int()).as_ptr(), UNNAMED);
+        let mut vals = [NonNull::from(cx.const_int(-1)).as_ptr(), written];
+        let mut blocks = [entry_bb, write_bb];
+        LLVMAddIncoming(made, vals.as_mut_ptr(), blocks.as_mut_ptr(), 2);
+        // the texts of the %b numbers are in the text now
+        for alloc in free {
+            LLVMBuildFree(llbuilder, alloc);
+        }
+        let res = call(str_intern_ty, str_intern, &mut [text, made]);
+        llvm_sys::core::LLVMBuildRet(llbuilder, res);
+        llvm_sys::core::LLVMDisposeBuilder(llbuilder);
+    }
     (fun, fun_ty)
 }
 

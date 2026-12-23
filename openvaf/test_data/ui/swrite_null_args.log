@@ -1,0 +1,66 @@
+error: argument 1 of '$swrite' must be given
+   --> /swrite_null_args.va:19:16
+   |
+19 |         $swrite(, "a"); // error: argument 1 of '$swrite' must be given
+   |                ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 1 of '$swrite' must be given
+   --> /swrite_null_args.va:20:16
+   |
+20 |         $swrite(, "a", , "b"); // error: argument 1 of '$swrite' must be given
+   |                ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 1 of '$swrite' must be given
+   --> /swrite_null_args.va:21:16
+   |
+21 |         $swrite(, ); // error: argument 1 of '$swrite' must be given
+   |                ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 1 of '$sformat' must be given
+   --> /swrite_null_args.va:22:17
+   |
+22 |         $sformat(, "a"); // error: argument 1 of '$sformat' must be given
+   |                 ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 2 of '$sformat' must be given
+   --> /swrite_null_args.va:25:21
+   |
+25 |         $sformat(str, , 1); // error: argument 2 of '$sformat' must be given
+   |                     ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 4 of '$sformat' must be given
+   --> /swrite_null_args.va:26:33
+   |
+26 |         $sformat(str, "%d %d", 1, , 2); // error: argument 4 of '$sformat' must be given
+   |                                 ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: type mismatch: expected integer value but found string literal
+   --> /swrite_null_args.va:29:9
+   |
+29 |         $write("%d", , k); // error: type mismatch: expected integer value but found string literal
+   |         ^^^^^^^^^^^^^^^^^
+   |         |       |
+   |         |       help: expected because of this fmt specifier
+   |         expected integer value
+
+error: type mismatch: expected integer value but found string literal
+   --> /swrite_null_args.va:30:9
+   |
+30 |         $swrite(str, "%d", , k); // error: type mismatch: expected integer value but found string literal
+   |         ^^^^^^^^^^^^^^^^^^^^^^^
+   |         |             |
+   |         |             help: expected because of this fmt specifier
+   |         expected integer value
+

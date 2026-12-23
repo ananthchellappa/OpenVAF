@@ -150,3 +150,56 @@ fn hidden_state() {
         expect_file![test_dir.join(format!("{name}_eval_mir.snap"))].assert_eq(&func);
     }
 }
+
+/// How often the set-up of the instance and the evaluation call the callback of `$swrite`
+/// and `$sformat` in a module with the string variable `o`, declared with `decl`, whose
+/// analog block has the statement `stmt`
+fn text_calls(decl: &str, stmt: &str) -> (usize, usize) {
+    let src = format!(
+        "`include \"disciplines.vams\"\nmodule text_calls(inout a, inout c);\n    electrical a, \
+         c;\n    parameter integer k = 5;\n    {decl} string o;\n    analog begin\n        \
+         {stmt}\n        I(a, c) <+ V(a, c);\n    end\nendmodule\n"
+    );
+    let db = CompilationDB::new_virtual(&src).unwrap();
+    let module = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap().remove(0);
+    let mut literals = Rodeo::new();
+    let mut cx = Context::new(&db, &mut literals, &module, &[], true);
+    let init = build_init(&mut cx);
+    let count = |dump: String| {
+        let ids: Vec<&str> = dump
+            .lines()
+            // a function without a side effect is declared as `const fn`
+            .filter(|line| line.contains(" fn %swrite("))
+            .filter_map(|line| line.trim().split(' ').next())
+            .collect();
+        dump.lines()
+            .filter(|line| ids.iter().any(|id| line.contains(&format!("call {id}("))))
+            .count()
+    };
+    (count(format!("{:#?}", init.func)), count(format!("{:#?}", &cx.func)))
+}
+
+const OUTPUT: &str = "(* desc = \"t\" *)";
+
+/// The text of `$swrite` and of `$sformat` is a value. One that follows from the parameters
+/// is made once, at the set-up of the instance, also with `%m` in it, and the evaluation
+/// makes none.
+#[test]
+fn text_of_parameters() {
+    assert_eq!(text_calls(OUTPUT, "$swrite(o, \"k=%d\", k);"), (1, 0));
+    assert_eq!(text_calls(OUTPUT, "$sformat(o, \"%m k=%d\", k);"), (1, 0));
+}
+
+/// A text that reads a potential is made in the evaluation and not at the set-up
+#[test]
+fn text_of_a_potential() {
+    assert_eq!(text_calls(OUTPUT, "$swrite(o, \"v=%g\", V(a, c));"), (0, 1));
+    assert_eq!(text_calls(OUTPUT, "$sformat(o, \"%m v=%g k=%d\", V(a, c), k);"), (0, 1));
+}
+
+/// A text that nothing reads is not made
+#[test]
+fn text_unread() {
+    assert_eq!(text_calls("", "$swrite(o, \"v=%g\", V(a, c));"), (0, 0));
+    assert_eq!(text_calls("", "$sformat(o, \"k=%d\", k);"), (0, 0));
+}

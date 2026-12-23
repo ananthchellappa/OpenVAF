@@ -68,6 +68,7 @@ mod simparam;
 mod small_signal;
 mod strings;
 mod switch;
+mod swrite;
 mod table_model;
 mod tie_flow;
 mod vector_branch;
@@ -3246,6 +3247,19 @@ harness! {
         Test::new("monitor_entries_unset", &monitor::entries_unset),
         Test::new("monitor_symbols", &monitor::symbols),
         Test::new("monitor_sweep", &monitor::sweep),
-        Test::new("monitor_sweep_unset", &monitor::sweep_unset)
+        Test::new("monitor_sweep_unset", &monitor::sweep_unset),
+        Test::new("swrite_formats", &swrite::formats),
+        Test::new("swrite_texts", &swrite::texts),
+        Test::new("swrite_lengths", &swrite::lengths),
+        Test::new("swrite_values", &swrite::values),
+        Test::new("swrite_destinations", &swrite::destinations),
+        Test::new("swrite_places", &swrite::places),
+        Test::new("swrite_ownership", &swrite::ownership),
+        Test::new("swrite_state", &swrite::state),
+        Test::new("swrite_threads", &swrite::threads),
+        Test::new("swrite_unread", &swrite::unread),
+        Test::new("swrite_file_name", &swrite::file_name),
+        Test::new("swrite_nulls", &swrite::nulls),
+        Test::new("swrite_owners", &swrite::owners)
     ]
 }

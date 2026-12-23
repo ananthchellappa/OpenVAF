@@ -1,0 +1,44 @@
+`include "disciplines.vams"
+// Null arguments of `$swrite` and `$sformat` (Verilog-AMS 2023, 9.5.3). `$swrite` "accepts the
+// same type of arguments as the tasks upon which it is based": it takes a null argument
+// wherever `$write` takes one, and "Any null argument produces a single space character in the
+// display." (9.4.1). The string that gets the text must be given. `$sformat` takes none: its
+// format must be given, and each conversion of it needs a value.
+// A line with an annotation gets exactly the error of the annotation, and no other line gets one.
+module swrite_null_args(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer k = 3;
+    parameter string ps = "p";
+    real x;
+    string str;
+    analog begin
+        x = V(a, b);
+
+        // the string that gets the text
+        $swrite(, "a"); // error: argument 1 of '$swrite' must be given
+        $swrite(, "a", , "b"); // error: argument 1 of '$swrite' must be given
+        $swrite(, ); // error: argument 1 of '$swrite' must be given
+        $sformat(, "a"); // error: argument 1 of '$sformat' must be given
+
+        // the format of $sformat and its values
+        $sformat(str, , 1); // error: argument 2 of '$sformat' must be given
+        $sformat(str, "%d %d", 1, , 2); // error: argument 4 of '$sformat' must be given
+
+        // the space of a null argument is no value for a conversion, in $write and in $swrite
+        $write("%d", , k); // error: type mismatch: expected integer value but found string literal
+        $swrite(str, "%d", , k); // error: type mismatch: expected integer value but found string literal
+
+        // accepted: a null argument of $swrite is one space
+        $swrite(str, "a", , "b");
+        $swrite(str, k, , x);
+        $swrite(str, , k, , ps, , x, , );
+        $swrite(str, , );
+        $swrite(str, "%d", k, , "%g", x);
+        // accepted: one comma behind the last argument is ignored, as in every call
+        $swrite(str, );
+        $swrite(str, k, , x, );
+        $sformat(str, "%d", k, );
+        I(a, b) <+ x;
+    end
+endmodule

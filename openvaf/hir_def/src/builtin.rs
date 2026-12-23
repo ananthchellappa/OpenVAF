@@ -189,8 +189,6 @@ impl BuiltIn {
             | BuiltIn::zi_zp
             | BuiltIn::fgets
             | BuiltIn::fscanf
-            | BuiltIn::swrite
-            | BuiltIn::sformat
             | BuiltIn::sscanf
             | BuiltIn::rewind
             | BuiltIn::fseek

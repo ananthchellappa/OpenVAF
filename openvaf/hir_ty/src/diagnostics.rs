@@ -1181,7 +1181,7 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     ])
                     .with_message(format!("type mismatch: {} but found {}", &err, err.found_ty))
             }
-            InferenceDiagnostic::MissingFmtArg { fmt_lit, lit_range } => {
+            InferenceDiagnostic::MissingFmtArg { task, fmt_lit, lit_range } => {
                 let fmt_lit = self.body_sm.expr_map_back[fmt_lit].as_ref().unwrap().range();
                 let lit_src = self
                     .parse
@@ -1194,7 +1194,7 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         range: lit_src.range.into(),
                         message: "value for this fmt specifier is missing".to_owned(),
                     }])
-                    .with_message("$display system task is missing an argument")
+                    .with_message(format!("${task:?} system task is missing an argument"))
             }
             InferenceDiagnostic::InvalidFmtSpecifierChar {
                 fmt_lit,
@@ -1284,6 +1284,47 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                     .with_notes(vec![
                         "help: give the values one by one, each as an argument".to_owned()
                     ])
+            }
+            InferenceDiagnostic::SformatFormat { expr } => {
+                let FileSpan { range, file } = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "no string literal".to_owned(),
+                    }])
+                    .with_message(
+                        "the format of '$sformat' is read when the module runs, which is not \
+                         supported; write it as a string literal"
+                            .to_owned(),
+                    )
+                    .with_notes(vec!["help: '$swrite' takes such a string as a value: its \
+                                      text is printed, and its conversions are not read"
+                        .to_owned()])
+            }
+            InferenceDiagnostic::SformatSurplusArg { expr } => {
+                let FileSpan { range, file } = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "the format has no conversion for this value".to_owned(),
+                    }])
+                    .with_message("too many values for the format of '$sformat'".to_owned())
+                    .with_notes(vec!["help: '$sformat' reads the conversions of its second \
+                                      argument alone; '$swrite' takes a string literal among \
+                                      its values as a format"
+                        .to_owned()])
             }
         }
     }

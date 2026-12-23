@@ -1,0 +1,168 @@
+warning[L019]: 's' does not keep the value that the statement of an event assigns to it
+   --> /event_value_swrite.va:14:35
+   |
+14 |         @(cross(V(in) - 0.5, +1)) s = "f1";    // warns: event_value_not_kept compact
+   |                                   ^ assigned here, in the statement of an event
+15 |         V(out) <+ (s == "f1") ? 1.0 : 0.0;
+   |                    - read here: without an assignment in front of it in the same evaluation, 's' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 's' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L019]: 's' does not keep the value that the statement of an event assigns to it
+   --> /event_value_swrite.va:25:44
+   |
+25 |         @(cross(V(in) - 0.5, +1)) $sformat(s, "f%d", k);    // warns: event_value_not_kept compact
+   |                                            ^ assigned here, in the statement of an event
+26 |         V(out) <+ (s == "f1") ? 1.0 : 0.0;
+   |                    - read here: without an assignment in front of it in the same evaluation, 's' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 's' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L019]: 's' does not keep the value that the statement of an event assigns to it
+   --> /event_value_swrite.va:36:43
+   |
+36 |         @(cross(V(in) - 0.5, +1)) $swrite(s, "f", k);    // warns: event_value_not_kept compact
+   |                                           ^ assigned here, in the statement of an event
+37 |         V(out) <+ (s == "f 1") ? 1.0 : 0.0;
+   |                    - read here: without an assignment in front of it in the same evaluation, 's' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 's' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L019]: 'sa' does not keep the value that the statement of an event assigns to it
+   --> /event_value_swrite.va:49:35
+   |
+49 |         @(cross(V(in) - 0.5, +1)) sa[i] = "hit";    // warns: event_value_not_kept compact
+   |                                   ^^^^^ assigned here, in the statement of an event
+50 |         V(out) <+ (sa[0] == "hit") ? 1.0 : 0.0;
+   |                    ----- read here: without an assignment in front of it in the same evaluation, 'sa' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'sa' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L019]: 'sa' does not keep the value that the statement of an event assigns to it
+   --> /event_value_swrite.va:61:44
+   |
+61 |         @(cross(V(in) - 0.5, +1)) $sformat(sa[i], "hit");    // warns: event_value_not_kept compact
+   |                                            ^^^^^ assigned here, in the statement of an event
+62 |         V(out) <+ (sa[0] == "hit") ? 1.0 : 0.0;
+   |                    ----- read here: without an assignment in front of it in the same evaluation, 'sa' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'sa' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 's' exists only in the evaluation that runs the statement
+   --> /event_value_swrite.va:74:35
+   |
+73 |         s = "idle";
+   |         - in every evaluation 's' is assigned before it is read, as it is here
+74 |         @(cross(V(in) - 0.5, +1)) s = "f1";    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+75 |         V(out) <+ (s == "f1") ? 1.0 : 0.0;
+   |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 's' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 's' exists only in the evaluation that runs the statement
+   --> /event_value_swrite.va:86:35
+   |
+85 |         $sformat(s, "idle");
+   |                  - in every evaluation 's' is assigned before it is read, as it is here
+86 |         @(cross(V(in) - 0.5, +1)) s = "f1";    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+87 |         V(out) <+ (s == "f1") ? 1.0 : 0.0;
+   |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 's' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 's' exists only in the evaluation that runs the statement
+    --> /event_value_swrite.va:99:44
+    |
+ 98 |         s = "idle";
+    |         - in every evaluation 's' is assigned before it is read, as it is here
+ 99 |         @(cross(V(in) - 0.5, +1)) $sformat(s, "f%d", k);    // warns: event_value_not_solved compact full
+    |                                            ^ assigned here, in the statement of an event
+100 |         V(out) <+ (s == "f1") ? 1.0 : 0.0;
+    |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 's' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+    = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 's' exists only in the evaluation that runs the statement
+    --> /event_value_swrite.va:112:43
+    |
+111 |         $swrite(s, "idle");
+    |                 - in every evaluation 's' is assigned before it is read, as it is here
+112 |         @(cross(V(in) - 0.5, +1)) $swrite(s, "f", k);    // warns: event_value_not_solved compact full
+    |                                           ^ assigned here, in the statement of an event
+113 |         V(out) <+ (s == "f 1") ? 1.0 : 0.0;
+    |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 's' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+    = event_value_not_solved is set to warn by default
+
+warning[L019]: 'q' does not keep the value that the statement of an event assigns to 'qn'
+    --> /event_value_swrite.va:125:35
+    |
+124 |         qn = q;
+    |              - read here: without an assignment in front of it in the same evaluation, 'q' has its initial value
+125 |         @(cross(V(in) - 0.5, +1)) qn = "t";    // warns: event_value_not_kept compact
+    |                                   ^^ assigned here, in the statement of an event
+126 |         q = qn;
+    |             -- 'q' takes the value over here
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 'q' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
+
+warning[L019]: 'q' does not keep the value that the statement of an event assigns to 'qn'
+    --> /event_value_swrite.va:137:44
+    |
+136 |         $sformat(qn, "%s", q);
+    |                            - read here: without an assignment in front of it in the same evaluation, 'q' has its initial value
+137 |         @(cross(V(in) - 0.5, +1)) $sformat(qn, "t");    // warns: event_value_not_kept compact
+    |                                            ^^ assigned here, in the statement of an event
+138 |         $sformat(q, "%s", qn);
+    |                           -- 'q' takes the value over here
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 'q' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
+
+warning[L019]: 'hit' does not keep the value that the statement of an event assigns to it
+    --> /event_value_swrite.va:152:35
+    |
+152 |         @(cross(V(in) - 0.5, +1)) hit = 1;    // warns: event_value_not_kept compact
+    |                                   ^^^ assigned here, in the statement of an event
+153 |         if (hit)
+    |             --- read here: without an assignment in front of it in the same evaluation, 'hit' has its initial value
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 'hit' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
+
+warning[L019]: 'hit' does not keep the value that the statement of an event assigns to it
+    --> /event_value_swrite.va:165:35
+    |
+165 |         @(cross(V(in) - 0.5, +1)) hit = 1;    // warns: event_value_not_kept compact
+    |                                   ^^^ assigned here, in the statement of an event
+166 |         if (hit)
+    |             --- read here: without an assignment in front of it in the same evaluation, 'hit' has its initial value
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 'hit' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
+

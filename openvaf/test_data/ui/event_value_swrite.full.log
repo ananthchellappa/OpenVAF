@@ -1,0 +1,56 @@
+warning[L020]: the value that the statement of an event assigns to 's' exists only in the evaluation that runs the statement
+   --> /event_value_swrite.va:74:35
+   |
+73 |         s = "idle";
+   |         - in every evaluation 's' is assigned before it is read, as it is here
+74 |         @(cross(V(in) - 0.5, +1)) s = "f1";    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+75 |         V(out) <+ (s == "f1") ? 1.0 : 0.0;
+   |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 's' outside of the statements of events; for a pulse, contribute transition() of it
+   = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 's' exists only in the evaluation that runs the statement
+   --> /event_value_swrite.va:86:35
+   |
+85 |         $sformat(s, "idle");
+   |                  - in every evaluation 's' is assigned before it is read, as it is here
+86 |         @(cross(V(in) - 0.5, +1)) s = "f1";    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+87 |         V(out) <+ (s == "f1") ? 1.0 : 0.0;
+   |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 's' outside of the statements of events; for a pulse, contribute transition() of it
+   = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 's' exists only in the evaluation that runs the statement
+    --> /event_value_swrite.va:99:44
+    |
+ 98 |         s = "idle";
+    |         - in every evaluation 's' is assigned before it is read, as it is here
+ 99 |         @(cross(V(in) - 0.5, +1)) $sformat(s, "f%d", k);    // warns: event_value_not_solved compact full
+    |                                            ^ assigned here, in the statement of an event
+100 |         V(out) <+ (s == "f1") ? 1.0 : 0.0;
+    |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 's' outside of the statements of events; for a pulse, contribute transition() of it
+    = event_value_not_solved is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 's' exists only in the evaluation that runs the statement
+    --> /event_value_swrite.va:112:43
+    |
+111 |         $swrite(s, "idle");
+    |                 - in every evaluation 's' is assigned before it is read, as it is here
+112 |         @(cross(V(in) - 0.5, +1)) $swrite(s, "f", k);    // warns: event_value_not_solved compact full
+    |                                           ^ assigned here, in the statement of an event
+113 |         V(out) <+ (s == "f 1") ? 1.0 : 0.0;
+    |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+    |
+    = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+    = help: to keep the value, do not assign 's' outside of the statements of events; for a pulse, contribute transition() of it
+    = event_value_not_solved is set to warn by default
+

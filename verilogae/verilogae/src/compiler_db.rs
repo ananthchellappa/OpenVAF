@@ -426,6 +426,11 @@ impl ModelInfo {
     }
 
     pub(crate) fn intern_model(&self, db: &CompilationDB, literals: &mut Rodeo) -> InternedModel {
+        // The empty string is what a call that gives a string has here, where no simulator
+        // and no library answers it (`$simparam$str`, `$swrite`, `$sformat`, see
+        // `back::stub_callbacks`). A module need not have that string among its own.
+        literals.get_or_intern_static("");
+
         let params = self
             .params
             .values()

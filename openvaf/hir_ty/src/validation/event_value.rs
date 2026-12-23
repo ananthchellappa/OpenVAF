@@ -208,7 +208,7 @@ use syntax::ast::{AssignOp, BinaryOp};
 use crate::db::HirTyDB;
 use crate::inference::{ArrayAssignSrc, AssignDst, InferenceResult, ResolvedFun};
 use crate::types::Ty;
-use crate::validation::body::{BodyValidationDiagnostic, RandomForm, NO_SIGNATURE};
+use crate::validation::body::{BodyValidationDiagnostic, BuiltinWrite};
 
 /// Why a variable does not keep the value that the statement of an event assigns to it
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
@@ -513,6 +513,17 @@ fn as_dsts(body: &Body, infer: &InferenceResult, expr: ExprId) -> (Vec<VarId>, b
         return (dsts, partial);
     }
     (as_var(body, infer, expr).into_iter().collect(), false)
+}
+
+/// Whether `expr` is a call of `$swrite` or `$sformat`, which assigns its first argument
+fn is_text_write(infer: &InferenceResult, expr: ExprId) -> bool {
+    let signature = infer.resolved_signatures.get(&expr).copied();
+    match infer.resolved_calls.get(&expr) {
+        Some(&ResolvedFun::BuiltIn(builtin)) => {
+            BuiltinWrite::new(builtin, signature) == Some(BuiltinWrite::Text)
+        }
+        _ => false,
+    }
 }
 
 /// The indices that a destination computes: that of an element which an index selects when
@@ -832,14 +843,29 @@ impl<'a> Flows<'a> {
             }
             Some(&ResolvedFun::BuiltIn(builtin)) => {
                 // the call advances the generator, whose state is the variable
-                let signature =
-                    self.infer.resolved_signatures.get(&expr).copied().unwrap_or(NO_SIGNATURE);
-                if let (Some(RandomForm::VarSeed), true) =
-                    (RandomForm::new(builtin, signature), self.in_monitored)
+                let signature = self.infer.resolved_signatures.get(&expr).copied();
+                let writes = BuiltinWrite::new(builtin, signature);
+                if let (Some(_), Some(&arg), true) = (writes, args.first(), self.in_monitored) {
+                    self.event_assigned.extend(as_dsts(self.body, self.infer, arg).0);
+                }
+                // `$swrite` and `$sformat` assign: the values, and what selects the element,
+                // go on into the variable, which is not read. Nothing is taken up.
+                if let (Some(BuiltinWrite::Text), Some((&dst, vals))) = (writes, args.split_first())
                 {
-                    if let Some(&arg) = args.first() {
-                        self.event_assigned.extend(as_dsts(self.body, self.infer, arg).0);
+                    let first_read = self.reads.len();
+                    for index in dst_indices(self.body, self.infer, dst) {
+                        self.expr(index, taken)
                     }
+                    for &val in vals {
+                        self.expr(val, taken)
+                    }
+                    let (written, _) = as_dsts(self.body, self.infer, dst);
+                    for from in self.reads[first_read..].iter().chain(&self.conditions) {
+                        for &to in &written {
+                            self.goes_on.entry(*from).or_default().push(to);
+                        }
+                    }
+                    return;
                 }
                 // without -s transition() and slew() are their first argument
                 let passed = self.compact && matches!(builtin, BuiltIn::transition | BuiltIn::slew);
@@ -899,6 +925,10 @@ impl<'a> Flows<'a> {
             // taken up, as they are by a statement that acts where it stands
             Stmt::EventTrigger { .. } | Stmt::Break | Stmt::Continue | Stmt::Return => {
                 self.take_conditions()
+            }
+            // `$swrite` and `$sformat` are assignments of their first argument
+            Stmt::Expr(expr) if is_text_write(self.infer, expr) => {
+                self.reads(expr);
             }
             // a call that is a statement acts where it stands
             Stmt::Expr(expr) => {
@@ -1489,11 +1519,39 @@ impl Walk<'_> {
                 }
             }
             Some(&ResolvedFun::BuiltIn(builtin)) => {
-                let signature =
-                    self.infer.resolved_signatures.get(&expr).copied().unwrap_or(NO_SIGNATURE);
-                let seed = match RandomForm::new(builtin, signature) {
+                let signature = self.infer.resolved_signatures.get(&expr).copied();
+                let writes = BuiltinWrite::new(builtin, signature);
+                // `$swrite` and `$sformat` assign: the values are a right-hand side of each
+                // variable that the call may assign, and the variable is not read
+                if let (Some(BuiltinWrite::Text), Some((&dst, vals))) = (writes, args.split_first())
+                {
+                    let (vars, some) = as_dsts(self.body, self.infer, dst);
+                    for index in dst_indices(self.body, self.infer, dst) {
+                        self.expr(index, state, definite);
+                    }
+                    let (sink, direct) = (self.sink, self.direct);
+                    if vars.is_empty() {
+                        for &val in vals {
+                            self.expr(val, state, definite);
+                        }
+                    }
+                    for &var in &vars {
+                        self.sink = Sink::Variable(var);
+                        self.direct = true;
+                        for &val in vals {
+                            self.expr(val, state, definite);
+                        }
+                    }
+                    self.sink = sink;
+                    self.direct = direct;
+                    for var in vars {
+                        self.assign(var, dst, state, definite && !some);
+                    }
+                    return;
+                }
+                let seed = match writes {
                     // the call advances the generator, whose state is the variable
-                    Some(RandomForm::VarSeed) => {
+                    Some(BuiltinWrite::Seed) => {
                         args.first().map(|&arg| as_dsts(self.body, self.infer, arg))
                     }
                     _ => None,

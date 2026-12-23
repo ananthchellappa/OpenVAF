@@ -1,6 +1,6 @@
 `include "disciplines.vams"
-// The file tasks that are not supported (Verilog-AMS 2023, 9.5): reading, writing to a
-// string, and the place in a file. Each is refused where it is called.
+// The file tasks that are not supported (Verilog-AMS 2023, 9.5): reading, and the place in a
+// file. Each is refused where it is called. `$swrite` and `$sformat`: see swrite_args.va.
 module file_task_refused(a, b);
     inout a, b;
     electrical a, b;
@@ -15,8 +15,6 @@ module file_task_refused(a, b);
         code = $fscanf(fd, "%g", x);
         $sscanf(str, "%g", x);
         code = $sscanf(str, "%g", x);
-        $swrite(str, "x=%g", x);
-        $sformat(str, "x=%g", x);
         code = $ftell(fd);
         code = $fseek(fd, 0, 0);
         code = $rewind(fd);

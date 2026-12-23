@@ -38,6 +38,7 @@ use crate::table_model::{
     TableSource,
 };
 use crate::types::{default_return_ty, BuiltinInfo, Signature, SignatureData, Ty, TyRequirement};
+use crate::validation::BuiltinWrite;
 
 mod fmt_parser;
 pub use fmt_parser::MAX_FMT_FIELD;
@@ -301,6 +302,16 @@ impl InferenceResult {
                         if arg.is_output {
                             assigned(&mut vars, expr);
                         }
+                    }
+                }
+                // `$swrite` and `$sformat` assign their first argument
+                if let (Expr::Call { args, .. }, Some(&ResolvedFun::BuiltIn(builtin))) =
+                    (&body.exprs[expr], call)
+                {
+                    let signature = self.resolved_signatures.get(&expr).copied();
+                    let writes = BuiltinWrite::new(builtin, signature);
+                    if let (Some(BuiltinWrite::Text), Some(&dst)) = (writes, args.first()) {
+                        assigned(&mut vars, dst);
                     }
                 }
                 body.exprs[expr].walk_child_exprs(|child| exprs.push(child));
@@ -1508,7 +1519,7 @@ impl Ctx<'_> {
             | BuiltIn::warning
             | BuiltIn::error
             | BuiltIn::info
-            | BuiltIn::fatal => self.infere_display(stmt, args),
+            | BuiltIn::fatal => self.infere_display(stmt, builtin, args),
             // "These counterpart tasks [...] accept the same type of arguments as the tasks
             // upon which they are based, with one exception: The first argument shall be
             // either a multichannel descriptor or a file descriptor" (Verilog-AMS 2023,
@@ -1517,7 +1528,17 @@ impl Ctx<'_> {
             | BuiltIn::fwrite
             | BuiltIn::fstrobe
             | BuiltIn::fmonitor
-            | BuiltIn::fdebug => self.infere_display(stmt, &args[1..]),
+            | BuiltIn::fdebug => self.infere_display(stmt, builtin, &args[1..]),
+            // "The first argument to $swrite shall be a string variable to which the
+            // resulting string shall be written" (9.5.3); the others are those of `$write`
+            BuiltIn::swrite => {
+                self.check_text_dst(args[0]);
+                self.infere_display(stmt, builtin, &args[1..])
+            }
+            BuiltIn::sformat => {
+                self.check_text_dst(args[0]);
+                self.infere_sformat(stmt, args)
+            }
 
             _ => (),
         }
@@ -1525,11 +1546,18 @@ impl Ctx<'_> {
         (Some(ty), valid)
     }
 
-    fn check_display_dynamic_arg(&mut self, fmt_expr: ExprId, arg: Option<ExprId>, off: TextSize) {
+    fn check_display_dynamic_arg(
+        &mut self,
+        task: BuiltIn,
+        fmt_expr: ExprId,
+        arg: Option<ExprId>,
+        off: TextSize,
+    ) {
         let arg = if let Some(arg) = arg {
             arg
         } else {
             self.result.diagnostics.push(InferenceDiagnostic::MissingFmtArg {
+                task,
                 fmt_lit: fmt_expr,
                 lit_range: TextRange::at(off, 1u32.into()),
             });
@@ -1558,6 +1586,7 @@ impl Ctx<'_> {
     fn check_display_arg_val(
         &mut self,
         stmt: StmtId,
+        task: BuiltIn,
         fmt_expr: ExprId,
         arg: Option<ExprId>,
         lit_range: TextRange,
@@ -1566,9 +1595,11 @@ impl Ctx<'_> {
         let arg = if let Some(arg) = arg {
             arg
         } else {
-            self.result
-                .diagnostics
-                .push(InferenceDiagnostic::MissingFmtArg { fmt_lit: fmt_expr, lit_range });
+            self.result.diagnostics.push(InferenceDiagnostic::MissingFmtArg {
+                task,
+                fmt_lit: fmt_expr,
+                lit_range,
+            });
 
             return;
         };
@@ -1605,7 +1636,8 @@ impl Ctx<'_> {
         }
     }
 
-    fn infere_display(&mut self, stmt: StmtId, args: &[ExprId]) {
+    /// The arguments `args` of the display task `task`: strings with conversions, and values
+    fn infere_display(&mut self, stmt: StmtId, task: BuiltIn, args: &[ExprId]) {
         let mut i = 0;
         while let Some(fmt_expr) = args.get(i) {
             i += 1;
@@ -1626,43 +1658,95 @@ impl Ctx<'_> {
                 }
                 _ => (),
             }
-            if let Expr::Literal(Literal::String(ref lit)) = self.body.exprs[*fmt_expr] {
-                let mut chars = lit.char_indices();
-                while let Some((start, c)) = chars.next() {
-                    if c == '%' {
-                        let pos = chars.next();
-                        let mut end: TextSize = (start + 2).try_into().unwrap();
-                        let ty = match pos.map(|(_, c)| c) {
-                            Some('%' | 'm' | 'M' | 'l' | 'L') => continue, // escape sequences, always correct
-                            _ => {
-                                let res = parse_fmt_spec(start as u32, *fmt_expr, pos, &mut chars);
-                                if let Some(err) = res.err {
-                                    self.result.diagnostics.push(err);
-                                    i += 1 + res.dynamic_args.len();
-                                    continue;
-                                }
+            let body = self.body;
+            if let Expr::Literal(Literal::String(ref lit)) = body.exprs[*fmt_expr] {
+                self.infere_display_fmt(stmt, task, *fmt_expr, lit, args, &mut i);
+            }
+        }
+    }
 
-                                for pos in res.dynamic_args {
-                                    self.check_display_dynamic_arg(
-                                        *fmt_expr,
-                                        args.get(i).copied(),
-                                        pos,
-                                    );
-                                    i += 1;
-                                }
+    /// The format `lit`, the string literal `fmt_expr`, of the task `task`: its conversions
+    /// take the arguments `args[*i]` and those behind it. Returns whether every conversion
+    /// could be read.
+    fn infere_display_fmt(
+        &mut self,
+        stmt: StmtId,
+        task: BuiltIn,
+        fmt_expr: ExprId,
+        lit: &str,
+        args: &[ExprId],
+        i: &mut usize,
+    ) -> bool {
+        let mut read = true;
+        let mut chars = lit.char_indices();
+        while let Some((start, c)) = chars.next() {
+            if c == '%' {
+                let pos = chars.next();
+                let mut end: TextSize = (start + 2).try_into().unwrap();
+                let ty = match pos.map(|(_, c)| c) {
+                    Some('%' | 'm' | 'M' | 'l' | 'L') => continue, // escape sequences, always correct
+                    _ => {
+                        let res = parse_fmt_spec(start as u32, fmt_expr, pos, &mut chars);
+                        if let Some(err) = res.err {
+                            self.result.diagnostics.push(err);
+                            *i += 1 + res.dynamic_args.len();
+                            read = false;
+                            continue;
+                        }
 
-                                end = res.end;
-                                res.ty
-                            }
-                        };
+                        for pos in res.dynamic_args {
+                            let arg = args.get(*i).copied();
+                            self.check_display_dynamic_arg(task, fmt_expr, arg, pos);
+                            *i += 1;
+                        }
 
-                        let arg = args.get(i).copied();
-                        let range = TextRange::new(start.try_into().unwrap(), end);
-                        self.check_display_arg_val(stmt, *fmt_expr, arg, range, ty);
-
-                        i += 1;
+                        end = res.end;
+                        res.ty
                     }
-                }
+                };
+
+                let arg = args.get(*i).copied();
+                let range = TextRange::new(start.try_into().unwrap(), end);
+                self.check_display_arg_val(stmt, task, fmt_expr, arg, range, ty);
+
+                *i += 1;
+            }
+        }
+        read
+    }
+
+    /// The string that `$swrite` and `$sformat` assign is what an assignment can write. The
+    /// signature takes the attribute of a nature as a reference to a variable; no
+    /// assignment writes one.
+    fn check_text_dst(&mut self, dst: ExprId) {
+        if matches!(self.result.expr_types[dst], Ty::NatureAttr(..)) {
+            self.result.diagnostics.push(InferenceDiagnostic::InvalidAssignDst {
+                e: dst,
+                maybe_different_operand: None,
+                assignment_kind: ast::AssignOp::Assign,
+            });
+        }
+    }
+
+    /// `$sformat(string, format, values)`: "$sformat always interprets its second argument,
+    /// and only its second argument, as a format string" (Verilog-AMS 2023, 9.5.3). The
+    /// format is a string literal here; its conversions take the values, each of them one,
+    /// and a string literal among the values is a value.
+    fn infere_sformat(&mut self, stmt: StmtId, args: &[ExprId]) {
+        let [_, fmt_expr, vals @ ..] = args else { return };
+        let body = self.body;
+        let Expr::Literal(Literal::String(ref lit)) = body.exprs[*fmt_expr] else {
+            // what is no string was reported as that
+            if self.result.expr_types[*fmt_expr].to_value() == Some(Type::String) {
+                let expr = *fmt_expr;
+                self.result.diagnostics.push(InferenceDiagnostic::SformatFormat { expr });
+            }
+            return;
+        };
+        let mut i = 0;
+        if self.infere_display_fmt(stmt, BuiltIn::sformat, *fmt_expr, lit, vals, &mut i) {
+            if let Some(&expr) = vals.get(i) {
+                self.result.diagnostics.push(InferenceDiagnostic::SformatSurplusArg { expr });
             }
         }
     }
@@ -3196,7 +3280,9 @@ pub enum InferenceDiagnostic {
         lint_ctx: Option<StmtId>,
     },
 
+    /// A conversion of a format of the display task `task` has no value
     MissingFmtArg {
+        task: BuiltIn,
         fmt_lit: ExprId,
         lit_range: TextRange,
     },
@@ -3219,6 +3305,16 @@ pub enum InferenceDiagnostic {
 
     /// An assignment pattern as an argument of a display task
     DisplayPatternArg {
+        expr: ExprId,
+    },
+
+    /// The format of `$sformat` is no string literal
+    SformatFormat {
+        expr: ExprId,
+    },
+
+    /// A value of `$sformat` that no conversion of its format takes: the first of them
+    SformatSurplusArg {
         expr: ExprId,
     },
 

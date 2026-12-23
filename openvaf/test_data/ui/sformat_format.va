@@ -1,0 +1,42 @@
+`include "disciplines.vams"
+// The format of `$sformat` is a string literal. "This format argument can be a static string,
+// such as "data is %d" or can be a string variable whose content is interpreted as the format
+// string." (Verilog-AMS 2023, 9.5.3): a format that is read when the module runs is not
+// supported. A string variable among the arguments of `$swrite` is a value, as in `$write`.
+// A line with an annotation gets exactly the error of the annotation, and no other line gets one.
+module sformat_format(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string pf = "x=%g";
+    parameter integer sel = 0;
+    real x;
+    string str, fmt;
+    string fa[0:1];
+    analog function string pick;
+        input n;
+        integer n;
+        begin
+            pick = n > 0 ? "x=%g" : "y=%g";
+        end
+    endfunction
+    analog begin
+        x = V(a, b);
+        fmt = "x=%g";
+        fa[0] = "x=%g";
+        $sformat(str, fmt, x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+        $sformat(str, pf, x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+        $sformat(str, sel ? "x=%g" : "y=%g", x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+        $sformat(str, fa[0], x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+        $sformat(str, pick(sel), x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+        $sformat(str, fmt); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+        $sformat(str, str, x, x, x); // error: the format of '$sformat' is read when the module runs, which is not supported; write it as a string literal
+
+        // accepted: a literal, also in parentheses
+        $sformat(str, "x=%g", x);
+        $sformat(str, ("x=%g"), x);
+        // accepted: $swrite takes a string that is no literal as a value
+        $swrite(str, fmt, x);
+        $swrite(str, pf, x, sel ? "x=%g" : "y=%g");
+        I(a, b) <+ V(a, b);
+    end
+endmodule

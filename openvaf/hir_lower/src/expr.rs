@@ -705,6 +705,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 self.ctx.ins().pow(arg0, arg1)
             }
 
+            // the text is a value, and the task assigns it to its first argument
+            BuiltIn::swrite | BuiltIn::sformat => {
+                let text = self.str_format(args);
+                self.assign(args[0], None, text);
+                GRAVESTONE
+            }
             BuiltIn::write => {
                 self.ins_display(DisplayKind::Display, false, args);
                 GRAVESTONE
