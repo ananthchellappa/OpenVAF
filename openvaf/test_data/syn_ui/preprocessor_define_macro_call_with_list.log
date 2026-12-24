@@ -1,0 +1,8 @@
+error: unexpected token, expected 'an identifier'
+  --> /preprocessor_define_macro_call_with_list.va:1:9
+  |
+1 | `define `X(a) a
+  | ------- ^^ unexpected token
+  | |        
+  | expected an identifier
+

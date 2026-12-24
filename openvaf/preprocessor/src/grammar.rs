@@ -105,6 +105,13 @@ pub(crate) fn parse_include<'a>(
     let start = p.current_range().start();
     p.bump();
     let path = p.current_text();
+    if p.at_unterminated_str() {
+        // The file ends in the string, which names no file. The error is the one of the
+        // lexer, which is reported for a token that is saved.
+        err.push(UnexpectedEof { expected: "\"", span: p.current_span() });
+        p.bump();
+        return None;
+    }
     if p.expect(PreprocessorToken::StrLit, "a string literal", err) {
         Some((&path[1..path.len() - 1], TextRange::new(start, p.previous_range().end())))
     } else {
@@ -131,7 +138,8 @@ pub(crate) fn parse_define<'a>(
 
     let followed_by_bracket = p.followed_by_bracket_without_space();
     let mut success = p.expect(PreprocessorToken::SimpleIdent, "an identifier", err);
-    let args = if followed_by_bracket {
+    // the list of parameters stands behind the name: without a name there is none
+    let args = if followed_by_bracket && success {
         debug_assert!(p.at(PreprocessorToken::OpenParen));
         p.bump();
         let mut args = Vec::new();
@@ -146,7 +154,12 @@ pub(crate) fn parse_define<'a>(
             }
             args.push(p.current_text());
             if !p.expect(PreprocessorToken::SimpleIdent, "an identifier", err) {
-                success = false
+                success = false;
+                // A token that is neither a name nor a part of the list (`define A(1)) is
+                // passed over: the loop goes on behind it.
+                if !p.at(PreprocessorToken::CloseParen) && !p.at(PreprocessorToken::Comma) {
+                    p.bump();
+                }
             }
 
             if !p.before(end) {
@@ -277,7 +290,8 @@ pub(crate) fn parse_macro_call<'a>(
         p.bump();
         let mut arg_bindings = TiVec::<MacroArg, _>::with_capacity(4);
         'outer: loop {
-            if p.at(PreprocessorToken::CloseParen) {
+            // a token behind the end of the text of a macro is no part of the call
+            if p.at(PreprocessorToken::CloseParen) && !p.behind(end) {
                 list.push((SyntaxKind::R_PAREN, p.current_range()));
                 p.bump();
                 break;
@@ -288,14 +302,19 @@ pub(crate) fn parse_macro_call<'a>(
             let mut depth = 0; // allow for nested brackets inside macros
             loop {
                 match p.current() {
-                    PreprocessorToken::OpenParen => depth += 1,
-                    PreprocessorToken::CloseParen | PreprocessorToken::Comma if depth == 0 => {
+                    PreprocessorToken::OpenParen if !p.behind(end) => depth += 1,
+                    PreprocessorToken::CloseParen | PreprocessorToken::Comma
+                        if depth == 0 && !p.behind(end) =>
+                    {
                         break;
                     }
-                    PreprocessorToken::CloseParen => depth -= 1,
+                    PreprocessorToken::CloseParen if !p.behind(end) => depth -= 1,
                     _ if p.before(end) => (),
+                    // the text ends in the argument
                     _ => {
-                        let end = p.previous_range().end();
+                        // An argument without a token is empty: with a blank or a line end
+                        // in front of the end of the text it begins behind the token before it
+                        let end = p.previous_range().end().max(start);
                         arg_bindings.push((dst, TextRange::new(start, end)));
                         err.push(UnexpectedEof {
                             expected: ")",

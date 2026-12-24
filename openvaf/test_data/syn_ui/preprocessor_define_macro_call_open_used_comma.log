@@ -1,0 +1,14 @@
+error: unexpected EOF, expected )
+  --> /preprocessor_define_macro_call_open_used_comma.va:3:1
+  |
+3 | ,2)
+  | ^ expected )
+
+error: unexpected token ','; expected 'discipline', 'nature' or 'module'
+  --> /preprocessor_define_macro_call_open_used_comma.va:3:1
+  |
+3 | ,2)
+  | ^-- skipping to next valid declaration
+  | | 
+  | expected 'discipline', 'nature' or 'module'
+

@@ -1,0 +1,12 @@
+error: unexpected EOF, expected )
+  --> /preprocessor_macro_call_open.va:2:1
+  |
+2 | 
+  | ^ expected )
+
+error: macro '`A' has not been declared
+  --> /preprocessor_macro_call_open.va:1:1
+  |
+1 | `A(
+  | ^^^ macro not found here
+

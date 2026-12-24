@@ -1,0 +1,8 @@
+error: unexpected token, expected 'an identifier'
+  --> /preprocessor_define_number_with_list.va:1:9
+  |
+1 | `define 1(a) x
+  | ------- ^ unexpected token
+  | |        
+  | expected an identifier
+

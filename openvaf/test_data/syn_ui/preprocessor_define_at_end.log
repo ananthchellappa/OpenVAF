@@ -1,0 +1,8 @@
+error: unexpected token, expected 'an identifier'
+  --> /preprocessor_define_at_end.va:2:1
+  |
+1 | `define
+  | ------- expected an identifier
+2 | 
+  | ^ unexpected token
+

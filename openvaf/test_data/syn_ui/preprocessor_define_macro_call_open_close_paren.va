@@ -1,0 +1,4 @@
+`define B(z) `A(z, (1
+)
+module m;
+endmodule

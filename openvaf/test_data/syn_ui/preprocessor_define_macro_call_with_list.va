@@ -1,0 +1,3 @@
+`define `X(a) a
+module m;
+endmodule

@@ -1,0 +1,8 @@
+error: unexpected token, expected 'an identifier'
+  --> /preprocessor_define_parameter_no_name.va:1:11
+  |
+1 | `define A(1)
+  |          -^ unexpected token
+  |          | 
+  |          expected an identifier
+

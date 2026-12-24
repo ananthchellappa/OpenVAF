@@ -1,0 +1,6 @@
+error: unexpected EOF, expected )
+  --> /preprocessor_define_macro_call_open.va:2:1
+  |
+2 | module m;
+  | ^^^^^^ expected )
+

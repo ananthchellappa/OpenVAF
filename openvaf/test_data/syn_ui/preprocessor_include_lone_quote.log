@@ -1,0 +1,6 @@
+error: unexpected EOF, expected "
+  --> /preprocessor_include_lone_quote.va:1:10
+  |
+1 | `include "
+  |          ^ expected "
+

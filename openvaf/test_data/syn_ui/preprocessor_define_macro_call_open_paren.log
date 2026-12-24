@@ -1,0 +1,12 @@
+error: unexpected EOF, expected )
+  --> /preprocessor_define_macro_call_open_paren.va:2:1
+  |
+2 | (
+  | ^ expected )
+
+error: unexpected token '('; expected 'discipline', 'nature' or 'module'
+  --> /preprocessor_define_macro_call_open_paren.va:2:1
+  |
+2 | (
+  | ^ expected 'discipline', 'nature' or 'module'
+

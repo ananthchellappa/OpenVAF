@@ -108,6 +108,12 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.full_token_pos < end
     }
 
+    /// Whether the current token stands behind `end`, the token that ends the text: the
+    /// line end of a `define, or the last token of the file
+    pub(crate) fn behind(&self, end: FullTokenIdx) -> bool {
+        self.full_token_pos > end
+    }
+
     pub(crate) fn current(&self) -> PreprocessorToken {
         self.token
     }
@@ -145,8 +151,19 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     pub(crate) fn followed_by_bracket_without_space(&self) -> bool {
-        let (token, idx) = self.relevant_tokens[self.pos + 1u32];
-        token == PreprocessorToken::OpenParen && idx == (self.full_token_pos + 1u32)
+        // nothing follows the end of the file (a `define that is its last token)
+        self.relevant_tokens.get(self.pos + 1u32).map_or(false, |&(token, idx)| {
+            token == PreprocessorToken::OpenParen && idx == (self.full_token_pos + 1u32)
+        })
+    }
+
+    /// Whether the current token is a string that has no end: the file ends in it
+    pub(crate) fn at_unterminated_str(&self) -> bool {
+        let token = self.full_tokens.get(self.full_token_pos);
+        matches!(
+            token.map(|token| token.kind),
+            Some(TokenKind::Literal { kind: LiteralKind::Str { terminated: false } })
+        )
     }
 
     fn do_bump(&mut self, save: bool, err: &mut Vec<PreprocessorDiagnostic>) {

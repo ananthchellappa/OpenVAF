@@ -1,0 +1,7 @@
+`define A(x,y) x y
+`define B `A(1,
+,2)
+module m;
+real v;
+analog v = `B;
+endmodule

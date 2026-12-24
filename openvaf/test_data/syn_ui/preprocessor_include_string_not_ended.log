@@ -1,0 +1,6 @@
+error: unexpected EOF, expected "
+  --> /preprocessor_include_string_not_ended.va:1:10
+  |
+1 | `include "abc
+  |          ^^^^ expected "
+
