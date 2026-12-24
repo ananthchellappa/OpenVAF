@@ -1,0 +1,31 @@
+`include "disciplines.vams"
+
+// simstr, a module below the top. ss_leaf has "cwd" of the set-up as the first value of s
+// and as t of its analog initial block; each is worth 3 S where it is "/below" and 5 S
+// where it is not. ss_top has two of them, the second with ten times the flow, and a call
+// of its own in the analog block: 300 S where that is "/above", 500 S where it is not.
+
+module ss_leaf(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real w = 1.0;
+    string s = $simparam$str("cwd");
+    string t;
+    analog initial t = $simparam$str("cwd");
+    analog begin
+        I(p, n) <+ w * ((s == ((V(p, n) > 0.5) ? "/below" : "-")) ? 3.0 : 5.0) * V(p, n);
+        I(p, n) <+ w * ((t == ((V(p, n) > 0.5) ? "/below" : "-")) ? 3.0 : 5.0) * V(p, n);
+    end
+endmodule
+
+module ss_top(a, b);
+    inout a, b;
+    electrical a, b;
+    (* desc = "cwd of the evaluation" *) string o;
+    ss_leaf u1(a, b);
+    ss_leaf #(.w(10.0)) u2(a, b);
+    analog begin
+        o = $simparam$str("cwd");
+        I(a, b) <+ 100.0 * (($simparam$str("cwd") == ((V(a, b) > 0.5) ? "/above" : "-")) ? 3.0 : 5.0) * V(a, b);
+    end
+endmodule

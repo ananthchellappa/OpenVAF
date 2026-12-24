@@ -109,6 +109,218 @@ double simparam_opt(void *params_, char *name, double default_val) {
 
 extern int strcmp(const char *__s1, const char *__s2);
 
+// the table of texts, at the end of this file
+char *str_alloc(int len);
+const char *str_intern(char *text, int made);
+
+// The value of $simparam$str(name) is the library's own copy of the text that
+// the simulator has for the name, in the table of texts: the simulator's text
+// need only be valid during the call that is given it, and a module keeps the
+// string for longer (in a variable, in an output variable, as the value of a
+// parameter). Equal texts are one entry of the table. Without memory the string
+// is empty, as that of $swrite. A null pointer in the place of a text is read
+// as the empty text.
+//
+// A call that every evaluation makes is given the same few texts again and
+// again, and the table takes a block of memory, a hash and its lock for each.
+// So simparam_str keeps what it returned before, in two levels, and asks the
+// table only for a text that it did not return yet. What a level gives is a
+// text of the table of texts (never freed, never changed) that was compared
+// equal with the simulator's text in this call (strcmp): so it does not matter
+// which name, instance or thread that text was returned to before. (Where the
+// table had no memory for the empty text, the text of a level is the empty
+// string of the library; the same holds of it.)
+//
+// The first places (simstr_last): 64 places, one for a name at each position
+// of the simulator's list (the position modulo 64). A place holds the text
+// that was entered last for its name; or, while none was entered for it, the
+// first text of the name that was found in the index (a call for another name
+// had brought that text); or NULL. A text is entered by the call that finds it
+// in neither level and takes the way through the table. A name that has one
+// text finds it there with one comparison from its second call on, whichever
+// name brought the text first. Two names of a list share a place only in a
+// list of more than 64 names. A place that holds a text is not changed by a
+// call that finds its text in the index: threads whose instances each have a
+// text of their own for one name would write that one place in every call,
+// and a place that many threads write is slow for each of them. Only an empty
+// place takes a text that was found in the index, once (a compare-exchange
+// from NULL). So a text that is not the one at the first place of its name is
+// found in the index in every call. The text that pays this is one that the
+// name had before another was entered for it, and it pays for as long as the
+// library is loaded: once an operating point was run behind a transient, the
+// analysis type of every later transient.
+//
+// The index (simstr_index): every text that simparam_str returned, found by a
+// hash of the characters of the text. A name with many texts (the name of the
+// instance, which a simulator gives to each instance) finds each of them
+// there. The index is an array of a power of two of places. A place is a text
+// or NULL, and a text is in the first free place from the one that its hash
+// selects. A text that was entered is never removed and never moved, and at
+// most half of the places are taken, so a search ends at a free place.
+//
+// The threads that evaluate instances at the same time share both levels, and
+// they read them without a lock; a call that finds its text in one of them
+// writes nothing, but for the one write that an empty first place takes. A
+// place of either level is one pointer, read and written
+// atomically; it is written when its text is complete; and a place of the
+// index is written once, so a reader sees it free or with its text for good.
+// Entering a text takes a lock (simstr_busy). Before the array would be
+// more than half full it is replaced by one with twice the places. The array
+// that was replaced is not freed, because a thread may still be reading it
+// (all replaced arrays together are smaller than the one in use); such a
+// thread misses the texts that came later and takes the way through the
+// table, which gives it the same text. Without memory for a larger array the
+// index stays as it is and a text without room is not entered. A call for such
+// a text that does not find it at its first place takes the way through the
+// table: it copies the text (a block of memory, the lock of the table) and
+// tries to enter it again, and it gives the empty string if it finds no memory
+// for the copy, although the table has the text.
+//
+// All of this is static data of this file, like the table of texts: a library
+// has one set of first places and one index in each part (the set-up of the
+// model, the set-up of the instance, the evaluation) of each module that has
+// the call.
+#define SIMSTR_LAST_BITS 6
+static const char *simstr_last[1 << SIMSTR_LAST_BITS];
+
+typedef struct SimstrIndex {
+  // the number of places less one
+  size_t mask;
+  const char *place[];
+} SimstrIndex;
+
+static SimstrIndex *simstr_index;
+// the number of texts in the index, and 1 while a thread enters one
+static size_t simstr_count;
+static int simstr_busy;
+
+// A sum of the hash with one more number: the sum is rotated, the number is
+// written over it with xor, and the result is multiplied with an odd constant.
+static inline uint64_t simstr_add(uint64_t sum, uint64_t number) {
+  return ((sum << 27 | sum >> 37) ^ number) * 0x9e3779b97f4a7c15ull;
+}
+
+// The hash of the len characters of text. It reads the characters of the text
+// and no byte behind them (len comes from strlen). Eight characters are one
+// number, and the rest of fewer than eight is the last number. The numbers go
+// to four sums in turn, so that the processor has four of them in work at a
+// time; the sums are added, each rotated by its own count, and the result is
+// folded and multiplied. The low bits of a product know only the low bits of
+// its factors, and the place is selected by the low bits of the hash: so the
+// product is written over itself with its bytes in the opposite order (xor),
+// which brings its high bits, where every character has arrived, to the low
+// end. (With one fold by a shift in place of that, the texts of a small index
+// that differ in their last digit went to few places.) Up to that last step
+// each step can be undone for the number that it takes in, so two texts of one
+// length that differ in one character differ there; the last step keeps 32
+// bits of it. It is not made to withstand texts that are chosen against it:
+// they are found right and slowly, in the run of the user who names them so.
+// The function is a part of the call that asks (always_inline): a call of its
+// own costs as much as the hash of a short text.
+static inline __attribute__((always_inline)) uint64_t
+simstr_hash(const char *text, size_t len) {
+  uint64_t sum[4] = {len, 0, 0, 0};
+  uint64_t number;
+  for (; len >= 32; text += 32, len -= 32) {
+    for (int k = 0; k < 4; k++) {
+      memcpy(&number, text + 8 * k, 8);
+      sum[k] = simstr_add(sum[k], number);
+    }
+  }
+  for (int k = 0; len >= 8; k++, text += 8, len -= 8) {
+    memcpy(&number, text, 8);
+    sum[k] = simstr_add(sum[k], number);
+  }
+  // the rest: its first four and its last four characters, or its first, its
+  // middle and its last one (some of them are taken twice)
+  if (len >= 4) {
+    uint32_t first, last;
+    memcpy(&first, text, 4);
+    memcpy(&last, text + len - 4, 4);
+    number = first | (uint64_t)last << 32;
+  } else if (len != 0) {
+    number = (unsigned char)text[0] | (uint64_t)(unsigned char)text[len >> 1] << 8 |
+             (uint64_t)(unsigned char)text[len - 1] << 16;
+  } else {
+    number = 0;
+  }
+  sum[3] = simstr_add(sum[3], number);
+  uint64_t hash = sum[0] + (sum[1] << 13 | sum[1] >> 51) +
+                  (sum[2] << 29 | sum[2] >> 35) + (sum[3] << 47 | sum[3] >> 17);
+  hash ^= hash >> 32;
+  hash *= 0xff51afd7ed558ccdull;
+  return hash ^ __builtin_bswap64(hash);
+}
+
+// The text of the index that is equal to val, whose hash is hash; NULL if the
+// index does not have it. No lock.
+static const char *simstr_find(uint64_t hash, const char *val) {
+  const SimstrIndex *index = __atomic_load_n(&simstr_index, __ATOMIC_ACQUIRE);
+  if (index == NULL) {
+    return NULL;
+  }
+  for (size_t at = (size_t)hash & index->mask;; at = (at + 1) & index->mask) {
+    const char *text = __atomic_load_n(&index->place[at], __ATOMIC_ACQUIRE);
+    if (text == NULL || strcmp(text, val) == 0) {
+      return text;
+    }
+  }
+}
+
+// The place of index where a text equal to text is, or the free place where
+// text belongs. For the thread that has the lock.
+static const char **simstr_place(SimstrIndex *index, const char *text) {
+  size_t at = (size_t)simstr_hash(text, strlen(text)) & index->mask;
+  while (index->place[at] != NULL && strcmp(index->place[at], text) != 0) {
+    at = (at + 1) & index->mask;
+  }
+  return &index->place[at];
+}
+
+// Enters text, a text of the table of texts, into the index. Returns the text
+// that the index has for these characters: text, or the equal one that another
+// thread entered meanwhile. Without memory for a larger array, text is not
+// entered.
+static const char *simstr_enter(const char *text) {
+  while (__atomic_exchange_n(&simstr_busy, 1, __ATOMIC_ACQUIRE)) {
+  }
+  // only the thread with the lock writes simstr_index
+  SimstrIndex *index = simstr_index;
+  const char *has = index == NULL ? NULL : *simstr_place(index, text);
+  if (has == NULL) {
+    if (index == NULL || 2 * (simstr_count + 1) > index->mask + 1) {
+      // twice the places, 64 at first
+      size_t places = index == NULL ? 64 : 2 * (index->mask + 1);
+      SimstrIndex *grown = NULL;
+      if (places <= (size_t)-1 / (2 * sizeof(const char *))) {
+        grown = malloc(sizeof(SimstrIndex) + places * sizeof(const char *));
+      }
+      if (grown != NULL) {
+        grown->mask = places - 1;
+        for (size_t i = 0; i < places; i++) {
+          grown->place[i] = NULL;
+        }
+        for (size_t i = 0; index != NULL && i <= index->mask; i++) {
+          if (index->place[i] != NULL) {
+            *simstr_place(grown, index->place[i]) = index->place[i];
+          }
+        }
+        // a thread that reads the index from now on reads this array, which
+        // has every text of the one before
+        __atomic_store_n(&simstr_index, grown, __ATOMIC_RELEASE);
+      }
+      index = grown;
+    }
+    has = text;
+    if (index != NULL) {
+      __atomic_store_n(simstr_place(index, text), text, __ATOMIC_RELEASE);
+      simstr_count++;
+    }
+  }
+  __atomic_store_n(&simstr_busy, 0, __ATOMIC_RELEASE);
+  return has;
+}
+
 char *simparam_str(void *params_, void *handle, uint32_t *flags, char *name) {
   OsdiSimParas *params = params_;
   // the names of the string parameters end with a null pointer, like those of
@@ -118,7 +330,47 @@ char *simparam_str(void *params_, void *handle, uint32_t *flags, char *name) {
     int eq;
     SCMP(p1, p2, params->names_str[i], name, eq);
     if (eq) {
-      return params->vals_str[i];
+      const char *val = params->vals_str[i];
+      if (val == NULL) {
+        val = "";
+      }
+      // the first place of the name
+      const char **first = &simstr_last[i & ((1 << SIMSTR_LAST_BITS) - 1)];
+      const char *last = __atomic_load_n(first, __ATOMIC_ACQUIRE);
+      if (last != NULL && strcmp(last, val) == 0) {
+        return (char *)last;
+      }
+      // the index: a text that it has is returned
+      size_t len = strlen(val);
+      const char *own = simstr_find(simstr_hash(val, len), val);
+      if (own != NULL) {
+        if (last == NULL) {
+          // the name has no first place yet (a call for another name brought
+          // the text): the place takes the text if it is still empty, which is
+          // one write for a place, ever; a place that holds a text stays as
+          // it is
+          __atomic_compare_exchange_n(first, &last, own, 0, __ATOMIC_RELEASE,
+                                      __ATOMIC_RELAXED);
+        }
+        return (char *)own;
+      }
+      // the table of texts
+      char *text = len > INT32_MAX ? NULL : str_alloc((int)len);
+      if (text != NULL) {
+        // the end is written here: the text of the table ends within its block
+        // whatever becomes of the simulator's text meanwhile
+        memcpy(text, val, len);
+        text[len] = '\0';
+      }
+      own = str_intern(text, 0);
+      if (len != 0 && own[0] == '\0') {
+        // no memory: the empty string, and nothing to keep
+        return (char *)own;
+      }
+      own = simstr_enter(own);
+      // the text that was entered last for the name
+      __atomic_store_n(first, own, __ATOMIC_RELEASE);
+      return (char *)own;
     }
   }
   *flags |= EVAL_RET_FLAG_FATAL;

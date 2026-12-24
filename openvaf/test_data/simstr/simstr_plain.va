@@ -1,0 +1,30 @@
+`include "disciplines.vams"
+
+// simstr, two modules in one file, without a display task (for long texts and many texts).
+//   ss_keep  the text of the set-up, kept as the first value of s and read in the
+//            evaluation: o is s, and the flow is 3 S where s is the parameter want
+//   ss_each  the texts of each evaluation: o is "cwd" and o_type is "analysis_type"
+
+module ss_keep(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string want = "";
+    (* desc = "the text of the set-up" *) string o;
+    string s = $simparam$str("cwd");
+    analog begin
+        o = s;
+        I(a, b) <+ ((s == ((V(a, b) > 0.5) ? want : "-")) ? 3.0 : 5.0) * V(a, b);
+    end
+endmodule
+
+module ss_each(a, b);
+    inout a, b;
+    electrical a, b;
+    (* desc = "cwd" *) string o;
+    (* desc = "analysis_type" *) string o_type;
+    analog begin
+        o = $simparam$str("cwd");
+        o_type = $simparam$str("analysis_type");
+        I(a, b) <+ V(a, b);
+    end
+endmodule

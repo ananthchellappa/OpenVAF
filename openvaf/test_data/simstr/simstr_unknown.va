@@ -1,0 +1,27 @@
+`include "disciplines.vams"
+
+// simstr, a name that the simulator does not have.
+//   ss_nosuch_first  the call as the first value of a variable: the set-up of the
+//                    instance asks
+//   ss_nosuch_call   the call in the analog block: each evaluation asks
+
+module ss_nosuch_first(a, b);
+    inout a, b;
+    electrical a, b;
+    (* desc = "nosuch" *) string o;
+    string s = $simparam$str("nosuch");
+    analog begin
+        o = s;
+        I(a, b) <+ V(a, b);
+    end
+endmodule
+
+module ss_nosuch_call(a, b);
+    inout a, b;
+    electrical a, b;
+    (* desc = "nosuch" *) string o;
+    analog begin
+        o = $simparam$str("nosuch");
+        I(a, b) <+ V(a, b);
+    end
+endmodule

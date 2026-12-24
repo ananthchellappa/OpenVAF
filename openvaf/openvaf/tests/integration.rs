@@ -66,6 +66,7 @@ mod root_name;
 mod signal_flow;
 mod siminit;
 mod simparam;
+mod simstr;
 mod small_signal;
 mod strings;
 mod switch;
@@ -3283,6 +3284,25 @@ harness! {
         Test::new("siminit_table_of_setup", &siminit::table_of_setup),
         Test::new("siminit_setup_text", &siminit::setup_text),
         Test::new("siminit_no_initial_value", &siminit::no_initial_value),
-        Test::new("siminit_block_value", &siminit::block_value)
+        Test::new("siminit_block_value", &siminit::block_value),
+        Test::new("simstr_places", &simstr::places),
+        Test::new("simstr_long", &simstr::long),
+        Test::new("simstr_different", &simstr::different),
+        Test::new("simstr_repeated", &simstr::repeated),
+        Test::new("simstr_million", &simstr::million),
+        Test::new("simstr_threads", &simstr::threads),
+        Test::new("simstr_two_modules", &simstr::two_modules),
+        Test::new("simstr_below", &simstr::below),
+        Test::new("simstr_as_before", &simstr::as_before),
+        Test::new("simstr_shared", &simstr::shared),
+        Test::new("simstr_alternate", &simstr::alternate),
+        Test::new("simstr_in_place", &simstr::in_place),
+        Test::new("simstr_threads_shared", &simstr::threads_shared),
+        Test::new("simstr_same_place", &simstr::same_place),
+        Test::new("simstr_rotation", &simstr::rotation),
+        Test::new("simstr_threads_index", &simstr::threads_index),
+        Test::new("simstr_no_memory", &simstr::no_memory),
+        Test::new("simstr_lengths", &simstr::lengths),
+        Test::new("simstr_null_text", &simstr::null_text)
     ]
 }

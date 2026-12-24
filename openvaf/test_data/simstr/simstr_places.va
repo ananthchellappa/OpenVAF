@@ -1,0 +1,116 @@
+`include "disciplines.vams"
+
+// simstr, the places: where a module has the text X of $simparam$str("cwd").
+//   ss_first   the first value of a variable
+//   ss_block   an assignment of the analog initial block
+//   ss_step    an assignment under @(initial_step)
+//   ss_call    the call itself, in the analog block
+//   ss_param   the default of a parameter of the model
+//   ss_iparam  the default of a parameter of the instance
+// Each module reads X in the evaluation: the output variable o is X, o_sw and o_sf are
+// texts that $swrite and $sformat make of X and the potential, the line of $strobe has X,
+// and the flow is 3 S where X is the parameter want and 5 S where it is not. The
+// potential selects want, so that the comparison is a part of the evaluation.
+
+module ss_first(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string want = "";
+    (* desc = "X" *) string o;
+    (* desc = "of $swrite" *) string o_sw;
+    (* desc = "of $sformat" *) string o_sf;
+    string s = $simparam$str("cwd");
+    analog begin
+        o = s;
+        $swrite(o_sw, "<%s>%g", s, V(a, b));
+        $sformat(o_sf, "[%s]%g", s, V(a, b));
+        $strobe("c=%s at %g", s, V(a, b));
+        I(a, b) <+ ((s == ((V(a, b) > 0.5) ? want : "-")) ? 3.0 : 5.0) * V(a, b);
+    end
+endmodule
+
+module ss_block(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string want = "";
+    (* desc = "X" *) string o;
+    (* desc = "of $swrite" *) string o_sw;
+    (* desc = "of $sformat" *) string o_sf;
+    string s;
+    analog initial s = $simparam$str("cwd");
+    analog begin
+        o = s;
+        $swrite(o_sw, "<%s>%g", s, V(a, b));
+        $sformat(o_sf, "[%s]%g", s, V(a, b));
+        $strobe("c=%s at %g", s, V(a, b));
+        I(a, b) <+ ((s == ((V(a, b) > 0.5) ? want : "-")) ? 3.0 : 5.0) * V(a, b);
+    end
+endmodule
+
+module ss_step(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string want = "";
+    (* desc = "X" *) string o;
+    (* desc = "of $swrite" *) string o_sw;
+    (* desc = "of $sformat" *) string o_sf;
+    string s;
+    analog begin
+        @(initial_step) s = $simparam$str("cwd");
+        o = s;
+        $swrite(o_sw, "<%s>%g", s, V(a, b));
+        $sformat(o_sf, "[%s]%g", s, V(a, b));
+        $strobe("c=%s at %g", s, V(a, b));
+        I(a, b) <+ ((s == ((V(a, b) > 0.5) ? want : "-")) ? 3.0 : 5.0) * V(a, b);
+    end
+endmodule
+
+module ss_call(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string want = "";
+    (* desc = "X" *) string o;
+    (* desc = "of $swrite" *) string o_sw;
+    (* desc = "of $sformat" *) string o_sf;
+    analog begin
+        o = $simparam$str("cwd");
+        $swrite(o_sw, "<%s>%g", $simparam$str("cwd"), V(a, b));
+        $sformat(o_sf, "[%s]%g", $simparam$str("cwd"), V(a, b));
+        $strobe("c=%s at %g", $simparam$str("cwd"), V(a, b));
+        I(a, b) <+ (($simparam$str("cwd") == ((V(a, b) > 0.5) ? want : "-")) ? 3.0 : 5.0) * V(a, b);
+    end
+endmodule
+
+module ss_param(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string want = "";
+    parameter string p = $simparam$str("cwd");
+    (* desc = "X" *) string o;
+    (* desc = "of $swrite" *) string o_sw;
+    (* desc = "of $sformat" *) string o_sf;
+    analog begin
+        o = p;
+        $swrite(o_sw, "<%s>%g", p, V(a, b));
+        $sformat(o_sf, "[%s]%g", p, V(a, b));
+        $strobe("c=%s at %g", p, V(a, b));
+        I(a, b) <+ ((p == ((V(a, b) > 0.5) ? want : "-")) ? 3.0 : 5.0) * V(a, b);
+    end
+endmodule
+
+module ss_iparam(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string want = "";
+    (* type = "instance" *) parameter string p = $simparam$str("cwd");
+    (* desc = "X" *) string o;
+    (* desc = "of $swrite" *) string o_sw;
+    (* desc = "of $sformat" *) string o_sf;
+    analog begin
+        o = p;
+        $swrite(o_sw, "<%s>%g", p, V(a, b));
+        $sformat(o_sf, "[%s]%g", p, V(a, b));
+        $strobe("c=%s at %g", p, V(a, b));
+        I(a, b) <+ ((p == ((V(a, b) > 0.5) ? want : "-")) ? 3.0 : 5.0) * V(a, b);
+    end
+endmodule

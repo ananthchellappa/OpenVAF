@@ -255,7 +255,10 @@ typedef struct OsdiLimFunction {
  * none): %m in the text of a display task or of a file task prints it, and
  * the name of the module where there is none. The module itself writes the
  * levels below that instance behind it (an instance inside the module, an
- * analog function, a named block). */
+ * analog function, a named block).
+ * A text of vals_str need only be valid during the call that it is given
+ * to (setup_model(), setup_instance() or eval()). What $simparam$str gives
+ * a module is the library's own copy of the text. */
 typedef struct OsdiSimParas {
   char **names;
   double *vals;
@@ -660,13 +663,13 @@ typedef struct OsdiEvent {
 
 /*
  * The string of an output variable, which access() gives as a char *, may be
- * a text that the library made when the module ran ($swrite and $sformat).
+ * a text that the library made when the module ran ($swrite and $sformat),
+ * or its copy of a text that the simulator gave ($simparam$str).
  * The library owns such a text: it is valid and unchanged for as long as the
  * library is loaded, also when the instance and the model are gone, and the
  * simulator neither frees nor changes it through this pointer. Any other
  * string is what it was before: a literal of the library, or a text that the
- * simulator gave (a string parameter, $simparam$str), which stays the
- * simulator's.
+ * simulator gave (a string parameter), which stays the simulator's.
  */
 typedef struct OsdiDescriptor {
   char *name;

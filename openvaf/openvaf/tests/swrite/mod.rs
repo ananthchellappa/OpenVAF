@@ -1330,9 +1330,10 @@ const OWNERS: &str = r#"    parameter integer k = 5;
 /// the library's: it lies in no object file, not in the data of the instance and not in that
 /// of the model; it is there and unchanged when the instance and the model are freed and
 /// 1000 other texts were made, and an instance that makes it again gets the same pointer.
-/// Any other string is what it was: a literal is a part of the library, a string parameter
-/// is the pointer that the simulator stored, and `$simparam$str` is the pointer that the
-/// simulator gave to the evaluation.
+/// The string of `$simparam$str` is a text of the library as well, its copy of the text
+/// that the simulator gave to the evaluation: it lies neither where the simulator has its
+/// text nor in the data of the instance. Any other string is what it was: a literal is a
+/// part of the library, and a string parameter is the pointer that the simulator stored.
 pub fn owners() -> Result<()> {
     if stdx::IS_CI && cfg!(windows) {
         return Ok(());
@@ -1374,9 +1375,9 @@ pub fn owners() -> Result<()> {
             &mut wrong,
         );
         same(
-            &format!("{what}: $simparam$str is where the simulator has it"),
-            &dev.at("o_sim"),
-            &given,
+            &format!("{what}: $simparam$str is where the simulator has it, in the instance"),
+            &(dev.at("o_sim") == given, dev.held("o_sim")),
+            &(false, false),
             &mut wrong,
         );
         count += 5;
