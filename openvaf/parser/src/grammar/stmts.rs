@@ -1,4 +1,5 @@
 use super::*;
+use crate::grammar::expressions::{EXPR_EXPECTED, EXPR_RECOVERY_SET};
 use crate::grammar::paths::{path, PATH_SEGMENT_TS};
 
 pub(super) const STMT_TS: TokenSet = TokenSet::new(&[
@@ -136,7 +137,8 @@ fn event(p: &mut Parser) {
     if p.at_ts(TokenSet::new(&[INITIAL_STEP_KW, FINAL_STEP_KW])) {
         p.bump_any();
         if p.eat(T!['(']) {
-            while !p.at_ts(TokenSet::new(&[T![')'], T![begin], ENDMODULE_KW])) {
+            // the end of the file ends the list too: nothing is consumed there
+            while !p.at_ts(TokenSet::new(&[T![')'], T![begin], ENDMODULE_KW, EOF])) {
                 let mut succ = p.expect(STR_LIT);
                 if !p.at(T![')']) {
                     succ |= p.expect_with(T![,], &[T![')'], T![,]]);
@@ -256,8 +258,19 @@ fn vals_or_default(p: &mut Parser) {
     if p.eat(DEFAULT_KW) {
         p.eat(T![:]);
     } else {
+        // "analog_expression { , analog_expression } : analog_statement_or_null" (Verilog-AMS
+        // 2023, Syntax 5-9): an item that is not the default has a value
+        if p.at(T![:]) {
+            let mut expected = vec![DEFAULT_KW];
+            expected.extend_from_slice(EXPR_EXPECTED);
+            p.error(p.unexpected_tokens_msg(expected));
+        }
         while !p.at_ts(CASE_COND_RECOVERY) {
-            expr(p);
+            // `expr` reports a token that ends a statement or a block and leaves it where
+            // it is: the values end there
+            if expr(p).is_none() && p.at_ts(EXPR_RECOVERY_SET) {
+                break;
+            }
             if !p.at(T![:]) {
                 p.expect_with(T![,], &[T![:], T![,]]);
             }

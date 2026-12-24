@@ -1,0 +1,28 @@
+error: unexpected token EOF; expected ')'
+  --> /parser_event_arguments_open.va:2:23
+  |  
+2 |   analog @(initial_step(
+  |                         - expected ')'
+  | /----------------------^
+3 | | 
+  | \^ unexpected token
+
+error: unexpected token EOF; expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
+  --> /parser_event_arguments_open.va:2:23
+  |  
+2 |   analog @(initial_step(
+  |                         - expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
+  | /----------------------^
+3 | | 
+  | \^ unexpected token
+
+error: unexpected token EOF; expected 'endmodule'
+  --> /parser_event_arguments_open.va:2:23
+  |  
+2 |   analog @(initial_step(
+  | /----------------------^
+3 | | 
+  | \^ expected 'endmodule'
+

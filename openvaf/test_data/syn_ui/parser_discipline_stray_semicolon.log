@@ -1,0 +1,6 @@
+error: unexpected token ';'; expected identifier
+  --> /parser_discipline_stray_semicolon.va:2:2
+  |
+2 |  ;
+  |  ^ expected identifier
+

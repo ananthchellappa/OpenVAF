@@ -1,0 +1,4 @@
+module m;
+analog case (1)
+ end
+endmodule

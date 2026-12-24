@@ -1,0 +1,7 @@
+module m;
+parameter integer p = 0;
+real x;
+analog case (p + 1)
+ : x = 1.0;
+endcase
+endmodule

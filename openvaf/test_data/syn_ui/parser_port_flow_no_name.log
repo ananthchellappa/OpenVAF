@@ -1,0 +1,6 @@
+error: unexpected token ';'; expected identifier
+  --> /parser_port_flow_no_name.va:3:13
+  |
+3 | analog x = <;
+  |             ^ expected identifier
+

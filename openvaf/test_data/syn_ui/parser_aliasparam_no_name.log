@@ -1,0 +1,6 @@
+error: unexpected token ';'; expected identifier
+  --> /parser_aliasparam_no_name.va:2:16
+  |
+2 | aliasparam q = ;
+  |                ^ expected identifier
+

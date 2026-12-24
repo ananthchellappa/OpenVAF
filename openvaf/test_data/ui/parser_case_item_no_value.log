@@ -1,0 +1,7 @@
+error: unexpected token ':'; expected 'default', '(', ''{', '{', system function identifier, 
+identifier, literal, '~', '!', '+' or '-'
+  --> /parser_case_item_no_value.va:5:2
+  |
+5 |  : x = 1.0;
+  |  ^ unexpected_token
+

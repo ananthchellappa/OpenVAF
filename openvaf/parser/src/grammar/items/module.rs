@@ -87,8 +87,11 @@ pub(super) fn alias_parameter_decl(p: &mut Parser, m: Marker) {
         let m = p.start();
         p.bump_any();
         m.complete(p, SYS_FUN);
-    } else {
+    } else if p.at_ts(paths::PATH_SEGMENT_TS) {
         path(p);
+    } else {
+        let err = p.unexpected_token_msg(IDENT);
+        p.err_recover(err, MODULE_ITEM_OR_ATTR_RECOVERY.union(TokenSet::unique(T![;])));
     }
     p.eat(T![;]);
     m.complete(p, ALIAS_PARAM);

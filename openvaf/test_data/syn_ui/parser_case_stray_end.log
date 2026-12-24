@@ -1,0 +1,30 @@
+error: unexpected token 'end'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+  --> /parser_case_stray_end.va:3:2
+  |
+3 |  end
+  |  ^^^ unexpected_token
+  |
+  = you might be missing a 'begin' delimiter
+
+error: unexpected token 'end'; expected ':'
+  --> /parser_case_stray_end.va:3:2
+  |
+3 |  end
+  |  ^^^ expected ':'
+  |
+  = you might be missing a 'begin' delimiter
+
+error: unexpected token 'end'; expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
+  --> /parser_case_stray_end.va:3:2
+  |
+3 |  end
+  |  ^^^
+  |  |
+  |  unexpected token
+  |  expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
+  |
+  = you might be missing a 'begin' delimiter
+

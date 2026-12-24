@@ -1,8 +1,8 @@
 use super::*;
 use crate::grammar::call::{call, sys_fun_call};
-use crate::grammar::paths::path;
+use crate::grammar::paths::{path, PATH_SEGMENT_TS};
 
-const EXPR_EXPECTED: &[SyntaxKind] =
+pub(super) const EXPR_EXPECTED: &[SyntaxKind] =
     &[T!['('], T!["'{"], T!['{'], SYSFUN, NAME, LITERAL, T![~], T![!], T![+], T![-]];
 
 pub(super) fn expr(p: &mut Parser) -> Option<CompletedMarker> {
@@ -182,7 +182,12 @@ fn atom_expr(p: &mut Parser, port_actual: bool) -> Option<CompletedMarker> {
 fn port_flow(p: &mut Parser) -> CompletedMarker {
     let m = p.start();
     p.bump(T![<]);
-    path(p);
+    if p.at_ts(PATH_SEGMENT_TS) {
+        path(p);
+    } else {
+        let err = p.unexpected_token_msg(IDENT);
+        p.err_recover(err, EXPR_RECOVERY_SET);
+    }
     // a bit of a bus port: `<a[1]>` ("port_identifier [ constant_expression ]", Verilog-AMS
     // 2023, Syntax 5-3). A second index is parsed as that of a bit-select is, and reported
     // as that one is.
@@ -199,7 +204,9 @@ fn paren_expr(p: &mut Parser) -> CompletedMarker {
     let m = p.start();
     p.bump(T!['(']);
 
+    let mut empty = true;
     while !p.at(EOF) && !p.at(T![')']) {
+        empty = false;
         // test tuple_attrs
         // const A: (i64, i64) = (1, #[cfg(test)] 2);
         if expr(p).is_none() {
@@ -209,6 +216,10 @@ fn paren_expr(p: &mut Parser) -> CompletedMarker {
         if !p.at(T![')']) {
             p.expect(T![,]);
         }
+    }
+    // an expression stands between the parentheses: `()` has none
+    if empty && p.at(T![')']) {
+        p.error(p.unexpected_tokens_msg(EXPR_EXPECTED.to_owned()));
     }
     p.expect(T![')']);
     m.complete(p, PAREN_EXPR)

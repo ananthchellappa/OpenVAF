@@ -15,6 +15,12 @@ pub(super) fn discipline(p: &mut Parser, m: Marker) {
     name_r(p, TokenSet::new(&[T![;]]));
     p.eat(T![;]);
     while !p.at_ts(DISCIPLINE_RECOVERY_SET) {
+        if !p.at_ts(paths::PATH_SEGMENT_TS) {
+            // no attribute begins here: the token is reported and passed over
+            let err = p.unexpected_token_msg(IDENT);
+            p.err_recover(err, DISCIPLINE_RECOVERY_SET);
+            continue;
+        }
         let m = p.start();
         path(p);
         p.eat(T![=]);

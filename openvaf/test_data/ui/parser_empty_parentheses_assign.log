@@ -1,0 +1,7 @@
+error: unexpected token ')'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+  --> /parser_empty_parentheses_assign.va:3:13
+  |
+3 | analog x = ();
+  |             ^ unexpected_token
+
