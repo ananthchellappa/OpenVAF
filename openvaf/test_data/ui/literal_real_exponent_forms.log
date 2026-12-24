@@ -1,0 +1,24 @@
+error: the exponent of a real number has no digits
+  --> /literal_real_exponent_forms.va:6:13
+  |
+6 |         x = 1e-; // error: the exponent of a real number has no digits
+  |             ^^^ real number
+
+error: the exponent of a real number has no digits
+  --> /literal_real_exponent_forms.va:7:13
+  |
+7 |         x = 1.5e+; // error: the exponent of a real number has no digits
+  |             ^^^^^ real number
+
+error: the exponent of a real number has no digits
+  --> /literal_real_exponent_forms.va:8:13
+  |
+8 |         x = 1E; // error: the exponent of a real number has no digits
+  |             ^^ real number
+
+error: the exponent of a real number has no digits
+  --> /literal_real_exponent_forms.va:9:13
+  |
+9 |         x = 1e_; // error: the exponent of a real number has no digits
+  |             ^^^ real number
+

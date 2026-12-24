@@ -438,9 +438,17 @@ fn without_underscores(src: &str) -> std::borrow::Cow<'_, str> {
 }
 
 impl ast::StdRealNumber {
+    /// The value of the number, if it has one. The lexer makes one token of digits and an
+    /// `e` also where no digit follows (`1e`, `1.5e+`), which is no number:
+    /// "unsigned_number [ . unsigned_number ] exp [ sign ] unsigned_number" (Verilog-AMS
+    /// 2023, Syntax 2-2). It is an error of the syntax.
+    pub fn checked_value(&self) -> Option<f64> {
+        without_underscores(self.syntax.text()).parse().ok()
+    }
+
+    /// The value of the number, 0 for one that has none.
     pub fn value(&self) -> f64 {
-        let src = without_underscores(self.syntax.text());
-        src.parse().unwrap()
+        self.checked_value().unwrap_or(0.0)
     }
 }
 
@@ -493,9 +501,16 @@ impl ast::IntNumber {
 }
 
 impl ast::StrLit {
+    /// The characters between the quotes. A string that the file ends in has no closing
+    /// quote (the lexer reports it): its value is all that follows the opening one. A
+    /// quote at its end is an escaped one, behind an odd number of backslashes.
     pub fn value(&self) -> &str {
-        let src = self.syntax.text();
-        &src[1..src.len() - 1]
+        let src = &self.syntax.text()[1..];
+        let escaped = |val: &str| (val.len() - val.trim_end_matches('\\').len()) % 2 == 1;
+        match src.strip_suffix('"') {
+            Some(val) if !escaped(val) => val,
+            _ => src,
+        }
     }
     pub fn unescaped_value(&self) -> String {
         unescape(self.value())

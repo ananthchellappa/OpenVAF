@@ -1,0 +1,6 @@
+error: the exponent of a real number has no digits
+  --> /literal_real_exponent_no_digits.va:3:12
+  |
+3 | analog x = 1e;
+  |            ^^ real number
+

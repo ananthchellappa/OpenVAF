@@ -1,0 +1,21 @@
+error: unexpected EOF, expected "
+  --> /literal_string_lone_quote.va:2:22
+  |
+2 | parameter string s = "
+  |                      ^ expected "
+
+error: unexpected token EOF; expected ',' or ';'
+  --> /literal_string_lone_quote.va:2:23
+  |
+2 | parameter string s = "
+  |                       ^
+  |                       
+  |                       expected ',' or ';'
+  |                       unexpected token
+
+error: unexpected token EOF; expected 'endmodule'
+  --> /literal_string_lone_quote.va:2:23
+  |
+2 | parameter string s = "
+  |                       ^ expected 'endmodule'
+

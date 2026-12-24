@@ -98,6 +98,10 @@ pub enum SyntaxError {
     IllegalInfToken {
         range: TextRange,
     },
+    /// A real number whose exponent has no digit (`1e`, `1.5e+`)
+    RealExponent {
+        range: TextRange,
+    },
     UnitsExpectedStringLiteral {
         range: TextRange,
     },
@@ -176,6 +180,7 @@ impl_display! {
         NestedAttribute{..} => "attribute instances cannot be nested";
         BasedNumber{problem, ..} => "{}", problem;
         IllegalInfToken{..} => "unexpected token 'inf'; expected an expression";
+        RealExponent{..} => "the exponent of a real number has no digits";
         UnitsExpectedStringLiteral{..} => "'units' attribute must be a string literal";
         IllegalDisciplineAttrIdent{..} => "illegal discipline attribute identifier!";
         IllegalNatureIdent{..} => "illegal nature identifier";

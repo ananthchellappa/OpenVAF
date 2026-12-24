@@ -1,0 +1,15 @@
+// A real number whose exponent has no digit is an error at the number, with a sign
+// behind the `e` and without. A number whose exponent has a digit stays as it is.
+module literal_real_exponent_forms;
+    real x;
+    analog begin
+        x = 1e-; // error: the exponent of a real number has no digits
+        x = 1.5e+; // error: the exponent of a real number has no digits
+        x = 1E; // error: the exponent of a real number has no digits
+        x = 1e_; // error: the exponent of a real number has no digits
+        x = 1e3;
+        x = 1E-3;
+        x = 1.5e+3;
+        x = 2.5k;
+    end
+endmodule
