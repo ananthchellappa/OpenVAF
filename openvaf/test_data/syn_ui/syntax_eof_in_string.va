@@ -1,0 +1,3 @@
+module m;
+parameter string s = "abc;
+endmodule

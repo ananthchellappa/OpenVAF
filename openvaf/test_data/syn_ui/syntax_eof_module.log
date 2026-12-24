@@ -1,0 +1,21 @@
+error: unexpected token EOF; expected identifier
+  --> /syntax_eof_module.va:1:7
+  |
+1 | module
+  |       ^ expected identifier
+
+error: unexpected token EOF; expected ';'
+  --> /syntax_eof_module.va:1:7
+  |
+1 | module
+  |       ^
+  |       
+  |       expected ';'
+  |       unexpected token
+
+error: unexpected token EOF; expected 'endmodule'
+  --> /syntax_eof_module.va:1:7
+  |
+1 | module
+  |       ^ expected 'endmodule'
+

@@ -77,6 +77,9 @@ impl<T> Parse<T> {
             })
             .ok()
             .map(|i| self.ctx_map[i])
+            // The ranges are half open: the end of the text, where the error of a file
+            // that ends too early stands, belongs to the last one.
+            .or_else(|| self.ctx_map.last().copied().filter(|it| it.0.end() == global_pos))
             .expect("No range in the sourcemap covers the requested position")
     }
     pub fn ctx(&self, global_pos: TextSize) -> (SourceContext, TextSize) {

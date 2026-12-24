@@ -1,0 +1,24 @@
+error: unexpected EOF, expected "
+  --> /syntax_eof_in_string.va:2:22
+  |  
+2 |   parameter string s = "abc;
+  | /----------------------^
+3 | | endmodule
+4 | | 
+  | \^ expected "
+
+error: unexpected token EOF; expected ',' or ';'
+  --> /syntax_eof_in_string.va:4:1
+  |
+4 | 
+  | ^
+  | 
+  | expected ',' or ';'
+  | unexpected token
+
+error: unexpected token EOF; expected 'endmodule'
+  --> /syntax_eof_in_string.va:4:1
+  |
+4 | 
+  | ^ expected 'endmodule'
+

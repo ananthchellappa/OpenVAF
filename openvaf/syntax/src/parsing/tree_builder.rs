@@ -132,9 +132,12 @@ impl<'a> SyntaxTreeBuilder<'a> {
             let error = SyntaxError::UnexpectedToken {
                 expected,
                 found,
+                // The mark has the length of the last blank of the file. Where no blank is
+                // left behind `text_pos` (the file ends with a token, or a node that was
+                // started took the blanks) it is empty.
                 span: TextRange::at(
                     self.text_pos,
-                    self.tokens.last().map_or_else(|| TextSize::from(0), |t| t.span.range.len()),
+                    leading_trivia.last().map_or_else(|| TextSize::from(0), |t| t.span.range.len()),
                 ),
                 expected_at,
                 missing_delimiter,

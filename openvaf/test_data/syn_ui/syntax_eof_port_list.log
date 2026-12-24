@@ -1,0 +1,33 @@
+error: unexpected token EOF; expected ',' or ')'
+  --> /syntax_eof_port_list.va:1:14
+  |
+1 | module m(a, b
+  |              ^
+  |              
+  |              expected ',' or ')'
+  |              unexpected token
+
+error: unexpected token EOF; expected ')'
+  --> /syntax_eof_port_list.va:1:14
+  |
+1 | module m(a, b
+  |              ^
+  |              
+  |              expected ')'
+  |              unexpected token
+
+error: unexpected token EOF; expected ';'
+  --> /syntax_eof_port_list.va:1:14
+  |
+1 | module m(a, b
+  |              ^
+  |              
+  |              expected ';'
+  |              unexpected token
+
+error: unexpected token EOF; expected 'endmodule'
+  --> /syntax_eof_port_list.va:1:14
+  |
+1 | module m(a, b
+  |              ^ expected 'endmodule'
+
