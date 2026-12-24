@@ -18,20 +18,19 @@ pub(super) const STMT_TS: TokenSet = TokenSet::new(&[
 ]);
 pub(super) const STMT_RECOVER: TokenSet = TokenSet::new(&[EOF, ENDMODULE_KW, T![;]]);
 
-pub(super) const STMT_ATTR_RECOVER: TokenSet =
-    TokenSet::new(&[
-        IF_KW,
-        WHILE_KW,
-        REPEAT_KW,
-        BREAK_KW,
-        CONTINUE_KW,
-        RETURN_KW,
-        FOR_KW,
-        CASE_KW,
-        BEGIN_KW,
-        T![;],
-    ])
-    .union(STMT_RECOVER);
+pub(super) const STMT_ATTR_RECOVER: TokenSet = TokenSet::new(&[
+    IF_KW,
+    WHILE_KW,
+    REPEAT_KW,
+    BREAK_KW,
+    CONTINUE_KW,
+    RETURN_KW,
+    FOR_KW,
+    CASE_KW,
+    BEGIN_KW,
+    T![;],
+])
+.union(STMT_RECOVER);
 
 pub(super) fn stmt_with_attrs(p: &mut Parser) {
     let m = p.start();
