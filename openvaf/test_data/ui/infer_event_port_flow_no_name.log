@@ -1,0 +1,6 @@
+error: unexpected token ')'; expected identifier
+  --> /infer_event_port_flow_no_name.va:2:11
+  |
+2 | analog @(<) ;
+  |           ^ expected identifier
+

@@ -1,0 +1,4 @@
+module m;
+event e;
+analog @(e or <) ;
+endmodule

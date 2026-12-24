@@ -1,0 +1,13 @@
+error: unexpected token ')'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+  --> /infer_port_flow_two_arguments_empty_parentheses.va:6:20
+  |
+6 | analog x = I(<a>, ());
+  |                    ^ unexpected_token
+
+error: invalid argument count: expected 1 arguments but found 2
+  --> /infer_port_flow_two_arguments_empty_parentheses.va:6:12
+  |
+6 | analog x = I(<a>, ());
+  |            ^^^^^^^^^^ expected 1 arguments
+

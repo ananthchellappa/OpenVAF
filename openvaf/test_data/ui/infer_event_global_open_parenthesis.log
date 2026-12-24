@@ -1,0 +1,7 @@
+error: unexpected token 'initial_step'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+  --> /infer_event_global_open_parenthesis.va:3:12
+  |
+3 | analog @( (initial_step) x = 1.0;
+  |            ^^^^^^^^^^^^ unexpected_token
+

@@ -1,0 +1,7 @@
+nature Amp
+  units = "A";
+  = ;
+  abstol = 1e-12;
+  idt_nature = Amp;
+endnature
+module m; endmodule

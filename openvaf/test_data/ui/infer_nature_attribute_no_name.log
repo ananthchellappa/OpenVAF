@@ -1,0 +1,19 @@
+error: unexpected token '='; expected identifier
+  --> /infer_nature_attribute_no_name.va:3:3
+  |
+3 |   = ;
+  |   ^ expected identifier
+
+error: base nature 'Amp' does not set 'access'
+  --> /infer_nature_attribute_no_name.va:1:1
+  |  
+1 | / nature Amp
+2 | |   units = "A";
+3 | |   = ;
+4 | |   abstol = 1e-12;
+5 | |   idt_nature = Amp;
+6 | | endnature
+  | \---------^ missing 'access'
+  |  
+  = info: a nature without parent must set units, access and abstol
+

@@ -1,0 +1,5 @@
+discipline d;
+  foo.bar = 1;
+  potential = Unknown;
+enddiscipline
+module m; endmodule

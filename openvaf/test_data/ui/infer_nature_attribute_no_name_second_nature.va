@@ -1,0 +1,13 @@
+nature Amp
+  units = "A";
+  = ;
+  access = I;
+  abstol = 1e-12;
+  idt_nature = Unknown;
+endnature
+nature Volt
+  units = "V";
+  access = V;
+  abstol = 1e-6;
+endnature
+module m; endmodule

@@ -1,0 +1,4 @@
+module m;
+real x;
+analog @( (initial_step) x = 1.0;
+endmodule

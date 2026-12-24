@@ -1,0 +1,24 @@
+error: illegal discipline attribute identifier!
+  --> /infer_discipline_attribute_skipped.va:2:3
+  |
+2 |   foo.bar = 1;
+  |   ^^^^^^^ illegal attribute path
+  |
+  = help: expected one of the following
+  = an identifier: abstol
+  = an identifier precceded by potential or flow: potential.abstol
+
+error: unexpected token '='
+  --> /infer_discipline_attribute_skipped.va:3:13
+  |
+3 |   potential = Unknown;
+  |             ^ unexpected '='
+  |
+  = the '=' token is not required here; simply remove it
+
+error: 'Unknown' was not found in the current scope
+  --> /infer_discipline_attribute_skipped.va:3:3
+  |
+3 |   potential = Unknown;
+  |   ^^^^^^^^^^^^^^^^^^^^ not found
+

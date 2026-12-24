@@ -221,15 +221,21 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                         })
                         .collect();
 
-                    let (file, ranges) = to_unified_span_list(self.sm, &mut spans);
-                    let labels = zip(ranges, &*err.type_mismatches)
-                        .map(|(range, ty_err)| Label {
-                            style: LabelStyle::Primary,
-                            file_id: file,
-                            range: range.into(),
-                            message: ty_err.to_string(),
-                        })
-                        .collect();
+                    // No argument has a type that is wrong where the arguments fit only
+                    // signatures of another length: there is none to mark
+                    let labels = if spans.is_empty() {
+                        Vec::new()
+                    } else {
+                        let (file, ranges) = to_unified_span_list(self.sm, &mut spans);
+                        zip(ranges, &*err.type_mismatches)
+                            .map(|(range, ty_err)| Label {
+                                style: LabelStyle::Primary,
+                                file_id: file,
+                                range: range.into(),
+                                message: ty_err.to_string(),
+                            })
+                            .collect()
+                    };
 
                     let mut notes = vec![format!(
                         "help: found ({})",

@@ -1,0 +1,31 @@
+error: unexpected token identifier; expected ',' or ';'
+  --> /infer_port_flow_two_arguments.va:6:12
+  |
+6 | electrical b;
+  |           -^ unexpected token
+  |           | 
+  |           expected ',' or ';'
+
+error: no discipline for net 'b'
+  --> /infer_port_flow_two_arguments.va:2:15
+  |
+2 | module bus(t, b);
+  |               ^ 'b' is missing a discipline
+  |
+  = info: disciplineless nets are digital and therefore not supported in Verilog-A
+  = help: add a discipline with 'electrical b'
+
+error: 'b' requires a bit-select [i]
+  --> /infer_port_flow_two_arguments.va:8:22
+  |
+8 | analog x = I(<t[1]>, b);
+  |                      ^ bus/array referenced without a bit-select
+  |
+  = help: use `b[i]` to select a single element
+
+error: invalid argument count: expected 1 arguments but found 2
+  --> /infer_port_flow_two_arguments.va:8:12
+  |
+8 | analog x = I(<t[1]>, b);
+  |            ^^^^^^^^^^^^ expected 1 arguments
+

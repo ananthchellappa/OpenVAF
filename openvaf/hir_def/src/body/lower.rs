@@ -466,7 +466,13 @@ impl LowerCtx<'_> {
             if let ast::Expr::PathExpr(name) = expr {
                 return self.collect_event_name(name).map(|name| Event::Named { name });
             }
-            return Some(Event::Unsupported { expr: self.collect_expr(expr) });
+            // An expression that is missing (`@(<)`, `@(())`) was reported where it is
+            // missing. It has no place in the text, and it is no event.
+            let expr = self.collect_expr(expr);
+            if self.source_map.expr_map_back[expr].is_none() {
+                return None;
+            }
+            return Some(Event::Unsupported { expr });
         };
 
         let phases = event.sim_phases().map(|lit| lit.unescaped_value()).collect();

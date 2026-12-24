@@ -1,0 +1,12 @@
+error: unexpected token '='; expected identifier
+  --> /infer_nature_attribute_no_name_second_nature.va:3:3
+  |
+3 |   = ;
+  |   ^ expected identifier
+
+error: 'Unknown' was not found in the current scope
+  --> /infer_nature_attribute_no_name_second_nature.va:6:3
+  |
+6 |   idt_nature = Unknown;
+  |   ^^^^^^^^^^^^^^^^^^^^^ not found
+

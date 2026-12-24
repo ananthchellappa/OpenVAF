@@ -1,0 +1,7 @@
+`include "disciplines.vams"
+module m(a, b);
+inout a, b;
+electrical a, b;
+real x;
+analog x = I(<a>, ());
+endmodule

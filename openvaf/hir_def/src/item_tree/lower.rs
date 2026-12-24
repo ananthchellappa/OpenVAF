@@ -118,7 +118,10 @@ impl Ctx {
         let mut flow = None;
         let mut domain = None;
         let attr_start = self.tree.data.discipline_attrs.next_key();
-        for (id, attr) in decl.discipline_attrs().enumerate() {
+        // The id of an attribute is its place among those of the discipline in the item
+        // tree, which leaves out an attribute that has no name of an attribute.
+        let mut id = 0usize;
+        for attr in decl.discipline_attrs() {
             if let Some(name) = attr.name() {
                 let kind = if let Some(qual) = name.qualifier() {
                     let qual = qual.segment_token();
@@ -187,6 +190,7 @@ impl Ctx {
                         value: evaluated,
                         nature,
                     });
+                    id += 1;
                 }
             }
         }
@@ -246,7 +250,10 @@ impl Ctx {
         let mut units = None;
         let mut abstol = None;
 
-        for (id, attr) in decl.nature_attrs().enumerate() {
+        // The id of an attribute is its place among those of the nature in the item tree,
+        // which leaves out an attribute without a name.
+        let mut id = 0usize;
+        for attr in decl.nature_attrs() {
             if let Some(name) = attr.name().map(|name| name.as_name()) {
                 use kw::raw as kw;
 
@@ -299,6 +306,7 @@ impl Ctx {
                 };
 
                 self.tree.data.nature_attrs.push(NatureAttr { name, ast_id, value: evaluated });
+                id += 1;
             }
         }
 

@@ -1,0 +1,7 @@
+error: unexpected token ')'; expected '(', ''{', '{', system function identifier, identifier, 
+literal, '~', '!', '+' or '-'
+  --> /infer_event_empty_parentheses.va:3:11
+  |
+3 | analog @(()) x = 1.0;
+  |           ^ unexpected_token
+

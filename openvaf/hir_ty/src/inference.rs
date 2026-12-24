@@ -724,6 +724,9 @@ impl Ctx<'_> {
     ) {
         let (lhs, rhs) = match self.body.exprs[val] {
             Expr::BinaryOp { lhs, rhs, op: Some(BinaryOp::EqualityTest) } => (lhs, rhs),
+            // an expression that is missing was reported where it is missing (`V(a) : ;` and
+            // `V(a) : ();` by the parser)
+            Expr::Missing => return,
             _ => {
                 self.result
                     .diagnostics
@@ -2526,6 +2529,11 @@ impl Ctx<'_> {
                 } else {
                     mem::swap(&mut new_candidates, &mut candidates)
                 }
+            } else if candidates.iter().all(|sig| signatures[*sig].args.len() <= i) {
+                // an argument without a type (`I(<a>, $root)`: it was reported where it
+                // stands) is an argument too many as well
+                too_many = candidates.iter().map(|sig| signatures[*sig].args.len()).max();
+                break;
             } else {
                 valid_args = false;
             }

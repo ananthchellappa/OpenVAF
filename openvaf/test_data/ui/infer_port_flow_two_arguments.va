@@ -1,0 +1,9 @@
+`include "disciplines.vams"
+module bus(t, b);
+inout [0:2] t;
+inout b;
+electrical [0:2] t,
+electrical b;
+real x;
+analog x = I(<t[1]>, b);
+endmodule

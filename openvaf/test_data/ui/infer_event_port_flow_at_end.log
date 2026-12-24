@@ -1,0 +1,38 @@
+error: unexpected token EOF; expected identifier
+  --> /infer_event_port_flow_at_end.va:2:11
+  |
+2 | analog @(<
+  |           ^ expected identifier
+
+error: unexpected token EOF; expected '>'
+  --> /infer_event_port_flow_at_end.va:2:11
+  |
+2 | analog @(<
+  |           ^ expected '>'
+
+error: unexpected token EOF; expected ')'
+  --> /infer_event_port_flow_at_end.va:2:11
+  |
+2 | analog @(<
+  |           ^
+  |           
+  |           expected ')'
+  |           unexpected token
+
+error: unexpected token EOF; expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
+  --> /infer_event_port_flow_at_end.va:2:11
+  |
+2 | analog @(<
+  |           ^
+  |           
+  |           expected ';', '@', 'begin', 'case', 'for', 
+'if', 'while', 'repeat', 'break', 'continue', 'return', identifier or system function identifier
+  |           unexpected token
+
+error: unexpected token EOF; expected 'endmodule'
+  --> /infer_event_port_flow_at_end.va:2:11
+  |
+2 | analog @(<
+  |           ^ expected 'endmodule'
+

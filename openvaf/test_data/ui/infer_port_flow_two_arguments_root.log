@@ -1,0 +1,15 @@
+error: $root is only allowed as a prefix
+  --> /infer_port_flow_two_arguments_root.va:6:19
+  |
+6 | analog x = I(<a>, $root);
+  |                   ^^^^^
+  |                   |   |
+  |                   |   .<identifier> might be missing here
+  |                   '$root' must be a prefix
+
+error: invalid argument count: expected 1 arguments but found 2
+  --> /infer_port_flow_two_arguments_root.va:6:12
+  |
+6 | analog x = I(<a>, $root);
+  |            ^^^^^^^^^^^^^ expected 1 arguments
+
