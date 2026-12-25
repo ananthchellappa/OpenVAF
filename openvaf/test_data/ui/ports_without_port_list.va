@@ -1,0 +1,57 @@
+// A module without a list of ports declares no port in its body: of the two forms of a
+// module (Verilog-AMS 2023, Syntax 2-5), "list_of_ports ; { module_item }" has port
+// declarations among its items, "[ list_of_port_declarations ] ; { non_port_module_item }"
+// has none.
+`include "disciplines.vams"
+
+// a list of ports, and the declarations in the body
+module v1(a, b);
+    inout a, b;
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+// the declarations in the list
+module v2(inout a, b);
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+// no list and no port
+module v3;
+    electrical a, b;
+    real x;
+    analog function real f;
+        input u;
+        real u;
+        f = u;
+    endfunction
+    analog begin
+        x = f(1.0);
+        I(a, b) <+ V(a, b) - x;
+    end
+endmodule
+
+// no list, and ports in the body
+module r1;
+    inout a; // error: port 'a' was not declared in the module head
+    output b; // error: port 'b' was not declared in the module head
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule
+
+module r2;
+    inout electrical a; // error: port 'a' was not declared in the module head
+    electrical b;
+    real x;
+    input [1:0] c; // error: port 'c' was not declared in the module head
+    electrical [1:0] c;
+    analog I(a, b) <+ V(c[0], c[1]);
+endmodule
+
+// an empty list: as before
+module r3();
+    inout a; // error: port 'a' was not declared in the module head
+    electrical a, b;
+    analog I(a, b) <+ V(a, b);
+endmodule

@@ -141,16 +141,30 @@ fn validate_net_type_token(node: SyntaxNode, errors: &mut Vec<SyntaxError>) {
 }
 
 fn validate_module(module: ast::ModuleDecl, errors: &mut Vec<SyntaxError>) {
-    let ports = if let Some(ports) = module.module_ports() { ports } else { return };
-    match validate_module_ports(&ports, errors) {
+    // A module without a list of ports (`module m;`) has no port, like one with an empty
+    // list (`module m();`): of the two forms of a module (Verilog-AMS 2023, Syntax 2-5),
+    // "list_of_ports ; { module_item }" has port declarations among its items and
+    // "[ list_of_port_declarations ] ; { non_port_module_item }" has none. A port that the
+    // body declares is reported in both, for the first one at the name of the module.
+    // Such a head is `module m;`: where something else follows the name, the parser has
+    // reported the head, and the ports of the body are not looked at.
+    let semicolon = |name: &Name| {
+        let mut next = name.syntax().siblings_with_tokens(Direction::Next).skip(1);
+        next.find(|it| !it.kind().is_trivia()).map_or(false, |it| it.kind() == T![;])
+    };
+    let (head, ports) = match (module.module_ports(), module.name()) {
+        (Some(ports), _) => (ports.syntax().text_range(), validate_module_ports(&ports, errors)),
+        (None, Some(name)) if semicolon(&name) => {
+            (name.syntax().text_range(), Some((false, Vec::new())))
+        }
+        (None, _) => return,
+    };
+    match ports {
         Some((true, _)) => {
             let body_ports: Vec<_> =
                 module.body_ports().map(|port| port.syntax().text_range()).collect();
             if !body_ports.is_empty() {
-                errors.push(SyntaxError::IllegalBodyPorts {
-                    head: ports.syntax().text_range(),
-                    body_ports,
-                })
+                errors.push(SyntaxError::IllegalBodyPorts { head, body_ports })
             }
         }
         Some((false, names)) => {
@@ -160,7 +174,7 @@ fn validate_module(module: ast::ModuleDecl, errors: &mut Vec<SyntaxError>) {
                         if names.binary_search_by(|locs| locs[0].text().cmp(&name.text())).is_err()
                         {
                             errors.push(SyntaxError::PortNotDeclaredInModule {
-                                head: ports.syntax().text_range(),
+                                head,
                                 pos: name.syntax().text_range(),
                                 name: name.text().to_owned(),
                             })

@@ -1,0 +1,42 @@
+error: port 'a' was not declared in the module head
+   --> /ports_without_port_list.va:37:11
+   |
+36 | module r1;
+   |        -- help: add a here
+37 |     inout a; // error: port 'a' was not declared in the module head
+   |           ^ port not declared in module head
+
+error: port 'b' was not declared in the module head
+   --> /ports_without_port_list.va:38:12
+   |
+36 | module r1;
+   |        -- help: add b here
+37 |     inout a; // error: port 'a' was not declared in the module head
+38 |     output b; // error: port 'b' was not declared in the module head
+   |            ^ port not declared in module head
+
+error: port 'a' was not declared in the module head
+   --> /ports_without_port_list.va:44:22
+   |
+43 | module r2;
+   |        -- help: add a here
+44 |     inout electrical a; // error: port 'a' was not declared in the module head
+   |                      ^ port not declared in module head
+
+error: port 'c' was not declared in the module head
+   --> /ports_without_port_list.va:47:17
+   |
+43 | module r2;
+   |        -- help: add c here
+   .
+47 |     input [1:0] c; // error: port 'c' was not declared in the module head
+   |                 ^ port not declared in module head
+
+error: port 'a' was not declared in the module head
+   --> /ports_without_port_list.va:54:11
+   |
+53 | module r3();
+   |          -- help: add a here
+54 |     inout a; // error: port 'a' was not declared in the module head
+   |           ^ port not declared in module head
+
