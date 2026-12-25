@@ -759,3 +759,51 @@ pub fn unknowns() -> Result<()> {
     );
     Ok(())
 }
+
+/// The first argument is an integer: a constant, a parameter, a variable, a comparison. It
+/// is an analog expression like any other (Syntax 4-3), and "If the expression does not
+/// depend explicitly on the unknown, then ddx() returns zero (0)."
+pub fn integer_arguments() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    let cases: Vec<(&str, Value)> = vec![
+        ("y = 5.0 + ddx(1, V(a));", Box::new(|_, _, _| 5.0)),
+        ("y = 5.0 + ddx((1), V(a));", Box::new(|_, _, _| 5.0)),
+        ("y = 5.0 + ddx(-1, V(a));", Box::new(|_, _, _| 5.0)),
+        ("y = 5.0 + ddx(1 + 2, V(a));", Box::new(|_, _, _| 5.0)),
+        // an integer parameter, and functions of it
+        ("y = 5.0 + ddx(n, V(a));", Box::new(|_, _, _| 5.0)),
+        ("y = 5.0 + ddx(abs(n), V(a));", Box::new(|_, _, _| 5.0)),
+        ("y = 5.0 + ddx(n > 1 ? 1 : 2, V(a));", Box::new(|_, _, _| 5.0)),
+        // a comparison of the unknown has the values 0 and 1: no slope
+        ("y = 5.0 + ddx(V(a) > 0, V(a));", Box::new(|_, _, _| 5.0)),
+        // an integer variable that holds a constant
+        ("i = 3; y = 5.0 + ddx(i, V(a));", Box::new(|_, _, _| 5.0)),
+        // an integer variable that holds the potential, rounded: it changes in steps and
+        // has no slope, as a real number or not
+        ("i = V(a); y = ddx(i, V(a));", Box::new(|_, _, _| 0.0)),
+        ("i = V(a); y = ddx(i * 1.0, V(a));", Box::new(|_, _, _| 0.0)),
+        // by the temperature, and the derivative of the derivative
+        ("y = 5.0 + ddx(1, $temperature);", Box::new(|_, _, _| 5.0)),
+        ("y = 5.0 + ddx(ddx(1, V(a)), V(a));", Box::new(|_, _, _| 5.0)),
+        // an integer as a factor of the unknown, which is a real number, was computed
+        // before: these stay what they were
+        ("y = ddx(n * V(a), V(a));", Box::new(|_, _, _| 2.0)),
+        ("i = 3; x = i * V(a) * V(a); y = ddx(x, V(a));", Box::new(|a, _, _| (3.0 * a * a).d[A])),
+    ];
+    let mut differences = differences("integers", &DX, &cases, 1e-12)?;
+
+    // by the flow of a branch: `a` is the flow here
+    let cases: Vec<(&str, Value)> = vec![("y = 5.0 + ddx(1, I(a, c));", Box::new(|_, _, _| 5.0))];
+    differences.extend(self::differences("integers_unnamed", &UNNAMED, &cases, 1e-12)?);
+
+    assert!(
+        differences.is_empty(),
+        "{} differences:\n{}",
+        differences.len(),
+        differences.join("\n")
+    );
+    Ok(())
+}

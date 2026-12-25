@@ -2842,6 +2842,7 @@ harness! {
         Test::new("ddx_statements", &ddx::statements),
         Test::new("ddx_higher_orders", &ddx::higher_orders),
         Test::new("ddx_unknowns", &ddx::unknowns),
+        Test::new("ddx_integer_arguments", &ddx::integer_arguments),
         Test::new("branch_direction_unnamed", &branch_direction::unnamed),
         Test::new("jumps_loops", &jumps::loops),
         Test::new("jumps_heads", &jumps::heads),

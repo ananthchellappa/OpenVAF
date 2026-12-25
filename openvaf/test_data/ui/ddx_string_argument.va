@@ -1,0 +1,9 @@
+`include "disciplines.va"
+module m(a, c);
+    inout a, c;
+    electrical a, c;
+    real x;
+    analog begin
+        x = ddx("s", V(a)); // error: type mismatch: expected real value but found string literal
+    end
+endmodule

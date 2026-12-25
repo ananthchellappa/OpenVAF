@@ -1,0 +1,6 @@
+error: type mismatch: expected real value but found string literal
+  --> /ddx_string_argument.va:7:17
+  |
+7 |         x = ddx("s", V(a)); // error: type mismatch: expected real value but found string literal
+  |                 ^^^ expected real value
+

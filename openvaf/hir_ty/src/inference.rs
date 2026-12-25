@@ -1850,8 +1850,10 @@ impl Ctx<'_> {
     }
 
     fn infere_ddx(&mut self, stmt: StmtId, expr: ExprId, val: ExprId, unknown: ExprId) {
+        // the first argument is the value that is a real number: an integer is cast there,
+        // and a mismatch is marked there (the call itself is a real number already)
         if let Some(ty) = self.infere_expr(stmt, val) {
-            self.expect::<false>(expr, None, ty, Cow::Borrowed(&[TyRequirement::Val(Type::Real)]));
+            self.expect::<false>(val, None, ty, Cow::Borrowed(&[TyRequirement::Val(Type::Real)]));
         }
 
         let ty = self.infere_expr(stmt, unknown);
