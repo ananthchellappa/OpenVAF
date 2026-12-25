@@ -1,0 +1,90 @@
+error: unexpected token 'module'; expected '*)'
+  --> /parser_attribute_not_closed.va:6:1
+  |
+6 | module open_before_module;
+  | ^^^^^^ expected '*)'
+
+error: unexpected token 'module'; expected '*)'
+   --> /parser_attribute_not_closed.va:10:1
+   |
+10 | module open_comma_before_module;
+   | ^^^^^^ expected '*)'
+
+error: unexpected token 'nature'; expected '*)'
+   --> /parser_attribute_not_closed.va:14:1
+   |
+14 | nature Open_before_nature;
+   | ^^^^^^ expected '*)'
+
+error: unexpected token 'discipline'; expected '*)'
+   --> /parser_attribute_not_closed.va:20:1
+   |
+20 | discipline open_before_discipline;
+   | ^^^^^^^^^^ expected '*)'
+
+error: unexpected token 'inout'; expected '*)'
+   --> /parser_attribute_not_closed.va:26:5
+   |
+26 |     inout a, b;
+   |     ^^^^^ expected '*)'
+
+error: unexpected token 'parameter'; expected '*)'
+   --> /parser_attribute_not_closed.va:28:5
+   |
+28 |     parameter real p = 1.0;
+   |     ^^^^^^^^^ expected '*)'
+
+error: unexpected token 'real'; expected '*)'
+   --> /parser_attribute_not_closed.va:30:5
+   |
+30 |     real x;
+   |     ^^^^ expected '*)'
+
+error: unexpected token 'analog'; expected '*)'
+   --> /parser_attribute_not_closed.va:32:5
+   |
+32 |     analog function real f;
+   |     ^^^^^^ expected '*)'
+
+error: unexpected token 'input'; expected '*)'
+   --> /parser_attribute_not_closed.va:34:9
+   |
+34 |         input u;
+   |         ^^^^^ expected '*)'
+
+error: unexpected token 'real'; expected '*)'
+   --> /parser_attribute_not_closed.va:36:9
+   |
+36 |         real u;
+   |         ^^^^ expected '*)'
+
+error: unexpected token 'analog'; expected '*)'
+   --> /parser_attribute_not_closed.va:40:5
+   |
+40 |     analog x = p;
+   |     ^^^^^^ expected '*)'
+
+error: unexpected token 'if'; expected '*)'
+   --> /parser_attribute_not_closed.va:43:9
+   |
+43 |         if (p > 0)
+   |         ^^ expected '*)'
+
+error: unexpected token 'begin'; expected '*)'
+   --> /parser_attribute_not_closed.va:46:9
+   |
+46 |         begin
+   |         ^^^^^ expected '*)'
+
+error: unexpected token 'real'; expected '*)'
+   --> /parser_attribute_not_closed.va:51:13
+   |
+51 |             real y;
+   |             ^^^^ expected '*)'
+
+error: unexpected token ';'; expected '*)'
+   --> /parser_attribute_not_closed.va:55:9
+   |
+55 |         ;
+   |         ^ expected '*)'
+

@@ -1,0 +1,19 @@
+// "aliasparam_declaration ::= aliasparam  parameter_identifier = parameter_identifier ;"
+// (Verilog-AMS 2023, Syntax 3-2) and "module_instance { , module_instance } ;" (A.4.1):
+// the semicolon is a part of both. Before, they were taken without it.
+module leaf(a, b);
+    inout a, b;
+    electrical a, b;
+endmodule
+module m(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter real p = 1.0;
+    aliasparam al = p
+    real x;
+    leaf x1(a, b)
+    real y;
+    leaf #(.q(1.0)) x2(a, b), x3(a, b)
+    real z;
+    aliasparam am = p
+endmodule

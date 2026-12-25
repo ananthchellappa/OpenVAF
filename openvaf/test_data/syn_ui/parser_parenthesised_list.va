@@ -1,0 +1,17 @@
+// One expression stands in parentheses: "( analog_expression )" and
+// "( constant_mintypmax_expression )" (Verilog-AMS 2023, A.8.4). A list of expressions
+// there is an error. Before, the first one was taken and the others were dropped, also
+// one that names nothing.
+module m;
+    parameter real p = (1.5, 2.5);
+    real x;
+    analog begin
+        x = (1.5, 2.5);
+        x = (1.5, );
+        x = 0.25 + (1.5, 2.5, nothing) * 2.0;
+        if ((0, 1))
+            x = 1.0;
+        x = pow((2.0, 3.0), 2.0);
+        x = (1 2);
+    end
+endmodule

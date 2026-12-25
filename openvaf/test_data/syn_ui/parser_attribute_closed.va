@@ -1,0 +1,18 @@
+// Attribute instances that are closed, where the parser has taken them and takes them on.
+// Among them are forms that Syntax 2-4 of Verilog-AMS 2023 does not have and that are
+// left as they were: no attr_spec, a comma in front of "*)", in front of aliasparam.
+(* a *)
+module closed(a, b);
+    (* a = 1, b *) inout a, b;
+    (* *) electrical a, b;
+    (* a = 1, *) parameter real p = 1.0;
+    (* k = 1 *) aliasparam al = p;
+    (* desc = "x" *) real x;
+    (* a *) analog begin
+        (* a *) x = p;
+        (* a *) if (x > 0) (* b *) x = -x;
+        (* a *) ;
+        x = x + (* a *) 1.0;
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

@@ -1,0 +1,32 @@
+error: unexpected token 'real'; expected ';'
+   --> /parser_missing_semicolon.va:13:5
+   |
+12 |     aliasparam al = p
+   |                      - expected ';'
+13 |     real x;
+   |     ^^^^ unexpected token
+
+error: unexpected token 'real'; expected ';'
+   --> /parser_missing_semicolon.va:15:5
+   |
+14 |     leaf x1(a, b)
+   |                  - expected ';'
+15 |     real y;
+   |     ^^^^ unexpected token
+
+error: unexpected token 'real'; expected ';'
+   --> /parser_missing_semicolon.va:17:5
+   |
+16 |     leaf #(.q(1.0)) x2(a, b), x3(a, b)
+   |                                       - expected ';'
+17 |     real z;
+   |     ^^^^ unexpected token
+
+error: unexpected token 'endmodule'; expected ';'
+   --> /parser_missing_semicolon.va:19:1
+   |
+18 |     aliasparam am = p
+   |                      - expected ';'
+19 | endmodule
+   | ^^^^^^^^^ unexpected token
+

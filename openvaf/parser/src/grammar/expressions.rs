@@ -221,24 +221,18 @@ fn paren_expr(p: &mut Parser) -> CompletedMarker {
     let m = p.start();
     p.bump(T!['(']);
 
-    let mut empty = true;
-    while !p.at(EOF) && !p.at(T![')']) {
-        empty = false;
-        // test tuple_attrs
-        // const A: (i64, i64) = (1, #[cfg(test)] 2);
-        if expr(p).is_none() {
-            break;
-        }
-
-        if !p.at(T![')']) {
-            p.expect(T![,]);
-        }
-    }
-    // an expression stands between the parentheses: `()` has none
-    if empty && p.at(T![')']) {
+    if p.at(T![')']) {
+        // an expression stands between the parentheses: `()` has none
         p.error(p.unexpected_tokens_msg(EXPR_EXPECTED.to_owned()));
+    } else if !p.at(EOF) {
+        expr(p);
     }
-    p.expect(T![')']);
+    // "( analog_expression )" (Verilog-AMS 2023, A.8.4): one expression, and no list of
+    // them. What stands between it and the parenthesis that closes is passed over.
+    if !p.expect(T![')']) {
+        p.skip_to_closing_paren(EXPR_RECOVERY_SET);
+        p.eat(T![')']);
+    }
     m.complete(p, PAREN_EXPR)
 }
 

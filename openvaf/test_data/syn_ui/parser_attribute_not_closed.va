@@ -1,0 +1,57 @@
+// An attribute instance that is opened with "(*" and not closed with "*)" is an error at
+// the token that follows: "attribute_instance ::= (* attr_spec { , attr_spec } *)"
+// (Verilog-AMS 2023, Syntax 2-4). Before, the parser took the "(*" for an attribute
+// instance, and the text compiled as it does without it.
+(*
+module open_before_module;
+endmodule
+
+(* a = 1,
+module open_comma_before_module;
+endmodule
+
+(*
+nature Open_before_nature;
+    units = "V";
+    access = Vopen;
+endnature
+
+(*
+discipline open_before_discipline;
+    potential Open_before_nature;
+enddiscipline
+
+module open_in_module(a, b);
+    (*
+    inout a, b;
+    (*
+    parameter real p = 1.0;
+    (*
+    real x;
+    (*
+    analog function real f;
+        (*
+        input u;
+        (*
+        real u;
+        f = u;
+    endfunction
+    (*
+    analog x = p;
+    analog begin
+        (*
+        if (p > 0)
+            x = p;
+        (*
+        begin
+            x = 2.0 * x;
+        end
+        begin : blk
+            (*
+            real y;
+            y = f(x);
+        end
+        (*
+        ;
+    end
+endmodule

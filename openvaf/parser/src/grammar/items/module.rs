@@ -93,7 +93,9 @@ pub(super) fn alias_parameter_decl(p: &mut Parser, m: Marker) {
         let err = p.unexpected_token_msg(IDENT);
         p.err_recover(err, MODULE_ITEM_OR_ATTR_RECOVERY.union(TokenSet::unique(T![;])));
     }
-    p.eat(T![;]);
+    // "aliasparam_declaration ::= aliasparam  parameter_identifier = parameter_identifier ;"
+    // (Verilog-AMS 2023, Syntax 3-2)
+    p.expect(T![;]);
     m.complete(p, ALIAS_PARAM);
 }
 
@@ -371,7 +373,8 @@ fn instantiation(p: &mut Parser, m: Marker) {
     while p.eat(T![,]) {
         instance_unit(p);
     }
-    p.eat(T![;]);
+    // "module_instance { , module_instance } ;" (Verilog-AMS 2023, A.4.1)
+    p.expect(T![;]);
     m.complete(p, INSTANTIATION);
 }
 

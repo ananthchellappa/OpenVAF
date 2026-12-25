@@ -29,7 +29,9 @@ fn attr_list(p: &mut Parser, recovery: TokenSet) {
         }
     }
 
-    p.eat(T!["*)"]);
+    // "attribute_instance ::= (* attr_spec { , attr_spec } *)" (Verilog-AMS 2023, Syntax
+    // 2-4): an instance that is not closed is an error at the token that follows it
+    p.expect(T!["*)"]);
     m.complete(p, ATTR_LIST);
 }
 

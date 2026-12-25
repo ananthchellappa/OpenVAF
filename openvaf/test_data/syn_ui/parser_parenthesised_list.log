@@ -1,0 +1,62 @@
+error: unexpected token ','; expected ')'
+  --> /parser_parenthesised_list.va:6:28
+  |
+6 |     parameter real p = (1.5, 2.5);
+  |                            ^
+  |                            |
+  |                            expected ')'
+  |                            unexpected token
+
+error: unexpected token ','; expected ')'
+  --> /parser_parenthesised_list.va:9:17
+  |
+9 |         x = (1.5, 2.5);
+  |                 ^
+  |                 |
+  |                 expected ')'
+  |                 unexpected token
+
+error: unexpected token ','; expected ')'
+   --> /parser_parenthesised_list.va:10:17
+   |
+10 |         x = (1.5, );
+   |                 ^
+   |                 |
+   |                 expected ')'
+   |                 unexpected token
+
+error: unexpected token ','; expected ')'
+   --> /parser_parenthesised_list.va:11:24
+   |
+11 |         x = 0.25 + (1.5, 2.5, nothing) * 2.0;
+   |                        ^
+   |                        |
+   |                        expected ')'
+   |                        unexpected token
+
+error: unexpected token ','; expected ')'
+   --> /parser_parenthesised_list.va:12:15
+   |
+12 |         if ((0, 1))
+   |               ^
+   |               |
+   |               expected ')'
+   |               unexpected token
+
+error: unexpected token ','; expected ')'
+   --> /parser_parenthesised_list.va:14:21
+   |
+14 |         x = pow((2.0, 3.0), 2.0);
+   |                     ^
+   |                     |
+   |                     expected ')'
+   |                     unexpected token
+
+error: unexpected token integer; expected ')'
+   --> /parser_parenthesised_list.va:15:16
+   |
+15 |         x = (1 2);
+   |               -^ unexpected token
+   |               | 
+   |               expected ')'
+
