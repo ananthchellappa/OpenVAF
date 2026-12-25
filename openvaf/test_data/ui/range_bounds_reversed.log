@@ -1,0 +1,78 @@
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:26:34
+   |
+26 |     parameter real r1 = 1.5 from [2:1]; // error: the first bound of the range is above the second
+   |                                  ^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:27:35
+   |
+27 |     parameter integer r2 = 1 from [2:1]; // error: the first bound of the range is above the second
+   |                                   ^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:28:35
+   |
+28 |     parameter real r3 = -1.5 from [-1:-2]; // error: the first bound of the range is above the second
+   |                                   ^^^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:29:34
+   |
+29 |     parameter real r4 = 1.5 from (2.5:1); // error: the first bound of the range is above the second
+   |                                  ^^^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:30:37
+   |
+30 |     parameter real r5 = 1.5 exclude [3:2]; // error: the first bound of the range is above the second
+   |                                     ^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:31:38
+   |
+31 |     parameter integer r6 = 1 exclude (3:2); // error: the first bound of the range is above the second
+   |                                      ^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:32:34
+   |
+32 |     parameter real r7 = 1.5 from [1:-1]; // error: the first bound of the range is above the second
+   |                                  ^^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:33:29
+   |
+33 |     parameter r8 = 1.5 from [2:1]; // error: the first bound of the range is above the second
+   |                             ^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:34:49
+   |
+34 |     parameter real r9 = 1.5 from [0:10] exclude [5:4]; // error: the first bound of the range is above the second
+   |                                                 ^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:35:35
+   |
+35 |     parameter real r10 = 1.5 from [1k:1m]; // error: the first bound of the range is above the second
+   |                                   ^^^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:36:35
+   |
+36 |     parameter real r11 = 1.5 from [1e3:1.0); // error: the first bound of the range is above the second
+   |                                   ^^^^^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:37:35
+   |
+37 |     parameter real r12 = 1.5 from [+2:+1]; // error: the first bound of the range is above the second
+   |                                   ^^^^^^^ no value is in this range
+
+error: the first bound of the range is above the second
+   --> /range_bounds_reversed.va:38:36
+   |
+38 |     localparam real r13 = 1.5 from [2:1]; // error: the first bound of the range is above the second
+   |                                    ^^^^^ no value is in this range
+

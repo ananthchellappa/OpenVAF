@@ -1225,9 +1225,10 @@ impl ExprValidator<'_, '_> {
     /// `$param_given(arr)`). The elements are defined one after the other: one that is
     /// declared before `def` is read like any parameter before it (`{1.0, arr[0]}`).
     ///
-    /// An alias of `def` (`parameter p = a; aliasparam a = p;`) counts where `def` has no
-    /// declared type: its type is that of its value, which then has none. Where `def` has
-    /// a declared type, its alias is read without this error.
+    /// An alias of `def` (`parameter real p = a; aliasparam a = p;`) is a name of `def`
+    /// too, with a declared type and without one: "The alias_identifier shall not occur
+    /// anywhere else in the module" (Verilog-AMS 2023, 3.4.7), and what the value would
+    /// read is the parameter that it defines.
     fn names_own_param(&self, def: ParamId, expr: ExprId) -> Option<Option<AliasParamId>> {
         let (db, infer) = (self.parent.db, self.parent.infer);
         let elems = match infer.array_selects.get(&expr) {
@@ -1252,9 +1253,7 @@ impl ExprValidator<'_, '_> {
             return None;
         }
         match scope.resolve_path(db.upcast(), path) {
-            Ok(ResolvedPath::ScopeDefItem(ScopeDefItem::AliasParamId(alias))) => {
-                db.param_data(def).ty.is_none().then_some(Some(alias))
-            }
+            Ok(ResolvedPath::ScopeDefItem(ScopeDefItem::AliasParamId(alias))) => Some(Some(alias)),
             _ => Some(None),
         }
     }

@@ -169,6 +169,11 @@ pub enum SyntaxError {
         range: TextRange,
         ty: TextRange,
     },
+    /// A range of the values of a parameter whose bounds are two numbers, the first one
+    /// above the second (`from [2:1]`)
+    RangeBoundsReversed {
+        range: TextRange,
+    },
 }
 
 use SyntaxError::*;
@@ -207,6 +212,7 @@ impl_display! {
         IllegalBodyPorts{..} => "ports declared in module head and body";
         IllegalNetType{found,..} => "{} nets are currently not supported!",found;
         RangeConstraintForNonNumericParameter{param,..} => "non-numeric parameter '{}' has range bounds", param;
+        RangeBoundsReversed{..} => "the first bound of the range is above the second";
         PortNotDeclaredInModule{name,..} => "port '{name}' was not declared in the module head";
     }
 }

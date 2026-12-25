@@ -1,0 +1,121 @@
+error: definition of 'p1' references its own alias 'a1'
+  --> /param_own_alias.va:5:25
+  |
+5 |     parameter real p1 = a1; // error: definition of 'p1' references its own alias 'a1'
+  |                    -----^^
+  |                    |    |
+  |                    |    illegal reference
+  |                    help: 'p1' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p2' references its own alias 'a2'
+  --> /param_own_alias.va:7:31
+  |
+7 |     parameter real p2 = 2.0 * a2 + 1.5; // error: definition of 'p2' references its own alias 'a2'
+  |                    -----------^^------
+  |                    |          |
+  |                    |          illegal reference
+  |                    help: 'p2' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p3' references its own alias 'a3'
+  --> /param_own_alias.va:9:28
+  |
+9 |     parameter integer p3 = a3; // error: definition of 'p3' references its own alias 'a3'
+  |                       -----^^
+  |                       |    |
+  |                       |    illegal reference
+  |                       help: 'p3' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p4' references its own alias 'a4'
+   --> /param_own_alias.va:11:27
+   |
+11 |     parameter string p4 = a4; // error: definition of 'p4' references its own alias 'a4'
+   |                      -----^^
+   |                      |    |
+   |                      |    illegal reference
+   |                      help: 'p4' is defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p5' references its own alias 'a5'
+   --> /param_own_alias.va:13:37
+   |
+13 |     parameter real p5 = 1.5 from [0:a5]; // error: definition of 'p5' references its own alias 'a5'
+   |                    -----------------^^-
+   |                    |                |
+   |                    |                illegal reference
+   |                    help: 'p5' is defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p6' references its own alias 'a6'
+   --> /param_own_alias.va:15:37
+   |
+15 |     parameter real p6 = 1.5 exclude a6; // error: definition of 'p6' references its own alias 'a6'
+   |                    -----------------^^
+   |                    |                |
+   |                    |                illegal reference
+   |                    help: 'p6' is defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p7' references its own alias 'a7'
+   --> /param_own_alias.va:17:38
+   |
+17 |     parameter real p7 = $param_given(a7) ? 1.0 : 2.0; // error: definition of 'p7' references its own alias 'a7'
+   |                    ------------------^^-------------
+   |                    |                 |
+   |                    |                 illegal reference
+   |                    help: 'p7' is defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p8' references its own alias 'a8'
+   --> /param_own_alias.va:19:25
+   |
+19 |     parameter real p8 = m.a8; // error: definition of 'p8' references its own alias 'a8'
+   |                    -----^^^^
+   |                    |    |
+   |                    |    illegal reference
+   |                    help: 'p8' is defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p9' references its own alias 'a9'
+   --> /param_own_alias.va:22:25
+   |
+22 |     parameter real p9 = a9; // error: definition of 'p9' references its own alias 'a9'
+   |                    -----^^
+   |                    |    |
+   |                    |    illegal reference
+   |                    help: 'p9' is defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p10' references its own alias 'a10'
+   --> /param_own_alias.va:27:26
+   |
+27 |     parameter real p10 = a10; // error: definition of 'p10' references its own alias 'a10'
+   |                    ------^^^
+   |                    |     |
+   |                    |     illegal reference
+   |                    help: 'p10' is defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p11' references its own alias 'a11'
+   --> /param_own_alias.va:29:21
+   |
+29 |     parameter p11 = a11; // error: definition of 'p11' references its own alias 'a11'
+   |               ------^^^
+   |               |     |
+   |               |     illegal reference
+   |               help: 'p11' is defined here
+   |
+   = help: parameters may only refer to parameters (textually) defined before them
+

@@ -133,13 +133,25 @@ fn discipline_binding_names_a_slot() {
     refused("discipline_slot_itself", &expected);
 }
 
+/// A parameter whose value or range reads its own alias, with a declared type and (the
+/// last one) without
+#[test]
+fn parameter_reads_its_own_alias() {
+    let expected: Vec<String> =
+        (1..=11).map(|k| own_alias(&format!("p{k}"), &format!("a{k}"))).collect();
+    refused("param_own_alias", &expected);
+}
+
 /// What compiled before: an alias of an alias that ends at a parameter, a parameter with
-/// a declared type whose value is its own alias, a value that calls a function which
-/// reads the parameter, and a parameter that is declared before
+/// a declared type whose value is the alias of another parameter, a value that calls a
+/// function which reads the parameter, and a parameter that is declared before
 #[test]
 fn declarations_that_stay() {
     compiles("alias_of_alias", "parameter real p = 1.0;\naliasparam a = b;\naliasparam b = p;");
-    compiles("value_is_own_alias", "parameter real p = a;\naliasparam a = p;");
+    compiles(
+        "value_is_other_alias",
+        "parameter real q = 1.0;\naliasparam a = q;\nparameter real p = a;",
+    );
     let function = "analog function real f; input a; real a; f = a * p; endfunction";
     compiles("function_reads", &format!("{function}\nparameter real p = f(1.0);"));
     compiles("function_reads_untyped", &format!("{function}\nparameter p = f(1.0);"));
@@ -148,7 +160,7 @@ fn declarations_that_stay() {
 
 /// What compiles: a parameter that is declared before by its path, an element that reads
 /// the element before it, the elements of another array, and a parameter with a declared
-/// type that reads its own alias by the path of the alias
+/// type that reads the alias of another parameter by the path of the alias
 #[test]
 fn declarations_by_a_path_that_stay() {
     compiles("earlier_by_a_path", "parameter real p = 1.0;\nparameter real q = m.p;");
@@ -157,5 +169,8 @@ fn declarations_by_a_path_that_stay() {
         "other_array",
         "parameter real brr[0:1] = {1.0, 2.0};\nparameter real arr[0:1] = {brr[0], m.brr[1]};",
     );
-    compiles("own_alias_by_a_path", "parameter real p = m.al;\naliasparam al = p;");
+    compiles(
+        "other_alias_by_a_path",
+        "parameter real q = 1.0;\naliasparam al = q;\nparameter real p = m.al;",
+    );
 }

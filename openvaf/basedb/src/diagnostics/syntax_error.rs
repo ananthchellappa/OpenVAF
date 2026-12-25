@@ -415,9 +415,11 @@ impl Diagnostic for SyntaxError {
             }
             SyntaxError::IndexedPartSelect { range }
             | SyntaxError::NestedAttribute { range }
+            | SyntaxError::RangeBoundsReversed { range }
             | SyntaxError::BasedNumber { range, .. } => {
                 let message = match self {
                     SyntaxError::IndexedPartSelect { .. } => "indexed part select",
+                    SyntaxError::RangeBoundsReversed { .. } => "no value is in this range",
                     SyntaxError::BasedNumber { .. } => "integer with a base",
                     _ => "attribute instance in an attribute instance",
                 };

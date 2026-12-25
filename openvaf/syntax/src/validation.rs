@@ -57,7 +57,7 @@ fn validate_param(param_decl: ast::ParamDecl, errors: &mut Vec<SyntaxError>) {
     let range_allowed =
         param_decl.ty().map_or(true, |ty| ty.integer_token().is_some() | ty.real_token().is_some());
     if range_allowed {
-        return;
+        return validate_range_bounds(&param_decl, errors);
     }
 
     for param in param_decl.paras() {
@@ -70,6 +70,27 @@ fn validate_param(param_decl: ast::ParamDecl, errors: &mut Vec<SyntaxError>) {
                         ty: param_decl.ty().unwrap().syntax().text_range(),
                     });
                 }
+            }
+        }
+    }
+}
+
+/// "The first expression in the range shall be numerically smaller than the second
+/// expression in the range." (Verilog-AMS 2023, 3.4.2) Two bounds that are numbers, with
+/// or without a sign, are compared here: the first one above the second is an error.
+/// Equal bounds are left as they were, and so is a bound that is no number (`inf`, a
+/// parameter, an expression), whose value is not known here.
+fn validate_range_bounds(param_decl: &ast::ParamDecl, errors: &mut Vec<SyntaxError>) {
+    let number = |bound: Option<Expr>| bound?.as_constexprval()?.as_real();
+    for constraint in param_decl.paras().flat_map(|param| param.constraints()) {
+        let Some(ConstraintValue::Range(range)) = constraint.val() else { continue };
+        if let (Some(first), Some(second)) = (number(range.start()), number(range.end())) {
+            // One number in two spellings (`3n` and `3e-9`) may be two values that differ in
+            // the last place: bounds that are as close as that are equal. (A number that is
+            // too large is infinite, `1e999`: it is not close to a number that is finite.)
+            let close = 8.0 * f64::EPSILON * first.abs().max(second.abs()).min(f64::MAX);
+            if first - second > close {
+                errors.push(SyntaxError::RangeBoundsReversed { range: range.syntax().text_range() })
             }
         }
     }

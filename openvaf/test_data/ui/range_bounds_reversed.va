@@ -1,0 +1,39 @@
+// "The first expression in the range shall be numerically smaller than the second
+// expression in the range." (Verilog-AMS 2023, 3.4.2)
+module m;
+    parameter integer lo = 1;
+    parameter integer hi = 2;
+    // the first bound below the second, and equal bounds
+    parameter real v1 = 1.5 from [1:2];
+    parameter integer v2 = 9 from [9:9];
+    parameter real v3 = 0.0 from (-1:1);
+    parameter integer v4 = -1 from [-2:-1];
+    parameter real v5 = 1.0 from [0:inf);
+    parameter real v6 = 1.0 from (-inf:inf);
+    parameter real v7 = 1.5 exclude 3;
+    parameter real v8 = 1.5 from [0:10] exclude (2:3) exclude 5;
+    parameter real v9 = 1.0 from (1:1);
+    // bounds that are no numbers are not compared
+    parameter real v10 = 1.5 from [lo:hi];
+    parameter real v11 = 1.5 from [hi:lo];
+    parameter real v12 = 1.5 from [2 - 1:1 + 1];
+    parameter real v13 = 1.5 from [1 + 1:2 - 1];
+    parameter real v14 = 1.5 from [(2):(1)];
+    parameter real v15 = 1.0 from [inf:0];
+    // the range of an array is no range of values
+    real w[3:0];
+    // the first bound above the second
+    parameter real r1 = 1.5 from [2:1]; // error: the first bound of the range is above the second
+    parameter integer r2 = 1 from [2:1]; // error: the first bound of the range is above the second
+    parameter real r3 = -1.5 from [-1:-2]; // error: the first bound of the range is above the second
+    parameter real r4 = 1.5 from (2.5:1); // error: the first bound of the range is above the second
+    parameter real r5 = 1.5 exclude [3:2]; // error: the first bound of the range is above the second
+    parameter integer r6 = 1 exclude (3:2); // error: the first bound of the range is above the second
+    parameter real r7 = 1.5 from [1:-1]; // error: the first bound of the range is above the second
+    parameter r8 = 1.5 from [2:1]; // error: the first bound of the range is above the second
+    parameter real r9 = 1.5 from [0:10] exclude [5:4]; // error: the first bound of the range is above the second
+    parameter real r10 = 1.5 from [1k:1m]; // error: the first bound of the range is above the second
+    parameter real r11 = 1.5 from [1e3:1.0); // error: the first bound of the range is above the second
+    parameter real r12 = 1.5 from [+2:+1]; // error: the first bound of the range is above the second
+    localparam real r13 = 1.5 from [2:1]; // error: the first bound of the range is above the second
+endmodule

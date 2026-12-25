@@ -402,23 +402,46 @@ fn function_of_the_value_reads_the_parameter() {
     assert_eq!(module(&format!("{function}\nparameter p = f(1.0);")), NONE);
 }
 
-/// A parameter with a declared type whose value is its own alias
+/// A parameter with a declared type whose value is its own alias: the parameter itself,
+/// as without a declared type ("The alias_identifier shall not occur anywhere else in the
+/// module", Verilog-AMS 2023, 3.4.7)
 #[test]
 fn parameter_real_is_its_own_alias() {
-    assert_eq!(module("parameter real p = a;\naliasparam a = p;"), NONE);
+    assert_eq!(module("parameter real p = a;\naliasparam a = p;"), [own_alias(2, 20, "p", "a")]);
+    assert_eq!(module("parameter integer p = a;\naliasparam a = p;"), [own_alias(2, 23, "p", "a")]);
+    assert_eq!(module("parameter string p = a;\naliasparam a = p;"), [own_alias(2, 22, "p", "a")]);
 }
 
 /// A parameter with a declared type that reads its own alias in the range, with
 /// `$param_given`, by the path of the alias, and through an alias of the alias
 #[test]
 fn parameter_real_reads_its_own_alias() {
-    assert_eq!(module("parameter real p = 1.0 from [0:al];\naliasparam al = p;"), NONE);
+    assert_eq!(
+        module("parameter real p = 1.0 from [0:al];\naliasparam al = p;"),
+        [own_alias(2, 32, "p", "al")]
+    );
     assert_eq!(
         module("parameter real p = $param_given(al) ? 1.0 : 2.0;\naliasparam al = p;"),
-        NONE
+        [own_alias(2, 33, "p", "al")]
     );
-    assert_eq!(module("parameter real p = m.al;\naliasparam al = p;"), NONE);
-    assert_eq!(module("parameter real p = a2;\naliasparam a1 = p;\naliasparam a2 = a1;"), NONE);
+    assert_eq!(
+        module("parameter real p = m.al;\naliasparam al = p;"),
+        [own_alias(2, 20, "p", "al")]
+    );
+    assert_eq!(
+        module("parameter real p = a2;\naliasparam a1 = p;\naliasparam a2 = a1;"),
+        [own_alias(2, 20, "p", "a2")]
+    );
+}
+
+/// The alias of another parameter, which is declared before, is read as that parameter:
+/// with a declared type and without one, in the value and in the range
+#[test]
+fn parameter_reads_the_alias_of_another_parameter() {
+    let other = "parameter real q = 1.0;\naliasparam aq = q;";
+    assert_eq!(module(&format!("{other}\nparameter real p = aq;")), NONE);
+    assert_eq!(module(&format!("{other}\nparameter integer k = 1 from [0:aq];")), NONE);
+    assert_eq!(module(&format!("{other}\nparameter u = aq;")), NONE);
 }
 
 /// An element of an array parameter that reads itself, and one that reads the element

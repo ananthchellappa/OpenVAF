@@ -1,0 +1,39 @@
+// A parameter whose value or range reads an alias of itself reads itself: the alias is
+// the parameter ("The alias_identifier shall not occur anywhere else in the module",
+// Verilog-AMS 2023, 3.4.7). With a declared type and without one.
+module m;
+    parameter real p1 = a1; // error: definition of 'p1' references its own alias 'a1'
+    aliasparam a1 = p1;
+    parameter real p2 = 2.0 * a2 + 1.5; // error: definition of 'p2' references its own alias 'a2'
+    aliasparam a2 = p2;
+    parameter integer p3 = a3; // error: definition of 'p3' references its own alias 'a3'
+    aliasparam a3 = p3;
+    parameter string p4 = a4; // error: definition of 'p4' references its own alias 'a4'
+    aliasparam a4 = p4;
+    parameter real p5 = 1.5 from [0:a5]; // error: definition of 'p5' references its own alias 'a5'
+    aliasparam a5 = p5;
+    parameter real p6 = 1.5 exclude a6; // error: definition of 'p6' references its own alias 'a6'
+    aliasparam a6 = p6;
+    parameter real p7 = $param_given(a7) ? 1.0 : 2.0; // error: definition of 'p7' references its own alias 'a7'
+    aliasparam a7 = p7;
+    parameter real p8 = m.a8; // error: definition of 'p8' references its own alias 'a8'
+    aliasparam a8 = p8;
+    // an alias of the alias
+    parameter real p9 = a9; // error: definition of 'p9' references its own alias 'a9'
+    aliasparam a9 = b9;
+    aliasparam b9 = p9;
+    // the alias is declared in front of the parameter
+    aliasparam a10 = p10;
+    parameter real p10 = a10; // error: definition of 'p10' references its own alias 'a10'
+    // without a declared type
+    parameter p11 = a11; // error: definition of 'p11' references its own alias 'a11'
+    aliasparam a11 = p11;
+    // the alias of another parameter, which is declared before: no error
+    parameter real q = 1.5;
+    aliasparam aq = q;
+    parameter real r1 = aq * 2.0;
+    parameter real r2 = 1.0 from [0:aq];
+    parameter r3 = aq;
+    real x;
+    analog x = aq;
+endmodule
