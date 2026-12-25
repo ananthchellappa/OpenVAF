@@ -1,7 +1,7 @@
 use std::mem::replace;
 
 use ahash::{HashMap, HashSet};
-use hir_def::body::Body;
+use hir_def::body::{Body, ConstraintValue};
 use hir_def::expr::{CaseCond, Event, GlobalEvent};
 use hir_def::nameres::{
     function_vars, var_function, ArrayElems, DefMapSource, ResolvedPath, ScopeDefItem,
@@ -157,6 +157,13 @@ pub enum BodyValidationDiagnostic {
         whole: bool,
         alias: Option<AliasParamId>,
         via: Vec<FunctionId>,
+    },
+    /// A range of values (`from ["a":"c"]`) of the parameter `param`, which has no declared
+    /// type and the type of its value: a string, where a range is one of numbers. `bound`
+    /// is the first bound of the range.
+    NonNumericRange {
+        param: ParamId,
+        bound: ExprId,
     },
 
     IllegalCtxAccess(IllegalCtxAccess),
@@ -493,6 +500,20 @@ impl BodyValidationDiagnostic {
                     stmt,
                     flow,
                 })
+            }
+        }
+
+        // A range of values is one of numbers. With a declared type the syntax has the error;
+        // without one the parameter has the type of its value, which is known here.
+        if let DefWithBodyId::ParamId(param) = def {
+            let range = db.param_exprs(param).bounds.iter().find_map(|bound| match bound.val {
+                ConstraintValue::Range(range) => Some(range.start),
+                ConstraintValue::Value(_) => None,
+            });
+            let string = matches!(db.param_ty(param).base_type(), Type::String | Type::EmptyArray);
+            if let (Some(bound), None, true) = (range, &db.param_data(param).ty, string) {
+                let diagnostic = BodyValidationDiagnostic::NonNumericRange { param, bound };
+                validator.diagnostics.push(diagnostic)
             }
         }
 

@@ -461,6 +461,15 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                         vec![rule.to_owned(), help.to_owned()]
                     })
             }
+            BodyValidationDiagnostic::NonNumericRange { param, bound } => {
+                let label = "illegal range bounds".to_owned();
+                Report::error()
+                    .with_message(format!(
+                        "non-numeric parameter '{}' has range bounds",
+                        self.lookup(param).0
+                    ))
+                    .with_labels(Vec::from_iter(self.expr_label(bound, LabelStyle::Primary, label)))
+            }
             BodyValidationDiagnostic::InfiniteLoop { cond, .. } => {
                 let FileSpan { range, file } = self.expr_src(cond);
                 Report::error()
