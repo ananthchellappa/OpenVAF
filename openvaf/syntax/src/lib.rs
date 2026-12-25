@@ -98,7 +98,10 @@ impl<T> Parse<T> {
             let start = range.start() - ctx_range1.start() + offset1;
             let end = range.end() - ctx_range2.start() + offset2;
             if ctx1 == ctx2 {
-                CtxSpan { range: TextRange::new(start, end), ctx: ctx1 }
+                // The two ends are in one file, but the second may stand in front of the
+                // first: a node made of two arguments of a macro whose text has them in the
+                // other order. Its span is what stands between the two.
+                CtxSpan { range: TextRange::new(start.min(end), start.max(end)), ctx: ctx1 }
             } else {
                 let (ctx, range1, range2) = sm.lowest_common_parent(
                     CtxSpan { range: TextRange::empty(start), ctx: ctx1 },
