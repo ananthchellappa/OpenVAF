@@ -310,6 +310,9 @@ impl<'t> Parser<'t> {
 
     fn do_bump(&mut self, kind: SyntaxKind) {
         self.pos += 1;
+        // The looks are counted to stop a loop of the grammar that makes no progress:
+        // from the token that was consumed last, not over the whole text.
+        self.steps.set(0);
 
         self.push_event(Event::Token(kind));
     }
@@ -408,5 +411,68 @@ impl CompletedMarker {
             _ => unreachable!(),
         }
         Marker::new(self.start_pos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Parser;
+    use crate::SyntaxKind::{EOF, SEMICOLON};
+
+    /// The looks that are allowed while no token is consumed
+    const LIMIT: u32 = 10_000_000;
+
+    /// The looks are counted from the token that was consumed last: a text of any length
+    /// is parsed, here with 41 looks a token and more than the limit in all
+    #[test]
+    fn looks_of_a_long_text() {
+        let tokens = vec![SEMICOLON; 300_000];
+        let mut p = Parser::new(&tokens);
+        for _ in 0..tokens.len() {
+            for _ in 0..40 {
+                assert!(p.at(SEMICOLON));
+            }
+            p.bump_any();
+        }
+        assert!(p.at(EOF));
+    }
+
+    /// As many looks as the limit allows, a token, and as many again
+    #[test]
+    fn looks_up_to_the_limit_at_each_token() {
+        let tokens = [SEMICOLON, SEMICOLON];
+        let mut p = Parser::new(&tokens);
+        for _ in 0..2 {
+            for _ in 0..LIMIT {
+                assert!(p.at(SEMICOLON));
+            }
+            p.bump_any();
+        }
+        assert!(p.at(EOF));
+    }
+
+    /// A loop that looks and consumes nothing stops, also behind a token that was consumed
+    #[test]
+    #[should_panic(expected = "the parser seems stuck")]
+    fn loop_without_progress_stops() {
+        let tokens = [SEMICOLON, SEMICOLON];
+        let mut p = Parser::new(&tokens);
+        p.bump_any();
+        for _ in 0..LIMIT + 2 {
+            assert!(p.at(SEMICOLON));
+        }
+    }
+
+    /// The same at the end of the text, where nothing is left to consume
+    #[test]
+    #[should_panic(expected = "the parser seems stuck")]
+    fn loop_at_the_end_of_the_text_stops() {
+        let tokens = [SEMICOLON];
+        let mut p = Parser::new(&tokens);
+        p.bump_any();
+        for _ in 0..LIMIT + 2 {
+            p.bump_any();
+            assert!(p.at(EOF));
+        }
     }
 }
