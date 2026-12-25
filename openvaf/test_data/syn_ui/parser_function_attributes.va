@@ -1,0 +1,32 @@
+// Attribute instances in an analog function, in front of a declaration (Verilog-AMS
+// 2023, A.2.8: "analog_block_item_declaration ::=" with
+// "| { attribute_instance } real_declaration") and in front of its statement (A.6.4:
+// "analog_function_statement ::=" with
+// "| { attribute_instance } analog_procedural_assignment"). Before, such an attribute
+// ended at its own name, and the function was refused.
+module m(a, b);
+    inout a, b;
+    electrical a, b;
+    analog function real f;
+        (* arg *) input u;
+        (* desc = "u", units = "V" *) real u;
+        (* k = 1 *) integer i;
+        (* s1 *) (* s2 = 2 *) begin
+            (* s3 *) i = 2;
+            (* s4 *) if (u > 0)
+                (* s5 *) f = u * i;
+            (* s6 *) ;
+        end
+    endfunction
+    analog function real g;
+        input u;
+        real u;
+        (* s7 *) g = u * 2.0;
+    endfunction
+    analog function real h;
+        input u;
+        real u;
+        (* *) if (u > 0) h = u; else h = -u;
+    endfunction
+    analog I(a, b) <+ f(V(a, b)) + g(V(a, b)) + h(V(a, b));
+endmodule

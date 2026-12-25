@@ -1,5 +1,5 @@
 use super::*;
-use crate::grammar::stmts::{STMT_RECOVER, STMT_TS};
+use crate::grammar::stmts::{STMT_ATTR_RECOVER, STMT_RECOVER, STMT_TS};
 
 const MODULE_ITEM_RECOVERY: TokenSet = DIRECTION_TS.union(TokenSet::new(&[
     NET_TYPE,
@@ -273,6 +273,14 @@ const FUN_ITEM_TS: TokenSet = TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW])
     .union(STMT_RECOVER)
     .union(DIRECTION_TS)
     .union(STMT_TS);
+/// The tokens that end an attribute instance in front of an item of a function: those
+/// with which an item begins, without the ones with which an attribute or its value
+/// begins (a name among them, which [`FUN_ITEM_TS`] has for the statements)
+const FUN_ATTR_RECOVER: TokenSet = TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW])
+    .union(TYPE_TS)
+    .union(STMT_ATTR_RECOVER)
+    .union(DIRECTION_TS)
+    .union(FUNCTION_RECOVER);
 
 fn func_decl(p: &mut Parser, m: Marker) {
     p.bump(T![analog]);
@@ -283,7 +291,9 @@ fn func_decl(p: &mut Parser, m: Marker) {
 
     while !p.at_ts(FUNCTION_RECOVER) {
         let m = p.start();
-        attrs(p, FUN_ITEM_TS.union(FUNCTION_RECOVER));
+        // "{ attribute_instance } real_declaration" (Verilog-AMS 2023, A.2.8), and the
+        // same in front of the statement (A.6.4)
+        attrs(p, FUN_ATTR_RECOVER);
         if p.at_ts(TYPE_TS) {
             var_decl(p, m)
         } else if p.at_ts(TokenSet::new(&[PARAMETER_KW, LOCALPARAM_KW])) {

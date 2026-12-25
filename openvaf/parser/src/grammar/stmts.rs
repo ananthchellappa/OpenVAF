@@ -214,9 +214,10 @@ fn for_stmt(p: &mut Parser, m: Marker) {
 
     p.expect(T!['(']);
 
-    // init
+    // init. An attribute instance in front of it and of the step is read as in front of a
+    // statement: with a name in the set that ends it, one with a name ended at that name.
     let stmt = p.start();
-    attrs(p, STMT_RECOVER.union(TokenSet::new(&[IDENT])));
+    attrs(p, STMT_ATTR_RECOVER);
     expr_or_assign_stmt::<true>(p, stmt);
 
     // condition
@@ -225,7 +226,7 @@ fn for_stmt(p: &mut Parser, m: Marker) {
 
     // incr
     let stmt = p.start();
-    attrs(p, STMT_RECOVER.union(TokenSet::new(&[IDENT])));
+    attrs(p, STMT_ATTR_RECOVER);
     expr_or_assign_stmt::<false>(p, stmt);
 
     p.expect(T![')']);
