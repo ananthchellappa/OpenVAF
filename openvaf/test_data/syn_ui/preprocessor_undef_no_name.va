@@ -1,0 +1,18 @@
+// `undef is followed by the name of a macro. A token that is no name is an error and
+// stays text of the source. Before, the directive took any token for the name and
+// removed it from the text.
+`define ONE 1.0
+module m;
+    real x;
+    analog begin
+        x =
+`undef 2.0;
+        x = 3.0
+`undef ;
+        $strobe(
+`undef "text");
+        x =
+`undef `ONE;
+    end
+endmodule
+`undef

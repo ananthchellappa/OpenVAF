@@ -12,9 +12,7 @@ use typed_index_collections::{TiSlice, TiVec};
 use vfs::va_std::COMMAND_LINE_MACROS;
 use vfs::{FileId, VfsPath};
 
-use crate::diagnostics::PreprocessorDiagnostic::{
-    self, MacroArgumentCountMismatch, MacroNotFound, UnexpectedToken,
-};
+use crate::diagnostics::PreprocessorDiagnostic::{self, MacroArgumentCountMismatch, MacroNotFound};
 use crate::directives::{expected_arguments, transition_time, KEYWORD_VERSIONS, TRANSITION_TIME};
 use crate::grammar::{parse_condition, parse_define, parse_include, parse_macro_call};
 use crate::parser::{CompilerDirective, LineDirective, Parser, PreprocessorToken};
@@ -633,6 +631,12 @@ impl<'a> Processor<'a> {
                 CompilerDirective::Undef => {
                     p.bump();
                     let name = p.current_text();
+                    let span = p.current_span();
+                    // The name of a macro follows. Any other token is an error and stays
+                    // text of the source.
+                    if !p.expect(PreprocessorToken::SimpleIdent, "an identifier", err) {
+                        return;
+                    }
                     if name.starts_with("__VAMS_") {
                         // "The `undef compiler directive shall have no effect on predefined
                         // Verilog-AMS macros" (Verilog-AMS 2023, 10.4)
@@ -641,10 +645,9 @@ impl<'a> Processor<'a> {
                     } else {
                         err.push(PreprocessorDiagnostic::MacroNotDefined {
                             name: name.to_owned(),
-                            span: p.current_span(),
+                            span,
                         })
                     }
-                    p.bump();
                 }
                 // read and without an effect: see directives.rs
                 CompilerDirective::Ignored => {
@@ -704,8 +707,12 @@ impl<'a> Processor<'a> {
                     p.save_trivia_behind_previous(err);
                 }
 
+                // `else, `elsif, `endif: no conditional is open here
                 _ => {
-                    err.push(UnexpectedToken(p.current_span()));
+                    err.push(PreprocessorDiagnostic::DirectiveWithoutIfdef {
+                        name: p.current_text().to_owned(),
+                        span: p.current_span(),
+                    });
                     p.bump()
                 }
             },

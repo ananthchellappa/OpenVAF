@@ -1,0 +1,13 @@
+// `else, `elsif and `endif where no conditional is open. The name behind such an `elsif
+// stays text of the source, as it did.
+module m;
+    real x, A;
+    analog begin
+        x = 1.0;
+`else
+        x =
+`elsif A
+        ;
+`endif
+    end
+endmodule

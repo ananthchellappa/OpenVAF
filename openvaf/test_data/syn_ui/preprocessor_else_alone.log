@@ -1,0 +1,18 @@
+error: `else without `ifdef
+  --> /preprocessor_else_alone.va:7:1
+  |
+7 | `else
+  | ^^^^^ no conditional is open here
+
+error: `elsif without `ifdef
+  --> /preprocessor_else_alone.va:9:1
+  |
+9 | `elsif A
+  | ^^^^^^ no conditional is open here
+
+error: `endif without `ifdef
+   --> /preprocessor_else_alone.va:11:1
+   |
+11 | `endif
+   | ^^^^^^ no conditional is open here
+

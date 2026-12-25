@@ -33,50 +33,72 @@ pub(crate) fn parse_condition<'a>(
     if p.expect(PreprocessorToken::SimpleIdent, "an identifier", err) {
         // trace!(name = name, "condition");
         if processor.is_macro_defined(name) != inverted {
-            parse_if_body::<true, false>(p, err, processor); // condition is true
+            parse_if_body::<true, false>(p, err, processor, false); // condition is true
         } else {
-            parse_if_body::<false, true>(p, err, processor); // condition is false. find an else or endif
+            parse_if_body::<false, true>(p, err, processor, false); // condition is false. find an else or endif
         }
     } else {
         // Just try to skip to the end of the if
-        parse_if_body::<false, false>(p, err, processor)
+        parse_if_body::<false, false>(p, err, processor, false)
     }
 }
 
+// `after_else`: the `else of this conditional was passed. A conditional has one, and no
+// `elsif behind it: such a directive is an error, and its text is skipped as it was.
 fn parse_if_body<'a, const PROCESS: bool, const CONSIDER_ELSE: bool>(
     p: &mut Parser<'a, '_>,
     err: &mut Diagnostics,
     processor: &mut Processor<'a>,
+    mut after_else: bool,
 ) {
-    let mut depth = 0;
+    // The conditionals that are open in a part that is skipped, and whether the `else of
+    // each was passed: what is skipped is read for its conditionals, as it is for an
+    // `ifdef without its `endif
+    let mut inner: Vec<bool> = Vec::new();
     loop {
         match p.current() {
             PreprocessorToken::CompilerDirective => match p.compiler_directive() {
-                CompilerDirective::IfDef | CompilerDirective::IfNotDef if !PROCESS => depth += 1,
+                CompilerDirective::IfDef | CompilerDirective::IfNotDef if !PROCESS => {
+                    inner.push(false)
+                }
 
-                CompilerDirective::EndIf if depth == 0 => {
+                CompilerDirective::EndIf if inner.is_empty() => {
                     p.bump();
                     break;
                 }
 
-                CompilerDirective::Else | CompilerDirective::ElseIf if PROCESS && depth == 0 => {
-                    parse_if_body::<false, false>(p, err, processor);
+                // the part that was processed ends here: the directive is read again,
+                // as one of a part that is skipped
+                CompilerDirective::Else | CompilerDirective::ElseIf if PROCESS => {
+                    parse_if_body::<false, false>(p, err, processor, after_else);
                     return;
                 }
 
-                CompilerDirective::Else if CONSIDER_ELSE && depth == 0 => {
-                    p.bump();
-                    parse_if_body::<true, false>(p, err, processor);
-                    break;
+                directive @ (CompilerDirective::Else | CompilerDirective::ElseIf) => {
+                    let own = inner.is_empty();
+                    let after_else = inner.last_mut().unwrap_or(&mut after_else);
+                    if *after_else {
+                        err.push(PreprocessorDiagnostic::DirectiveAfterElse {
+                            name: p.current_text().to_owned(),
+                            span: p.current_span(),
+                        });
+                    } else if directive == CompilerDirective::Else {
+                        *after_else = true;
+                        if CONSIDER_ELSE && own {
+                            p.bump();
+                            parse_if_body::<true, false>(p, err, processor, true);
+                            break;
+                        }
+                    } else if CONSIDER_ELSE && own {
+                        p.bump();
+                        parse_condition(p, err, processor, false);
+                        break;
+                    }
                 }
 
-                CompilerDirective::ElseIf if CONSIDER_ELSE && depth == 0 => {
-                    p.bump();
-                    parse_condition(p, err, processor, false);
-                    break;
+                CompilerDirective::EndIf => {
+                    inner.pop();
                 }
-
-                CompilerDirective::EndIf => depth -= 1,
                 _ => (),
             },
             PreprocessorToken::Eof => {

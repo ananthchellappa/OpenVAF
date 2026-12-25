@@ -145,6 +145,26 @@ impl Diagnostic for PreprocessorDiagnostic {
                             .to_owned(),
                     ])
             }
+            PreprocessorDiagnostic::DirectiveAfterElse { span, .. } => {
+                let span = span.to_file_span(&sm);
+
+                Report::error().with_labels(vec![Label {
+                    style: LabelStyle::Primary,
+                    file_id: span.file,
+                    range: span.range.into(),
+                    message: "the conditional has its `else already".to_owned(),
+                }])
+            }
+            PreprocessorDiagnostic::DirectiveWithoutIfdef { span, .. } => {
+                let span = span.to_file_span(&sm);
+
+                Report::error().with_labels(vec![Label {
+                    style: LabelStyle::Primary,
+                    file_id: span.file,
+                    range: span.range.into(),
+                    message: "no conditional is open here".to_owned(),
+                }])
+            }
             PreprocessorDiagnostic::FileNotFound { span, .. } => {
                 let labels = if let Some(span) = span {
                     let span = span.to_file_span(&sm);

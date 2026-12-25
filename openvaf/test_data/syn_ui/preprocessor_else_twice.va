@@ -1,0 +1,24 @@
+// A conditional (`ifdef or `ifndef up to its `endif) has one `else, and no `elsif behind
+// it. A second `else and an `elsif behind the `else are errors. The text behind them is
+// skipped, as it was: before, without a word.
+module m;
+    real x;
+    analog begin
+`ifdef NOT_DEFINED
+        x = 1.0;
+`else
+        x = 2.0;
+`else
+        x = 3.0;
+`endif
+`ifndef NOT_DEFINED
+        x = 4.0;
+`else
+        x = 5.0;
+`elsif NOT_DEFINED
+        x = 6.0;
+`else
+        x = 7.0;
+`endif
+    end
+endmodule

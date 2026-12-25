@@ -1,0 +1,40 @@
+error: unexpected token, expected 'an identifier'
+  --> /preprocessor_undef_no_name.va:9:8
+  |
+9 | `undef 2.0;
+  | ------ ^^^ unexpected token
+  | |       
+  | expected an identifier
+
+error: unexpected token, expected 'an identifier'
+   --> /preprocessor_undef_no_name.va:11:8
+   |
+11 | `undef ;
+   | ------ ^ unexpected token
+   | |       
+   | expected an identifier
+
+error: unexpected token, expected 'an identifier'
+   --> /preprocessor_undef_no_name.va:13:8
+   |
+13 | `undef "text");
+   | ------ ^^^^^^ unexpected token
+   | |       
+   | expected an identifier
+
+error: unexpected token, expected 'an identifier'
+   --> /preprocessor_undef_no_name.va:15:8
+   |
+15 | `undef `ONE;
+   | ------ ^^^^ unexpected token
+   | |       
+   | expected an identifier
+
+error: unexpected token, expected 'an identifier'
+   --> /preprocessor_undef_no_name.va:19:1
+   |
+18 | `undef
+   | ------ expected an identifier
+19 | 
+   | ^ unexpected token
+

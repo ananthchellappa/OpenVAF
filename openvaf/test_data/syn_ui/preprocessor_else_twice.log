@@ -1,0 +1,18 @@
+error: `else after `else in the same conditional
+   --> /preprocessor_else_twice.va:11:1
+   |
+11 | `else
+   | ^^^^^ the conditional has its `else already
+
+error: `elsif after `else in the same conditional
+   --> /preprocessor_else_twice.va:18:1
+   |
+18 | `elsif NOT_DEFINED
+   | ^^^^^^ the conditional has its `else already
+
+error: `else after `else in the same conditional
+   --> /preprocessor_else_twice.va:20:1
+   |
+20 | `else
+   | ^^^^^ the conditional has its `else already
+
