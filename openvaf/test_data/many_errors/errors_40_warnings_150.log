@@ -1,0 +1,1692 @@
+warning[L004]: macro '`W' was overwritten
+  --> errors_40_warnings_150.va:2:1
+  |
+1 | `define W 0
+  | --------- '`W' was first defined here
+2 | `define W 1
+  | ^^^^^^^^^ '`W' is redefined here
+  |
+  = macro_overwritten is set to warn by default
+    use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+  --> errors_40_warnings_150.va:3:1
+  |
+2 | `define W 1
+  | --------- '`W' was first defined here
+3 | `define W 2
+  | ^^^^^^^^^ '`W' is redefined here
+  |
+  = macro_overwritten is set to warn by default
+    use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+  --> errors_40_warnings_150.va:4:1
+  |
+3 | `define W 2
+  | --------- '`W' was first defined here
+4 | `define W 3
+  | ^^^^^^^^^ '`W' is redefined here
+  |
+  = macro_overwritten is set to warn by default
+    use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+  --> errors_40_warnings_150.va:5:1
+  |
+4 | `define W 3
+  | --------- '`W' was first defined here
+5 | `define W 4
+  | ^^^^^^^^^ '`W' is redefined here
+  |
+  = macro_overwritten is set to warn by default
+    use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+  --> errors_40_warnings_150.va:6:1
+  |
+5 | `define W 4
+  | --------- '`W' was first defined here
+6 | `define W 5
+  | ^^^^^^^^^ '`W' is redefined here
+  |
+  = macro_overwritten is set to warn by default
+    use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+  --> errors_40_warnings_150.va:7:1
+  |
+6 | `define W 5
+  | --------- '`W' was first defined here
+7 | `define W 6
+  | ^^^^^^^^^ '`W' is redefined here
+  |
+  = macro_overwritten is set to warn by default
+    use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+  --> errors_40_warnings_150.va:8:1
+  |
+7 | `define W 6
+  | --------- '`W' was first defined here
+8 | `define W 7
+  | ^^^^^^^^^ '`W' is redefined here
+  |
+  = macro_overwritten is set to warn by default
+    use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+  --> errors_40_warnings_150.va:9:1
+  |
+8 | `define W 7
+  | --------- '`W' was first defined here
+9 | `define W 8
+  | ^^^^^^^^^ '`W' is redefined here
+  |
+  = macro_overwritten is set to warn by default
+    use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:10:1
+   |
+ 9 | `define W 8
+   | --------- '`W' was first defined here
+10 | `define W 9
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:11:1
+   |
+10 | `define W 9
+   | --------- '`W' was first defined here
+11 | `define W 10
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:12:1
+   |
+11 | `define W 10
+   | --------- '`W' was first defined here
+12 | `define W 11
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:13:1
+   |
+12 | `define W 11
+   | --------- '`W' was first defined here
+13 | `define W 12
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:14:1
+   |
+13 | `define W 12
+   | --------- '`W' was first defined here
+14 | `define W 13
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:15:1
+   |
+14 | `define W 13
+   | --------- '`W' was first defined here
+15 | `define W 14
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:16:1
+   |
+15 | `define W 14
+   | --------- '`W' was first defined here
+16 | `define W 15
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:17:1
+   |
+16 | `define W 15
+   | --------- '`W' was first defined here
+17 | `define W 16
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:18:1
+   |
+17 | `define W 16
+   | --------- '`W' was first defined here
+18 | `define W 17
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:19:1
+   |
+18 | `define W 17
+   | --------- '`W' was first defined here
+19 | `define W 18
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:20:1
+   |
+19 | `define W 18
+   | --------- '`W' was first defined here
+20 | `define W 19
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:21:1
+   |
+20 | `define W 19
+   | --------- '`W' was first defined here
+21 | `define W 20
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:22:1
+   |
+21 | `define W 20
+   | --------- '`W' was first defined here
+22 | `define W 21
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:23:1
+   |
+22 | `define W 21
+   | --------- '`W' was first defined here
+23 | `define W 22
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:24:1
+   |
+23 | `define W 22
+   | --------- '`W' was first defined here
+24 | `define W 23
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:25:1
+   |
+24 | `define W 23
+   | --------- '`W' was first defined here
+25 | `define W 24
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:26:1
+   |
+25 | `define W 24
+   | --------- '`W' was first defined here
+26 | `define W 25
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:27:1
+   |
+26 | `define W 25
+   | --------- '`W' was first defined here
+27 | `define W 26
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:28:1
+   |
+27 | `define W 26
+   | --------- '`W' was first defined here
+28 | `define W 27
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:29:1
+   |
+28 | `define W 27
+   | --------- '`W' was first defined here
+29 | `define W 28
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:30:1
+   |
+29 | `define W 28
+   | --------- '`W' was first defined here
+30 | `define W 29
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:31:1
+   |
+30 | `define W 29
+   | --------- '`W' was first defined here
+31 | `define W 30
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:32:1
+   |
+31 | `define W 30
+   | --------- '`W' was first defined here
+32 | `define W 31
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:33:1
+   |
+32 | `define W 31
+   | --------- '`W' was first defined here
+33 | `define W 32
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:34:1
+   |
+33 | `define W 32
+   | --------- '`W' was first defined here
+34 | `define W 33
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:35:1
+   |
+34 | `define W 33
+   | --------- '`W' was first defined here
+35 | `define W 34
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:36:1
+   |
+35 | `define W 34
+   | --------- '`W' was first defined here
+36 | `define W 35
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:37:1
+   |
+36 | `define W 35
+   | --------- '`W' was first defined here
+37 | `define W 36
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:38:1
+   |
+37 | `define W 36
+   | --------- '`W' was first defined here
+38 | `define W 37
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:39:1
+   |
+38 | `define W 37
+   | --------- '`W' was first defined here
+39 | `define W 38
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:40:1
+   |
+39 | `define W 38
+   | --------- '`W' was first defined here
+40 | `define W 39
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:41:1
+   |
+40 | `define W 39
+   | --------- '`W' was first defined here
+41 | `define W 40
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:42:1
+   |
+41 | `define W 40
+   | --------- '`W' was first defined here
+42 | `define W 41
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:43:1
+   |
+42 | `define W 41
+   | --------- '`W' was first defined here
+43 | `define W 42
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:44:1
+   |
+43 | `define W 42
+   | --------- '`W' was first defined here
+44 | `define W 43
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:45:1
+   |
+44 | `define W 43
+   | --------- '`W' was first defined here
+45 | `define W 44
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:46:1
+   |
+45 | `define W 44
+   | --------- '`W' was first defined here
+46 | `define W 45
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:47:1
+   |
+46 | `define W 45
+   | --------- '`W' was first defined here
+47 | `define W 46
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:48:1
+   |
+47 | `define W 46
+   | --------- '`W' was first defined here
+48 | `define W 47
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:49:1
+   |
+48 | `define W 47
+   | --------- '`W' was first defined here
+49 | `define W 48
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:50:1
+   |
+49 | `define W 48
+   | --------- '`W' was first defined here
+50 | `define W 49
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+warning[L004]: macro '`W' was overwritten
+   --> errors_40_warnings_150.va:51:1
+   |
+50 | `define W 49
+   | --------- '`W' was first defined here
+51 | `define W 50
+   | ^^^^^^^^^ '`W' is redefined here
+   |
+   = macro_overwritten is set to warn by default
+     use a CLI argument or an attribute to overwrite
+
+error: 'u0' was not found in the current scope
+   --> errors_40_warnings_150.va:58:1
+   |
+58 | u0 = 1;
+   | ^^ not found
+
+error: 'u1' was not found in the current scope
+   --> errors_40_warnings_150.va:59:1
+   |
+59 | u1 = 1;
+   | ^^ not found
+
+error: 'u2' was not found in the current scope
+   --> errors_40_warnings_150.va:60:1
+   |
+60 | u2 = 1;
+   | ^^ not found
+
+error: 'u3' was not found in the current scope
+   --> errors_40_warnings_150.va:61:1
+   |
+61 | u3 = 1;
+   | ^^ not found
+
+error: 'u4' was not found in the current scope
+   --> errors_40_warnings_150.va:62:1
+   |
+62 | u4 = 1;
+   | ^^ not found
+
+error: 'u5' was not found in the current scope
+   --> errors_40_warnings_150.va:63:1
+   |
+63 | u5 = 1;
+   | ^^ not found
+
+error: 'u6' was not found in the current scope
+   --> errors_40_warnings_150.va:64:1
+   |
+64 | u6 = 1;
+   | ^^ not found
+
+error: 'u7' was not found in the current scope
+   --> errors_40_warnings_150.va:65:1
+   |
+65 | u7 = 1;
+   | ^^ not found
+
+error: 'u8' was not found in the current scope
+   --> errors_40_warnings_150.va:66:1
+   |
+66 | u8 = 1;
+   | ^^ not found
+
+error: 'u9' was not found in the current scope
+   --> errors_40_warnings_150.va:67:1
+   |
+67 | u9 = 1;
+   | ^^ not found
+
+error: 'u10' was not found in the current scope
+   --> errors_40_warnings_150.va:68:1
+   |
+68 | u10 = 1;
+   | ^^^ not found
+
+error: 'u11' was not found in the current scope
+   --> errors_40_warnings_150.va:69:1
+   |
+69 | u11 = 1;
+   | ^^^ not found
+
+error: 'u12' was not found in the current scope
+   --> errors_40_warnings_150.va:70:1
+   |
+70 | u12 = 1;
+   | ^^^ not found
+
+error: 'u13' was not found in the current scope
+   --> errors_40_warnings_150.va:71:1
+   |
+71 | u13 = 1;
+   | ^^^ not found
+
+error: 'u14' was not found in the current scope
+   --> errors_40_warnings_150.va:72:1
+   |
+72 | u14 = 1;
+   | ^^^ not found
+
+error: 'u15' was not found in the current scope
+   --> errors_40_warnings_150.va:73:1
+   |
+73 | u15 = 1;
+   | ^^^ not found
+
+error: 'u16' was not found in the current scope
+   --> errors_40_warnings_150.va:74:1
+   |
+74 | u16 = 1;
+   | ^^^ not found
+
+error: 'u17' was not found in the current scope
+   --> errors_40_warnings_150.va:75:1
+   |
+75 | u17 = 1;
+   | ^^^ not found
+
+error: 'u18' was not found in the current scope
+   --> errors_40_warnings_150.va:76:1
+   |
+76 | u18 = 1;
+   | ^^^ not found
+
+error: 'u19' was not found in the current scope
+   --> errors_40_warnings_150.va:77:1
+   |
+77 | u19 = 1;
+   | ^^^ not found
+
+error: 'u20' was not found in the current scope
+   --> errors_40_warnings_150.va:78:1
+   |
+78 | u20 = 1;
+   | ^^^ not found
+
+error: 'u21' was not found in the current scope
+   --> errors_40_warnings_150.va:79:1
+   |
+79 | u21 = 1;
+   | ^^^ not found
+
+error: 'u22' was not found in the current scope
+   --> errors_40_warnings_150.va:80:1
+   |
+80 | u22 = 1;
+   | ^^^ not found
+
+error: 'u23' was not found in the current scope
+   --> errors_40_warnings_150.va:81:1
+   |
+81 | u23 = 1;
+   | ^^^ not found
+
+error: 'u24' was not found in the current scope
+   --> errors_40_warnings_150.va:82:1
+   |
+82 | u24 = 1;
+   | ^^^ not found
+
+error: 'u25' was not found in the current scope
+   --> errors_40_warnings_150.va:83:1
+   |
+83 | u25 = 1;
+   | ^^^ not found
+
+error: 'u26' was not found in the current scope
+   --> errors_40_warnings_150.va:84:1
+   |
+84 | u26 = 1;
+   | ^^^ not found
+
+error: 'u27' was not found in the current scope
+   --> errors_40_warnings_150.va:85:1
+   |
+85 | u27 = 1;
+   | ^^^ not found
+
+error: 'u28' was not found in the current scope
+   --> errors_40_warnings_150.va:86:1
+   |
+86 | u28 = 1;
+   | ^^^ not found
+
+error: 'u29' was not found in the current scope
+   --> errors_40_warnings_150.va:87:1
+   |
+87 | u29 = 1;
+   | ^^^ not found
+
+error: 'u30' was not found in the current scope
+   --> errors_40_warnings_150.va:88:1
+   |
+88 | u30 = 1;
+   | ^^^ not found
+
+error: 'u31' was not found in the current scope
+   --> errors_40_warnings_150.va:89:1
+   |
+89 | u31 = 1;
+   | ^^^ not found
+
+error: 'u32' was not found in the current scope
+   --> errors_40_warnings_150.va:90:1
+   |
+90 | u32 = 1;
+   | ^^^ not found
+
+error: 'u33' was not found in the current scope
+   --> errors_40_warnings_150.va:91:1
+   |
+91 | u33 = 1;
+   | ^^^ not found
+
+error: 'u34' was not found in the current scope
+   --> errors_40_warnings_150.va:92:1
+   |
+92 | u34 = 1;
+   | ^^^ not found
+
+error: 'u35' was not found in the current scope
+   --> errors_40_warnings_150.va:93:1
+   |
+93 | u35 = 1;
+   | ^^^ not found
+
+error: 'u36' was not found in the current scope
+   --> errors_40_warnings_150.va:94:1
+   |
+94 | u36 = 1;
+   | ^^^ not found
+
+error: 'u37' was not found in the current scope
+   --> errors_40_warnings_150.va:95:1
+   |
+95 | u37 = 1;
+   | ^^^ not found
+
+error: 'u38' was not found in the current scope
+   --> errors_40_warnings_150.va:96:1
+   |
+96 | u38 = 1;
+   | ^^^ not found
+
+error: 'u39' was not found in the current scope
+   --> errors_40_warnings_150.va:97:1
+   |
+97 | u39 = 1;
+   | ^^^ not found
+
+warning[L025]: an access function with the same net twice
+   --> errors_40_warnings_150.va:98:5
+   |
+98 | x = V(a, a);
+   |     ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+   --> errors_40_warnings_150.va:99:5
+   |
+99 | x = V(a, a);
+   |     ^^^^^^^ no branch between two nets
+   |
+   = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+   = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:100:5
+    |
+100 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:101:5
+    |
+101 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:102:5
+    |
+102 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:103:5
+    |
+103 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:104:5
+    |
+104 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:105:5
+    |
+105 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:106:5
+    |
+106 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:107:5
+    |
+107 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:108:5
+    |
+108 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:109:5
+    |
+109 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:110:5
+    |
+110 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:111:5
+    |
+111 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:112:5
+    |
+112 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:113:5
+    |
+113 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:114:5
+    |
+114 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:115:5
+    |
+115 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:116:5
+    |
+116 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:117:5
+    |
+117 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:118:5
+    |
+118 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:119:5
+    |
+119 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:120:5
+    |
+120 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:121:5
+    |
+121 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:122:5
+    |
+122 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:123:5
+    |
+123 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:124:5
+    |
+124 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:125:5
+    |
+125 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:126:5
+    |
+126 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:127:5
+    |
+127 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:128:5
+    |
+128 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:129:5
+    |
+129 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:130:5
+    |
+130 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:131:5
+    |
+131 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:132:5
+    |
+132 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:133:5
+    |
+133 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:134:5
+    |
+134 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:135:5
+    |
+135 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:136:5
+    |
+136 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:137:5
+    |
+137 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:138:5
+    |
+138 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:139:5
+    |
+139 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:140:5
+    |
+140 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:141:5
+    |
+141 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:142:5
+    |
+142 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:143:5
+    |
+143 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:144:5
+    |
+144 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:145:5
+    |
+145 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:146:5
+    |
+146 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:147:5
+    |
+147 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:148:5
+    |
+148 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:149:5
+    |
+149 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:150:5
+    |
+150 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:151:5
+    |
+151 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:152:5
+    |
+152 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:153:5
+    |
+153 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:154:5
+    |
+154 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:155:5
+    |
+155 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:156:5
+    |
+156 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:157:5
+    |
+157 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:158:5
+    |
+158 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:159:5
+    |
+159 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:160:5
+    |
+160 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:161:5
+    |
+161 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:162:5
+    |
+162 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:163:5
+    |
+163 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:164:5
+    |
+164 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:165:5
+    |
+165 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:166:5
+    |
+166 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:167:5
+    |
+167 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:168:5
+    |
+168 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:169:5
+    |
+169 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:170:5
+    |
+170 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:171:5
+    |
+171 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:172:5
+    |
+172 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:173:5
+    |
+173 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:174:5
+    |
+174 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:175:5
+    |
+175 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:176:5
+    |
+176 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:177:5
+    |
+177 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:178:5
+    |
+178 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:179:5
+    |
+179 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:180:5
+    |
+180 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:181:5
+    |
+181 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:182:5
+    |
+182 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:183:5
+    |
+183 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:184:5
+    |
+184 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:185:5
+    |
+185 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:186:5
+    |
+186 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:187:5
+    |
+187 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:188:5
+    |
+188 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:189:5
+    |
+189 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:190:5
+    |
+190 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:191:5
+    |
+191 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:192:5
+    |
+192 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:193:5
+    |
+193 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:194:5
+    |
+194 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:195:5
+    |
+195 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:196:5
+    |
+196 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+warning[L025]: an access function with the same net twice
+    --> errors_40_warnings_150.va:197:5
+    |
+197 | x = V(a, a);
+    |     ^^^^^^^ no branch between two nets
+    |
+    = info: "The operands of an expression shall be unique to define a valid branch." (Verilog-AMS 2023, 4.4)
+    = access_same_net is set to warn by default
+
+error: could not compile `errors_40_warnings_150.va` due to 40 previous errors; 150 warning emitted
+

@@ -1,0 +1,602 @@
+error: 'u0' was not found in the current scope
+  --> errors_100.va:3:1
+  |
+3 | u0 = 1;
+  | ^^ not found
+
+error: 'u1' was not found in the current scope
+  --> errors_100.va:4:1
+  |
+4 | u1 = 1;
+  | ^^ not found
+
+error: 'u2' was not found in the current scope
+  --> errors_100.va:5:1
+  |
+5 | u2 = 1;
+  | ^^ not found
+
+error: 'u3' was not found in the current scope
+  --> errors_100.va:6:1
+  |
+6 | u3 = 1;
+  | ^^ not found
+
+error: 'u4' was not found in the current scope
+  --> errors_100.va:7:1
+  |
+7 | u4 = 1;
+  | ^^ not found
+
+error: 'u5' was not found in the current scope
+  --> errors_100.va:8:1
+  |
+8 | u5 = 1;
+  | ^^ not found
+
+error: 'u6' was not found in the current scope
+  --> errors_100.va:9:1
+  |
+9 | u6 = 1;
+  | ^^ not found
+
+error: 'u7' was not found in the current scope
+   --> errors_100.va:10:1
+   |
+10 | u7 = 1;
+   | ^^ not found
+
+error: 'u8' was not found in the current scope
+   --> errors_100.va:11:1
+   |
+11 | u8 = 1;
+   | ^^ not found
+
+error: 'u9' was not found in the current scope
+   --> errors_100.va:12:1
+   |
+12 | u9 = 1;
+   | ^^ not found
+
+error: 'u10' was not found in the current scope
+   --> errors_100.va:13:1
+   |
+13 | u10 = 1;
+   | ^^^ not found
+
+error: 'u11' was not found in the current scope
+   --> errors_100.va:14:1
+   |
+14 | u11 = 1;
+   | ^^^ not found
+
+error: 'u12' was not found in the current scope
+   --> errors_100.va:15:1
+   |
+15 | u12 = 1;
+   | ^^^ not found
+
+error: 'u13' was not found in the current scope
+   --> errors_100.va:16:1
+   |
+16 | u13 = 1;
+   | ^^^ not found
+
+error: 'u14' was not found in the current scope
+   --> errors_100.va:17:1
+   |
+17 | u14 = 1;
+   | ^^^ not found
+
+error: 'u15' was not found in the current scope
+   --> errors_100.va:18:1
+   |
+18 | u15 = 1;
+   | ^^^ not found
+
+error: 'u16' was not found in the current scope
+   --> errors_100.va:19:1
+   |
+19 | u16 = 1;
+   | ^^^ not found
+
+error: 'u17' was not found in the current scope
+   --> errors_100.va:20:1
+   |
+20 | u17 = 1;
+   | ^^^ not found
+
+error: 'u18' was not found in the current scope
+   --> errors_100.va:21:1
+   |
+21 | u18 = 1;
+   | ^^^ not found
+
+error: 'u19' was not found in the current scope
+   --> errors_100.va:22:1
+   |
+22 | u19 = 1;
+   | ^^^ not found
+
+error: 'u20' was not found in the current scope
+   --> errors_100.va:23:1
+   |
+23 | u20 = 1;
+   | ^^^ not found
+
+error: 'u21' was not found in the current scope
+   --> errors_100.va:24:1
+   |
+24 | u21 = 1;
+   | ^^^ not found
+
+error: 'u22' was not found in the current scope
+   --> errors_100.va:25:1
+   |
+25 | u22 = 1;
+   | ^^^ not found
+
+error: 'u23' was not found in the current scope
+   --> errors_100.va:26:1
+   |
+26 | u23 = 1;
+   | ^^^ not found
+
+error: 'u24' was not found in the current scope
+   --> errors_100.va:27:1
+   |
+27 | u24 = 1;
+   | ^^^ not found
+
+error: 'u25' was not found in the current scope
+   --> errors_100.va:28:1
+   |
+28 | u25 = 1;
+   | ^^^ not found
+
+error: 'u26' was not found in the current scope
+   --> errors_100.va:29:1
+   |
+29 | u26 = 1;
+   | ^^^ not found
+
+error: 'u27' was not found in the current scope
+   --> errors_100.va:30:1
+   |
+30 | u27 = 1;
+   | ^^^ not found
+
+error: 'u28' was not found in the current scope
+   --> errors_100.va:31:1
+   |
+31 | u28 = 1;
+   | ^^^ not found
+
+error: 'u29' was not found in the current scope
+   --> errors_100.va:32:1
+   |
+32 | u29 = 1;
+   | ^^^ not found
+
+error: 'u30' was not found in the current scope
+   --> errors_100.va:33:1
+   |
+33 | u30 = 1;
+   | ^^^ not found
+
+error: 'u31' was not found in the current scope
+   --> errors_100.va:34:1
+   |
+34 | u31 = 1;
+   | ^^^ not found
+
+error: 'u32' was not found in the current scope
+   --> errors_100.va:35:1
+   |
+35 | u32 = 1;
+   | ^^^ not found
+
+error: 'u33' was not found in the current scope
+   --> errors_100.va:36:1
+   |
+36 | u33 = 1;
+   | ^^^ not found
+
+error: 'u34' was not found in the current scope
+   --> errors_100.va:37:1
+   |
+37 | u34 = 1;
+   | ^^^ not found
+
+error: 'u35' was not found in the current scope
+   --> errors_100.va:38:1
+   |
+38 | u35 = 1;
+   | ^^^ not found
+
+error: 'u36' was not found in the current scope
+   --> errors_100.va:39:1
+   |
+39 | u36 = 1;
+   | ^^^ not found
+
+error: 'u37' was not found in the current scope
+   --> errors_100.va:40:1
+   |
+40 | u37 = 1;
+   | ^^^ not found
+
+error: 'u38' was not found in the current scope
+   --> errors_100.va:41:1
+   |
+41 | u38 = 1;
+   | ^^^ not found
+
+error: 'u39' was not found in the current scope
+   --> errors_100.va:42:1
+   |
+42 | u39 = 1;
+   | ^^^ not found
+
+error: 'u40' was not found in the current scope
+   --> errors_100.va:43:1
+   |
+43 | u40 = 1;
+   | ^^^ not found
+
+error: 'u41' was not found in the current scope
+   --> errors_100.va:44:1
+   |
+44 | u41 = 1;
+   | ^^^ not found
+
+error: 'u42' was not found in the current scope
+   --> errors_100.va:45:1
+   |
+45 | u42 = 1;
+   | ^^^ not found
+
+error: 'u43' was not found in the current scope
+   --> errors_100.va:46:1
+   |
+46 | u43 = 1;
+   | ^^^ not found
+
+error: 'u44' was not found in the current scope
+   --> errors_100.va:47:1
+   |
+47 | u44 = 1;
+   | ^^^ not found
+
+error: 'u45' was not found in the current scope
+   --> errors_100.va:48:1
+   |
+48 | u45 = 1;
+   | ^^^ not found
+
+error: 'u46' was not found in the current scope
+   --> errors_100.va:49:1
+   |
+49 | u46 = 1;
+   | ^^^ not found
+
+error: 'u47' was not found in the current scope
+   --> errors_100.va:50:1
+   |
+50 | u47 = 1;
+   | ^^^ not found
+
+error: 'u48' was not found in the current scope
+   --> errors_100.va:51:1
+   |
+51 | u48 = 1;
+   | ^^^ not found
+
+error: 'u49' was not found in the current scope
+   --> errors_100.va:52:1
+   |
+52 | u49 = 1;
+   | ^^^ not found
+
+error: 'u50' was not found in the current scope
+   --> errors_100.va:53:1
+   |
+53 | u50 = 1;
+   | ^^^ not found
+
+error: 'u51' was not found in the current scope
+   --> errors_100.va:54:1
+   |
+54 | u51 = 1;
+   | ^^^ not found
+
+error: 'u52' was not found in the current scope
+   --> errors_100.va:55:1
+   |
+55 | u52 = 1;
+   | ^^^ not found
+
+error: 'u53' was not found in the current scope
+   --> errors_100.va:56:1
+   |
+56 | u53 = 1;
+   | ^^^ not found
+
+error: 'u54' was not found in the current scope
+   --> errors_100.va:57:1
+   |
+57 | u54 = 1;
+   | ^^^ not found
+
+error: 'u55' was not found in the current scope
+   --> errors_100.va:58:1
+   |
+58 | u55 = 1;
+   | ^^^ not found
+
+error: 'u56' was not found in the current scope
+   --> errors_100.va:59:1
+   |
+59 | u56 = 1;
+   | ^^^ not found
+
+error: 'u57' was not found in the current scope
+   --> errors_100.va:60:1
+   |
+60 | u57 = 1;
+   | ^^^ not found
+
+error: 'u58' was not found in the current scope
+   --> errors_100.va:61:1
+   |
+61 | u58 = 1;
+   | ^^^ not found
+
+error: 'u59' was not found in the current scope
+   --> errors_100.va:62:1
+   |
+62 | u59 = 1;
+   | ^^^ not found
+
+error: 'u60' was not found in the current scope
+   --> errors_100.va:63:1
+   |
+63 | u60 = 1;
+   | ^^^ not found
+
+error: 'u61' was not found in the current scope
+   --> errors_100.va:64:1
+   |
+64 | u61 = 1;
+   | ^^^ not found
+
+error: 'u62' was not found in the current scope
+   --> errors_100.va:65:1
+   |
+65 | u62 = 1;
+   | ^^^ not found
+
+error: 'u63' was not found in the current scope
+   --> errors_100.va:66:1
+   |
+66 | u63 = 1;
+   | ^^^ not found
+
+error: 'u64' was not found in the current scope
+   --> errors_100.va:67:1
+   |
+67 | u64 = 1;
+   | ^^^ not found
+
+error: 'u65' was not found in the current scope
+   --> errors_100.va:68:1
+   |
+68 | u65 = 1;
+   | ^^^ not found
+
+error: 'u66' was not found in the current scope
+   --> errors_100.va:69:1
+   |
+69 | u66 = 1;
+   | ^^^ not found
+
+error: 'u67' was not found in the current scope
+   --> errors_100.va:70:1
+   |
+70 | u67 = 1;
+   | ^^^ not found
+
+error: 'u68' was not found in the current scope
+   --> errors_100.va:71:1
+   |
+71 | u68 = 1;
+   | ^^^ not found
+
+error: 'u69' was not found in the current scope
+   --> errors_100.va:72:1
+   |
+72 | u69 = 1;
+   | ^^^ not found
+
+error: 'u70' was not found in the current scope
+   --> errors_100.va:73:1
+   |
+73 | u70 = 1;
+   | ^^^ not found
+
+error: 'u71' was not found in the current scope
+   --> errors_100.va:74:1
+   |
+74 | u71 = 1;
+   | ^^^ not found
+
+error: 'u72' was not found in the current scope
+   --> errors_100.va:75:1
+   |
+75 | u72 = 1;
+   | ^^^ not found
+
+error: 'u73' was not found in the current scope
+   --> errors_100.va:76:1
+   |
+76 | u73 = 1;
+   | ^^^ not found
+
+error: 'u74' was not found in the current scope
+   --> errors_100.va:77:1
+   |
+77 | u74 = 1;
+   | ^^^ not found
+
+error: 'u75' was not found in the current scope
+   --> errors_100.va:78:1
+   |
+78 | u75 = 1;
+   | ^^^ not found
+
+error: 'u76' was not found in the current scope
+   --> errors_100.va:79:1
+   |
+79 | u76 = 1;
+   | ^^^ not found
+
+error: 'u77' was not found in the current scope
+   --> errors_100.va:80:1
+   |
+80 | u77 = 1;
+   | ^^^ not found
+
+error: 'u78' was not found in the current scope
+   --> errors_100.va:81:1
+   |
+81 | u78 = 1;
+   | ^^^ not found
+
+error: 'u79' was not found in the current scope
+   --> errors_100.va:82:1
+   |
+82 | u79 = 1;
+   | ^^^ not found
+
+error: 'u80' was not found in the current scope
+   --> errors_100.va:83:1
+   |
+83 | u80 = 1;
+   | ^^^ not found
+
+error: 'u81' was not found in the current scope
+   --> errors_100.va:84:1
+   |
+84 | u81 = 1;
+   | ^^^ not found
+
+error: 'u82' was not found in the current scope
+   --> errors_100.va:85:1
+   |
+85 | u82 = 1;
+   | ^^^ not found
+
+error: 'u83' was not found in the current scope
+   --> errors_100.va:86:1
+   |
+86 | u83 = 1;
+   | ^^^ not found
+
+error: 'u84' was not found in the current scope
+   --> errors_100.va:87:1
+   |
+87 | u84 = 1;
+   | ^^^ not found
+
+error: 'u85' was not found in the current scope
+   --> errors_100.va:88:1
+   |
+88 | u85 = 1;
+   | ^^^ not found
+
+error: 'u86' was not found in the current scope
+   --> errors_100.va:89:1
+   |
+89 | u86 = 1;
+   | ^^^ not found
+
+error: 'u87' was not found in the current scope
+   --> errors_100.va:90:1
+   |
+90 | u87 = 1;
+   | ^^^ not found
+
+error: 'u88' was not found in the current scope
+   --> errors_100.va:91:1
+   |
+91 | u88 = 1;
+   | ^^^ not found
+
+error: 'u89' was not found in the current scope
+   --> errors_100.va:92:1
+   |
+92 | u89 = 1;
+   | ^^^ not found
+
+error: 'u90' was not found in the current scope
+   --> errors_100.va:93:1
+   |
+93 | u90 = 1;
+   | ^^^ not found
+
+error: 'u91' was not found in the current scope
+   --> errors_100.va:94:1
+   |
+94 | u91 = 1;
+   | ^^^ not found
+
+error: 'u92' was not found in the current scope
+   --> errors_100.va:95:1
+   |
+95 | u92 = 1;
+   | ^^^ not found
+
+error: 'u93' was not found in the current scope
+   --> errors_100.va:96:1
+   |
+96 | u93 = 1;
+   | ^^^ not found
+
+error: 'u94' was not found in the current scope
+   --> errors_100.va:97:1
+   |
+97 | u94 = 1;
+   | ^^^ not found
+
+error: 'u95' was not found in the current scope
+   --> errors_100.va:98:1
+   |
+98 | u95 = 1;
+   | ^^^ not found
+
+error: 'u96' was not found in the current scope
+   --> errors_100.va:99:1
+   |
+99 | u96 = 1;
+   | ^^^ not found
+
+error: 'u97' was not found in the current scope
+    --> errors_100.va:100:1
+    |
+100 | u97 = 1;
+    | ^^^ not found
+
+error: 'u98' was not found in the current scope
+    --> errors_100.va:101:1
+    |
+101 | u98 = 1;
+    | ^^^ not found
+
+error: 'u99' was not found in the current scope
+    --> errors_100.va:102:1
+    |
+102 | u99 = 1;
+    | ^^^ not found
+
+error: could not compile `errors_100.va` due to 100 previous errors
+

@@ -1,0 +1,26 @@
+note: after 100 errors the further diagnostics are printed in their short form
+
+short_several_labels.va:206:1: error: multiple discipline declarations for net 'n100'
+short_several_labels.va:208:1: error: multiple discipline declarations for net 'n101'
+short_several_labels.va:210:1: error: multiple discipline declarations for net 'n102'
+short_several_labels.va:212:1: error: multiple discipline declarations for net 'n103'
+short_several_labels.va:214:1: error: multiple discipline declarations for net 'n104'
+short_several_labels.va:216:1: error: multiple discipline declarations for net 'n105'
+short_several_labels.va:218:1: error: multiple discipline declarations for net 'n106'
+short_several_labels.va:220:1: error: multiple discipline declarations for net 'n107'
+short_several_labels.va:222:1: error: multiple discipline declarations for net 'n108'
+short_several_labels.va:224:1: error: multiple discipline declarations for net 'n109'
+short_several_labels.va:226:1: error: multiple discipline declarations for net 'n110'
+short_several_labels.va:228:1: error: multiple discipline declarations for net 'n111'
+short_several_labels.va:230:1: error: multiple discipline declarations for net 'n112'
+short_several_labels.va:232:1: error: multiple discipline declarations for net 'n113'
+short_several_labels.va:234:1: error: multiple discipline declarations for net 'n114'
+short_several_labels.va:236:1: error: multiple discipline declarations for net 'n115'
+short_several_labels.va:238:1: error: multiple discipline declarations for net 'n116'
+short_several_labels.va:240:1: error: multiple discipline declarations for net 'n117'
+short_several_labels.va:242:1: error: multiple discipline declarations for net 'n118'
+short_several_labels.va:244:1: error: multiple discipline declarations for net 'n119'
+short_several_labels.va:246:1: error: multiple discipline declarations for net 'z'
+
+error: could not compile `short_several_labels.va` due to 121 previous errors
+

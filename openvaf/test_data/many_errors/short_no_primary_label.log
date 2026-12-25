@@ -1,0 +1,55 @@
+note: after 100 errors the further diagnostics are printed in their short form
+
+short_no_primary_label.va:106:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:107:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:108:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:109:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:110:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:111:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:112:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:113:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:114:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:115:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:116:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:117:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:118:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:119:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:120:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:121:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:122:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:123:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:124:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:125:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:126:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:127:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:128:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:129:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:130:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:131:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:132:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:133:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:134:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:135:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:136:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:137:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:138:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:139:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:140:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:141:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:142:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:143:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:144:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:145:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:146:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:147:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:148:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:149:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:150:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:151:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:152:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:153:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:154:17: error: branch contributions are not allowed in events
+short_no_primary_label.va:155:17: error: branch contributions are not allowed in events
+
+error: could not compile `short_no_primary_label.va` due to 150 previous errors
+

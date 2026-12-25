@@ -1,0 +1,28 @@
+error: multiple discipline declarations for net 'a'
+   --> labels_10.va:5:1
+   |
+ 4 | electrical a;
+   | ------------- first declared here
+ 5 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+ 6 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+ 7 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+ 8 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+ 9 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+10 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+11 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+12 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+13 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+14 | electrical a;
+   | ^^^^^^^^^^^^^ redeclared here
+
+error: could not compile `labels_10.va` due to 1 previous errors
+
