@@ -504,8 +504,11 @@ impl Builder<'_> {
                 InstructionData::Binary { opcode: Opcode::Fadd | Opcode::Fsub, .. }
                 | InstructionData::PhiNode(_)
                 | InstructionData::Unary { opcode: Opcode::Fneg | Opcode::OptBarrier, .. } => {}
+                // A division by a value that depends on `val` is not linear in it
+                // (`V(a, b) / white_noise(...)`): the separate dimension has a quotient only
+                // where `val` is in the dividend.
                 InstructionData::Binary { opcode: Opcode::Fdiv, args } => {
-                    if is_op_dependent(args[1]) {
+                    if is_op_dependent(args[1]) || depends(args[1]) {
                         return None;
                     }
                 }
