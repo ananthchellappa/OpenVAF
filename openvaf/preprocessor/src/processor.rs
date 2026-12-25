@@ -717,10 +717,12 @@ impl<'a> Processor<'a> {
 
 pub(crate) type MacroArgs<'s> = TiVec<MacroArg, (Vec<ParsedToken<'s>>, TextRange)>;
 
+/// The number of a parameter of a macro. A macro has as many parameters as its definition
+/// names: Syntax 10-3 of Verilog-AMS 2023 has no limit of their number.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Hash)]
-pub(crate) struct MacroArg(u8);
+pub(crate) struct MacroArg(u32);
 
-impl_idx_from!(MacroArg(u8));
+impl_idx_from!(MacroArg(u32));
 impl_debug_display!(c@MacroArg => "arg{}",c.0);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
