@@ -17,7 +17,7 @@ use basedb::{BaseDB, FileId};
 use syntax::ast::{self, AssignOp, UnaryOp};
 use syntax::name::Name;
 use syntax::sourcemap::SourceMap;
-use syntax::{AstNode, AstPtr, Parse, SourceFile, SyntaxNodePtr, TextRange};
+use syntax::{AstNode, AstPtr, Parse, SourceFile, SyntaxKind, SyntaxNodePtr, TextRange};
 
 use super::jump::JumpScope;
 use super::lower::LowerCtx;
@@ -124,6 +124,30 @@ impl LowerCtx<'_> {
         let diagnostics = &mut self.source_map.genvar_diagnostics;
         if !diagnostics.iter().any(|old| old.is_same_problem(&diagnostic)) {
             diagnostics.push(diagnostic)
+        }
+    }
+
+    /// The first part and the step of the loop at run time `stmt` are assignments: "for (
+    /// analog_variable_assignment ; analog_expression ;  analog_variable_assignment )"
+    /// (Verilog-AMS 2023, A.6.8). An expression there is reported, and so is a contribution
+    /// or an indirect branch assignment, which assign to no variable. A part that the
+    /// parser reports (one that is missing too) has that error alone, and the head of a
+    /// loop on a genvar has its own errors.
+    pub(super) fn check_for_head(&mut self, stmt: &ast::ForStmt) {
+        for (step, part) in [(false, stmt.init()), (true, stmt.incr())] {
+            let no_assignment = match &part {
+                Some(ast::Stmt::ExprStmt(part)) => part.expr().map(|expr| ptr(&expr)),
+                Some(ast::Stmt::AssignStmt(part)) => {
+                    part.assign().filter(|it| it.op() != Some(AssignOp::Assign)).map(|it| ptr(&it))
+                }
+                _ => None,
+            };
+            let reported = part.map_or(false, |part| {
+                part.syntax().descendants().any(|it| it.kind() == SyntaxKind::ERROR)
+            });
+            if let (Some(expr), false) = (no_assignment, reported) {
+                self.report_genvar(GenvarDiagnostic::NoAssignment { step, expr })
+            }
         }
     }
 
@@ -488,6 +512,10 @@ pub enum GenvarDiagnostic {
     StepsOtherGenvar { name: Name, step: Name, dst: SyntaxNodePtr },
     /// The step of the loop is no assignment to its genvar
     NoStep { name: Name, step: SyntaxNodePtr },
+    /// The first part or the step (`step`) of a loop at run time is an expression, a
+    /// contribution or an indirect branch assignment. It is no genvar matter: it is found
+    /// where such a loop is told from a loop on a genvar.
+    NoAssignment { step: bool, expr: SyntaxNodePtr },
     /// The initialization of the loop reads the genvar that it assigns
     InitReadsGenvar { name: Name, expr: SyntaxNodePtr },
     /// A loop on a genvar in a loop on the same genvar
@@ -516,6 +544,7 @@ impl GenvarDiagnostic {
             | GenvarDiagnostic::UsedBeforeDeclaration { expr: src, .. }
             | GenvarDiagnostic::StepsOtherGenvar { dst: src, .. }
             | GenvarDiagnostic::NoStep { step: src, .. }
+            | GenvarDiagnostic::NoAssignment { expr: src, .. }
             | GenvarDiagnostic::InitReadsGenvar { expr: src, .. }
             | GenvarDiagnostic::Nested { inner: src, .. }
             | GenvarDiagnostic::ValueRepeated { step: src, .. }
@@ -548,6 +577,12 @@ impl GenvarDiagnostic {
             }
             GenvarDiagnostic::NoStep { name, .. } => {
                 format!("the step of the loop on genvar '{name}' does not assign '{name}'")
+            }
+            GenvarDiagnostic::NoAssignment { step: false, .. } => {
+                "the first part of a for loop must be an assignment".to_owned()
+            }
+            GenvarDiagnostic::NoAssignment { step: true, .. } => {
+                "the step of a for loop must be an assignment".to_owned()
             }
             GenvarDiagnostic::InitReadsGenvar { name, .. } => {
                 format!("the initialization of the loop on genvar '{name}' reads '{name}'")
@@ -618,6 +653,7 @@ impl GenvarDiagnostic {
             }
             GenvarDiagnostic::StepsOtherGenvar { name, .. } => format!("expected '{name}'"),
             GenvarDiagnostic::NoStep { name, .. } => format!("expected '{name} = ...'"),
+            GenvarDiagnostic::NoAssignment { .. } => "expected an assignment".to_owned(),
             GenvarDiagnostic::InitReadsGenvar { name, .. } => {
                 format!("'{name}' has no value before the loop")
             }
@@ -650,6 +686,7 @@ impl GenvarDiagnostic {
                 "help: the initialization and the step of the loop assign the same genvar"
                     .to_owned()
             }
+            GenvarDiagnostic::NoAssignment { .. } => return Vec::new(),
             GenvarDiagnostic::InitReadsGenvar { .. } => {
                 "help: the initialization gives the genvar its first value".to_owned()
             }

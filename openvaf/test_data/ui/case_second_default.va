@@ -1,0 +1,67 @@
+// "The default statement is optional. Use of multiple default statements in one case
+// statement is illegal." (Verilog-AMS 2023, 5.8.3)
+module m;
+    integer i;
+    real x;
+    analog function real f;
+        input u;
+        real u;
+        case (u > 0.0)
+            default: f = 1.0;
+            1: f = 2.0;
+            default: f = 3.0; // error: a case statement has more than one default
+        endcase
+    endfunction
+    analog begin
+        i = 3;
+        // one default: the last item, the first one, between the others, without a colon
+        case (i)
+            0: x = 1.5;
+            default: x = 2.5;
+        endcase
+        case (i)
+            default: x = 2.5;
+            0: x = 1.5;
+        endcase
+        case (i)
+            0: x = 1.5;
+            default x = 2.5;
+            1: x = 3.5;
+        endcase
+        // a case in the default of a case: one default each
+        case (i)
+            0: x = 1.5;
+            default:
+                case (i)
+                    1: x = 2.5;
+                    default: x = 3.5;
+                endcase
+        endcase
+        // two
+        case (i)
+            0: x = 1.5;
+            default: x = 2.5;
+            default: x = 3.5; // error: a case statement has more than one default
+        endcase
+        // three: one error, at the second
+        case (i)
+            default x = 2.5;
+            0: x = 1.5;
+            default: x = 3.5; // error: a case statement has more than one default
+            1: x = 4.5;
+            default: begin x = 5.5; end
+        endcase
+        // two in the inner case
+        case (i)
+            0: x = 1.5;
+            default:
+                case (i)
+                    default: x = 2.5;
+                    2, 3: x = 3.0;
+                    4: x = 4.0;
+                    default: x = 3.5; // error: a case statement has more than one default
+                endcase
+        endcase
+        x = f(x);
+    end
+endmodule

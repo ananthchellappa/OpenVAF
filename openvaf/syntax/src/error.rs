@@ -46,6 +46,13 @@ pub enum SyntaxError {
     FunWithoutBody {
         fun: TextRange,
     },
+    /// A case statement with more than one default: "Use of multiple default statements in
+    /// one case statement is illegal." (Verilog-AMS 2023, 5.8.3). The ranges are those of
+    /// the keywords of the first two.
+    SecondDefault {
+        first: TextRange,
+        second: TextRange,
+    },
     IllegalBranchNodeCnt {
         arg_list: TextRange,
         cnt: usize,
@@ -177,6 +184,7 @@ impl_display! {
         FunItemsAfterBody{..} => "functions may not contain any items after the function body";
         MultipleFunBodys{..} => "functions may only contain one body";
         FunWithoutBody {..} => "function is missing a body";
+        SecondDefault {..} => "a case statement has more than one default";
         IllegalBranchNodeCnt { cnt,..} => "branch declaration require 1 or 2 nets; found {}", cnt;
         IllegalBranchNodeExpr{..} => "illegal expr was used to declare a branch node!";
         IllegalNullArg{fun, pos, ..} => "argument {} of '{}' must be given", pos, fun;

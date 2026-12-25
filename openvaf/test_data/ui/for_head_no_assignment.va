@@ -1,0 +1,33 @@
+// "for ( analog_variable_assignment ; analog_expression ;  analog_variable_assignment )"
+// (Verilog-AMS 2023, A.6.8): the first part and the step of a for loop are assignments
+`include "disciplines.vams"
+module m(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter integer n = 3;
+    integer i, k;
+    real x;
+    genvar g;
+    analog begin
+        x = 0.0;
+        i = 0;
+        for (i = 0; i < n; i = i + 1) x = x + 1.0;
+        for (i; i < n; i = i + 1) x = x + 1.0; // error: the first part of a for loop must be an assignment
+        for (i = 0; i < n; i + 1) begin // error: the step of a for loop must be an assignment
+            x = x + 1.0;
+            i = i + 1;
+        end
+        for (i + 1; // error: the first part of a for loop must be an assignment
+             i < n;
+             x) // error: the step of a for loop must be an assignment
+            i = i + 1;
+        for (k = 0; k < 2; k = k + 1)
+            for (i = 0; i < n; $strobe("step")) i = i + 1; // error: the step of a for loop must be an assignment
+        // in a loop on a genvar, whose statement is compiled once for every pass: one error
+        for (g = 0; g < 3; g = g + 1) begin
+            for (i; i < n; i = i + 1) x = x + 1.0; // error: the first part of a for loop must be an assignment
+            I(a, b) <+ 1e-6 * V(a, b);
+        end
+        I(a, b) <+ x * V(a, b);
+    end
+endmodule

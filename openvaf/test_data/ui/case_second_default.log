@@ -1,0 +1,35 @@
+error: a case statement has more than one default
+   --> /case_second_default.va:12:13
+   |
+10 |             default: f = 1.0;
+   |             ------- the first default
+11 |             1: f = 2.0;
+12 |             default: f = 3.0; // error: a case statement has more than one default
+   |             ^^^^^^^ the second default
+
+error: a case statement has more than one default
+   --> /case_second_default.va:44:13
+   |
+43 |             default: x = 2.5;
+   |             ------- the first default
+44 |             default: x = 3.5; // error: a case statement has more than one default
+   |             ^^^^^^^ the second default
+
+error: a case statement has more than one default
+   --> /case_second_default.va:50:13
+   |
+48 |             default x = 2.5;
+   |             ------- the first default
+49 |             0: x = 1.5;
+50 |             default: x = 3.5; // error: a case statement has more than one default
+   |             ^^^^^^^ the second default
+
+error: a case statement has more than one default
+   --> /case_second_default.va:62:21
+   |
+59 |                     default: x = 2.5;
+   |                     ------- the first default
+   .
+62 |                     default: x = 3.5; // error: a case statement has more than one default
+   |                     ^^^^^^^ the second default
+

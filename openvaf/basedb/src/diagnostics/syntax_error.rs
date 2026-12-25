@@ -309,6 +309,24 @@ impl Diagnostic for SyntaxError {
                 Report::error().with_labels(labels)
             }
 
+            SyntaxError::SecondDefault { first, second } => {
+                let (file_id, [first, second]) =
+                    text_ranges_to_unified_spans(&sm, &parse, [first, second]);
+                Report::error().with_labels(vec![
+                    Label {
+                        style: LabelStyle::Primary,
+                        file_id,
+                        range: second.into(),
+                        message: "the second default".to_owned(),
+                    },
+                    Label {
+                        style: LabelStyle::Secondary,
+                        file_id,
+                        range: first.into(),
+                        message: "the first default".to_owned(),
+                    },
+                ])
+            }
             SyntaxError::FunWithoutBody { fun } => {
                 let FileSpan { range, file: file_id } = parse.to_file_span(fun, &sm);
                 Report::error().with_labels(vec![Label {

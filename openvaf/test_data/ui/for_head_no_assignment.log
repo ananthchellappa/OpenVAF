@@ -1,0 +1,36 @@
+error: the first part of a for loop must be an assignment
+   --> /for_head_no_assignment.va:15:14
+   |
+15 |         for (i; i < n; i = i + 1) x = x + 1.0; // error: the first part of a for loop must be an assignment
+   |              ^ expected an assignment
+
+error: the step of a for loop must be an assignment
+   --> /for_head_no_assignment.va:16:28
+   |
+16 |         for (i = 0; i < n; i + 1) begin // error: the step of a for loop must be an assignment
+   |                            ^^^^^ expected an assignment
+
+error: the first part of a for loop must be an assignment
+   --> /for_head_no_assignment.va:20:14
+   |
+20 |         for (i + 1; // error: the first part of a for loop must be an assignment
+   |              ^^^^^ expected an assignment
+
+error: the step of a for loop must be an assignment
+   --> /for_head_no_assignment.va:22:14
+   |
+22 |              x) // error: the step of a for loop must be an assignment
+   |              ^ expected an assignment
+
+error: the step of a for loop must be an assignment
+   --> /for_head_no_assignment.va:25:32
+   |
+25 |             for (i = 0; i < n; $strobe("step")) i = i + 1; // error: the step of a for loop must be an assignment
+   |                                ^^^^^^^^^^^^^^^ expected an assignment
+
+error: the first part of a for loop must be an assignment
+   --> /for_head_no_assignment.va:28:18
+   |
+28 |             for (i; i < n; i = i + 1) x = x + 1.0; // error: the first part of a for loop must be an assignment
+   |                  ^ expected an assignment
+

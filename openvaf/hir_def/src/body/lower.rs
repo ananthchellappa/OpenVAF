@@ -325,6 +325,7 @@ impl LowerCtx<'_> {
                 Stmt::RepeatLoop { count, body }
             }
             ast::Stmt::ForStmt(stmt) => {
+                self.check_for_head(stmt);
                 let cond = self.collect_opt_expr(stmt.condition());
                 let init = self.collect_opt_stmt(stmt.init());
                 let incr = self.collect_opt_stmt(stmt.incr());

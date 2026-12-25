@@ -18,6 +18,7 @@ pub(crate) fn validate(root: &SyntaxNode, errors: &mut Vec<SyntaxError>) {
                 ast::Path(path) => validate_path(path,errors),
                 ast::BlockStmt(block) => validate_block(block, errors),
                 ast::Function(fun) => validate_function(fun, errors),
+                ast::CaseStmt(case) => validate_case(case, errors),
                 ast::BranchDecl(decl) => validate_branch_decl(decl, errors),
                 ast::DisciplineDecl(decl) => validate_discipline_decl(decl,errors),
                 ast::NatureDecl(decl) => validate_nature_decl(decl,errors),
@@ -337,6 +338,19 @@ fn validate_function(fun: ast::Function, errors: &mut Vec<SyntaxError>) {
 
     if !additional_bodys.is_empty() {
         errors.push(SyntaxError::MultipleFunBodys { additional_bodys, body: AstPtr::new(&body) })
+    }
+}
+
+/// "The default statement is optional. Use of multiple default statements in one case
+/// statement is illegal." (Verilog-AMS 2023, 5.8.3) One error for the statement, at its
+/// second default.
+fn validate_case(case: ast::CaseStmt, errors: &mut Vec<SyntaxError>) {
+    let mut defaults = case.cases().filter_map(|case| case.default_token());
+    if let (Some(first), Some(second)) = (defaults.next(), defaults.next()) {
+        errors.push(SyntaxError::SecondDefault {
+            first: first.text_range(),
+            second: second.text_range(),
+        })
     }
 }
 
