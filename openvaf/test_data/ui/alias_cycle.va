@@ -1,0 +1,12 @@
+module m;
+    aliasparam one = one; // error: alias chain of 'one' forms a cycle
+    aliasparam a2 = b2; // error: alias chain of 'a2' forms a cycle
+    aliasparam b2 = a2; // error: alias chain of 'b2' forms a cycle
+    aliasparam a3 = b3; // error: alias chain of 'a3' forms a cycle
+    aliasparam b3 = c3; // error: alias chain of 'b3' forms a cycle
+    aliasparam c3 = a3; // error: alias chain of 'c3' forms a cycle
+    aliasparam into = a2; // error: alias chain of 'into' forms a cycle
+    parameter real p = 1.0;
+    aliasparam ap = p;
+    aliasparam aap = ap;
+endmodule

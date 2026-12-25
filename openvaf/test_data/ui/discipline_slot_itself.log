@@ -1,0 +1,24 @@
+error: illegal nature identifier
+  --> /discipline_slot_itself.va:2:15
+  |
+2 |     potential d.potential; // error: illegal nature identifier
+  |               ^^^^^^^^^^^ illegal nature identifier
+  |
+  = help: expected a nature identifier: Voltage
+
+error: illegal nature identifier
+  --> /discipline_slot_itself.va:5:15
+  |
+5 |     potential e.flow; // error: illegal nature identifier
+  |               ^^^^^^ illegal nature identifier
+  |
+  = help: expected a nature identifier: Voltage
+
+error: illegal nature identifier
+  --> /discipline_slot_itself.va:6:10
+  |
+6 |     flow e.potential; // error: illegal nature identifier
+  |          ^^^^^^^^^^^ illegal nature identifier
+  |
+  = help: expected a nature identifier: Voltage
+

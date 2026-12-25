@@ -1,0 +1,9 @@
+module m;
+    parameter p2 = q2; // error: definition of 'p2' references parameter 'q2' defined afterwards
+    parameter q2 = p2;
+    parameter p3 = q3 + 1; // error: definition of 'p3' references parameter 'q3' defined afterwards
+    parameter q3 = r3 * 2; // error: definition of 'q3' references parameter 'r3' defined afterwards
+    parameter r3 = p3;
+    parameter pa = a; // error: definition of 'pa' references its own alias 'a'
+    aliasparam a = pa;
+endmodule

@@ -40,7 +40,7 @@ pub trait HirTyDB: HirDefDB + Upcast<dyn HirDefDB> {
     #[salsa::transparent]
     fn node_discipline(&self, node: NodeId) -> Option<DisciplineId>;
 
-    #[salsa::transparent]
+    #[salsa::cycle(param_ty_recover)]
     fn param_ty(&self, param: ParamId) -> Type;
 
     #[salsa::input]
@@ -117,6 +117,15 @@ fn node_discipline(db: &dyn HirTyDB, node: NodeId) -> Option<DisciplineId> {
     let node = db.node_data(node);
     let discipline = node.discipline.as_ref()?;
     def_map.resolve_local_item_in_scope(def_map.root(), discipline).ok()
+}
+
+/// A parameter without a declared type has the type of its value. A value that reads the
+/// parameter (`parameter q = q;`), and parameters whose values read each other, have none
+/// to take: the type is the error type. The error that the user gets is that of the
+/// declaration (`BodyValidationDiagnostic::IllegalParamAccess`).
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn param_ty_recover(_db: &dyn HirTyDB, _cycel: &salsa::Cycle, _param: &ParamId) -> Type {
+    Type::Err
 }
 
 fn param_ty(db: &dyn HirTyDB, param: ParamId) -> Type {

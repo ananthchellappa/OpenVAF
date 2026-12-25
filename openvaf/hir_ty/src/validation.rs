@@ -605,7 +605,14 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     }])
                     .with_notes(vec![format!("help: change direction of '{}' to inout", arg_name)])
             }
-            BodyValidationDiagnostic::IllegalParamAccess { def, expr, param, whole, ref via } => {
+            BodyValidationDiagnostic::IllegalParamAccess {
+                def,
+                expr,
+                param,
+                whole,
+                alias,
+                ref via,
+            } => {
                 let FileSpan { range, file } = self.expr_src(expr);
                 let (def_name, def_src) = self.lookup(def);
                 let (mut ref_name, ref_src) = self.lookup(param);
@@ -623,11 +630,7 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                         .to_owned(),
                 );
 
-                Report::error()
-                    .with_message(format!(
-                        "definition of '{}' references parameter '{}' defined afterwards",
-                        def_name, ref_name
-                    ))
+                let report = Report::error()
                     .with_labels(vec![Label {
                         style: LabelStyle::Secondary,
                         file_id: def_src.file,
@@ -639,7 +642,26 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                         file_id: file,
                         range: range.into(),
                         message: "illegal reference".to_owned(),
-                    }])
+                    }]);
+                // the parameter itself: it is not defined before its own declaration. By an
+                // alias of it the mark is on the name of the alias, which the message says.
+                if param == def {
+                    let message = match alias {
+                        Some(alias) => format!(
+                            "definition of '{def_name}' references its own alias '{}'",
+                            self.db.alias_data(alias).name
+                        ),
+                        None => {
+                            format!("definition of '{def_name}' references '{def_name}' itself")
+                        }
+                    };
+                    return report.with_message(message).with_notes(notes);
+                }
+                report
+                    .with_message(format!(
+                        "definition of '{}' references parameter '{}' defined afterwards",
+                        def_name, ref_name
+                    ))
                     .with_labels(vec![Label {
                         style: LabelStyle::Secondary,
                         file_id: ref_src.file,
@@ -1416,6 +1438,18 @@ impl Diagnostic for TypeValidationDiagnosticWrapped<'_> {
                     .with_message(format!(
                         "'{param}' is a local parameter and cannot have the alias '{alias}'"
                     ))
+            }
+            TypeValidationDiagnostic::AliasCycle { decl, ref alias } => {
+                let src = self.parse.to_file_span(self.map.get_syntax(decl).range(), self.sm);
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: src.file,
+                        range: src.range.into(),
+                        message: "cyclic alias chain".to_owned(),
+                    }])
+                    .with_message(format!("alias chain of '{alias}' forms a cycle"))
             }
             TypeValidationDiagnostic::ExpectedPort { node, src, ref bus } => {
                 let src = self.parse.to_file_span(self.map.get_syntax(src).range(), self.sm);

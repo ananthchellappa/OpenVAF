@@ -1,0 +1,9 @@
+discipline d;
+    potential d.potential; // error: illegal nature identifier
+enddiscipline
+discipline e;
+    potential e.flow; // error: illegal nature identifier
+    flow e.potential; // error: illegal nature identifier
+enddiscipline
+module m;
+endmodule

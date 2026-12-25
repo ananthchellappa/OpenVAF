@@ -1,0 +1,42 @@
+error: alias chain of 'one' forms a cycle
+  --> /alias_cycle.va:2:5
+  |
+2 |     aliasparam one = one; // error: alias chain of 'one' forms a cycle
+  |     ^^^^^^^^^^^^^^^^^^^^^ cyclic alias chain
+
+error: alias chain of 'a2' forms a cycle
+  --> /alias_cycle.va:3:5
+  |
+3 |     aliasparam a2 = b2; // error: alias chain of 'a2' forms a cycle
+  |     ^^^^^^^^^^^^^^^^^^^ cyclic alias chain
+
+error: alias chain of 'b2' forms a cycle
+  --> /alias_cycle.va:4:5
+  |
+4 |     aliasparam b2 = a2; // error: alias chain of 'b2' forms a cycle
+  |     ^^^^^^^^^^^^^^^^^^^ cyclic alias chain
+
+error: alias chain of 'a3' forms a cycle
+  --> /alias_cycle.va:5:5
+  |
+5 |     aliasparam a3 = b3; // error: alias chain of 'a3' forms a cycle
+  |     ^^^^^^^^^^^^^^^^^^^ cyclic alias chain
+
+error: alias chain of 'b3' forms a cycle
+  --> /alias_cycle.va:6:5
+  |
+6 |     aliasparam b3 = c3; // error: alias chain of 'b3' forms a cycle
+  |     ^^^^^^^^^^^^^^^^^^^ cyclic alias chain
+
+error: alias chain of 'c3' forms a cycle
+  --> /alias_cycle.va:7:5
+  |
+7 |     aliasparam c3 = a3; // error: alias chain of 'c3' forms a cycle
+  |     ^^^^^^^^^^^^^^^^^^^ cyclic alias chain
+
+error: alias chain of 'into' forms a cycle
+  --> /alias_cycle.va:8:5
+  |
+8 |     aliasparam into = a2; // error: alias chain of 'into' forms a cycle
+  |     ^^^^^^^^^^^^^^^^^^^^^ cyclic alias chain
+

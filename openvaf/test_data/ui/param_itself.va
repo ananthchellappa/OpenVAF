@@ -1,0 +1,10 @@
+module m;
+    parameter u = u; // error: definition of 'u' references 'u' itself
+    localparam lu = lu; // error: definition of 'lu' references 'lu' itself
+    parameter ur = 1 from [0:ur]; // error: definition of 'ur' references 'ur' itself
+    parameter real r = r; // error: definition of 'r' references 'r' itself
+    parameter integer i = i; // error: definition of 'i' references 'i' itself
+    localparam real lr = lr; // error: definition of 'lr' references 'lr' itself
+    parameter real rr = 1.0 from [0:rr]; // error: definition of 'rr' references 'rr' itself
+    parameter real g = $param_given(g) ? 1.0 : 0.0; // error: definition of 'g' references 'g' itself
+endmodule

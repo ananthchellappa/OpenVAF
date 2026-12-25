@@ -6,7 +6,7 @@ use hir_def::nameres::{DefMap, ResolvedPath, ScopeDefItem};
 use hir_def::{
     AliasParamId, Branch, BranchId, BranchKind, DisciplineAttr, DisciplineId, DisciplineSlot,
     Domain, ItemLoc, ItemTree, ItemTreeId, LocalDisciplineAttrId, LocalNatureAttrId, Lookup,
-    ModuleId, ModuleLoc, NatureAttr, NatureId, NodeId, NodeTypeDecl, Path, ScopeId,
+    ModuleId, ModuleLoc, NatureAttr, NatureId, NatureRefKind, NodeId, NodeTypeDecl, Path, ScopeId,
 };
 use syntax::ast::ArgListOwner;
 use syntax::name::Name;
@@ -44,6 +44,10 @@ pub enum TypeValidationDiagnostic {
     // to be used when overriding module parameter values" (Verilog-AMS 2023, 3.4.7), and a
     // local parameter is one that cannot be overridden (3.4.5).
     AliasOfLocalParam { decl: ErasedAstId, alias: Name, param: Name },
+    // `aliasparam alias = other;` where the aliases from `other` on come back to one of
+    // them: the chain ends at no parameter, and an alias is another name of a parameter
+    // (Verilog-AMS 2023, 3.4.7)
+    AliasCycle { decl: ErasedAstId, alias: Name },
 }
 
 /// Errors in nature and discipline declarations
@@ -194,7 +198,8 @@ impl TypeValidationCtx<'_> {
     }
 
     fn verify_alias(&mut self, alias: AliasParamId) {
-        if let Some(Alias::Param(param)) = self.db.resolve_alias(alias) {
+        let resolved = self.db.resolve_alias(alias);
+        if let Some(Alias::Param(param)) = resolved {
             let param = self.db.param_data(param);
             if param.is_local {
                 let decl = alias.lookup(self.db.upcast()).ast_id(self.db.upcast()).into();
@@ -205,12 +210,20 @@ impl TypeValidationCtx<'_> {
                 });
             }
         }
-        if self.db.resolve_alias(alias).is_none() {
+        // a ring of aliases: reported at every alias that ends in it, as a ring of parent
+        // natures is at every nature
+        if let Some(Alias::Cycel) = resolved {
+            let decl = alias.lookup(self.db.upcast()).ast_id(self.db.upcast()).into();
+            self.report(TypeValidationDiagnostic::AliasCycle {
+                decl,
+                alias: self.db.alias_data(alias).name.clone(),
+            });
+        }
+        if resolved.is_none() {
             let loc = alias.lookup(self.db.upcast());
             let data = self.db.alias_data(alias);
             if let Some(path) = data.src.as_ref() {
                 match loc.scope.resolve_path(self.db.upcast(), path) {
-                    // TODO: better errors for cycels
                     Ok(found) => {
                         let src = SyntaxNodePtr::new(
                             loc.source(self.db.upcast()).src().unwrap().syntax(),
@@ -440,10 +453,13 @@ impl TypeValidationCtx<'_> {
         for (slot, binding) in bindings {
             if let Some((nature_ref, attr)) = binding {
                 if info.slot(slot).is_none() {
-                    let err = match lookup_nature(self.def_map, nature_ref, self.db) {
-                        Err(err) => err,
-                        // a discipline slot is not a nature identifier (syntax error)
-                        Ok(_) => continue,
+                    // a discipline slot is not a nature identifier (syntax error): that
+                    // error stands alone, also where the slot is empty or is this one
+                    if nature_ref.kind != NatureRefKind::Nature {
+                        continue;
+                    }
+                    let Err(err) = lookup_nature(self.def_map, nature_ref, self.db) else {
+                        continue;
                     };
                     let src = attr_src(*attr);
                     self.report_nd(NatureDisciplineError::Unresolved { err }, src);

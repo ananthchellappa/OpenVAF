@@ -1,0 +1,88 @@
+error: definition of 'u' references 'u' itself
+  --> /param_itself.va:2:19
+  |
+2 |     parameter u = u; // error: definition of 'u' references 'u' itself
+  |               ----^
+  |               |   |
+  |               |   illegal reference
+  |               help: 'u' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'lu' references 'lu' itself
+  --> /param_itself.va:3:21
+  |
+3 |     localparam lu = lu; // error: definition of 'lu' references 'lu' itself
+  |                -----^^
+  |                |    |
+  |                |    illegal reference
+  |                help: 'lu' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'ur' references 'ur' itself
+  --> /param_itself.va:4:30
+  |
+4 |     parameter ur = 1 from [0:ur]; // error: definition of 'ur' references 'ur' itself
+  |               ---------------^^-
+  |               |              |
+  |               |              illegal reference
+  |               help: 'ur' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'r' references 'r' itself
+  --> /param_itself.va:5:24
+  |
+5 |     parameter real r = r; // error: definition of 'r' references 'r' itself
+  |                    ----^
+  |                    |   |
+  |                    |   illegal reference
+  |                    help: 'r' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'i' references 'i' itself
+  --> /param_itself.va:6:27
+  |
+6 |     parameter integer i = i; // error: definition of 'i' references 'i' itself
+  |                       ----^
+  |                       |   |
+  |                       |   illegal reference
+  |                       help: 'i' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'lr' references 'lr' itself
+  --> /param_itself.va:7:26
+  |
+7 |     localparam real lr = lr; // error: definition of 'lr' references 'lr' itself
+  |                     -----^^
+  |                     |    |
+  |                     |    illegal reference
+  |                     help: 'lr' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'rr' references 'rr' itself
+  --> /param_itself.va:8:37
+  |
+8 |     parameter real rr = 1.0 from [0:rr]; // error: definition of 'rr' references 'rr' itself
+  |                    -----------------^^-
+  |                    |                |
+  |                    |                illegal reference
+  |                    help: 'rr' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'g' references 'g' itself
+  --> /param_itself.va:9:37
+  |
+9 |     parameter real g = $param_given(g) ? 1.0 : 0.0; // error: definition of 'g' references 'g' itself
+  |                    -----------------^-------------
+  |                    |                |
+  |                    |                illegal reference
+  |                    help: 'g' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+

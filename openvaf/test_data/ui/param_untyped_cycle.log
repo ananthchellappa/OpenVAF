@@ -1,0 +1,50 @@
+error: definition of 'p2' references parameter 'q2' defined afterwards
+  --> /param_untyped_cycle.va:2:20
+  |
+2 |     parameter p2 = q2; // error: definition of 'p2' references parameter 'q2' defined afterwards
+  |               -----^^
+  |               |    |
+  |               |    illegal reference
+  |               help: 'p2' is defined here
+3 |     parameter q2 = p2;
+  |               ------- .. to parameter 'q2' defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'p3' references parameter 'q3' defined afterwards
+  --> /param_untyped_cycle.va:4:20
+  |
+4 |     parameter p3 = q3 + 1; // error: definition of 'p3' references parameter 'q3' defined afterwards
+  |               -----^^----
+  |               |    |
+  |               |    illegal reference
+  |               help: 'p3' is defined here
+5 |     parameter q3 = r3 * 2; // error: definition of 'q3' references parameter 'r3' defined afterwards
+  |               ----------- .. to parameter 'q3' defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'q3' references parameter 'r3' defined afterwards
+  --> /param_untyped_cycle.va:5:20
+  |
+5 |     parameter q3 = r3 * 2; // error: definition of 'q3' references parameter 'r3' defined afterwards
+  |               -----^^----
+  |               |    |
+  |               |    illegal reference
+  |               help: 'q3' is defined here
+6 |     parameter r3 = p3;
+  |               ------- .. to parameter 'r3' defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'pa' references its own alias 'a'
+  --> /param_untyped_cycle.va:7:20
+  |
+7 |     parameter pa = a; // error: definition of 'pa' references its own alias 'a'
+  |               -----^
+  |               |    |
+  |               |    illegal reference
+  |               help: 'pa' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+

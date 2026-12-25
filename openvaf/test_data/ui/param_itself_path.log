@@ -1,0 +1,77 @@
+error: definition of 'hq' references 'hq' itself
+  --> /param_itself_path.va:3:25
+  |
+3 |     parameter real hq = m.hq; // error: definition of 'hq' references 'hq' itself
+  |                    -----^^^^
+  |                    |    |
+  |                    |    illegal reference
+  |                    help: 'hq' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'hr' references 'hr' itself
+  --> /param_itself_path.va:4:37
+  |
+4 |     parameter real hr = 1.0 from [0:m.hr]; // error: definition of 'hr' references 'hr' itself
+  |                    -----------------^^^^-
+  |                    |                |
+  |                    |                illegal reference
+  |                    help: 'hr' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'hg' references 'hg' itself
+  --> /param_itself_path.va:5:41
+  |
+5 |     parameter integer hg = $param_given(m.hg) ? 1 : 0; // error: definition of 'hg' references 'hg' itself
+  |                       ------------------^^^^---------
+  |                       |                 |
+  |                       |                 illegal reference
+  |                       help: 'hg' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'hf' references 'hf' itself
+  --> /param_itself_path.va:6:28
+  |
+6 |     localparam real hf = f(m.hf); // error: definition of 'hf' references 'hf' itself
+  |                     -------^^^^-
+  |                     |      |
+  |                     |      illegal reference
+  |                     help: 'hf' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'e0[0]' references 'e0[0]' itself
+  --> /param_itself_path.va:7:31
+  |
+7 |     parameter real e0[0:1] = {e0[0], 1.0}; // error: definition of 'e0[0]' references 'e0[0]' itself
+  |                    -----------^^^^^------
+  |                    |          |
+  |                    |          illegal reference
+  |                    help: 'e0[0]' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'e1[1]' references 'e1[1]' itself
+  --> /param_itself_path.va:8:36
+  |
+8 |     parameter real e1[0:1] = {1.0, m.e1[1]}; // error: definition of 'e1[1]' references 'e1[1]' itself
+  |                    ----------------^^^^^^^-
+  |                    |               |
+  |                    |               illegal reference
+  |                    help: 'e1[1]' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+
+error: definition of 'er[0]' references 'er[0]' itself
+  --> /param_itself_path.va:9:49
+  |
+9 |     parameter real er[0:1] = {1.0, 2.0} from [0:er[0]]; // error: definition of 'er[0]' references 'er[0]' itself
+  |                    -----------------------------^^^^^-
+  |                    |                            |
+  |                    |                            illegal reference
+  |                    help: 'er[0]' is defined here
+  |
+  = help: parameters may only refer to parameters (textually) defined before them
+

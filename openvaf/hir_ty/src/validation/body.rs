@@ -3,10 +3,12 @@ use std::mem::replace;
 use ahash::{HashMap, HashSet};
 use hir_def::body::Body;
 use hir_def::expr::{CaseCond, Event, GlobalEvent};
-use hir_def::nameres::{function_vars, var_function, ArrayElems, DefMapSource, ScopeDefItem};
+use hir_def::nameres::{
+    function_vars, var_function, ArrayElems, DefMapSource, ResolvedPath, ScopeDefItem,
+};
 use hir_def::{
-    BranchId, BuiltIn, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId, Literal, Lookup,
-    NamedEventId, NatureId, NodeId, ParamId, Path, Stmt, StmtId, Type, VarId,
+    AliasParamId, BranchId, BuiltIn, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId,
+    Literal, Lookup, NamedEventId, NatureId, NodeId, ParamId, Path, Stmt, StmtId, Type, VarId,
 };
 use stdx::impl_display;
 use syntax::ast::AssignOp;
@@ -144,11 +146,16 @@ pub enum BodyValidationDiagnostic {
     /// of which `param` is an element. `via` is empty if `expr` names `param`. Else `expr`
     /// is a call of an analog function, and `via` are the functions from that one on, each
     /// called by the one before it, of which the last reads `param`.
+    ///
+    /// `param` is `def` where `expr` names the parameter itself (`parameter real q = q;`),
+    /// which is not defined before its own declaration either. `alias` is then the alias
+    /// of `def` that `expr` names, if it names one (`parameter p = a; aliasparam a = p;`).
     IllegalParamAccess {
         def: ParamId,
         expr: ExprId,
         param: ParamId,
         whole: bool,
+        alias: Option<AliasParamId>,
         via: Vec<FunctionId>,
     },
 
@@ -1191,8 +1198,64 @@ impl ExprValidator<'_, '_> {
                 expr,
                 param,
                 whole,
+                alias: None,
                 via: Vec::new(),
             })
+        } else if let Some(alias) = self.names_own_param(def, expr) {
+            self.report(BodyValidationDiagnostic::IllegalParamAccess {
+                def,
+                expr,
+                param: def,
+                whole: false,
+                alias,
+                via: Vec::new(),
+            })
+        }
+    }
+
+    /// Whether `expr` in the value or the range of the parameter `def` reads `def` itself
+    /// (`parameter real q = q;`, `parameter real q = 1.0 from [0:q];`): the parameter is
+    /// not defined before its own declaration. `Some(None)` if `expr` is a name of `def`,
+    /// `Some(Some(alias))` if it is the alias `alias` of `def`.
+    ///
+    /// A name of `def` is what leads to it, however it is written (`q`, `m.q`,
+    /// `$root.m.q`). Where `def` is an element of an array, that is its index (`arr[1]`,
+    /// `m.arr[1]`), an index that selects among elements of which it is one (`arr[k]`),
+    /// and the name of the array, which is read or asked for as a whole (`fsum(arr)`,
+    /// `$param_given(arr)`). The elements are defined one after the other: one that is
+    /// declared before `def` is read like any parameter before it (`{1.0, arr[0]}`).
+    ///
+    /// An alias of `def` (`parameter p = a; aliasparam a = p;`) counts where `def` has no
+    /// declared type: its type is that of its value, which then has none. Where `def` has
+    /// a declared type, its alias is read without this error.
+    fn names_own_param(&self, def: ParamId, expr: ExprId) -> Option<Option<AliasParamId>> {
+        let (db, infer) = (self.parent.db, self.parent.infer);
+        let elems = match infer.array_selects.get(&expr) {
+            Some(select) => Some(&select.elems),
+            None => infer.array_refs.get(&expr),
+        };
+        if let Some(ArrayElems::Params(elems)) = elems {
+            return elems.contains(&def).then_some(None);
+        }
+        let &Ty::Param(_, param) = infer.expr_types.get(expr)? else { return None };
+        let Expr::Path { path, .. } = &self.parent.body.exprs[expr] else {
+            // an element by its index
+            return (param == def).then_some(None);
+        };
+        let scope = self.parent.body.stmt_scopes[self.stmt];
+        // the name of an array stands for the array, which is given or not as a whole
+        let array = path.as_ident().and_then(|name| scope.resolve_array(db.upcast(), &name));
+        if let Some(ArrayElems::Params(elems)) = array.map(|array| array.elements(db.upcast())) {
+            return elems.contains(&def).then_some(None);
+        }
+        if param != def {
+            return None;
+        }
+        match scope.resolve_path(db.upcast(), path) {
+            Ok(ResolvedPath::ScopeDefItem(ScopeDefItem::AliasParamId(alias))) => {
+                db.param_data(def).ty.is_none().then_some(Some(alias))
+            }
+            _ => Some(None),
         }
     }
 
@@ -1348,6 +1411,7 @@ impl ExprValidator<'_, '_> {
                         expr,
                         param,
                         whole,
+                        alias: None,
                         via,
                     })
                 }

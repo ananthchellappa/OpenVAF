@@ -1,0 +1,10 @@
+module m;
+    analog function real f; input x; real x; f = x; endfunction
+    parameter real hq = m.hq; // error: definition of 'hq' references 'hq' itself
+    parameter real hr = 1.0 from [0:m.hr]; // error: definition of 'hr' references 'hr' itself
+    parameter integer hg = $param_given(m.hg) ? 1 : 0; // error: definition of 'hg' references 'hg' itself
+    localparam real hf = f(m.hf); // error: definition of 'hf' references 'hf' itself
+    parameter real e0[0:1] = {e0[0], 1.0}; // error: definition of 'e0[0]' references 'e0[0]' itself
+    parameter real e1[0:1] = {1.0, m.e1[1]}; // error: definition of 'e1[1]' references 'e1[1]' itself
+    parameter real er[0:1] = {1.0, 2.0} from [0:er[0]]; // error: definition of 'er[0]' references 'er[0]' itself
+endmodule

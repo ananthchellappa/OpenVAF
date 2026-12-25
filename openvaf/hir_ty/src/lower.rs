@@ -212,6 +212,12 @@ pub fn lookup_decl_nature(
     nature_ref: &NatureRef,
     db: &dyn HirTyDB,
 ) -> Option<NatureId> {
+    // The slot of a discipline is no declared nature, whatever it holds. It is not looked
+    // up: that asks for the natures of the discipline it names, which may be the one whose
+    // natures are being worked out (`discipline d; potential d.potential;`).
+    if nature_ref.kind != NatureRefKind::Nature {
+        return None;
+    }
     match lookup_nature(def_map, nature_ref, db).ok()? {
         NatureKey::Decl(nature) => Some(nature),
         NatureKey::Slot(..) => None,
