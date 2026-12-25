@@ -7,11 +7,11 @@ use stdx::pretty::List;
 
 use crate::event::Event;
 use crate::token_set::TokenSet;
-use crate::SyntaxError;
 use crate::SyntaxKind::{
     self, ARR_START, COLON, DOT, EOF, ERROR, EVENT_KW, GENVAR_KW, IDENT, L_BRACK, L_CURLY, L_PAREN,
     MINUS, PLUS, R_BRACK, R_CURLY, R_PAREN, SEMICOLON, TOMBSTONE,
 };
+use crate::{SyntaxError, MAX_DEPTH};
 
 /// `Parser` struct provides the low-level API for
 /// navigating through the stream of tokens and
@@ -27,11 +27,56 @@ pub(crate) struct Parser<'t> {
     pos: u32,
     events: Vec<Event>,
     steps: Cell<u32>,
+    /// The constructs that the grammar is in and that can stand in themselves, see
+    /// [`Parser::enter`]
+    depth: u32,
 }
 
 impl<'t> Parser<'t> {
     pub(super) fn new(tokens: &'t [SyntaxKind]) -> Parser<'t> {
-        Parser { tokens, events: Vec::new(), steps: Cell::new(0), pos: 0 }
+        Parser { tokens, events: Vec::new(), steps: Cell::new(0), pos: 0, depth: 0 }
+    }
+
+    /// Enters a construct that can stand in itself (an expression, a statement, an
+    /// attribute instance), for which the grammar calls itself: [`Parser::leave`] follows
+    /// behind it. `false` where [`MAX_DEPTH`] of them are open, so that the grammar does
+    /// not go deeper than its stack is: the construct is not parsed then. Each of them
+    /// is in a node of its own, so the tree is too deep there as well, and all of the
+    /// file becomes one error node (`event::process`). The parser goes to the end of the
+    /// file, with the error in front of what is left of it and no event for that, and
+    /// the grammar comes back from where it is as it does at the end of a file.
+    pub(crate) fn enter(&mut self) -> bool {
+        if self.depth < MAX_DEPTH {
+            self.depth += 1;
+            return true;
+        }
+        self.refuse();
+        false
+    }
+
+    /// Whether one more operator fits a chain that has `operators` of them, in the
+    /// construct that was entered last: each is a node around those in front of it, so
+    /// the first operand of the chain is as many nodes deeper. The grammar makes a chain
+    /// in a loop, without a call of itself. Where [`MAX_DEPTH`] is passed, the tree is
+    /// too deep as well, and the parser stops as [`Parser::enter`] does.
+    pub(crate) fn enter_operator(&mut self, operators: u32) -> bool {
+        if self.depth + operators < MAX_DEPTH {
+            return true;
+        }
+        self.refuse();
+        false
+    }
+
+    fn refuse(&mut self) {
+        if !self.at(EOF) {
+            self.push_event(Event::Error { err: SyntaxError::NestingLimit });
+            self.pos = self.tokens.len() as u32;
+        }
+    }
+
+    /// Leaves a construct that [`Parser::enter`] has entered
+    pub(crate) fn leave(&mut self) {
+        self.depth -= 1;
     }
 
     pub(crate) fn finish(self) -> Vec<Event> {

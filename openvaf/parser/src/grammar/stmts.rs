@@ -39,6 +39,11 @@ pub(super) fn stmt_with_attrs(p: &mut Parser) {
     stmt(p, m, STMT_TS, STMT_RECOVER)
 }
 pub(super) fn stmt(p: &mut Parser, m: Marker, expected: TokenSet, recover: TokenSet) {
+    // a statement in a statement
+    if !p.enter() {
+        m.abandon(p);
+        return;
+    }
     match p.current() {
         T![;] => empty_stmt(p, m),
         IF_KW => if_stmt(p, m),
@@ -59,6 +64,7 @@ pub(super) fn stmt(p: &mut Parser, m: Marker, expected: TokenSet, recover: Token
             p.err_recover(err, recover.union(recover));
         }
     }
+    p.leave();
 }
 
 fn empty_stmt(p: &mut Parser, m: Marker) {

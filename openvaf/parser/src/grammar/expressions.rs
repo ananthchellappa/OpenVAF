@@ -62,14 +62,27 @@ fn current_op(p: &Parser) -> (u8, SyntaxKind) {
 
 // Parses expression with binding power of at least bp.
 fn expr_bp(p: &mut Parser, bp: u8, port_actual: bool) -> Option<CompletedMarker> {
+    // an expression in an expression: an operand, an argument, an index
+    if !p.enter() {
+        return None;
+    }
+    let expr = expr_bp_(p, bp, port_actual);
+    p.leave();
+    expr
+}
+
+fn expr_bp_(p: &mut Parser, bp: u8, port_actual: bool) -> Option<CompletedMarker> {
     let mut lhs = atom_expr(p, port_actual)?;
+    // the operators of this chain: no call of the grammar for each, see `enter_operator`
+    let mut operators = 0;
 
     loop {
         let (op_bp, op) = current_op(p);
 
-        if op_bp < bp {
+        if op_bp < bp || !p.enter_operator(operators) {
             break;
         }
+        operators += 1;
 
         if op == T![?] {
             let m = lhs.precede(p);
@@ -117,7 +130,11 @@ fn atom_expr(p: &mut Parser, port_actual: bool) -> Option<CompletedMarker> {
             p.bump_ts(TokenSet::new(&[T![~], T![!], T![-], T![+]]));
             // "unary_operator { attribute_instance } primary" (A.8.3)
             attrs(p, EXPR_RECOVERY_SET);
-            atom_expr(p, port_actual);
+            // an operand that begins with a unary operator itself
+            if p.enter() {
+                atom_expr(p, port_actual);
+                p.leave();
+            }
             m.complete(p, PREFIX_EXPR)
         }
         IDENT | ROOT_KW => {

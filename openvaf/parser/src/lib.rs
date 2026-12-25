@@ -17,6 +17,8 @@ mod event;
 mod grammar;
 mod output;
 mod parser;
+#[cfg(test)]
+mod tests;
 
 pub use error::SyntaxError;
 use stdx::pretty;
@@ -41,11 +43,17 @@ pub trait TokenSource {
 
 pub type Token = SyntaxKind;
 
+/// How deep the syntax tree of a file can be: the nodes that are in one another. The
+/// steps behind the parser call themselves once for each of them, so their stack sets
+/// this limit, which the standard does not have. A file whose tree would be deeper has
+/// the error [`SyntaxError::NestingLimit`] and the tree of `event::process`.
+pub const MAX_DEPTH: u32 = 10_000;
+
 /// Parse given tokens into the given sink as a rust file.
 pub fn parse(tokens: &[SyntaxKind]) -> Output {
     let mut p = parser::Parser::new(tokens);
     grammar::source_file(&mut p);
-    event::process(p.finish())
+    event::process(p.finish(), tokens)
 }
 
 pub struct Error {

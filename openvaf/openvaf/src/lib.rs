@@ -124,7 +124,61 @@ pub struct Opts {
 //     Ok(CompilationTermination::Compiled { lib_file: Utf8PathBuf::default() })
 // }
 
+/// The stack of the thread that compiles. The parser, the lowering and the type checking
+/// call themselves once for each level of the nesting of the source, and a source has up
+/// to 10,000 levels (`parser::MAX_DEPTH`). The stack of the thread that calls, 8 megabytes
+/// or less, is full at 800 to 4,000 of them. All of it is address space that the thread
+/// reserves; memory is taken for the pages that are used only.
+const STACK_SIZE: usize = 256 * 1024 * 1024;
+
+/// The smallest limit of the address space under which the stack of [`STACK_SIZE`] is
+/// taken. Under a smaller one it is too large a share of what the compile has: the code
+/// generation finds no room, for models that compile on the stack of the caller.
+const MIN_ADDRESS_SPACE: u64 = 4 << 30;
+
+/// Whether the compile runs on a thread with a stack of [`STACK_SIZE`], by the limit of
+/// the address space of the process in bytes (`None`: there is none)
+fn takes_large_stack(address_space: Option<u64>) -> bool {
+    address_space.map_or(true, |limit| limit >= MIN_ADDRESS_SPACE)
+}
+
+/// The limit of the address space of this process (`RLIMIT_AS`, which `ulimit -v` sets)
+#[cfg(unix)]
+fn address_space_limit() -> Option<u64> {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `limit` is the place for the two numbers that the call writes
+    let read = unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut limit) } == 0;
+    (read && limit.rlim_cur != libc::RLIM_INFINITY).then_some(limit.rlim_cur as u64)
+}
+
+#[cfg(not(unix))]
+fn address_space_limit() -> Option<u64> {
+    None
+}
+
+/// Runs `job` on a thread with a stack of [`STACK_SIZE`] and the name of this thread, and
+/// waits for it. A panic of the job goes on in this thread, as it did when the job ran
+/// here. Where the address space is limited below [`MIN_ADDRESS_SPACE`], or the system
+/// has no room for such a stack, the job runs in this thread.
+fn with_stack<T: Send>(job: impl Fn() -> T + Sync) -> T {
+    if !takes_large_stack(address_space_limit()) {
+        return job();
+    }
+    let mut thread = std::thread::Builder::new().stack_size(STACK_SIZE);
+    if let Some(name) = std::thread::current().name() {
+        thread = thread.name(name.to_owned());
+    }
+    std::thread::scope(|scope| match thread.spawn_scoped(scope, &job) {
+        Ok(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(_) => job(),
+    })
+}
+
 pub fn expand(opts: &Opts) -> Result<CompilationTermination> {
+    with_stack(|| expand_(opts))
+}
+
+fn expand_(opts: &Opts) -> Result<CompilationTermination> {
     let start = Instant::now();
 
     let input =
@@ -179,6 +233,10 @@ pub fn expand(opts: &Opts) -> Result<CompilationTermination> {
 }
 
 pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
+    with_stack(|| compile_(opts))
+}
+
+fn compile_(opts: &Opts) -> Result<CompilationTermination> {
     let start = Instant::now();
 
     let input =
@@ -316,4 +374,26 @@ pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
     writeln!(&mut stderr, " building {} in {:.2}s", opts.input.file_name().unwrap(), seconds)?;
 
     Ok(CompilationTermination::Compiled { lib_file })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::takes_large_stack;
+
+    /// The large stack is taken where the address space has no limit, or one of 4 GiB
+    /// and more: under a smaller one it is too large a share of what a compile has
+    #[test]
+    fn large_stack_by_the_limit_of_the_address_space() {
+        const GIB: u64 = 1 << 30;
+        assert!(takes_large_stack(None));
+        assert!(takes_large_stack(Some(4 * GIB)));
+        assert!(takes_large_stack(Some(u64::MAX - 1)));
+        assert!(!takes_large_stack(Some(4 * GIB - 1)));
+        assert!(!takes_large_stack(Some(0)));
+        // `ulimit -v` counts in units of 1024 bytes
+        assert!(takes_large_stack(Some(4_500_000 * 1024)));
+        assert!(takes_large_stack(Some(4_194_304 * 1024)));
+        assert!(!takes_large_stack(Some(4_000_000 * 1024)));
+        assert!(!takes_large_stack(Some(1_500_000 * 1024)));
+    }
 }

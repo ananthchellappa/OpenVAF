@@ -27,6 +27,9 @@ pub enum SyntaxError {
     /// where a part of a bus or a range is written, which is not supported. The node of
     /// the error holds the brackets with all that is between them.
     IndexedPartSelect,
+    /// The file is nested deeper than [`MAX_DEPTH`](crate::MAX_DEPTH) allows. The error
+    /// stands in front of the token with which the level that is one too deep begins.
+    NestingLimit,
     // ExtraToken { span: Span, token: Token },
     //
     // #[error("Unexpected Token!")]

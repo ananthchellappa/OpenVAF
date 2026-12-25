@@ -16,7 +16,10 @@ fn attr_list(p: &mut Parser, recovery: TokenSet) {
         // attribute instance in this one is read as one, and the validation of the syntax
         // tree reports it. (Before, the parser did not get past it.)
         if p.at(T!["(*"]) {
-            attr_list(p, recovery);
+            if p.enter() {
+                attr_list(p, recovery);
+                p.leave();
+            }
             continue;
         }
         attr(p, recovery);

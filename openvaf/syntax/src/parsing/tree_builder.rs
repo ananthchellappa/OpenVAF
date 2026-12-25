@@ -121,6 +121,13 @@ impl<'a> SyntaxTreeBuilder<'a> {
                 }
                 return;
             }
+            parser::SyntaxError::NestingLimit => {
+                // the one error of its file, at the token that follows
+                let next = self.tokens.get(self.token_pos + n_trivia);
+                let len = next.map_or(0.into(), |token| token.span.range.len());
+                self.errors.push(SyntaxError::NestingLimit { range: TextRange::at(pos, len) });
+                return;
+            }
         };
         let missing_delimiter = found == T![end];
         if self.token_pos + n_trivia == self.tokens.len() {

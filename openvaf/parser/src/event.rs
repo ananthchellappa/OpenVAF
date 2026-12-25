@@ -9,8 +9,9 @@
 //! this stream to a real tree.
 use std::mem;
 
-use crate::output::Output;
+use crate::output::{Output, Step};
 use crate::SyntaxKind::{self, *};
+use crate::{SyntaxError, MAX_DEPTH};
 
 /// `Parser` produces a flat list of `Event`s.
 /// They are converted to a tree-structure in
@@ -78,9 +79,15 @@ impl Event {
 }
 
 /// Generate the syntax tree with the control of events.
-pub(super) fn process(mut events: Vec<Event>) -> Output {
+///
+/// The tree is at most [`MAX_DEPTH`] nodes deep. Where the events ask for a deeper one,
+/// or the parser has stopped at that depth, the tree is that of [`too_deep`], which is
+/// made of `tokens`, the tokens that were parsed.
+pub(super) fn process(mut events: Vec<Event>, tokens: &[SyntaxKind]) -> Output {
     let mut res = Output::default();
     let mut forward_parents = Vec::new();
+    // the nodes that are open
+    let mut depth = 0;
 
     for i in 0..events.len() {
         match mem::replace(&mut events[i], Event::tombstone()) {
@@ -108,17 +115,46 @@ pub(super) fn process(mut events: Vec<Event>) -> Output {
 
                 for kind in forward_parents.drain(..).rev() {
                     if kind != TOMBSTONE {
+                        if depth == MAX_DEPTH {
+                            return too_deep(&res, tokens);
+                        }
+                        depth += 1;
                         res.enter_node(kind);
                     }
                 }
             }
-            Event::Finish => res.leave_node(),
+            Event::Finish => {
+                depth -= 1;
+                res.leave_node()
+            }
             Event::Token(kind) => {
                 res.token(kind);
             }
+            Event::Error { err: SyntaxError::NestingLimit } => return too_deep(&res, tokens),
             Event::Error { err: msg } => res.error(msg),
         }
     }
 
+    res
+}
+
+/// The tree of a file that is nested deeper than [`MAX_DEPTH`]: the file with one error
+/// node, which holds every token of `tokens`. The one error [`SyntaxError::NestingLimit`]
+/// stands in front of the token at which the limit is passed: `parsed` has as many
+/// tokens as there are in front of it. The parser has no event for what follows the
+/// place where it stopped, so the tokens are those that it was given. No part of such a
+/// file is a node, so that no later step reads one and reports what the rest of the file
+/// would have declared.
+fn too_deep(parsed: &Output, tokens: &[SyntaxKind]) -> Output {
+    let mut res = Output::default();
+    res.enter_node(SOURCE_FILE);
+    res.enter_node(ERROR);
+    let parsed = parsed.iter().filter(|step| matches!(step, Step::Token { .. })).count();
+    let (parsed, rest) = tokens.split_at(parsed);
+    parsed.iter().for_each(|kind| res.token(*kind));
+    res.error(SyntaxError::NestingLimit);
+    rest.iter().for_each(|kind| res.token(*kind));
+    res.leave_node();
+    res.leave_node();
     res
 }

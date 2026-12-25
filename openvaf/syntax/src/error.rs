@@ -84,6 +84,13 @@ pub enum SyntaxError {
     IndexedPartSelect {
         range: TextRange,
     },
+    /// The file is nested deeper than the syntax tree can be (`parser::MAX_DEPTH` nodes in
+    /// one another), which is a limit of the compiler and none of the language. `range`
+    /// is the token with which the level that is one too deep begins. It is the only
+    /// error of the file: the tree has no node but one error node with every token.
+    NestingLimit {
+        range: TextRange,
+    },
     /// An attribute instance in an attribute instance: "Nesting of attribute instances is
     /// disallowed." (Verilog-AMS 2023, 2.9). `range` is that of the inner one.
     NestedAttribute {
@@ -177,6 +184,7 @@ impl_display! {
         HierarchicalEventName{..} => "a hierarchical name of a named event is not supported";
         InstanceIndex{..} => "the index of an instance in a path must be an integer number";
         IndexedPartSelect{..} => "an indexed part select (`+:`, `-:`) is not supported here; write both bounds, `[left:right]`";
+        NestingLimit{..} => "the source is nested more than {} levels deep", parser::MAX_DEPTH;
         NestedAttribute{..} => "attribute instances cannot be nested";
         BasedNumber{problem, ..} => "{}", problem;
         IllegalInfToken{..} => "unexpected token 'inf'; expected an expression";

@@ -411,6 +411,22 @@ impl Diagnostic for SyntaxError {
                     message: message.to_owned(),
                 }])
             }
+            SyntaxError::NestingLimit { range } => {
+                let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id,
+                        range: range.into(),
+                        message: "nested too deep".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "nothing else of the file is checked".to_owned(),
+                        "each operator of a chain such as `a + b + c` and each `else if` is one \
+                         level"
+                            .to_owned(),
+                    ])
+            }
             SyntaxError::IllegalInfToken { range } => {
                 let FileSpan { range, file: file_id } = parse.to_file_span(range, &sm);
                 Report::error().with_labels(vec![Label {
