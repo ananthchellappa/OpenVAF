@@ -99,9 +99,7 @@ impl JumpDiagnostic {
         match self {
             JumpDiagnostic::OutsideLoop { .. } => "no loop is around it".to_owned(),
             JumpDiagnostic::InAnalogFor { .. } => "its loop is one on a genvar".to_owned(),
-            JumpDiagnostic::LeavesEvent { .. } => {
-                "its loop is around the event control".to_owned()
-            }
+            JumpDiagnostic::LeavesEvent { .. } => "its loop is around the event control".to_owned(),
             JumpDiagnostic::ReturnOutsideFunction { .. } => {
                 "there is nothing to return from".to_owned()
             }
