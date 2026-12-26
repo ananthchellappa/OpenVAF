@@ -2230,55 +2230,9 @@ static uint64_t tm_hash(const char *text, size_t len) {
 
 #define TM_NUM_LEN 64
 
-static int tm_digit(char c) { return c >= '0' && c <= '9'; }
-
-// The number that the n characters at s are: a sign, digits with a point
-// among them or without one, and an exponent, or less of that. Returns 0 if
-// they are none. `point` is what the C library has for the point.
-static int tm_number(const char *s, size_t n, char point, double *val) {
-  char buf[TM_NUM_LEN];
-  if (n == 0 || n >= TM_NUM_LEN) {
-    return 0;
-  }
-  size_t i = 0, digits = 0;
-  if (s[i] == '+' || s[i] == '-') {
-    i++;
-  }
-  for (; i < n && tm_digit(s[i]); i++) {
-    digits++;
-  }
-  if (i < n && s[i] == '.') {
-    for (i++; i < n && tm_digit(s[i]); i++) {
-      digits++;
-    }
-  }
-  if (digits == 0) {
-    return 0;
-  }
-  if (i < n && (s[i] == 'e' || s[i] == 'E')) {
-    i++;
-    if (i < n && (s[i] == '+' || s[i] == '-')) {
-      i++;
-    }
-    size_t exp = 0;
-    for (; i < n && tm_digit(s[i]); i++) {
-      exp++;
-    }
-    if (exp == 0) {
-      return 0;
-    }
-  }
-  if (i != n) {
-    return 0;
-  }
-  for (i = 0; i < n; i++) {
-    buf[i] = s[i] == '.' ? point : s[i];
-  }
-  buf[n] = 0;
-  char *end = NULL;
-  *val = strtod(buf, &end);
-  return end == buf + n;
-}
+// The number that the n characters at s are, or 0 if they are none. It is
+// defined behind the scanner of $sscanf, which reads it.
+static int tm_number(const char *s, size_t n, double *val);
 
 static int tm_blank(char c) {
   return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v';
@@ -2298,9 +2252,6 @@ static int tm_parse(TmFile *f, const char *text, size_t len, char *what) {
       need = (uint64_t)f->cols[j] + 1;
     }
   }
-  char num[8];
-  snprintf(num, sizeof(num), "%.1f", 0.5);
-  const char point = num[1];
   // the most samples: what an instance can keep of the arrays of a call
   const size_t most = ((size_t)1 << 27) / (width + 2);
   size_t room = 0, n = 0;
@@ -2329,7 +2280,7 @@ static int tm_parse(TmFile *f, const char *text, size_t len, char *what) {
       }
       for (uint32_t j = 0; j < width; j++) {
         if (f->cols[j] == col &&
-            !tm_number(text + start, pos - start, point, &row[j])) {
+            !tm_number(text + start, pos - start, &row[j])) {
           // what stands there, as far as a message can show it
           char shown[41];
           size_t m = 0;
@@ -3486,4 +3437,33 @@ const char *sscanf_str(const char *text, const char *format, int32_t k) {
   memcpy(res, item.at, (size_t)len);
   res[len] = '\0';
   return str_intern(res, len);
+}
+
+// A number of a table file or a noise-table file (tm_parse): the n characters
+// at s, which have no white space among them, are a sign, digits with a point
+// among them or without one, and an exponent, or less of that. Returns 0 if
+// they are no such number, and for more than TM_NUM_LEN - 1 characters.
+//
+// The scanner reads it, as a %g of $sscanf, and not the C library, whose
+// strtod reads by the locale of the process: the point is a point in every
+// process, and the value is the double nearest to the text. The characters are
+// a number if the field of the %g is all of them: what stands behind a number
+// ("1.5m", "1,5", "0x10"), "inf", "nan" and a NUL character leave a shorter
+// field or none.
+static int tm_number(const char *s, size_t n, double *val) {
+  char buf[TM_NUM_LEN];
+  if (n == 0 || n >= TM_NUM_LEN) {
+    return 0;
+  }
+  memcpy(buf, s, n);
+  buf[n] = 0;
+  ScItem item;
+  item.len = 0;
+  item.rval = 0.0;
+  sc_scan(buf, "%g", 0, SC_REAL, &item);
+  if (!item.found || item.len != n) {
+    return 0;
+  }
+  *val = item.rval;
+  return 1;
 }

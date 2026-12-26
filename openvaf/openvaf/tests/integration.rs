@@ -45,6 +45,7 @@ mod jumps;
 mod laplace;
 mod load;
 mod local_params;
+mod locale;
 mod loops;
 mod math;
 mod mock_sim;
@@ -3278,6 +3279,8 @@ harness! {
         Test::new("sscanf_unread", &sscanf::unread),
         Test::new("sscanf_locale", &sscanf::locale),
         Test::new("sscanf_supply", &sscanf::supply),
+        Test::new("locale_table_read", &locale::table_read),
+        Test::new("locale_table_forms", &locale::table_forms),
         Test::new("siminit_default", &siminit::default),
         Test::new("siminit_setup_value", &siminit::setup_value),
         Test::new("siminit_event_kept", &siminit::event_kept),

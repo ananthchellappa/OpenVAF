@@ -17,9 +17,7 @@
 //! refused is in the UI tests `sscanf_args.va`, `sscanf_format.va` and `sscanf_places.va`.
 
 use std::collections::BTreeMap;
-use std::ffi::{c_char, CStr, CString, OsString};
-use std::path::PathBuf;
-use std::process::Command;
+use std::ffi::{c_char, CStr, CString};
 use std::thread;
 use std::time::Instant;
 
@@ -28,6 +26,7 @@ use mini_harness::Result;
 
 use crate::file_tasks::{find, module, report, same};
 use crate::load::{record_log, take_log, EvalFlags, OsdiModel};
+use crate::locale::{c_library, comma_locale, COMMA_LOCALES};
 use crate::swrite::{load, no_params, same_long, Device, Shared, MODES, NONE, PLAIN};
 
 /// The declaration of the output variable `name` of the type `ty`
@@ -1688,168 +1687,6 @@ pub fn unread() -> Result<()> {
     Ok(())
 }
 
-/// Locales of glibc, macOS and Windows whose decimal point is a comma
-const COMMA_LOCALES: &[&str] = &[
-    "de_DE.UTF-8",
-    "de_DE.utf8",
-    "de_DE",
-    "fr_FR.UTF-8",
-    "fr_FR.utf8",
-    "it_IT.UTF-8",
-    "es_ES.UTF-8",
-    "nl_NL.UTF-8",
-    "pt_BR.UTF-8",
-    "ru_RU.UTF-8",
-    "sv_SE.UTF-8",
-    "German_Germany.1252",
-];
-
-/// The private locale that `localedef` makes where the machine has none of
-/// [`COMMA_LOCALES`]: its source, its character map and its name
-const PRIVATE_LOCALE: (&str, &str, &str) = ("de_DE", "UTF-8", "de_DE.UTF-8");
-
-/// What the C library makes of 1.5 under the locale of the process: the text of `%g` and
-/// the number that `%lg` reads from `1.5`
-fn c_library() -> (String, f64) {
-    let mut shown = [0u8; 16];
-    let mut read = 0.0f64;
-    // SAFETY: the block has 16 bytes, and the formats have one conversion each
-    unsafe {
-        libc::snprintf(shown.as_mut_ptr() as *mut c_char, shown.len(), c"%g".as_ptr(), 1.5f64);
-        libc::sscanf(c"1.5".as_ptr(), c"%lg".as_ptr(), &mut read as *mut f64);
-        (CStr::from_ptr(shown.as_ptr() as *const c_char).to_string_lossy().into_owned(), read)
-    }
-}
-
-/// The name of the locale of the process
-fn locale_name() -> CString {
-    // SAFETY: the tests of this file run one after the other in one thread, and the text
-    // is copied before the next call
-    unsafe { CStr::from_ptr(libc::setlocale(libc::LC_ALL, std::ptr::null())).to_owned() }
-}
-
-/// The locale of the process, what the C library makes of 1.5 under it, and `LOCPATH`
-type LocaleState = (CString, (String, f64), Option<OsString>);
-
-/// The state that the tests behind this one must find again
-fn locale_state() -> LocaleState {
-    (locale_name(), c_library(), std::env::var_os("LOCPATH"))
-}
-
-/// Puts the locale of the process and `LOCPATH` back when it is dropped, removes the folder
-/// of the private locale, and checks that all of it is as before the test
-struct Locale {
-    before: LocaleState,
-    /// The folder of the private locale, if the test made one
-    folder: Option<PathBuf>,
-}
-
-impl Drop for Locale {
-    fn drop(&mut self) {
-        // SAFETY: the tests run one after the other in the main thread, and this one starts
-        // no thread
-        unsafe {
-            libc::setlocale(libc::LC_ALL, self.before.0.as_ptr());
-            if std::env::var_os("LOCPATH") != self.before.2 {
-                match &self.before.2 {
-                    Some(value) => std::env::set_var("LOCPATH", value),
-                    None => std::env::remove_var("LOCPATH"),
-                }
-            }
-        }
-        let folder = match &self.folder {
-            Some(folder) => {
-                let _ = std::fs::remove_dir_all(folder);
-                if folder.exists() {
-                    "NOT removed"
-                } else {
-                    "removed"
-                }
-            }
-            None => "not made",
-        };
-
-        // the tests behind this one see what the process had before
-        let now = locale_state();
-        let (name, (shown, read), locpath) = &now;
-        let (name0, (shown0, read0), locpath0) = &self.before;
-        let state = format!(
-            "the locale of the process is {name:?} (before the test: {name0:?}), LOCPATH is \
-             {locpath:?} ({locpath0:?}), the C library shows 1.5 as {shown} ({shown0}) and \
-             reads \"1.5\" as {read} ({read0}), the folder of the private locale is {folder}"
-        );
-        if now == self.before && folder != "NOT removed" {
-            eprintln!("sscanf_locale: put back: {state}");
-        } else if thread::panicking() {
-            // a second panic would end the process and hide the first one
-            eprintln!("sscanf_locale: NOT PUT BACK: {state}");
-        } else {
-            panic!("sscanf_locale: NOT PUT BACK: {state}");
-        }
-    }
-}
-
-/// Makes the first locale of `names` that the machine has and whose decimal point is a
-/// comma the locale of the process
-fn set_comma_locale<'a>(names: &[&'a str]) -> Option<&'a str> {
-    for name in names {
-        let wanted = CString::new(*name).unwrap();
-        // SAFETY: as in `Locale::drop`; the point is read before the next call
-        unsafe {
-            if libc::setlocale(libc::LC_ALL, wanted.as_ptr()).is_null() {
-                continue;
-            }
-            let point = CStr::from_ptr((*libc::localeconv()).decimal_point);
-            if point.to_bytes() == b"," {
-                return Some(name);
-            }
-        }
-    }
-    None
-}
-
-/// Gives the process a locale whose decimal point is a comma: the first of
-/// [`COMMA_LOCALES`] that the machine has, else [`PRIVATE_LOCALE`], which `localedef` makes
-/// in a folder of its own under the folder of temporary files and which is found through
-/// `LOCPATH`. The guard puts everything back. `Err` says why there is no such locale;
-/// everything is put back by then.
-fn comma_locale() -> std::result::Result<(String, Locale), String> {
-    let mut back = Locale { before: locale_state(), folder: None };
-    if let Some(name) = set_comma_locale(COMMA_LOCALES) {
-        return Ok((format!("{name} (of the machine)"), back));
-    }
-
-    let (source, charmap, name) = PRIVATE_LOCALE;
-    let folder = std::env::temp_dir().join(format!("openvaf_sscanf_locale_{}", std::process::id()));
-    back.folder = Some(folder.clone());
-    std::fs::create_dir_all(&folder).map_err(|err| format!("{}: {err}", folder.display()))?;
-    let made = Command::new("localedef")
-        .args(["-i", source, "-f", charmap])
-        .arg(folder.join(name))
-        .output()
-        .map_err(|err| format!("localedef could not be run: {err}"))?;
-    // localedef gives 1 where it warned and made the locale: the files decide
-    if !folder.join(name).join("LC_NUMERIC").is_file() {
-        return Err(format!(
-            "localedef -i {source} -f {charmap} made no locale ({}): {}",
-            made.status,
-            String::from_utf8_lossy(&made.stderr).trim()
-        ));
-    }
-    // SAFETY: as in `Locale::drop`
-    unsafe { std::env::set_var("LOCPATH", &folder) };
-    match set_comma_locale(&[name]) {
-        Some(name) => {
-            Ok((format!("{name} (private: made by localedef, found through LOCPATH)"), back))
-        }
-        None => Err(format!(
-            "the locale {name} that localedef made in {} is not found through LOCPATH, or its \
-             decimal point is no comma",
-            folder.display()
-        )),
-    }
-}
-
 /// The numbers that are read do not depend on the locale of the process. Under a locale
 /// whose decimal point is a comma (the C library shows 1.5 as `1,5` there and reads `1.5`
 /// as 1) `1.5` is 1.5 and `2,5` is 2, where the instance is set up and in the evaluation.
@@ -1884,7 +1721,7 @@ pub fn locale() -> Result<()> {
         loaded.push((flag, find(load("sscanf_locale", &text, mode)?.0, "sc_locale")?));
     }
 
-    let (name, _back) = match comma_locale() {
+    let (name, _back) = match comma_locale("sscanf_locale") {
         Ok(found) => found,
         Err(why) => {
             eprintln!(
