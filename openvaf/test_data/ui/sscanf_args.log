@@ -1,0 +1,310 @@
+error: argument 1 of '$sscanf' must be given
+   --> /sscanf_args.va:75:23
+   |
+75 |         code = $sscanf(, "%d", i); // error: argument 1 of '$sscanf' must be given
+   |                       ^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 2 of '$sscanf' must be given
+   --> /sscanf_args.va:76:27
+   |
+76 |         code = $sscanf(str, , i); // error: argument 2 of '$sscanf' must be given
+   |                           ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: argument 3 of '$sscanf' must be given
+   --> /sscanf_args.va:77:33
+   |
+77 |         code = $sscanf(str, "%d", , i); // error: argument 3 of '$sscanf' must be given
+   |                                 ^^^ null argument
+   |
+   = help: only the optional arguments before 'enable' of an event function (cross, above, timer, absdelta) in an event expression, the zeros of laplace_zp and laplace_zd and the arguments of a display task ($strobe, $display, $write, $monitor, $debug) may be null
+
+error: invalid argument count: expected at least 2 arguments but found 0
+   --> /sscanf_args.va:38:16
+   |
+38 |         code = $sscanf(); // error: invalid argument count: expected at least 2 arguments but found 0
+   |                ^^^^^^^^^ expected at least 2 arguments
+
+error: invalid argument count: expected at least 2 arguments but found 1
+   --> /sscanf_args.va:39:16
+   |
+39 |         code = $sscanf(str); // error: invalid argument count: expected at least 2 arguments but found 1
+   |                ^^^^^^^^^^^^ expected at least 2 arguments
+
+error: type mismatch: expected string value but found integer variable reference
+   --> /sscanf_args.va:42:24
+   |
+42 |         code = $sscanf(i, "%d", j); // error: type mismatch: expected string value but found integer variable reference
+   |                        ^ expected string value
+
+error: type mismatch: expected string value but found real variable reference
+   --> /sscanf_args.va:43:24
+   |
+43 |         code = $sscanf(x, "%g", y); // error: type mismatch: expected string value but found real variable reference
+   |                        ^ expected string value
+
+error: type mismatch: expected string value but found integer literal
+   --> /sscanf_args.va:44:29
+   |
+44 |         code = $sscanf(str, 5, j); // error: type mismatch: expected string value but found integer literal
+   |                             ^ expected string value
+
+error: type mismatch: expected integer variable reference or real variable reference but found integer literal
+   --> /sscanf_args.va:47:35
+   |
+47 |         code = $sscanf(str, "%d", 5); // error: type mismatch: expected integer variable reference or real variable reference but found integer literal
+   |                              --   ^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected integer variable reference or real variable reference but found integer parameter ref
+   --> /sscanf_args.va:48:35
+   |
+48 |         code = $sscanf(str, "%d", k); // error: type mismatch: expected integer variable reference or real variable reference but found integer parameter ref
+   |                              --   ^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected integer variable reference or real variable reference but found real parameter ref
+   --> /sscanf_args.va:49:35
+   |
+49 |         code = $sscanf(str, "%g", pr); // error: type mismatch: expected integer variable reference or real variable reference but found real parameter ref
+   |                              --   ^^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected integer variable reference or real variable reference but found integer value
+   --> /sscanf_args.va:50:35
+   |
+50 |         code = $sscanf(str, "%d", i + 1); // error: type mismatch: expected integer variable reference or real variable reference but found integer value
+   |                              --   ^^^^^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected integer variable reference or real variable reference but found real value
+   --> /sscanf_args.va:51:35
+   |
+51 |         code = $sscanf(str, "%g", V(a, b)); // error: type mismatch: expected integer variable reference or real variable reference but found real value
+   |                              --   ^^^^^^^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected string variable reference but found string literal
+   --> /sscanf_args.va:52:35
+   |
+52 |         code = $sscanf(str, "%s", "lit"); // error: type mismatch: expected string variable reference but found string literal
+   |                              --   ^^^^^ expected string variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected string variable reference but found string parameter ref
+   --> /sscanf_args.va:53:35
+   |
+53 |         code = $sscanf(str, "%s", ps); // error: type mismatch: expected string variable reference but found string parameter ref
+   |                              --   ^^ expected string variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: invalid destination for assignment
+   --> /sscanf_args.va:54:35
+   |
+54 |         code = $sscanf(str, "%s", a.potential.units); // error: invalid destination for assignment
+   |                                   ^^^^^^^^^^^^^^^^^ invalid destination
+   |
+   = help: expected a variable
+
+error: invalid destination for assignment
+   --> /sscanf_args.va:55:35
+   |
+55 |         code = $sscanf(str, "%d", a.potential.units); // error: invalid destination for assignment
+   |                                   ^^^^^^^^^^^^^^^^^ invalid destination
+   |
+   = help: expected a variable
+
+error: type mismatch: expected integer variable reference or real variable reference but found string variable reference
+   --> /sscanf_args.va:58:35
+   |
+58 |         code = $sscanf(str, "%d", t); // error: type mismatch: expected integer variable reference or real variable reference but found string variable reference
+   |                              --   ^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected integer variable reference or real variable reference but found string variable reference
+   --> /sscanf_args.va:59:35
+   |
+59 |         code = $sscanf(str, "%g", sa[0]); // error: type mismatch: expected integer variable reference or real variable reference but found string variable reference
+   |                              --   ^^^^^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected integer variable reference or real variable reference but found string variable reference
+   --> /sscanf_args.va:60:35
+   |
+60 |         code = $sscanf(str, "%r", sa[i]); // error: type mismatch: expected integer variable reference or real variable reference but found string variable reference
+   |                              --   ^^^^^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected string variable reference but found integer variable reference
+   --> /sscanf_args.va:61:35
+   |
+61 |         code = $sscanf(str, "%s", i); // error: type mismatch: expected string variable reference but found integer variable reference
+   |                              --   ^ expected string variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected string variable reference but found real variable reference
+   --> /sscanf_args.va:62:35
+   |
+62 |         code = $sscanf(str, "%s", x); // error: type mismatch: expected string variable reference but found real variable reference
+   |                              --   ^ expected string variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected string variable reference but found integer variable reference
+   --> /sscanf_args.va:63:35
+   |
+63 |         code = $sscanf(str, "%m", i); // error: type mismatch: expected string variable reference but found integer variable reference
+   |                              --   ^ expected string variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected string variable reference but found integer variable reference
+   --> /sscanf_args.va:64:41
+   |
+64 |         code = $sscanf(str, "%d %s", i, ia[i]); // error: type mismatch: expected string variable reference but found integer variable reference
+   |                                 --      ^^^^^ expected string variable reference
+   |                                 |        
+   |                                 help: expected because of this fmt specifier
+
+error: type mismatch: expected string variable reference but found real variable reference
+   --> /sscanf_args.va:65:43
+   |
+65 |         code = $sscanf(str, "%*d %5s %d", x, i); // error: type mismatch: expected string variable reference but found real variable reference
+   |                                  ---      ^ expected string variable reference
+   |                                  |         
+   |                                  help: expected because of this fmt specifier
+
+error: too few destinations for the format of '$sscanf'
+   --> /sscanf_args.va:68:30
+   |
+68 |         code = $sscanf(str, "%d"); // error: too few destinations for the format of '$sscanf'
+   |                              ^^ this conversion has no destination
+
+error: too few destinations for the format of '$sscanf'
+   --> /sscanf_args.va:69:36
+   |
+69 |         code = $sscanf(str, "%d %d %d", i, j); // error: too few destinations for the format of '$sscanf'
+   |                                    ^^ this conversion has no destination
+
+error: too few destinations for the format of '$sscanf'
+   --> /sscanf_args.va:70:34
+   |
+70 |         code = $sscanf(str, "%*d %s"); // error: too few destinations for the format of '$sscanf'
+   |                                  ^^ this conversion has no destination
+
+error: too few destinations for the format of '$sscanf'
+   --> /sscanf_args.va:71:30
+   |
+71 |         code = $sscanf(str, "%m"); // error: too few destinations for the format of '$sscanf'
+   |                              ^^ this conversion has no destination
+
+error: too few destinations for the format of '$sscanf'
+   --> /sscanf_args.va:72:30
+   |
+72 |         code = $sscanf(str, "%d %d %d %d"); // error: too few destinations for the format of '$sscanf'
+   |                              ^^ this conversion has no destination
+
+error: type mismatch: expected integer variable reference or real variable reference but found net reference
+   --> /sscanf_args.va:80:35
+   |
+80 |         code = $sscanf(str, "%d", a); // error: type mismatch: expected integer variable reference or real variable reference but found net reference
+   |                              --   ^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected string variable reference but found net reference
+   --> /sscanf_args.va:81:35
+   |
+81 |         code = $sscanf(str, "%s", b); // error: type mismatch: expected string variable reference but found net reference
+   |                              --   ^ expected string variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected integer variable reference or real variable reference but found net reference
+   --> /sscanf_args.va:82:38
+   |
+82 |         code = $sscanf(str, "%d %s", a, // error: type mismatch: expected integer variable reference or real variable reference but found net reference
+   |                              --      ^ expected integer variable reference or real variable reference
+   |                              |        
+   |                              help: expected because of this fmt specifier
+
+error: type mismatch: expected string variable reference but found net reference
+   --> /sscanf_args.va:83:24
+   |
+82 |         code = $sscanf(str, "%d %s", a, // error: type mismatch: expected integer variable reference or real variable reference but found net reference
+   |                                 -- help: expected because of this fmt specifier
+83 |                        b); // error: type mismatch: expected string variable reference but found net reference
+   |                        ^ expected string variable reference
+
+error: 'ia' requires a bit-select [i]
+   --> /sscanf_args.va:84:35
+   |
+84 |         code = $sscanf(str, "%d", ia); // error: 'ia' requires a bit-select [i]
+   |                                   ^^ bus/array referenced without a bit-select
+   |
+   = help: use `ia[i]` to select a single element
+
+error: 'sa' requires a bit-select [i]
+   --> /sscanf_args.va:85:35
+   |
+85 |         code = $sscanf(str, "%s", sa); // error: 'sa' requires a bit-select [i]
+   |                                   ^^ bus/array referenced without a bit-select
+   |
+   = help: use `sa[i]` to select a single element
+
+error: type mismatch: expected value but found net reference
+   --> /sscanf_args.va:87:38
+   |
+87 |         code = $sscanf(str, "%d", i, a); // error: type mismatch: expected value but found net reference
+   |                                      ^ expected value
+
+error: type mismatch: expected value but found net reference
+   --> /sscanf_args.va:89:24
+   |
+89 |                        b); // error: type mismatch: expected value but found net reference
+   |                        ^ expected value
+
+error: type mismatch: expected integer variable reference or real variable reference but found net reference
+   --> /sscanf_args.va:88:35
+   |
+88 |         code = $sscanf(str, "%d", a, // error: type mismatch: expected integer variable reference or real variable reference but found net reference
+   |                              --   ^ expected integer variable reference or real variable reference
+   |                              |     
+   |                              help: expected because of this fmt specifier
+
+error: write to input function argument 'n'
+   --> /sscanf_args.va:30:32
+   |
+21 |         input n;
+   |         -------- help: 'n' is defined here
+   .
+30 |             $sscanf(src, "%d", n); // error: write to input function argument 'n'
+   |                                ^ write to input argument
+   |
+   = help: change direction of 'n' to inout
+
+error: write to input function argument 'src'
+   --> /sscanf_args.va:31:33
+   |
+20 |         input src;
+   |         ---------- help: 'src' is defined here
+   .
+31 |             $sscanf(word, "%s", src); // error: write to input function argument 'src'
+   |                                 ^^^ write to input argument
+   |
+   = help: change direction of 'src' to inout
+

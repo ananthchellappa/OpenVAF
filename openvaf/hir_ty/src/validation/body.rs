@@ -24,7 +24,9 @@ use crate::builtin::{
     RDIST_UNIFORM_TYPED, TRANSITION_DELAY_RISET_FALLT_TOL,
 };
 use crate::db::HirTyDB;
-use crate::inference::{ArraySelect, AssignDst, BranchWrite, InferenceResult, ResolvedFun};
+use crate::inference::{
+    scan_dsts, ArraySelect, AssignDst, BranchWrite, InferenceResult, ResolvedFun,
+};
 use crate::lower::{nets_slot_ok, BranchKind, DisciplineSlot, DisciplineTy, NatureKey};
 use crate::types::{Signature, Ty};
 use crate::validation::contribution_discarded;
@@ -408,7 +410,8 @@ impl RandomForm {
     }
 }
 
-/// The argument that a built-in writes: its first one. What knows an assignment asks here.
+/// The arguments that a built-in writes: its first one, or the destinations of `$sscanf`.
+/// What knows an assignment asks here.
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub(crate) enum BuiltinWrite {
     /// The seed of `$random(var)`, `$arandom(var)`, `$dist_*(var, ...)` and
@@ -419,6 +422,10 @@ pub(crate) enum BuiltinWrite {
     /// not read it, as an assignment ("The first argument to $swrite shall be a string
     /// variable to which the resulting string shall be written", Verilog-AMS 2023, 9.5.3)
     Text,
+    /// The destinations of `$sscanf` ([`scan_dsts`]): the call gives each of them what its
+    /// conversion read, and leaves those of the conversions that it did not reach as they
+    /// are. A destination is read and may be assigned; it is never known to be assigned.
+    Scan,
 }
 
 impl BuiltinWrite {
@@ -426,6 +433,7 @@ impl BuiltinWrite {
     pub(crate) fn new(call: BuiltIn, signature: Option<Signature>) -> Option<BuiltinWrite> {
         match call {
             BuiltIn::swrite | BuiltIn::sformat => Some(BuiltinWrite::Text),
+            BuiltIn::sscanf => Some(BuiltinWrite::Scan),
             _ => (RandomForm::new(call, signature.unwrap_or(NO_SIGNATURE))
                 == Some(RandomForm::VarSeed))
             .then_some(BuiltinWrite::Seed),
@@ -1889,6 +1897,23 @@ impl ExprValidator<'_, '_> {
             self.write = write;
             self.parent.validate_array_arg_dst(*dst);
             args = vals;
+        }
+
+        // `$sscanf` assigns the destinations of its conversions; the string that is read and
+        // the format come before them, the arguments that it ignores behind them
+        if writes == Some(BuiltinWrite::Scan) {
+            let dsts = scan_dsts(self.parent.body, args);
+            let (src, vals) = args.split_at(args.len().min(2));
+            for arg in src {
+                self.validate_expr(*arg)
+            }
+            for dst in dsts {
+                let write = replace(&mut self.write, true);
+                self.validate_expr(*dst);
+                self.write = write;
+                self.parent.validate_array_arg_dst(*dst);
+            }
+            args = &vals[dsts.len()..];
         }
 
         for arg in args {

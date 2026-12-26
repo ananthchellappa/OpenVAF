@@ -68,6 +68,7 @@ mod siminit;
 mod simparam;
 mod simstr;
 mod small_signal;
+mod sscanf;
 mod strings;
 mod switch;
 mod swrite;
@@ -3264,6 +3265,19 @@ harness! {
         Test::new("swrite_file_name", &swrite::file_name),
         Test::new("swrite_nulls", &swrite::nulls),
         Test::new("swrite_owners", &swrite::owners),
+        Test::new("sscanf_table", &sscanf::table),
+        Test::new("sscanf_numbers", &sscanf::numbers),
+        Test::new("sscanf_numbers_slow", &sscanf::numbers_slow),
+        Test::new("sscanf_destinations", &sscanf::destinations),
+        Test::new("sscanf_places", &sscanf::places),
+        Test::new("sscanf_kept", &sscanf::kept),
+        Test::new("sscanf_order", &sscanf::order),
+        Test::new("sscanf_lengths", &sscanf::lengths),
+        Test::new("sscanf_owners", &sscanf::owners),
+        Test::new("sscanf_threads", &sscanf::threads),
+        Test::new("sscanf_unread", &sscanf::unread),
+        Test::new("sscanf_locale", &sscanf::locale),
+        Test::new("sscanf_supply", &sscanf::supply),
         Test::new("siminit_default", &siminit::default),
         Test::new("siminit_setup_value", &siminit::setup_value),
         Test::new("siminit_event_kept", &siminit::event_kept),

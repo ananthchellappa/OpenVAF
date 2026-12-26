@@ -1,0 +1,44 @@
+error: constant expressions must not contain variable references
+   --> /sscanf_places.va:15:40
+   |
+11 |     integer i;
+   |             - help: 'i' was declared here
+   .
+15 |     integer first = $sscanf("5", "%d", i); // error: constant expressions must not contain variable references
+   |                                        ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /sscanf_places.va:16:47
+   |
+11 |     integer i;
+   |             - help: 'i' was declared here
+   .
+16 |     parameter integer p1 = $sscanf("5", "%d", i); // error: constant expressions must not contain variable references
+   |                                               ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /sscanf_places.va:17:57
+   |
+11 |     integer i;
+   |             - help: 'i' was declared here
+   .
+17 |     parameter integer p2 = 1 from [0:$sscanf("5", "%d", i)]; // error: constant expressions must not contain variable references
+   |                                                         ^ not allowed here
+
+error: constant expressions must not contain variable references
+   --> /sscanf_places.va:18:47
+   |
+13 |     string t;
+   |            - help: 't' was declared here
+   .
+18 |     localparam integer p3 = $sscanf(ps, "%s", t); // error: constant expressions must not contain variable references
+   |                                               ^ not allowed here
+
+error: the call of '$sscanf' in the head of the loop on genvar 'g': a genvar expression calls no function
+   --> /sscanf_places.va:33:33
+   |
+33 |         for (g = 0; g < 2 + 0 * $sscanf("5", "%d", i); g = g + 1) x = x + 1.0; // error: the call of '$sscanf' in the head of the loop on genvar 'g': a genvar expression calls no function
+   |                                 ^^^^^^^^^^^^^^^^^^^^^ no genvar expression
+   |
+   = help: a loop on a genvar is unrolled when the module is compiled: its head is made of integer literals, genvars and integer operators
+

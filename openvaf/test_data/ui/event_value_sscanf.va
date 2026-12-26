@@ -1,0 +1,180 @@
+`include "disciplines.vams"
+
+// `$sscanf` writes its destinations (Verilog-AMS 2023, 9.5.4.2): the lints about a value from the statement of an
+// event know each of them as an assignment that may leave the variable as it is, behind a read of the variable (a
+// destination whose conversion does not assign keeps its value). The modules are the twins of those of
+// event_value_swrite.va. Compiled in both modes, see event_value_not_kept.va for the annotations.
+
+// (A) The event gives i a number and the contribution reads it: kept with -s, not kept without.
+module t_kept(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "1";
+    integer i;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) $sscanf(ps, "%d", i);    // warns: event_value_not_kept compact
+        V(out) <+ (i == 1) ? 1.0 : 0.0;
+    end
+endmodule
+
+// the same with the value of the call in a variable that nothing reads
+module t_kept_value(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "1";
+    integer i, code;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) code = $sscanf(ps, "%d", i);    // warns: event_value_not_kept compact
+        V(out) <+ (i == 1) ? 1.0 : 0.0;
+    end
+endmodule
+
+// (A) An element of an array that an index selects when the module runs: one warning, which names the array.
+module t_elem(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "hit";
+    string sa[0:1];
+    integer i;
+    analog begin
+        i = (V(in) > 0.7) ? 1 : 0;
+        @(cross(V(in) - 0.5, +1)) $sscanf(ps, "%s", sa[i]);    // warns: event_value_not_kept compact
+        V(out) <+ (sa[0] == "hit") ? 1.0 : 0.0;
+    end
+endmodule
+
+// (B) i is assigned in every evaluation before it is read: the number of the event exists only in the evaluation
+// that runs the statement, with -s and without. The call of the event reads i behind that assignment.
+module t_solved_event(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "1";
+    integer i;
+    analog begin
+        i = 0;
+        @(cross(V(in) - 0.5, +1)) $sscanf(ps, "%d", i);    // warns: event_value_not_solved compact full
+        V(out) <+ (i == 1) ? 1.0 : 0.0;
+    end
+endmodule
+
+// (A) The call in front of the event may leave i as it is: it is no assignment that precedes the read on every
+// path, and it reads i itself. With -s i is hidden state and keeps what the event assigned.
+module t_first_maybe(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "0";
+    integer i;
+    analog begin
+        $sscanf(ps, "%d", i);
+        @(cross(V(in) - 0.5, +1)) i = 1;    // warns: event_value_not_kept compact
+        V(out) <+ (i == 1) ? 1.0 : 0.0;
+    end
+endmodule
+
+// (B) behind an assignment the call reads what that assigned, and the event is the twin of a_solved
+module t_first_assigned(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "0";
+    integer i;
+    analog begin
+        i = 0;
+        $sscanf(ps, "%d", i);
+        @(cross(V(in) - 0.5, +1)) i = 1;    // warns: event_value_not_solved compact full
+        V(out) <+ (i == 1) ? 1.0 : 0.0;
+    end
+endmodule
+
+// (A) through another variable: qn is given a text in every evaluation, the event changes it, the call gives q
+// the text of qn and the contribution reads q. With -s q is hidden state; without -s it is "" in every evaluation.
+module t_through(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "t";
+    string q, qn;
+    analog begin
+        qn = q;
+        @(cross(V(in) - 0.5, +1)) $sscanf(ps, "%s", qn);    // warns: event_value_not_kept compact
+        $sscanf(qn, "%s", q);
+        V(out) <+ (q == "t") ? 1.0 : 0.0;
+    end
+endmodule
+
+// (A) the string that is read goes on into the destination: s has the text of the event, the call reads it into
+// i, and the contribution reads i. Nothing takes the text up.
+module t_source(in, out);
+    inout in, out;
+    electrical in, out;
+    string s;
+    integer i;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) s = "5";    // warns: event_value_not_kept compact
+        $sscanf(s, "%d", i);
+        V(out) <+ i;
+    end
+endmodule
+
+// (A) A flag that the event sets, and a number that is read under it and that nothing takes up. The call is no
+// system task that takes a value up.
+module t_flag(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "1";
+    integer hit, i;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) hit = 1;    // warns: event_value_not_kept compact
+        if (hit)
+            $sscanf(ps, "%d", i);
+        V(out) <+ V(in);
+    end
+endmodule
+
+// (A) The number of the event is shown in the statement of the event. The call reads x, which nothing has assigned
+// in that evaluation: where the text holds no number, x is what it has kept, with -s.
+module t_shown_kept(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "1.5";
+    real x;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) begin
+            $sscanf(ps, "%g", x);    // warns: event_value_not_kept compact
+            $strobe("%g", x);
+        end
+        V(out) <+ V(in);
+    end
+endmodule
+
+// No warning: x is assigned in the statement of the event in front of the call, shown there, and nothing else
+// reads it.
+module n_shown(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "1.5";
+    real x;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) begin
+            x = 0.0;
+            $sscanf(ps, "%g", x);
+            $strobe("%g", x);
+        end
+        V(out) <+ V(in);
+    end
+endmodule
+
+// No warning: the destination is assigned in every evaluation behind the event and in front of the read
+module n_reset(in, out);
+    inout in, out;
+    electrical in, out;
+    parameter string ps = "1";
+    integer i, j;
+    analog begin
+        @(cross(V(in) - 0.5, +1)) begin
+            j = 0;
+            $sscanf(ps, "%d", j);
+        end
+        i = 0;
+        $sscanf(ps, "%d", i);
+        V(out) <+ i;
+    end
+endmodule

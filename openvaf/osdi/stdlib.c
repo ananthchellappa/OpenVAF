@@ -2967,3 +2967,523 @@ const char *str_intern(char *text, int made) {
   str_unlock();
   return text;
 }
+
+// `$sscanf(str, format, destinations)` (Verilog-AMS 2023, 9.5.4.2). The compiler
+// has checked the format, a string literal: its conversions are `%%`, `%d`,
+// `%f`, `%e`, `%g`, `%r`, `%s` and `%m`, each but `%%` with an optional `*` and
+// an optional maximum field width of at least 1. A call of the module is one
+// call of sscanf_count, for its value, and one call for each destination that
+// the value says was assigned (sscanf_int, sscanf_real, sscanf_str): each scans
+// the string by the format again, up to its conversion. They read their
+// operands and write nothing but a text of the table of texts above; the
+// conversions that assign are counted from 0.
+//
+// A number is read here and not by the C library, whose functions read by the
+// locale of the process (under a locale with a decimal comma strtod reads "1.5"
+// as 1): the same text is the same number on every target and in every thread.
+
+// A decimal number as the nearest double, half to even, by integer arithmetic
+// alone: a natural number of SC_LIMBS limbs of 32 bits, the lowest first. 800
+// digits are more than the exact middle of two doubles has; what stands behind
+// them only says whether the number is above that middle.
+#define SC_LIMBS 132
+#define SC_DIGITS 800
+typedef struct {
+  uint32_t w[SC_LIMBS];
+  int32_t n;
+} ScBig;
+
+static void sc_muladd(ScBig *b, uint32_t m, uint32_t a) {
+  uint64_t c = a;
+  for (int32_t i = 0; i < b->n; i++) {
+    c += (uint64_t)b->w[i] * m;
+    b->w[i] = (uint32_t)c;
+    c >>= 32;
+  }
+  if (c && b->n < SC_LIMBS) {
+    b->w[b->n++] = (uint32_t)c;
+  }
+}
+
+// the number of bits of v
+static int32_t sc_len(uint64_t v) {
+  int32_t len = 0;
+  while (v) {
+    len++;
+    v >>= 1;
+  }
+  return len;
+}
+
+static int64_t sc_bits(const ScBig *b) {
+  return b->n ? 32 * (int64_t)(b->n - 1) + sc_len(b->w[b->n - 1]) : 0;
+}
+
+static uint32_t sc_bit(const ScBig *b, int64_t i) {
+  return i < 32 * (int64_t)b->n ? (b->w[i >> 5] >> (i & 31)) & 1 : 0;
+}
+
+static int32_t sc_cmp(const ScBig *a, const ScBig *b) {
+  if (a->n != b->n) {
+    return a->n < b->n ? -1 : 1;
+  }
+  for (int32_t i = a->n - 1; i >= 0; i--) {
+    if (a->w[i] != b->w[i]) {
+      return a->w[i] < b->w[i] ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+// a -= b, where a >= b
+static void sc_sub(ScBig *a, const ScBig *b) {
+  uint64_t borrow = 0;
+  for (int32_t i = 0; i < a->n; i++) {
+    uint64_t d = (uint64_t)a->w[i] - (i < b->n ? b->w[i] : 0) - borrow;
+    a->w[i] = (uint32_t)d;
+    borrow = (d >> 32) & 1;
+  }
+  while (a->n && !a->w[a->n - 1]) {
+    a->n--;
+  }
+}
+
+// a = 2 a + in
+static void sc_shl1(ScBig *a, uint32_t in) {
+  uint32_t c = in;
+  for (int32_t i = 0; i < a->n; i++) {
+    uint32_t t = a->w[i] >> 31;
+    a->w[i] = (a->w[i] << 1) | c;
+    c = t;
+  }
+  if (c && a->n < SC_LIMBS) {
+    a->w[a->n++] = c;
+  }
+}
+
+// The double nearest to (q + f) * 2^exp2 with 0 <= f < 1, where f is not 0 if
+// and only if sticky; q is not 0 and has at least 54 bits unless f is 0.
+static double sc_round(uint64_t q, int64_t exp2, int sticky, int neg) {
+  const uint64_t inf = 0x7FFull << 52;
+  int32_t len = sc_len(q);
+  int64_t e = len - 1 + exp2;
+  uint64_t bits;
+  if (e > 1023) {
+    bits = inf;
+  } else {
+    // the bits that the double has: 53, or fewer below the smallest normal one
+    int32_t nb = e < -1022 ? (int32_t)(e + 1075) : 53;
+    uint64_t mant = 0;
+    if (nb >= 0) {
+      int32_t drop = len - nb;
+      if (drop <= 0) {
+        mant = q << -drop;
+      } else {
+        mant = drop >= 64 ? 0 : q >> drop;
+        int half = (q >> (drop - 1)) & 1;
+        int rest = sticky || (q & ((1ull << (drop - 1)) - 1)) != 0;
+        if (half && (rest || (mant & 1))) {
+          mant++;
+        }
+      }
+    }
+    if (nb == 53) {
+      if (mant >> 53) {
+        mant >>= 1;
+        e++;
+      }
+      bits = e > 1023 ? inf
+                      : ((uint64_t)(e + 1023) << 52) | (mant & ((1ull << 52) - 1));
+    } else {
+      // a subnormal number, or the smallest normal one
+      bits = mant;
+    }
+  }
+  if (neg) {
+    bits |= 1ull << 63;
+  }
+  union {
+    uint64_t bits;
+    double val;
+  } res;
+  res.bits = bits;
+  return res.val;
+}
+
+// The n characters at s are digits with at most one '.', and '_' (which is no
+// part of the number); the value is that number times 10^exp10.
+static double sc_decimal(const char *s, size_t n, int64_t exp10, int neg) {
+  ScBig d;
+  d.n = 0;
+  d.w[0] = 0;
+  int64_t nd = 0, e10 = exp10;
+  int point = 0, trunc = 0;
+  for (size_t i = 0; i < n; i++) {
+    char c = s[i];
+    if (c == '.') {
+      point = 1;
+      continue;
+    }
+    if (c < '0' || c > '9') {
+      continue;
+    }
+    uint32_t v = (uint32_t)(c - '0');
+    if (nd == 0 && v == 0) {
+      // a zero in front of the first digit that counts
+      e10 -= point;
+      continue;
+    }
+    if (nd < SC_DIGITS) {
+      if (d.n == 0) {
+        d.w[0] = v;
+        d.n = 1;
+      } else {
+        sc_muladd(&d, 10, v);
+      }
+      nd++;
+      e10 -= point;
+    } else {
+      trunc |= v != 0;
+      e10 += !point;
+    }
+  }
+  if (nd == 0) {
+    return neg ? -0.0 : 0.0;
+  }
+  // the value is in [10^(dexp-1), 10^dexp): beyond the doubles, or d / p or d
+  // with a power of ten
+  int64_t dexp = nd + e10;
+  if (dexp > 310) {
+    return sc_round(1, 2000, 0, neg);
+  }
+  if (dexp < -330) {
+    return neg ? -0.0 : 0.0;
+  }
+  ScBig p;
+  p.w[0] = 1;
+  p.n = 1;
+  for (int64_t k = e10; k > 0; k--) {
+    sc_muladd(&d, 10, 0);
+  }
+  for (int64_t k = e10; k < 0; k++) {
+    sc_muladd(&p, 10, 0);
+  }
+  // the first 58 bits of floor(d * 2^sh / p), by restoring division from the top
+  int64_t sh = sc_bits(&p) + 59 - sc_bits(&d);
+  if (sh < 0) {
+    sh = 0;
+  }
+  ScBig r;
+  r.n = 0;
+  r.w[0] = 0;
+  uint64_t q = 0;
+  int64_t i = sc_bits(&d) + sh;
+  while (i > 0 && !(q >> 57)) {
+    i--;
+    sc_shl1(&r, i >= sh ? sc_bit(&d, i - sh) : 0);
+    uint64_t qb = 0;
+    if (sc_cmp(&r, &p) >= 0) {
+      sc_sub(&r, &p);
+      qb = 1;
+    }
+    q = (q << 1) | qb;
+  }
+  int sticky = trunc || r.n != 0;
+  for (int64_t j = i - sh - 1; j >= 0 && !sticky; j--) {
+    sticky = sc_bit(&d, j) != 0;
+  }
+  return sc_round(q, i - sh, sticky, neg);
+}
+
+// White space, in the format and in the string: the six characters of C. (The
+// standard names blanks, tabs, newlines and formfeeds; with these alone the
+// carriage return of a line that ends as Windows ends it would be part of a
+// %s.)
+static int sc_space(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r' ||
+         c == '\v';
+}
+
+static int sc_digit(char c) { return c >= '0' && c <= '9'; }
+
+// %d: the number of characters of the field at s, at most max: a sign, a
+// digit, then digits and '_'. 0 if there is no digit behind the sign. *digits
+// is where the digits start. No character behind the end of the string is read:
+// its end is none of the characters of a field.
+static size_t sc_int_field(const char *s, size_t max, int *neg, size_t *digits) {
+  size_t i = 0;
+  *neg = 0;
+  if (i < max && (s[i] == '+' || s[i] == '-')) {
+    *neg = s[i] == '-';
+    i++;
+  }
+  *digits = i;
+  if (!(i < max && sc_digit(s[i]))) {
+    return 0;
+  }
+  while (i < max && (sc_digit(s[i]) || s[i] == '_')) {
+    i++;
+  }
+  return i;
+}
+
+// %f, %e, %g, and %r if scale: the field at s, at most max characters: a sign,
+// digits with at most one point, then an exponent, or for %r one scale factor
+// directly behind the digits. The digits are s[*m0 .. *m1), *exp10 is their
+// power of ten. 0 if that is no number: no digit, or an exponent letter without
+// a digit behind it (as much of the string as can begin a number is the field,
+// and the field is no number).
+static size_t sc_real_field(const char *s, size_t max, int scale, int *neg,
+                            size_t *m0, size_t *m1, int64_t *exp10) {
+  size_t i = 0, nd = 0;
+  *neg = 0;
+  *exp10 = 0;
+  if (i < max && (s[i] == '+' || s[i] == '-')) {
+    *neg = s[i] == '-';
+    i++;
+  }
+  *m0 = i;
+  for (; i < max && sc_digit(s[i]); i++) {
+    nd++;
+  }
+  if (i < max && s[i] == '.') {
+    size_t j = i + 1, fd = 0;
+    for (; j < max && sc_digit(s[j]); j++) {
+      fd++;
+    }
+    // "1." and ".5", not "."
+    if (nd + fd > 0) {
+      i = j;
+      nd += fd;
+    }
+  }
+  *m1 = i;
+  if (nd == 0) {
+    return 0;
+  }
+  if (i < max && (s[i] == 'e' || s[i] == 'E')) {
+    size_t j = i + 1;
+    int eneg = 0;
+    if (j < max && (s[j] == '+' || s[j] == '-')) {
+      eneg = s[j] == '-';
+      j++;
+    }
+    if (!(j < max && sc_digit(s[j]))) {
+      return 0;
+    }
+    int64_t e = 0;
+    for (; j < max && sc_digit(s[j]); j++) {
+      // more than any string has digits: such a number is 0 or infinite
+      if (e < ((int64_t)1 << 40)) {
+        e = e * 10 + (s[j] - '0');
+      }
+    }
+    *exp10 = eneg ? -e : e;
+    // an exponent: no scale factor behind it
+    return j;
+  }
+  if (scale && i < max) {
+    const char *factors = "TGMKkmunpfa";
+    const int32_t power[] = {12, 9, 6, 3, 3, -3, -6, -9, -12, -15, -18};
+    for (int32_t k = 0; factors[k]; k++) {
+      if (s[i] == factors[k]) {
+        *exp10 = power[k];
+        return i + 1;
+      }
+    }
+  }
+  return i;
+}
+
+// what a call wants of its conversion
+#define SC_COUNT 0
+#define SC_INT 1
+#define SC_REAL 2
+#define SC_STR 3
+
+// What the conversion `want` took
+typedef struct {
+  // whether it assigned
+  int found;
+  // SC_STR: its field
+  const char *at;
+  size_t len;
+  // SC_INT: the low 32 bits of the number of a %d, the sign applied first
+  int32_t ival;
+  // SC_REAL: the number of any numeric conversion
+  double rval;
+} ScItem;
+
+// Scans src by fmt and returns the value of $sscanf: the number of conversions
+// that assigned, or -1 where the string ended before the first conversion was
+// completed (one that assigns, one with `*`, or %m; a character of the format
+// and %% are none). *item is what the conversion number `want` took, counted
+// from 0 among those that assign; `kind` says which of its values is computed.
+// The scan stops behind that conversion.
+static int32_t sc_scan(const char *src, const char *fmt, int32_t want, int kind,
+                       ScItem *item) {
+  const char *s = src ? src : "";
+  const char *f = fmt;
+  int32_t count = 0, convs = 0;
+  item->found = 0;
+  while (*f) {
+    // white space in the format: any white space of the string, also none
+    if (sc_space(*f)) {
+      while (sc_space(*f)) {
+        f++;
+      }
+      while (sc_space(*s)) {
+        s++;
+      }
+      continue;
+    }
+    // any other character is itself
+    if (*f != '%') {
+      if (*s == 0) {
+        goto input;
+      }
+      if (*s != *f) {
+        return count;
+      }
+      s++;
+      f++;
+      continue;
+    }
+    f++;
+    int suppress = 0;
+    if (*f == '*') {
+      suppress = 1;
+      f++;
+    }
+    // the maximum field width: the compiler has made sure that it is in
+    // 1..2147483647
+    size_t max = (size_t)-1;
+    if (sc_digit(*f)) {
+      uint64_t width = 0;
+      for (; sc_digit(*f); f++) {
+        if (width <= UINT32_MAX) {
+          width = width * 10 + (uint64_t)(*f - '0');
+        }
+      }
+      if (width < max) {
+        max = (size_t)width;
+      }
+    }
+    char c = *f++;
+    // %m reads nothing, skips nothing and cannot fail: the compiler makes the
+    // text
+    if (c == 'm') {
+      if (!suppress) {
+        if (count == want) {
+          item->found = 1;
+          return count + 1;
+        }
+        count++;
+      }
+      convs++;
+      continue;
+    }
+    while (sc_space(*s)) {
+      s++;
+    }
+    if (*s == 0) {
+      goto input;
+    }
+    if (c == '%') {
+      if (*s != '%') {
+        return count;
+      }
+      s++;
+      continue;
+    }
+    size_t n = 0, m0 = 0, m1 = 0;
+    int neg = 0;
+    int64_t exp10 = 0;
+    if (c == 'd') {
+      n = sc_int_field(s, max, &neg, &m0);
+      m1 = n;
+    } else if (c == 's') {
+      while (n < max && s[n] != 0 && !sc_space(s[n])) {
+        n++;
+      }
+    } else {
+      n = sc_real_field(s, max, c == 'r', &neg, &m0, &m1, &exp10);
+    }
+    // a matching failure
+    if (n == 0) {
+      return count;
+    }
+    if (!suppress) {
+      if (count == want) {
+        item->found = 1;
+        item->at = s;
+        item->len = n;
+        if (kind == SC_INT && c == 'd') {
+          uint32_t v = 0;
+          for (size_t i = m0; i < n; i++) {
+            if (sc_digit(s[i])) {
+              v = v * 10u + (uint32_t)(s[i] - '0');
+            }
+          }
+          item->ival = (int32_t)(neg ? 0u - v : v);
+        }
+        if (kind == SC_REAL && c != 's') {
+          item->rval = sc_decimal(s + m0, m1 - m0, exp10, neg);
+        }
+        return count + 1;
+      }
+      count++;
+    }
+    convs++;
+    s += n;
+  }
+  return count;
+input:
+  return convs == 0 ? -1 : count;
+}
+
+// The value of $sscanf(text, format, ...)
+int32_t sscanf_count(const char *text, const char *format) {
+  ScItem item;
+  return sc_scan(text, format, -1, SC_COUNT, &item);
+}
+
+// What the conversion k, a %d, gives an integer destination; 0 if it did not
+// assign (the module asks only for one that did)
+int32_t sscanf_int(const char *text, const char *format, int32_t k) {
+  ScItem item;
+  item.ival = 0;
+  sc_scan(text, format, k, SC_INT, &item);
+  return item.found ? item.ival : 0;
+}
+
+// What the conversion k, a numeric one, gives a real destination (a real
+// conversion into an integer destination is this number, cast as an assignment
+// casts it)
+double sscanf_real(const char *text, const char *format, int32_t k) {
+  ScItem item;
+  item.rval = 0.0;
+  sc_scan(text, format, k, SC_REAL, &item);
+  return item.found ? item.rval : 0.0;
+}
+
+// What the conversion k, a %s, gives its destination: a text of the table of
+// texts. The empty string if it did not assign, and without memory.
+const char *sscanf_str(const char *text, const char *format, int32_t k) {
+  ScItem item;
+  item.at = "";
+  item.len = 0;
+  sc_scan(text, format, k, SC_STR, &item);
+  if (!item.found) {
+    return "";
+  }
+  // a text has at most INT32_MAX characters (str_alloc)
+  int32_t len = item.len < INT32_MAX ? (int32_t)item.len : INT32_MAX - 1;
+  char *res = str_alloc(len);
+  if (res == NULL) {
+    return "";
+  }
+  memcpy(res, item.at, (size_t)len);
+  res[len] = '\0';
+  return str_intern(res, len);
+}

@@ -4,24 +4,6 @@ error: type mismatch: expected integer value but found void value
 15 |         code = $fscanf(fd, "%g", x);
    |                ^^^^^^^^^^^^^^^^^^^^ expected integer value
 
-error: type mismatch: expected integer value but found string variable reference
-   --> /file_task_refused.va:16:17
-   |
-16 |         $sscanf(str, "%g", x);
-   |                 ^^^ expected integer value
-
-error: type mismatch: expected integer value but found string variable reference
-   --> /file_task_refused.va:17:24
-   |
-17 |         code = $sscanf(str, "%g", x);
-   |                        ^^^ expected integer value
-
-error: type mismatch: expected integer value but found void value
-   --> /file_task_refused.va:17:16
-   |
-17 |         code = $sscanf(str, "%g", x);
-   |                ^^^^^^^^^^^^^^^^^^^^^ expected integer value
-
 error: function 'fgets' is currently not supported by OpenVAF
    --> /file_task_refused.va:13:16
    |
@@ -52,30 +34,10 @@ error: function 'fscanf' is currently not supported by OpenVAF
      If this function is important to your application, create an issue:
      https://github.com/pascalkuthe/openvaf/issues/new
 
-error: function 'sscanf' is currently not supported by OpenVAF
-   --> /file_task_refused.va:16:9
-   |
-16 |         $sscanf(str, "%g", x);
-   |         ^^^^^^^^^^^^^^^^^^^^^ unsupported function
-   |
-   = This function is part of the Verilog-A standard but currently not implemented by OpenVAF
-     If this function is important to your application, create an issue:
-     https://github.com/pascalkuthe/openvaf/issues/new
-
-error: function 'sscanf' is currently not supported by OpenVAF
-   --> /file_task_refused.va:17:16
-   |
-17 |         code = $sscanf(str, "%g", x);
-   |                ^^^^^^^^^^^^^^^^^^^^^ unsupported function
-   |
-   = This function is part of the Verilog-A standard but currently not implemented by OpenVAF
-     If this function is important to your application, create an issue:
-     https://github.com/pascalkuthe/openvaf/issues/new
-
 error: function 'ftell' is currently not supported by OpenVAF
-   --> /file_task_refused.va:18:16
+   --> /file_task_refused.va:16:16
    |
-18 |         code = $ftell(fd);
+16 |         code = $ftell(fd);
    |                ^^^^^^^^^^ unsupported function
    |
    = This function is part of the Verilog-A standard but currently not implemented by OpenVAF
@@ -83,9 +45,9 @@ error: function 'ftell' is currently not supported by OpenVAF
      https://github.com/pascalkuthe/openvaf/issues/new
 
 error: function 'fseek' is currently not supported by OpenVAF
-   --> /file_task_refused.va:19:16
+   --> /file_task_refused.va:17:16
    |
-19 |         code = $fseek(fd, 0, 0);
+17 |         code = $fseek(fd, 0, 0);
    |                ^^^^^^^^^^^^^^^^ unsupported function
    |
    = This function is part of the Verilog-A standard but currently not implemented by OpenVAF
@@ -93,9 +55,9 @@ error: function 'fseek' is currently not supported by OpenVAF
      https://github.com/pascalkuthe/openvaf/issues/new
 
 error: function 'rewind' is currently not supported by OpenVAF
-   --> /file_task_refused.va:20:16
+   --> /file_task_refused.va:18:16
    |
-20 |         code = $rewind(fd);
+18 |         code = $rewind(fd);
    |                ^^^^^^^^^^^ unsupported function
    |
    = This function is part of the Verilog-A standard but currently not implemented by OpenVAF
@@ -103,9 +65,9 @@ error: function 'rewind' is currently not supported by OpenVAF
      https://github.com/pascalkuthe/openvaf/issues/new
 
 error: function 'fflush' is currently not supported by OpenVAF
-   --> /file_task_refused.va:21:9
+   --> /file_task_refused.va:19:9
    |
-21 |         $fflush(fd);
+19 |         $fflush(fd);
    |         ^^^^^^^^^^^ unsupported function
    |
    = This function is part of the Verilog-A standard but currently not implemented by OpenVAF
@@ -113,9 +75,9 @@ error: function 'fflush' is currently not supported by OpenVAF
      https://github.com/pascalkuthe/openvaf/issues/new
 
 error: function 'fflush' is currently not supported by OpenVAF
-   --> /file_task_refused.va:22:9
+   --> /file_task_refused.va:20:9
    |
-22 |         $fflush();
+20 |         $fflush();
    |         ^^^^^^^^^ unsupported function
    |
    = This function is part of the Verilog-A standard but currently not implemented by OpenVAF
@@ -123,9 +85,9 @@ error: function 'fflush' is currently not supported by OpenVAF
      https://github.com/pascalkuthe/openvaf/issues/new
 
 error: function 'ferror' is currently not supported by OpenVAF
-   --> /file_task_refused.va:23:16
+   --> /file_task_refused.va:21:16
    |
-23 |         code = $ferror(fd, str);
+21 |         code = $ferror(fd, str);
    |                ^^^^^^^^^^^^^^^^ unsupported function
    |
    = This function is part of the Verilog-A standard but currently not implemented by OpenVAF
@@ -133,9 +95,9 @@ error: function 'ferror' is currently not supported by OpenVAF
      https://github.com/pascalkuthe/openvaf/issues/new
 
 error: function 'feof' is currently not supported by OpenVAF
-   --> /file_task_refused.va:24:16
+   --> /file_task_refused.va:22:16
    |
-24 |         code = $feof(fd);
+22 |         code = $feof(fd);
    |                ^^^^^^^^^ unsupported function
    |
    = This function is part of the Verilog-A standard but currently not implemented by OpenVAF

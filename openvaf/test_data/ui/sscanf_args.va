@@ -1,0 +1,120 @@
+`include "disciplines.vams"
+// The arguments of `$sscanf` (Verilog-AMS 2023, 9.5.4.2): the string that is read, the format,
+// and "a set of arguments specifying where to place the results". A number goes to an integer
+// or a real variable, a text to a string variable; a conversion that assigns needs a
+// destination, and "If the format is exhausted while arguments remain, the excess arguments
+// are ignored."
+// A line with an annotation gets exactly the error of the annotation, and no other line gets one.
+module sscanf_args(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string ps = "12 abc";
+    parameter integer k = 3;
+    parameter real pr = 1.5;
+    integer code, i, j;
+    integer ia[0:3];
+    real x, y;
+    string str, t;
+    string sa[0:1];
+    analog function integer scan;
+        input src;
+        input n;
+        inout acc;
+        output word;
+        string src, word;
+        integer n;
+        real acc;
+        begin
+            scan = $sscanf(src, "%g %s", acc, word);
+            scan = scan + $sscanf(src, "%d", scan);
+            $sscanf(src, "%d", n); // error: write to input function argument 'n'
+            $sscanf(word, "%s", src); // error: write to input function argument 'src'
+        end
+    endfunction
+    analog begin
+        x = V(a, b);
+
+        // the count of the arguments
+        code = $sscanf(); // error: invalid argument count: expected at least 2 arguments but found 0
+        code = $sscanf(str); // error: invalid argument count: expected at least 2 arguments but found 1
+
+        // the string that is read and the format are strings
+        code = $sscanf(i, "%d", j); // error: type mismatch: expected string value but found integer variable reference
+        code = $sscanf(x, "%g", y); // error: type mismatch: expected string value but found real variable reference
+        code = $sscanf(str, 5, j); // error: type mismatch: expected string value but found integer literal
+
+        // a destination is a variable
+        code = $sscanf(str, "%d", 5); // error: type mismatch: expected integer variable reference or real variable reference but found integer literal
+        code = $sscanf(str, "%d", k); // error: type mismatch: expected integer variable reference or real variable reference but found integer parameter ref
+        code = $sscanf(str, "%g", pr); // error: type mismatch: expected integer variable reference or real variable reference but found real parameter ref
+        code = $sscanf(str, "%d", i + 1); // error: type mismatch: expected integer variable reference or real variable reference but found integer value
+        code = $sscanf(str, "%g", V(a, b)); // error: type mismatch: expected integer variable reference or real variable reference but found real value
+        code = $sscanf(str, "%s", "lit"); // error: type mismatch: expected string variable reference but found string literal
+        code = $sscanf(str, "%s", ps); // error: type mismatch: expected string variable reference but found string parameter ref
+        code = $sscanf(str, "%s", a.potential.units); // error: invalid destination for assignment
+        code = $sscanf(str, "%d", a.potential.units); // error: invalid destination for assignment
+
+        // a number goes to an integer or a real variable, a text to a string variable
+        code = $sscanf(str, "%d", t); // error: type mismatch: expected integer variable reference or real variable reference but found string variable reference
+        code = $sscanf(str, "%g", sa[0]); // error: type mismatch: expected integer variable reference or real variable reference but found string variable reference
+        code = $sscanf(str, "%r", sa[i]); // error: type mismatch: expected integer variable reference or real variable reference but found string variable reference
+        code = $sscanf(str, "%s", i); // error: type mismatch: expected string variable reference but found integer variable reference
+        code = $sscanf(str, "%s", x); // error: type mismatch: expected string variable reference but found real variable reference
+        code = $sscanf(str, "%m", i); // error: type mismatch: expected string variable reference but found integer variable reference
+        code = $sscanf(str, "%d %s", i, ia[i]); // error: type mismatch: expected string variable reference but found integer variable reference
+        code = $sscanf(str, "%*d %5s %d", x, i); // error: type mismatch: expected string variable reference but found real variable reference
+
+        // a conversion that assigns has a destination
+        code = $sscanf(str, "%d"); // error: too few destinations for the format of '$sscanf'
+        code = $sscanf(str, "%d %d %d", i, j); // error: too few destinations for the format of '$sscanf'
+        code = $sscanf(str, "%*d %s"); // error: too few destinations for the format of '$sscanf'
+        code = $sscanf(str, "%m"); // error: too few destinations for the format of '$sscanf'
+        code = $sscanf(str, "%d %d %d %d"); // error: too few destinations for the format of '$sscanf'
+
+        // a null argument
+        code = $sscanf(, "%d", i); // error: argument 1 of '$sscanf' must be given
+        code = $sscanf(str, , i); // error: argument 2 of '$sscanf' must be given
+        code = $sscanf(str, "%d", , i); // error: argument 3 of '$sscanf' must be given
+
+        // a net or a whole array is no destination: each of them gets one error
+        code = $sscanf(str, "%d", a); // error: type mismatch: expected integer variable reference or real variable reference but found net reference
+        code = $sscanf(str, "%s", b); // error: type mismatch: expected string variable reference but found net reference
+        code = $sscanf(str, "%d %s", a, // error: type mismatch: expected integer variable reference or real variable reference but found net reference
+                       b); // error: type mismatch: expected string variable reference but found net reference
+        code = $sscanf(str, "%d", ia); // error: 'ia' requires a bit-select [i]
+        code = $sscanf(str, "%s", sa); // error: 'sa' requires a bit-select [i]
+        // a net behind the last conversion is no value, and a destination in front of it is judged alone
+        code = $sscanf(str, "%d", i, a); // error: type mismatch: expected value but found net reference
+        code = $sscanf(str, "%d", a, // error: type mismatch: expected integer variable reference or real variable reference but found net reference
+                       b); // error: type mismatch: expected value but found net reference
+
+        // accepted: the value is used or not, the source is any string
+        $sscanf(str, "%d", i);
+        code = $sscanf(str, "%d", i);
+        code = $sscanf("12 abc", "%d %s", i, t);
+        code = $sscanf(ps, "%d %s", i, t);
+        code = $sscanf(k > 2 ? ps : str, "%d", i);
+        y = x + $sscanf(str, "%g", x);
+        if ($sscanf(str, "%d %d", i, j) == 2)
+            x = i + j;
+        // accepted: no conversion, no destination; suppressed conversions take none
+        code = $sscanf(str, "");
+        code = $sscanf(str, "abc");
+        code = $sscanf(str, "%*d %*s %% %*m");
+        // accepted: integer and real destinations for each numeric conversion, strings for %s and %m
+        code = $sscanf(str, "%d %f %e %g %r", i, x, y, j, ia[0]);
+        code = $sscanf(str, "%d %f %e %g %r", x, i, j, ia[1], y);
+        code = $sscanf(str, "%s %m %5s", t, sa[0], sa[i]);
+        code = $sscanf(str, "%d", ia[i]);
+        code = $sscanf(str, "%s", sscanf_args.t);
+        // accepted: arguments behind the last conversion are values of any type and are ignored
+        code = $sscanf(str, "%d", i, j, x, t, 5, 1.5, "lit", ps, i + 1);
+        code = $sscanf(str, "", i);
+        code = $sscanf(str, "%*d", i);
+        // accepted: one comma behind the last argument is ignored, as in every call
+        code = $sscanf(str, "%d", i, );
+        // accepted: an analog function with the call
+        code = scan(str, k, x, t);
+        I(a, b) <+ x + y + code;
+    end
+endmodule

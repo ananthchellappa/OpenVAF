@@ -1,0 +1,105 @@
+`include "disciplines.vams"
+// The format of `$sscanf` is a string literal ("The format is a string expression", Verilog-AMS
+// 2023, 9.5.4.2: a format that is read when the module runs is not supported). Its conversions
+// are "the character %, an optional assignment suppression character *, a decimal digit string
+// that specifies an optional numerical maximum field width, and a conversion code": `%`, `d`,
+// `f`, `e`, `g`, `r`, `s` and `m`. "If an invalid conversion character follows the %, the
+// results of the operation are implementation dependent.": it is an error here.
+// A line with an annotation gets exactly the error of the annotation, and no other line gets one.
+module sscanf_format(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string pf = "%d";
+    parameter integer sel = 0;
+    integer code, i;
+    real x;
+    string str, fmt, t;
+    string fa[0:1];
+    analog function string pick;
+        input n;
+        integer n;
+        begin
+            pick = n > 0 ? "%d" : "%g";
+        end
+    endfunction
+    analog begin
+        x = V(a, b);
+        fmt = "%d";
+        fa[0] = "%d";
+
+        // the format is a string literal
+        code = $sscanf(str, fmt, i); // error: the format of '$sscanf' is read when the module runs, which is not supported; write it as a string literal
+        code = $sscanf(str, pf, i); // error: the format of '$sscanf' is read when the module runs, which is not supported; write it as a string literal
+        code = $sscanf(str, sel ? "%d" : "%g", i); // error: the format of '$sscanf' is read when the module runs, which is not supported; write it as a string literal
+        code = $sscanf(str, fa[0], i); // error: the format of '$sscanf' is read when the module runs, which is not supported; write it as a string literal
+        code = $sscanf(str, pick(sel), i); // error: the format of '$sscanf' is read when the module runs, which is not supported; write it as a string literal
+        code = $sscanf(str, str); // error: the format of '$sscanf' is read when the module runs, which is not supported; write it as a string literal
+
+        // conversions that are not read
+        code = $sscanf(str, "%c", i); // error: conversion '%c' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%x", i); // error: conversion '%x' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%h", i); // error: conversion '%h' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%b", i); // error: conversion '%b' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%o", i); // error: conversion '%o' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%i", i); // error: conversion '%i' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%u", i); // error: conversion '%u' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%n", i); // error: conversion '%n' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%[a-z]", t); // error: conversion '%[' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%l", t); // error: conversion '%l' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%t", x); // error: conversion '%t' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%v", i); // error: conversion '%v' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%z", i); // error: conversion '%z' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%D", i); // error: conversion '%D' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%E", x); // error: conversion '%E' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%F", x); // error: conversion '%F' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%G", x); // error: conversion '%G' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%R", x); // error: conversion '%R' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%S", t); // error: conversion '%S' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%M", t); // error: conversion '%M' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%5x", i); // error: conversion '%x' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%*c"); // error: conversion '%c' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%d %*3q %d", i, i); // error: conversion '%q' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%-5d", i); // error: conversion '%-' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%+d", i); // error: conversion '%+' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%.3g", x); // error: conversion '%.' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%5.2f", x); // error: conversion '%.' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%**d"); // error: conversion '%*' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%5*d", i); // error: conversion '%*' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "% d", i); // error: conversion '% ' is not supported in the format of '$sscanf'
+        code = $sscanf(str, "%ld", i); // error: conversion '%l' is not supported in the format of '$sscanf'
+
+        // the format ends inside a conversion
+        code = $sscanf(str, "%"); // error: failed to parse format specifier; unexpected end of literal
+        code = $sscanf(str, "%d %", i); // error: failed to parse format specifier; unexpected end of literal
+        code = $sscanf(str, "%*"); // error: failed to parse format specifier; unexpected end of literal
+        code = $sscanf(str, "%12"); // error: failed to parse format specifier; unexpected end of literal
+
+        // the maximum field width
+        code = $sscanf(str, "%0d", i); // error: the maximum field width of a conversion must be at least 1
+        code = $sscanf(str, "%00s", t); // error: the maximum field width of a conversion must be at least 1
+        code = $sscanf(str, "%*0g"); // error: the maximum field width of a conversion must be at least 1
+        code = $sscanf(str, "%2147483648d", i); // error: the maximum field width of a conversion must be at most 2147483647
+        code = $sscanf(str, "%99999999999999999999999s", t); // error: the maximum field width of a conversion must be at most 2147483647
+        code = $sscanf(str, "%5%"); // error: '%%' takes neither '*' nor a field width
+        code = $sscanf(str, "%*%"); // error: '%%' takes neither '*' nor a field width
+        code = $sscanf(str, "%*2%"); // error: '%%' takes neither '*' nor a field width
+        code = $sscanf(str, "%3m", t); // error: '%m' takes no field width
+        code = $sscanf(str, "%*3m"); // error: '%m' takes no field width
+
+        // the first error of a format is reported
+        code = $sscanf(str, "%0d %c %3m", i, i, t); // error: the maximum field width of a conversion must be at least 1
+
+        // accepted: a literal, also in parentheses
+        code = $sscanf(str, "%d", i);
+        code = $sscanf(str, ("%d"), i);
+        // accepted: every conversion, with '*' and with a width
+        code = $sscanf(str, "%d %f %e %g %r %s %m %%", i, x, x, x, x, t, t);
+        code = $sscanf(str, "%*d %*f %*e %*g %*r %*s %*m");
+        code = $sscanf(str, "%1d %2f %3e %4g %5r %6s", i, x, x, x, x, t);
+        code = $sscanf(str, "%*1d %*2f %*3e %*4g %*5r %*6s");
+        code = $sscanf(str, "%2147483647d %01s", i, t);
+        // accepted: text and white space around the conversions
+        code = $sscanf(str, "a=%d, b = %g ;%s|", i, x, t);
+        I(a, b) <+ x + code;
+    end
+endmodule

@@ -85,6 +85,22 @@ pub fn stub_callbacks<'ll>(
                     let empty_str = cx.const_str_uninterned("");
                     CallbackFun::Prebuilt(cx.const_callback(&params, empty_str))
                 }
+                // nothing scans here: the value of `$sscanf` is -1, as where the string
+                // ends before the first conversion, and no conversion assigns, so every
+                // destination keeps what it has (the three other calls are not reached)
+                CallBackKind::ScanCount => {
+                    let params = [cx.ty_ptr(), cx.ty_ptr()];
+                    CallbackFun::Prebuilt(cx.const_callback(&params, cx.const_int(-1)))
+                }
+                CallBackKind::ScanInt | CallBackKind::ScanReal | CallBackKind::ScanStr => {
+                    let params = [cx.ty_ptr(), cx.ty_ptr(), cx.ty_int()];
+                    let ret = match kind {
+                        CallBackKind::ScanInt => cx.const_int(0),
+                        CallBackKind::ScanReal => cx.const_real(0.0),
+                        _ => cx.const_str_uninterned(""),
+                    };
+                    CallbackFun::Prebuilt(cx.const_callback(&params, ret))
+                }
                 CallBackKind::Print { .. }
                 | CallBackKind::FileClose
                 | CallBackKind::FileWrite { .. }

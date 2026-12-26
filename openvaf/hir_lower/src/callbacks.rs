@@ -168,6 +168,24 @@ pub enum CallBackKind {
     StrFormat {
         arg_tys: Box<[FmtArg]>,
     },
+    /// `$sscanf(str, format, args)` (9.5.4.2): what the call returns, the number of its
+    /// conversions that assign, or -1 where the string ends before the first of them is
+    /// done. The arguments are the string and the format; the function is `sscanf_count`
+    /// of stdlib.c. Like the three kinds below it reads its arguments and nothing else:
+    /// equal operands give an equal result, so the call has no side effect and stands
+    /// where its operands are known.
+    ScanCount,
+    /// What the conversion `k` of `$sscanf(str, format, args)` gives its destination,
+    /// counted from 0 among those that assign: a `%d` as an integer. The arguments are the
+    /// string, the format and `k`; the call is reached only where the conversion assigns.
+    /// The function is `sscanf_int` of stdlib.c.
+    ScanInt,
+    /// As [`CallBackKind::ScanInt`]: a `%d`, `%f`, `%e`, `%g` or `%r` as a real
+    /// (`sscanf_real`)
+    ScanReal,
+    /// As [`CallBackKind::ScanInt`]: the text of a `%s`, whose memory the library owns as
+    /// that of [`CallBackKind::StrFormat`] (`sscanf_str`)
+    ScanStr,
 }
 
 /// The number of values that a [`CallBackKind::TableStore`] takes
@@ -473,6 +491,26 @@ impl CallBackKind {
                 returns: 1,
                 has_sideeffects: false,
             },
+            // the names are those of the functions of stdlib.c
+            CallBackKind::ScanCount => FunctionSignature {
+                name: "sscanf_count".to_owned(),
+                params: 2,
+                returns: 1,
+                has_sideeffects: false,
+            },
+            CallBackKind::ScanInt | CallBackKind::ScanReal | CallBackKind::ScanStr => {
+                let name = match self {
+                    CallBackKind::ScanInt => "sscanf_int",
+                    CallBackKind::ScanReal => "sscanf_real",
+                    _ => "sscanf_str",
+                };
+                FunctionSignature {
+                    name: name.to_owned(),
+                    params: 3,
+                    returns: 1,
+                    has_sideeffects: false,
+                }
+            }
         }
     }
     pub fn is_noise(&self) -> bool {

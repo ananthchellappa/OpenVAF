@@ -24,7 +24,7 @@ const ANALOG_OPERATORS: [&str; 16] = [
     "transition",
 ];
 
-const UNSUPPORTED: [&str; 18] = [
+const UNSUPPORTED: [&str; 17] = [
     "simprobe",
     "analog_node_alias",
     "analog_port_alias",
@@ -36,7 +36,6 @@ const UNSUPPORTED: [&str; 18] = [
     "zi_zp",
     "fgets",
     "fscanf",
-    "sscanf",
     "rewind",
     "fseek",
     "ftell",

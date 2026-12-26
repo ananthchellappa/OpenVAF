@@ -26,7 +26,7 @@ use syntax::ast::{BinaryOp, UnaryOp};
 use crate::body::BodyLoweringCtx;
 use crate::callbacks::TABLE_STORE_VALS;
 use crate::ctx::LoweringCtx;
-use crate::fmt::DisplayKind;
+use crate::fmt::{DisplayKind, FmtArg, FmtArgKind};
 use crate::{
     CallBackKind, CrossingSlot, CurrentKind, HiddenStateKey, IdtKind, ImplicitEquation,
     ImplicitEquationKind, NoiseTable, ParamKind, PlaceKind, RandomGen, RetFlag, TransitionSlot,
@@ -304,6 +304,79 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 self.ctx.def_place(dst.into(), val)
             }
         }
+    }
+
+    /// `$sscanf(str, format, args)` (Verilog-AMS 2023, 9.5.4.2): "The number of
+    /// successfully matched and assigned input items is returned in code". `hir_ty` has
+    /// made sure that the format is a string literal and that each of its conversions that
+    /// assigns has a destination of its type.
+    ///
+    /// The operands are read from left to right: the string, then the places of the
+    /// destinations (the index of an element that is selected when the module runs), then
+    /// the arguments behind the last destination, which are values that the call ignores.
+    /// The library scans the string by the format and says how many conversions assign
+    /// ([`CallBackKind::ScanCount`]). Then the destinations are assigned in the order of
+    /// their conversions: conversion `k` gives its destination what it read if the count is
+    /// above `k`, and else the destination keeps what it has at that moment.
+    ///
+    /// A `%d` goes to an integer as it is and to a real as the number it is; a real
+    /// conversion goes to an integer as an assignment of a real does. `%m` is the text that
+    /// `$swrite` makes of it at this place.
+    fn lower_sscanf(&mut self, args: &[ExprId]) -> Value {
+        let conversions = self.body.scan_conversions(args);
+        let assigning: Vec<_> =
+            conversions.iter().filter(|conversion| !conversion.suppressed).collect();
+        let src = self.lower_expr(args[0]);
+        let fmt = self.lower_expr(args[1]);
+        let dsts: Vec<(ExprId, Option<Value>)> = zip(&assigning, &args[2..])
+            .map(|(_, &dst)| {
+                let select = self.body.array_select(dst);
+                (dst, select.map(|select| self.lower_array_index(&select)))
+            })
+            .collect();
+        for &arg in &args[2 + dsts.len()..] {
+            self.lower_expr(arg);
+        }
+
+        let count = self.ctx.call1(CallBackKind::ScanCount, &[src, fmt]);
+        for (k, (conversion, (dst, index))) in zip(assigning, dsts).enumerate() {
+            let ty = self.body.expr_type(dst);
+            let k = self.ctx.iconst(k as i32);
+            let assigned = self.ctx.ins().igt(count, k);
+            let fmt_expr = args[1];
+            let val = self.lower_select_with(
+                assigned,
+                |ctx| match (conversion.code, &ty) {
+                    ('m', _) => {
+                        let (body, db) = (ctx.body, ctx.ctx.db);
+                        let levels = body.levels_below_instance(db, fmt_expr).replace('%', "%%");
+                        let name = FmtArg {
+                            ty: Type::String,
+                            kind: FmtArgKind::InstanceName,
+                            time: false,
+                        };
+                        let text = ctx.ctx.sconst(&format!("%s{levels}"));
+                        ctx.ctx
+                            .call1(CallBackKind::StrFormat { arg_tys: Box::new([name]) }, &[text])
+                    }
+                    ('s', _) => ctx.ctx.call1(CallBackKind::ScanStr, &[src, fmt, k]),
+                    ('d', Type::Integer) => ctx.ctx.call1(CallBackKind::ScanInt, &[src, fmt, k]),
+                    (_, Type::Integer) => {
+                        let val = ctx.ctx.call1(CallBackKind::ScanReal, &[src, fmt, k]);
+                        ctx.ctx.insert_cast(val, &Type::Real, &Type::Integer)
+                    }
+                    _ => ctx.ctx.call1(CallBackKind::ScanReal, &[src, fmt, k]),
+                },
+                |mut ctx| match (ctx.body.array_select(dst), index) {
+                    (Some(select), Some(index)) => {
+                        ctx.ctx.read_array_element(index, &select.var_elements())
+                    }
+                    _ => ctx.lower_expr(dst),
+                },
+            );
+            self.assign(dst, index, val);
+        }
+        count
     }
 
     /// What the value of an analog function and an `output` argument start with: "This
@@ -711,6 +784,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 self.assign(args[0], None, text);
                 GRAVESTONE
             }
+            BuiltIn::sscanf => self.lower_sscanf(args),
             BuiltIn::write => {
                 self.ins_display(DisplayKind::Display, false, args);
                 GRAVESTONE

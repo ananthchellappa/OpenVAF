@@ -2,6 +2,8 @@
 //! there: the call is a function that gives the empty string, in the functions of the
 //! variables and in the function that works the parameters out, whatever strings the module
 //! has.
+//!
+//! `$sscanf` scans nothing there: its value is -1 and its destinations keep their values.
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
@@ -114,4 +116,30 @@ fn str_format() {
 endmodule
 ";
     assert_eq!(first_value("param", text), 4.0, "$swrite in the value of a parameter");
+}
+
+/// `$sscanf` in a model that VerilogAE compiles: nothing is scanned. The value of the call
+/// is -1, as where the string ends before the first conversion, and every destination keeps
+/// the value it has.
+#[test]
+fn sscanf() {
+    if stdx::IS_CI && cfg!(windows) {
+        return;
+    }
+
+    let text = "module vae_sscanf;
+    (* retrieve *) real x;
+    integer got, i;
+    real r;
+    string s, t;
+    analog begin
+        i = 7;
+        r = 2.5;
+        s = \"old\";
+        got = $sscanf(\"12 3.5 word\", \"%d %g %s %m\", i, r, s, t);
+        x = (got == -1 && i == 7 && r == 2.5 && s == \"old\") ? 1.0 : 2.0;
+    end
+endmodule
+";
+    assert_eq!(first_value("sscanf", text), 1.0, "$sscanf scans nothing");
 }

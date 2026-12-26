@@ -295,6 +295,12 @@ impl<'a> BodyRef<'a> {
         self.infere.resolved_signatures.get(&expr).copied().unwrap_or(Signature(u32::MAX))
     }
 
+    /// The conversions of the format of the call `$sscanf(args)`, in their order
+    /// (`hir_ty` has made sure that the format is a string literal that it reads)
+    pub fn scan_conversions(&self, args: &[ExprId]) -> Vec<inference::ScanConversion> {
+        inference::scan_format(self.body, args).unwrap_or_default()
+    }
+
     pub fn as_literal(&self, expr: ExprId) -> Option<&'a Literal> {
         match &self.body.exprs[expr] {
             hir_def::Expr::Literal(lit) => Some(lit),

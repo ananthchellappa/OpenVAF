@@ -557,6 +557,34 @@ pub fn general_callbacks<'ll>(
                         num_state: 0,
                     })
                 }
+                // `$sscanf`: functions of stdlib.c, which take the string, the format
+                // and, but for the count, the number of the conversion
+                CallBackKind::ScanCount
+                | CallBackKind::ScanInt
+                | CallBackKind::ScanReal
+                | CallBackKind::ScanStr => {
+                    let name = call.signature().name;
+                    let fun = builder
+                        .cx
+                        .get_func_by_name(&name)
+                        .unwrap_or_else(|| panic!("stdlib function {name} is missing"));
+                    let ty_int = builder.cx.ty_int();
+                    let (params, ret) = match call {
+                        CallBackKind::ScanCount => (vec![ptr_ty, ptr_ty], ty_int),
+                        CallBackKind::ScanInt => (vec![ptr_ty, ptr_ty, ty_int], ty_int),
+                        CallBackKind::ScanReal => {
+                            (vec![ptr_ty, ptr_ty, ty_int], builder.cx.ty_double())
+                        }
+                        _ => (vec![ptr_ty, ptr_ty, ty_int], ptr_ty),
+                    };
+                    let fun_ty = builder.cx.ty_func(&params, ret);
+                    CallbackFun::Prebuilt(BuiltCallbackFun {
+                        fun_ty,
+                        fun,
+                        state: Box::new([]),
+                        num_state: 0,
+                    })
+                }
                 CallBackKind::FileOpen { .. } | CallBackKind::FileClose => {
                     let typed = match call {
                         CallBackKind::FileOpen { typed } => Some(*typed),

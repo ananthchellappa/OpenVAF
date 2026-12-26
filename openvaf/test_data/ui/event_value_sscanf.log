@@ -1,0 +1,131 @@
+warning[L019]: 'i' does not keep the value that the statement of an event assigns to it
+   --> /event_value_sscanf.va:15:53
+   |
+15 |         @(cross(V(in) - 0.5, +1)) $sscanf(ps, "%d", i);    // warns: event_value_not_kept compact
+   |                                                     ^
+   |                                                     |
+   |                                                     assigned here, in the statement of an event
+   |                                                     read here: without an assignment in front of it in the same evaluation, 'i' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'i' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L019]: 'i' does not keep the value that the statement of an event assigns to it
+   --> /event_value_sscanf.va:27:60
+   |
+27 |         @(cross(V(in) - 0.5, +1)) code = $sscanf(ps, "%d", i);    // warns: event_value_not_kept compact
+   |                                                            ^
+   |                                                            |
+   |                                                            assigned here, in the statement of an event
+   |                                                            read here: without an assignment in front of it in the same evaluation, 'i' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'i' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L019]: 'sa' does not keep the value that the statement of an event assigns to it
+   --> /event_value_sscanf.va:41:53
+   |
+41 |         @(cross(V(in) - 0.5, +1)) $sscanf(ps, "%s", sa[i]);    // warns: event_value_not_kept compact
+   |                                                     ^^^^^
+   |                                                     |
+   |                                                     assigned here, in the statement of an event
+   |                                                     read here: without an assignment in front of it in the same evaluation, 'sa' has its initial value
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'sa' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'i' exists only in the evaluation that runs the statement
+   --> /event_value_sscanf.va:55:53
+   |
+54 |         i = 0;
+   |         - in every evaluation 'i' is assigned before it is read, as it is here
+55 |         @(cross(V(in) - 0.5, +1)) $sscanf(ps, "%d", i);    // warns: event_value_not_solved compact full
+   |                                                     ^ assigned here, in the statement of an event
+56 |         V(out) <+ (i == 1) ? 1.0 : 0.0;
+   |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'i' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+warning[L019]: 'i' does not keep the value that the statement of an event assigns to it
+   --> /event_value_sscanf.va:69:35
+   |
+68 |         $sscanf(ps, "%d", i);
+   |                           - read here: without an assignment in front of it in the same evaluation, 'i' has its initial value
+69 |         @(cross(V(in) - 0.5, +1)) i = 1;    // warns: event_value_not_kept compact
+   |                                   ^ assigned here, in the statement of an event
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'i' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L020]: the value that the statement of an event assigns to 'i' exists only in the evaluation that runs the statement
+   --> /event_value_sscanf.va:83:35
+   |
+81 |         i = 0;
+   |         - in every evaluation 'i' is assigned before it is read, as it is here
+82 |         $sscanf(ps, "%d", i);
+83 |         @(cross(V(in) - 0.5, +1)) i = 1;    // warns: event_value_not_solved compact full
+   |                                   ^ assigned here, in the statement of an event
+84 |         V(out) <+ (i == 1) ? 1.0 : 0.0;
+   |                    - this contribution reads the value of the event only in the evaluation that runs the statement
+   |
+   = a simulator may run the statement of an event in an evaluation of its own, after it has solved the time point (ngspice does): the value then is in no solution; otherwise it is in the solution of that one time point
+   = help: to keep the value, do not assign 'i' outside of the statements of events and compile with -s (--hidden-state); for a pulse, contribute transition() of it and compile with -s
+   = event_value_not_solved is set to warn by default
+
+warning[L019]: 'q' does not keep the value that the statement of an event assigns to 'qn'
+   --> /event_value_sscanf.va:97:53
+   |
+96 |         qn = q;
+   |              - read here: without an assignment in front of it in the same evaluation, 'q' has its initial value
+97 |         @(cross(V(in) - 0.5, +1)) $sscanf(ps, "%s", qn);    // warns: event_value_not_kept compact
+   |                                                     ^^ assigned here, in the statement of an event
+98 |         $sscanf(qn, "%s", q);
+   |                 -- 'q' takes the value over here
+   |
+   = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+   = help: compile with -s (--hidden-state): 'q' then keeps its value from one evaluation to the next
+   = event_value_not_kept is set to warn by default
+
+warning[L019]: 's' does not keep the value that the statement of an event assigns to it
+    --> /event_value_sscanf.va:111:35
+    |
+111 |         @(cross(V(in) - 0.5, +1)) s = "5";    // warns: event_value_not_kept compact
+    |                                   ^ assigned here, in the statement of an event
+112 |         $sscanf(s, "%d", i);
+    |                 - read here: without an assignment in front of it in the same evaluation, 's' has its initial value
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 's' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
+
+warning[L019]: 'hit' does not keep the value that the statement of an event assigns to it
+    --> /event_value_sscanf.va:125:35
+    |
+125 |         @(cross(V(in) - 0.5, +1)) hit = 1;    // warns: event_value_not_kept compact
+    |                                   ^^^ assigned here, in the statement of an event
+126 |         if (hit)
+    |             --- read here: without an assignment in front of it in the same evaluation, 'hit' has its initial value
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 'hit' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
+
+warning[L019]: 'x' does not keep the value that the statement of an event assigns to it
+    --> /event_value_sscanf.va:141:31
+    |
+141 |             $sscanf(ps, "%g", x);    // warns: event_value_not_kept compact
+    |                               ^
+    |                               |
+    |                               assigned here, in the statement of an event
+    |                               read here: without an assignment in front of it in the same evaluation, 'x' has its initial value
+    |
+    = without -s nothing is kept from one evaluation to the next: the value exists only in the evaluation that runs the statement of the event
+    = help: compile with -s (--hidden-state): 'x' then keeps its value from one evaluation to the next
+    = event_value_not_kept is set to warn by default
+

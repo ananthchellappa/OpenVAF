@@ -32,6 +32,9 @@ use crate::builtin::{
 use crate::db::{Alias, HirTyDB};
 use crate::diagnostics::{ArrayTypeMismatch, SignatureMismatch, TypeMismatch};
 use crate::inference::fmt_parser::parse_fmt_spec;
+pub use crate::inference::fmt_parser::{
+    scan_conversions, ScanConversion, ScanFormatError, MAX_SCAN_WIDTH,
+};
 use crate::lower::{nets_access, BranchTy, DisciplineAccess, DisciplineTy};
 use crate::table_model::{
     NoiseTableError, TableColumn, TableControl, TableDim, TableLayout, TableModel, TableModelError,
@@ -42,6 +45,24 @@ use crate::validation::BuiltinWrite;
 
 mod fmt_parser;
 pub use fmt_parser::MAX_FMT_FIELD;
+
+/// The conversions of the format of the call `$sscanf(args)`, if the format is a string
+/// literal that [`scan_conversions`] reads without an error
+pub fn scan_format(body: &Body, args: &[ExprId]) -> Option<Vec<ScanConversion>> {
+    let Expr::Literal(Literal::String(ref lit)) = body.exprs[*args.get(1)?] else {
+        return None;
+    };
+    scan_conversions(lit).ok()
+}
+
+/// The destinations of the call `$sscanf(args)`: the arguments behind the format, one for
+/// each conversion that assigns. The arguments behind them are values that the call
+/// ignores. A call whose format is refused has none.
+pub fn scan_dsts<'a>(body: &Body, args: &'a [ExprId]) -> &'a [ExprId] {
+    let Some(conversions) = scan_format(body, args) else { return &[] };
+    let cnt = conversions.iter().filter(|conversion| !conversion.suppressed).count();
+    &args[2..(2 + cnt).min(args.len())]
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]
 pub enum ResolvedFun {
@@ -304,14 +325,24 @@ impl InferenceResult {
                         }
                     }
                 }
-                // `$swrite` and `$sformat` assign their first argument
+                // `$swrite` and `$sformat` assign their first argument, `$sscanf` the
+                // destinations of its conversions
                 if let (Expr::Call { args, .. }, Some(&ResolvedFun::BuiltIn(builtin))) =
                     (&body.exprs[expr], call)
                 {
                     let signature = self.resolved_signatures.get(&expr).copied();
-                    let writes = BuiltinWrite::new(builtin, signature);
-                    if let (Some(BuiltinWrite::Text), Some(&dst)) = (writes, args.first()) {
-                        assigned(&mut vars, dst);
+                    match BuiltinWrite::new(builtin, signature) {
+                        Some(BuiltinWrite::Text) => {
+                            if let Some(&dst) = args.first() {
+                                assigned(&mut vars, dst);
+                            }
+                        }
+                        Some(BuiltinWrite::Scan) => {
+                            for &dst in scan_dsts(body, args) {
+                                assigned(&mut vars, dst);
+                            }
+                        }
+                        Some(BuiltinWrite::Seed) | None => (),
                     }
                 }
                 body.exprs[expr].walk_child_exprs(|child| exprs.push(child));
@@ -1542,6 +1573,7 @@ impl Ctx<'_> {
                 self.check_text_dst(args[0]);
                 self.infere_sformat(stmt, args)
             }
+            BuiltIn::sscanf => self.infere_sscanf(args),
 
             _ => (),
         }
@@ -1753,6 +1785,97 @@ impl Ctx<'_> {
             }
         }
     }
+
+    /// `$sscanf(str, format, args)`: "Both expect as arguments a control string, format,
+    /// and a set of arguments specifying where to place the results." (Verilog-AMS 2023,
+    /// 9.5.4.2) The format is a string literal here. Each of its conversions that assigns
+    /// takes a destination, in their order: a number goes to an integer or a real variable,
+    /// a text to a string variable. "If there are insufficient arguments for the format,
+    /// the behavior is undefined.": it is an error here. "If the format is exhausted while
+    /// arguments remain, the excess arguments are ignored.": they are values.
+    fn infere_sscanf(&mut self, args: &[ExprId]) {
+        let [_, fmt_expr, dsts @ ..] = args else { return };
+        let fmt_lit = *fmt_expr;
+        let body = self.body;
+        let Expr::Literal(Literal::String(ref lit)) = body.exprs[fmt_lit] else {
+            // what is no string was reported as that
+            if self.result.expr_types[fmt_lit].to_value() == Some(Type::String) {
+                self.result.diagnostics.push(InferenceDiagnostic::ScanFormat { expr: fmt_lit });
+            }
+            return;
+        };
+        let conversions = match scan_conversions(lit) {
+            Ok(conversions) => conversions,
+            Err((ScanFormatError::End, lit_range)) => {
+                self.result
+                    .diagnostics
+                    .push(InferenceDiagnostic::InvalidFmtSpecifierEnd { fmt_lit, lit_range });
+                return;
+            }
+            Err((err, lit_range)) => {
+                self.result.diagnostics.push(InferenceDiagnostic::ScanConversion {
+                    fmt_lit,
+                    lit_range,
+                    err,
+                });
+                return;
+            }
+        };
+
+        const NUMBER: &[TyRequirement] =
+            &[TyRequirement::Var(Type::Integer), TyRequirement::Var(Type::Real)];
+        const TEXT: &[TyRequirement] = &[TyRequirement::Var(Type::String)];
+        let mut dsts = dsts.iter();
+        for conversion in conversions.iter().filter(|conversion| !conversion.suppressed) {
+            let lit_range = conversion.range;
+            let Some(&dst) = dsts.next() else {
+                self.result
+                    .diagnostics
+                    .push(InferenceDiagnostic::ScanMissingDst { fmt_lit, lit_range });
+                return;
+            };
+            let found_ty = self.result.expr_types[dst].clone();
+            // the attribute of a nature counts as a variable, and no assignment writes one
+            if matches!(found_ty, Ty::NatureAttr(..)) {
+                self.check_text_dst(dst);
+                continue;
+            }
+            let expected = if conversion.is_text() { TEXT } else { NUMBER };
+            // what has no type was reported
+            if found_ty != Ty::Val(Type::Err)
+                && !expected.iter().any(|requirement| found_ty.satisfies_exact(requirement))
+            {
+                // one error for a destination that is no value (a net): the signature
+                // refused it as an argument, and this error says what a destination is
+                self.retract_signature_mismatch(dst);
+                self.result.diagnostics.push(InferenceDiagnostic::DisplayTypeMismatch {
+                    err: TypeMismatch { expected: Cow::Borrowed(expected), found_ty, expr: dst },
+                    fmt_lit,
+                    lit_range,
+                    lint_ctx: None,
+                });
+            }
+        }
+    }
+
+    /// Takes back the type mismatch that the signature of a call reported for its argument
+    /// `arg`, and the whole error if that was its only one
+    fn retract_signature_mismatch(&mut self, arg: ExprId) {
+        let diagnostics = &mut self.result.diagnostics;
+        let reported = diagnostics.iter().rposition(|diagnostic| {
+            matches!(diagnostic, InferenceDiagnostic::SignatureMismatch(err)
+                if err.type_mismatches.iter().any(|mismatch| mismatch.expr == arg))
+        });
+        let Some(at) = reported else { return };
+        let InferenceDiagnostic::SignatureMismatch(err) = &mut diagnostics[at] else { return };
+        let mut mismatches = mem::take(&mut err.type_mismatches).into_vec();
+        mismatches.retain(|mismatch| mismatch.expr != arg);
+        err.type_mismatches = mismatches.into_boxed_slice();
+        if err.type_mismatches.is_empty() {
+            diagnostics.remove(at);
+        }
+    }
+
     fn infere_limit(&mut self, stmt: StmtId, expr: ExprId, args: &[ExprId]) {
         let sig = if let Some(sig) = self.result.resolved_signatures.get(&expr) {
             *sig
@@ -3329,6 +3452,25 @@ pub enum InferenceDiagnostic {
     },
 
     InvalidFmtSpecifierEnd {
+        fmt_lit: ExprId,
+        lit_range: TextRange,
+    },
+
+    /// The format of `$sscanf` is no string literal
+    ScanFormat {
+        expr: ExprId,
+    },
+
+    /// A conversion specification of the format of `$sscanf` that is not read
+    ScanConversion {
+        fmt_lit: ExprId,
+        lit_range: TextRange,
+        err: ScanFormatError,
+    },
+
+    /// A conversion of the format of `$sscanf` that assigns and has no destination: the
+    /// first of them
+    ScanMissingDst {
         fmt_lit: ExprId,
         lit_range: TextRange,
     },

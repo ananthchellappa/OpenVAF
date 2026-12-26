@@ -245,8 +245,16 @@ impl<'a> Context<'a> {
         for block in func.layout.blocks() {
             for inst in func.layout.block_insts(block) {
                 if let InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] {
-                    // the text of `$swrite` and `$sformat` follows from its operands
-                    if matches!(intern.callbacks[func_ref], CallBackKind::StrFormat { .. }) {
+                    // the text of `$swrite` and `$sformat` follows from its operands, and
+                    // so does what `$sscanf` reads
+                    if matches!(
+                        intern.callbacks[func_ref],
+                        CallBackKind::StrFormat { .. }
+                            | CallBackKind::ScanCount
+                            | CallBackKind::ScanInt
+                            | CallBackKind::ScanReal
+                            | CallBackKind::ScanStr
+                    ) {
                         continue;
                     }
                     calls.push(inst);

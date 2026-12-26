@@ -1,0 +1,132 @@
+`include "disciplines.vams"
+// Where `$sscanf` stands (Verilog-AMS 2023, 9.5.4.2). The call is a value that writes its
+// destinations, as the call of an analog function with an `inout` argument is: it stands
+// where such a call stands, with `-s` and without, and is refused where that call is refused
+// (a destination is a variable, which no constant expression reads).
+// A line with an annotation gets exactly the error of the annotation, and no other line gets one.
+module sscanf_refused(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string ps = "12 abc";
+    integer i;
+    real x;
+    string t;
+    // the first value of a variable, the value and the range of a parameter
+    integer first = $sscanf("5", "%d", i); // error: constant expressions must not contain variable references
+    parameter integer p1 = $sscanf("5", "%d", i); // error: constant expressions must not contain variable references
+    parameter integer p2 = 1 from [0:$sscanf("5", "%d", i)]; // error: constant expressions must not contain variable references
+    localparam integer p3 = $sscanf(ps, "%s", t); // error: constant expressions must not contain variable references
+    analog begin
+        x = first + p1 + p2 + p3;
+        I(a, b) <+ V(a, b) + x;
+    end
+endmodule
+
+module sscanf_genvar(a, b);
+    inout a, b;
+    electrical a, b;
+    genvar g;
+    integer i;
+    real x;
+    analog begin
+        x = 0.0;
+        for (g = 0; g < 2 + 0 * $sscanf("5", "%d", i); g = g + 1) x = x + 1.0; // error: the call of '$sscanf' in the head of the loop on genvar 'g': a genvar expression calls no function
+        I(a, b) <+ V(a, b) + x;
+    end
+endmodule
+
+// accepted: every place of a call with an `inout` argument
+module sscanf_places(a, b);
+    inout a, b;
+    electrical a, b;
+    parameter string ps = "12 abc";
+    parameter real r = 1k;
+    integer code, i, j, n, m, ce, e1, e2;
+    integer ia[0:3];
+    real x, y;
+    string s, t;
+    analog function real scanned;
+        input src;
+        inout count;
+        string src;
+        integer count;
+        real val;
+        begin
+            val = 0.0;
+            count = count + $sscanf(src, "%g", val);
+            scanned = val;
+        end
+    endfunction
+    analog function integer ident;
+        input v;
+        integer v;
+        begin
+            ident = v;
+        end
+    endfunction
+    analog function real parsed;
+        input src;
+        string src;
+        real val;
+        integer got;
+        begin
+            val = 0.0;
+            got = $sscanf(src, "%g", val);
+            parsed = (got == 1) ? val : -1.0;
+        end
+    endfunction
+    // an analog function that the value of a parameter calls
+    parameter real pv = parsed("2.5");
+    analog initial begin
+        code = $sscanf(ps, "%d %s", i, t);
+    end
+    analog begin
+        // an assignment, a contribution, a statement of its own
+        code = $sscanf(ps, "%d", i);
+        I(a, b) <+ V(a, b) / r + 1p * $sscanf(ps, "%d", j);
+        $sscanf(ps, "%d %s", i, t);
+        // conditions
+        if ($sscanf(ps, "%d", i) == 1)
+            x = i;
+        case ($sscanf(ps, "%d", i))
+            1: x = 1.0;
+            default: x = 0.0;
+        endcase
+        n = 0;
+        while ($sscanf(ps, "%d", i) > n)
+            n = n + 1;
+        for (n = $sscanf(ps, "%d", i); n < 2 + $sscanf(ps, "%d", j); n = n + $sscanf(ps, "%d", i))
+            x = x + $sscanf(ps, "%g", y);
+        // arguments
+        I(a, b) <+ ddt(1p * $sscanf(ps, "%d", i));
+        I(a, b) <+ 1p * idt($sscanf(ps, "%d", i), 0.0);
+        I(a, b) <+ 1p * transition($sscanf(ps, "%d", i), 0, 1n);
+        y = scanned(ps, i) + ident($sscanf(ps, "%d", j));
+        $strobe("%d %d", $sscanf(ps, "%d", i), i);
+        $swrite(s, "%d", $sscanf(ps, "%d", i));
+        // events
+        @(initial_step) code = $sscanf(ps, "%d", i);
+        @(cross(V(a, b) - 0.5, +1)) begin
+            m = 0;
+            ce = $sscanf(ps, "%d", m);
+        end
+        @(final_step) code = $sscanf(ps, "%d", i);
+        @(cross(V(a, b) - $sscanf(ps, "%g", y), +1)) e1 = 1;
+        @(timer($sscanf(ps, "%d", n) * 1n)) e2 = 1;
+        // inside an expression
+        x = (V(a, b) > 0.5) ? $sscanf(ps, "%d", i) : 0;
+        if (V(a, b) > 0.5 && $sscanf(ps, "%d", i) == 1)
+            x = 1.0;
+        ia[$sscanf(ps, "%d", i)] = 1;
+        code = $sscanf(ps, "%d %d", ia[0], ia[i]);
+        begin : blk
+            integer k;
+            code = $sscanf(ps, "%d", k);
+            code = $sscanf(ps, "%d", blk.k);
+        end
+        code = $sscanf(ps, "%d", i) + $sscanf(ps, "%d", i);
+        i = $sscanf(ps, "%d", i);
+        i = i + $sscanf(ps, "%d", i);
+        I(a, b) <+ 1p * (x + y + code + pv);
+    end
+endmodule

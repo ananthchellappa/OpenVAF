@@ -204,6 +204,63 @@ fn text_unread() {
     assert_eq!(text_calls("", "$sformat(o, \"k=%d\", k);"), (0, 0));
 }
 
+/// How often the set-up of the instance and the evaluation call a function that scans for
+/// `$sscanf` (the value of the call, a number, a text) in a module with the items `items`
+/// and the analog block `stmts`, compiled with full Verilog-A semantics (`-s`) unless
+/// `compact`
+fn scan_calls(items: &str, stmts: &str, compact: bool) -> (usize, usize) {
+    let items = format!(
+        "    parameter string ps = \"12 abc\";\n{items}    analog begin\n{stmts}        I(a, c) <+ \
+         V(a, c);\n    end\n"
+    );
+    calls_of(&items, compact, "%sscanf").unwrap()
+}
+
+const SCANNED: &str = "    (* desc = \"t\" *) integer code;\n    (* desc = \"t\" *) integer i;\n";
+
+/// `$sscanf` is a value. A scan of a parameter or of a literal is made once, at the set-up
+/// of the instance, and the evaluation makes none: the value of the call and the number of
+/// the destination, which an assignment precedes. So with `-s` and without.
+#[test]
+fn scan_of_parameters() {
+    let stmts = "        i = 0;\n        code = $sscanf(ps, \"%d\", i);\n";
+    assert_eq!(scan_calls(SCANNED, stmts, true), (2, 0));
+    assert_eq!(scan_calls(SCANNED, stmts, false), (2, 0));
+    let stmts = "        i = 0;\n        code = $sscanf(\"12 abc\", \"%d\", i);\n";
+    assert_eq!(scan_calls(SCANNED, stmts, true), (2, 0));
+    assert_eq!(scan_calls(SCANNED, stmts, false), (2, 0));
+}
+
+/// A scan that reads a potential is made in the evaluation and not at the set-up
+#[test]
+fn scan_of_a_potential() {
+    let stmts = "        i = 0;\n        code = $sscanf(V(a, c) > 0.5 ? ps : \"7\", \"%d\", i);\n";
+    assert_eq!(scan_calls(SCANNED, stmts, true), (0, 2));
+    assert_eq!(scan_calls(SCANNED, stmts, false), (0, 2));
+}
+
+/// A destination that is read before it is assigned is hidden state with `-s`: what it has
+/// behind the call depends on what it had, so the number is read in the evaluation, while
+/// the value of the call is still made at the set-up. Without `-s` the destination has its
+/// first value in front of the call, and all is made at the set-up.
+#[test]
+fn scan_into_hidden_state() {
+    let items =
+        "    (* desc = \"t\" *) integer code;\n    (* desc = \"t\" *) integer o;\n    integer i;\n";
+    let stmts = "        code = $sscanf(ps, \"%d\", i);\n        o = i;\n";
+    assert_eq!(scan_calls(items, stmts, false), (1, 1));
+    assert_eq!(scan_calls(items, stmts, true), (2, 0));
+}
+
+/// A scan whose destinations and whose value nothing reads is not made
+#[test]
+fn scan_unread() {
+    let items = "    integer code, i;\n    string t;\n";
+    let stmts = "        code = $sscanf(ps, \"%d %s\", i, t);\n        $sscanf(V(a, c) > 0.5 ? ps : \"7\", \"%d\", i);\n";
+    assert_eq!(scan_calls(items, stmts, true), (0, 0));
+    assert_eq!(scan_calls(items, stmts, false), (0, 0));
+}
+
 /// How often the set-up of the instance and the evaluation ask the simulator for a
 /// parameter (`$simparam`, `$simparam$str`) in a module with the items `items`, compiled
 /// with full Verilog-A semantics (`-s`) unless `compact`

@@ -183,3 +183,97 @@ pub fn parse_fmt_spec(
 
     ParseResult { dynamic_args, err, end: end.into(), ty }
 }
+
+/// The largest maximum field width of a conversion of `$sscanf`: the largest integer
+pub const MAX_SCAN_WIDTH: u64 = i32::MAX as u64;
+
+/// A conversion of the format of `$sscanf`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanConversion {
+    /// The conversion code: `d`, `f`, `e`, `g`, `r`, `s` or `m`
+    pub code: char,
+    /// With `*`: the conversion reads its field and assigns nothing, so it takes no
+    /// destination
+    pub suppressed: bool,
+    /// The specification in the literal, from its `%` to its code
+    pub range: TextRange,
+}
+
+impl ScanConversion {
+    /// Whether the conversion gives a text (`%s`, `%m`) and not a number
+    pub fn is_text(&self) -> bool {
+        matches!(self.code, 's' | 'm')
+    }
+}
+
+/// What is wrong with a conversion specification of the format of `$sscanf`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanFormatError {
+    /// The format ends inside the specification
+    End,
+    /// A character that no specification of `$sscanf` has, as its conversion code or in
+    /// front of it
+    Unsupported(char),
+    /// A maximum field width of 0
+    ZeroWidth,
+    /// A maximum field width above [`MAX_SCAN_WIDTH`]
+    WidthTooLarge,
+    /// `%%` with `*` or with a field width
+    Percent,
+    /// `%m` with a field width, behind `*` if `suppressed`
+    PathWidth { suppressed: bool },
+}
+
+/// The conversions of the format `fmt` of `$sscanf` in their order, or the first
+/// specification that is wrong, with its place in the literal.
+///
+/// "Conversion specifications consisting of the character %, an optional assignment
+/// suppression character *, a decimal digit string that specifies an optional numerical
+/// maximum field width, and a conversion code." (Verilog-AMS 2023, 9.5.4.2). The codes are
+/// `%` (which is no conversion: it matches a `%`), `d`, `f`, `e`, `g`, `r`, `s` and `m`.
+/// "If an invalid conversion character follows the %, the results of the operation are
+/// implementation dependent.": it is an error here. A field width is at least 1; `%%`
+/// takes neither `*` nor a width, and `%m`, which reads nothing, no width.
+///
+/// The type checker, the validations and the lowering all ask here, and the library scans
+/// by the same rules (`sc_scan` in stdlib.c).
+pub fn scan_conversions(fmt: &str) -> Result<Vec<ScanConversion>, (ScanFormatError, TextRange)> {
+    let mut conversions = Vec::new();
+    let mut chars = fmt.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if c != '%' {
+            continue;
+        }
+        let range = |end: usize| TextRange::new((start as u32).into(), (end as u32).into());
+        let suppressed = chars.next_if(|&(_, c)| c == '*').is_some();
+        let mut width: Option<u64> = None;
+        while let Some((_, digit)) = chars.next_if(|(_, c)| c.is_ascii_digit()) {
+            let digit = u64::from(digit.to_digit(10).unwrap());
+            width = Some(width.unwrap_or(0).saturating_mul(10).saturating_add(digit));
+        }
+        let Some((at, code)) = chars.next() else {
+            return Err((ScanFormatError::End, range(fmt.len())));
+        };
+        let range = range(at + code.len_utf8());
+        let err = if !matches!(code, 'd' | 'f' | 'e' | 'g' | 'r' | 's' | 'm' | '%') {
+            Some(ScanFormatError::Unsupported(code))
+        } else if width == Some(0) {
+            Some(ScanFormatError::ZeroWidth)
+        } else if width.is_some_and(|width| width > MAX_SCAN_WIDTH) {
+            Some(ScanFormatError::WidthTooLarge)
+        } else if code == '%' && (suppressed || width.is_some()) {
+            Some(ScanFormatError::Percent)
+        } else if code == 'm' && width.is_some() {
+            Some(ScanFormatError::PathWidth { suppressed })
+        } else {
+            None
+        };
+        if let Some(err) = err {
+            return Err((err, range));
+        }
+        if code != '%' {
+            conversions.push(ScanConversion { code, suppressed, range });
+        }
+    }
+    Ok(conversions)
+}

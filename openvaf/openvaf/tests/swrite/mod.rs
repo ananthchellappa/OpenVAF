@@ -38,7 +38,7 @@ use crate::percent_m::{handle, named, setup_instance, setup_model, simulation, P
 
 /// Without `-s`, with it, and both with `-O 0`: what it is called, `compact`, and whether
 /// the code is not optimized
-const MODES: [(&str, bool, bool); 4] = [
+pub(crate) const MODES: [(&str, bool, bool); 4] = [
     ("", true, false),
     (" (-s)", false, false),
     (" (-O 0)", true, true),
@@ -47,7 +47,11 @@ const MODES: [(&str, bool, bool); 4] = [
 
 /// The modules of `text`, compiled in the mode `mode` of [`MODES`] from the file of the
 /// case `case` and loaded, and where the library is
-fn load(case: &str, text: &str, mode: usize) -> Result<(&'static [OsdiDescriptor], Utf8PathBuf)> {
+pub(crate) fn load(
+    case: &str,
+    text: &str,
+    mode: usize,
+) -> Result<(&'static [OsdiDescriptor], Utf8PathBuf)> {
     let (flag, compact, unoptimized) = MODES[mode];
     let file = Utf8PathBuf::try_from(std::env::temp_dir())?
         .join(format!("openvaf_swrite_{case}_{mode}.va"));
@@ -83,15 +87,15 @@ fn allocated() -> usize {
     0
 }
 
-const NONE: EvalRetFlags = EvalRetFlags::empty();
-const PLAIN: EvalFlags = EvalFlags::empty();
+pub(crate) const NONE: EvalRetFlags = EvalRetFlags::empty();
+pub(crate) const PLAIN: EvalFlags = EvalFlags::empty();
 
 /// A model and one instance of it, set up
-struct Device {
-    desc: &'static OsdiDescriptor,
-    model: OsdiModel,
-    instance: OsdiInstance,
-    sim: MockSimulation,
+pub(crate) struct Device {
+    pub(crate) desc: &'static OsdiDescriptor,
+    pub(crate) model: OsdiModel,
+    pub(crate) instance: OsdiInstance,
+    pub(crate) sim: MockSimulation,
     /// The memory that the set-up of the instance took and did not give back
     setup_bytes: usize,
 }
@@ -99,7 +103,7 @@ struct Device {
 impl Device {
     /// Sets a model and an instance of `desc` up, both with the string parameter
     /// `instance` = `name` (handles `hm` and `hi`). `params` gives the model its parameters.
-    fn new(
+    pub(crate) fn new(
         desc: &'static OsdiDescriptor,
         name: &str,
         params: &dyn Fn(&OsdiModel),
@@ -118,7 +122,7 @@ impl Device {
 
     /// An evaluation with the handle `he`, the string parameter `instance` = `name`, the
     /// flags `flags` beside those of a transient analysis and `volts` at `p`
-    fn eval(&mut self, name: &str, flags: EvalFlags, volts: f64) -> EvalRetFlags {
+    pub(crate) fn eval(&mut self, name: &str, flags: EvalFlags, volts: f64) -> EvalRetFlags {
         let strs = [("instance", name)];
         self.eval_given(&mut Paras::new(named(&strs)), flags, volts)
     }
@@ -147,31 +151,36 @@ impl Device {
     }
 
     /// The string output variable `name`
-    fn text(&self, name: &str) -> &'static str {
+    pub(crate) fn text(&self, name: &str) -> &'static str {
         self.instance.str_opvar(&self.model, self.desc.opvar_id(name))
     }
 
     /// The integer output variable `name`
-    fn int(&self, name: &str) -> i32 {
+    pub(crate) fn int(&self, name: &str) -> i32 {
         self.instance.int_opvar(&self.model, self.desc.opvar_id(name))
     }
 
+    /// The real output variable `name`
+    pub(crate) fn real(&self, name: &str) -> f64 {
+        self.instance.real_opvar(&self.model, self.desc.opvar_id(name))
+    }
+
     /// Where the text of the string output variable `name` is
-    fn at(&self, name: &str) -> usize {
+    pub(crate) fn at(&self, name: &str) -> usize {
         self.text(name).as_ptr() as usize
     }
 
     /// Whether the text of `name` lies in the data of the instance or of the model
-    fn held(&self, name: &str) -> bool {
+    pub(crate) fn held(&self, name: &str) -> bool {
         let at = self.at(name) as *mut c_void;
         self.instance.holds(at) || self.model.holds(at)
     }
 }
 
-fn no_params(_: &OsdiModel) {}
+pub(crate) fn no_params(_: &OsdiModel) {}
 
 /// As `same`, for texts that are too long to print
-fn same_long(what: &str, found: &str, hand: &str, wrong: &mut Vec<String>) {
+pub(crate) fn same_long(what: &str, found: &str, hand: &str, wrong: &mut Vec<String>) {
     if found != hand {
         let differs = found.bytes().zip(hand.bytes()).position(|(a, b)| a != b);
         wrong.push(format!(
@@ -1056,12 +1065,12 @@ pub fn state() -> Result<()> {
 }
 
 /// A descriptor is constant data and code of a loaded library, threads may share it
-struct Shared(&'static OsdiDescriptor);
+pub(crate) struct Shared(pub(crate) &'static OsdiDescriptor);
 // SAFETY: a descriptor is not written to
 unsafe impl Sync for Shared {}
 
 impl Shared {
-    fn desc(&self) -> &'static OsdiDescriptor {
+    pub(crate) fn desc(&self) -> &'static OsdiDescriptor {
         self.0
     }
 }

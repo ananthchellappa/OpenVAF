@@ -20,7 +20,8 @@ use typed_index_collections::TiSlice;
 
 use crate::db::HirTyDB;
 use crate::inference::{
-    ArrayArgError, ArrayAssignError, InferenceDiagnostic, PatternShapeError, MAX_FMT_FIELD,
+    ArrayArgError, ArrayAssignError, InferenceDiagnostic, PatternShapeError, ScanFormatError,
+    MAX_FMT_FIELD, MAX_SCAN_WIDTH,
 };
 use crate::table_model::{NoiseTableError, TableControlError, TableModelError};
 use crate::types::{Signature, SignatureData, Ty, TyRequirement};
@@ -1331,6 +1332,90 @@ impl Diagnostic for InferenceDiagnosticWrapped<'_> {
                                       argument alone; '$swrite' takes a string literal among \
                                       its values as a format"
                         .to_owned()])
+            }
+            InferenceDiagnostic::ScanFormat { expr } => {
+                let FileSpan { range, file } = self.parse.to_file_span(
+                    self.body_sm.expr_map_back[expr].as_ref().unwrap().range(),
+                    self.sm,
+                );
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: file,
+                        range: range.into(),
+                        message: "no string literal".to_owned(),
+                    }])
+                    .with_message(
+                        "the format of '$sscanf' is read when the module runs, which is not \
+                         supported; write it as a string literal"
+                            .to_owned(),
+                    )
+            }
+            InferenceDiagnostic::ScanConversion { fmt_lit, lit_range, err } => {
+                let fmt_lit = self.body_sm.expr_map_back[fmt_lit].as_ref().unwrap().range();
+                let lit_src = self
+                    .parse
+                    .to_file_span(lit_range + fmt_lit.start() + TextSize::from(1u32), self.sm);
+
+                let (message, label, note) = match err {
+                    ScanFormatError::End => (
+                        "failed to parse format specifier; unexpected end of literal".to_owned(),
+                        "unexpected end of fmt specifier",
+                        None,
+                    ),
+                    ScanFormatError::Unsupported(code) => (
+                        format!("conversion '%{code}' is not supported in the format of '$sscanf'"),
+                        "unsupported conversion",
+                        Some("help: '$sscanf' reads %d, %f, %e, %g, %r, %s, %m and %%"),
+                    ),
+                    ScanFormatError::ZeroWidth => (
+                        "the maximum field width of a conversion must be at least 1".to_owned(),
+                        "a field width of 0",
+                        None,
+                    ),
+                    ScanFormatError::WidthTooLarge => (
+                        format!(
+                            "the maximum field width of a conversion must be at most \
+                             {MAX_SCAN_WIDTH}"
+                        ),
+                        "too large",
+                        None,
+                    ),
+                    ScanFormatError::Percent => {
+                        ("'%%' takes neither '*' nor a field width".to_owned(), "write '%%'", None)
+                    }
+                    ScanFormatError::PathWidth { suppressed } => (
+                        "'%m' takes no field width".to_owned(),
+                        if suppressed { "write '%*m'" } else { "write '%m'" },
+                        None,
+                    ),
+                };
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: lit_src.file,
+                        range: lit_src.range.into(),
+                        message: label.to_owned(),
+                    }])
+                    .with_message(message)
+                    .with_notes(note.into_iter().map(str::to_owned).collect())
+            }
+            InferenceDiagnostic::ScanMissingDst { fmt_lit, lit_range } => {
+                let fmt_lit = self.body_sm.expr_map_back[fmt_lit].as_ref().unwrap().range();
+                let lit_src = self
+                    .parse
+                    .to_file_span(lit_range + fmt_lit.start() + TextSize::from(1u32), self.sm);
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: lit_src.file,
+                        range: lit_src.range.into(),
+                        message: "this conversion has no destination".to_owned(),
+                    }])
+                    .with_message("too few destinations for the format of '$sscanf'".to_owned())
             }
         }
     }

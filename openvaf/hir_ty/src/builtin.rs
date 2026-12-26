@@ -448,6 +448,13 @@ const SFORMAT: BuiltinInfo = BuiltinInfo::varargs(
     &[SignatureData { args: Cow::Borrowed(&[Var(String), Val(String)]), return_ty: Type::Void }],
     true,
 );
+// "code = $sscanf ( str, format, args );" (Verilog-AMS 2023, 9.5.4.2): the string that is
+// read, the format, and behind them the destinations, which the format types
+// (`infere_sscanf`)
+const SSCANF: BuiltinInfo = BuiltinInfo::varargs(
+    &[SignatureData { args: Cow::Borrowed(&[Val(String), Val(String)]), return_ty: Type::Integer }],
+    true,
+);
 const FATAL: BuiltinInfo = BuiltinInfo::varargs(
     &[SignatureData { args: Cow::Borrowed(&[Val(Integer)]), return_ty: Type::Void }],
     true,
@@ -517,7 +524,6 @@ copied_builtins! {
     FMONITOR = FDISPLAY_FUN
     FWRITE = FDISPLAY_FUN
     FDEBUG = FDISPLAY_FUN
-    SSCANF = FDISPLAY_FUN
     FSCANF = FDISPLAY_FUN
 
     REWIND = BASIC_IO

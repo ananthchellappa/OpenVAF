@@ -206,7 +206,7 @@ use hir_def::{
 use syntax::ast::{AssignOp, BinaryOp};
 
 use crate::db::HirTyDB;
-use crate::inference::{ArrayAssignSrc, AssignDst, InferenceResult, ResolvedFun};
+use crate::inference::{scan_dsts, ArrayAssignSrc, AssignDst, InferenceResult, ResolvedFun};
 use crate::types::Ty;
 use crate::validation::body::{BodyValidationDiagnostic, BuiltinWrite};
 
@@ -515,13 +515,15 @@ fn as_dsts(body: &Body, infer: &InferenceResult, expr: ExprId) -> (Vec<VarId>, b
     (as_var(body, infer, expr).into_iter().collect(), false)
 }
 
-/// Whether `expr` is a call of `$swrite` or `$sformat`, which assigns its first argument
+/// Whether `expr` is a call of `$swrite` or `$sformat`, which assigns its first argument, or
+/// of `$sscanf`, which assigns its destinations
 fn is_text_write(infer: &InferenceResult, expr: ExprId) -> bool {
     let signature = infer.resolved_signatures.get(&expr).copied();
     match infer.resolved_calls.get(&expr) {
-        Some(&ResolvedFun::BuiltIn(builtin)) => {
-            BuiltinWrite::new(builtin, signature) == Some(BuiltinWrite::Text)
-        }
+        Some(&ResolvedFun::BuiltIn(builtin)) => matches!(
+            BuiltinWrite::new(builtin, signature),
+            Some(BuiltinWrite::Text | BuiltinWrite::Scan)
+        ),
         _ => false,
     }
 }
@@ -845,6 +847,31 @@ impl<'a> Flows<'a> {
                 // the call advances the generator, whose state is the variable
                 let signature = self.infer.resolved_signatures.get(&expr).copied();
                 let writes = BuiltinWrite::new(builtin, signature);
+                // `$sscanf` may assign each of its destinations, which keeps what it had
+                // where its conversion is not reached: it is read. The string that is read,
+                // and what selects an element, go on into them. Nothing is taken up: the
+                // value of the call is what it read.
+                if writes == Some(BuiltinWrite::Scan) {
+                    let dsts = 2..2 + scan_dsts(self.body, args).len();
+                    let first_read = self.reads.len();
+                    let mut written = Vec::new();
+                    for (i, &arg) in args.iter().enumerate() {
+                        let is_dst = dsts.contains(&i);
+                        self.expr(arg, taken && !is_dst);
+                        if is_dst {
+                            written.extend(as_dsts(self.body, self.infer, arg).0);
+                        }
+                    }
+                    for from in self.reads[first_read..].iter().chain(&self.conditions) {
+                        for &to in &written {
+                            self.goes_on.entry(*from).or_default().push(to);
+                        }
+                    }
+                    if self.in_monitored {
+                        self.event_assigned.extend(written);
+                    }
+                    return;
+                }
                 if let (Some(_), Some(&arg), true) = (writes, args.first(), self.in_monitored) {
                     self.event_assigned.extend(as_dsts(self.body, self.infer, arg).0);
                 }
@@ -926,7 +953,8 @@ impl<'a> Flows<'a> {
             Stmt::EventTrigger { .. } | Stmt::Break | Stmt::Continue | Stmt::Return => {
                 self.take_conditions()
             }
-            // `$swrite` and `$sformat` are assignments of their first argument
+            // `$swrite` and `$sformat` are assignments of their first argument, `$sscanf`
+            // of its destinations
             Stmt::Expr(expr) if is_text_write(self.infer, expr) => {
                 self.reads(expr);
             }
@@ -1546,6 +1574,43 @@ impl Walk<'_> {
                     self.direct = direct;
                     for var in vars {
                         self.assign(var, dst, state, definite && !some);
+                    }
+                    return;
+                }
+                // `$sscanf` may assign each of its destinations: the variable is read, since
+                // a conversion that is not reached leaves it as it is, and it is assigned on
+                // no path for sure. The string that is read is a right-hand side of it, and
+                // of what the value of the call goes to.
+                if writes == Some(BuiltinWrite::Scan) {
+                    let dsts = scan_dsts(self.body, args);
+                    let (src, vals) = args.split_at(args.len().min(2));
+                    for &arg in src {
+                        self.expr(arg, state, definite);
+                    }
+                    let (sink, direct) = (self.sink, self.direct);
+                    let mut written = Vec::new();
+                    for &dst in dsts {
+                        let (vars, some) = as_dsts(self.body, self.infer, dst);
+                        for index in dst_indices(self.body, self.infer, dst) {
+                            self.expr(index, state, definite);
+                        }
+                        for &var in &vars {
+                            self.sink = Sink::Variable(var);
+                            self.direct = true;
+                            self.read(var, dst, state, definite && !some);
+                            for &arg in src {
+                                self.expr(arg, state, definite);
+                            }
+                            written.push((var, dst));
+                        }
+                        self.sink = sink;
+                        self.direct = direct;
+                    }
+                    for &val in &vals[dsts.len()..] {
+                        self.expr(val, state, definite);
+                    }
+                    for (var, dst) in written {
+                        self.assign(var, dst, state, false);
                     }
                     return;
                 }
