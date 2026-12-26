@@ -788,7 +788,29 @@ fn has_instance_name(arg_tys: &[FmtArg]) -> bool {
     arg_tys.iter().any(|arg| arg.kind == FmtArgKind::InstanceName)
 }
 
-/// The function of a display task: it makes the text and passes it to `osdi_log`.
+/// The function that makes the text of a format with the values `arg_tys`, and its type.
+/// Both functions take the block, its size, the format and the values, and return the
+/// length of the text.
+///
+/// Where a value is real it is `fmt_text` of stdlib.c: `snprintf` of the C library writes
+/// a real by the locale of the process that loaded the library (`1,5` under a locale with
+/// a decimal comma), and the text of a module is the same in every process. A format
+/// without a real value goes to `snprintf`, as before.
+fn text_fn<'ll>(
+    cx: &CodegenCx<'_, 'll>,
+    arg_tys: &[FmtArg],
+) -> (&'ll llvm_sys::LLVMType, &'ll LLVMValue) {
+    if arg_tys.iter().any(|arg| arg.ty == Type::Real) {
+        let fun = cx.get_func_by_name("fmt_text").expect("fmt_text missing from stdlib");
+        let ty = cx.ty_variadic_func(&[cx.ty_ptr(), cx.ty_size(), cx.ty_ptr()], cx.ty_int());
+        (ty, fun)
+    } else {
+        cx.intrinsic("snprintf").unwrap()
+    }
+}
+
+/// The function of a display task: it makes the text ([`text_fn`]) and passes it to
+/// `osdi_log`.
 ///
 /// With `file` that of a file task that writes ([`CallBackKind::FileWrite`]): the
 /// descriptor stands behind the format, and the text goes to
@@ -896,7 +918,7 @@ fn print_callback<'ll>(
 
         let (free, compared) =
             fmt_call_values(cx, llbuilder, fun, 1, first_val, arg_tys, module, &mut args);
-        let (fun_ty, fun) = cx.intrinsic("snprintf").unwrap();
+        let (fun_ty, fun) = text_fn(cx, arg_tys);
         // Convert Vec<&LLVMValue> to Vec<*mut LLVMValue>
         let mut raw_args: Vec<*mut LLVMValue> =
             args.iter().map(|&arg| NonNull::from(arg).as_ptr()).collect();
@@ -1218,9 +1240,10 @@ unsafe fn fmt_call_values<'ll, 'a>(
 ///     if (text != NULL) made = snprintf(text, len + 1, format, values...)
 ///     return str_intern(text, made)
 ///
-/// `str_alloc` and `str_intern` of stdlib.c own the memory: a text that the table of this
-/// part of the library has already is that block, and where the text cannot be made (the
-/// format fails, there is no memory) the string is empty. The simulator is told nothing.
+/// `snprintf` stands for the function of [`text_fn`]: with a real value it is `fmt_text` of
+/// stdlib.c. `str_alloc` and `str_intern` of stdlib.c own the memory: a text that the table
+/// of this part of the library has already is that block, and where the text cannot be made
+/// (the format fails, there is no memory) the string is empty. The simulator is told nothing.
 /// A text with `%m` takes the simulation parameters of the function of the library that
 /// calls, in front of the format.
 fn text_callback<'ll>(
@@ -1244,7 +1267,7 @@ fn text_callback<'ll>(
     let str_alloc_ty = cx.ty_func(&[cx.ty_int()], cx.ty_ptr());
     let str_intern = cx.get_func_by_name("str_intern").expect("str_intern missing from stdlib");
     let str_intern_ty = cx.ty_func(&[cx.ty_ptr(), cx.ty_int()], cx.ty_ptr());
-    let (snprintf_ty, snprintf) = cx.intrinsic("snprintf").unwrap();
+    let (make_ty, make) = text_fn(cx, arg_tys);
 
     unsafe {
         let built = NonNull::from(fun).as_ptr();
@@ -1270,7 +1293,7 @@ fn text_callback<'ll>(
                     UNNAMED,
                 )
             };
-        let len = call(snprintf_ty, snprintf, &mut raw_args);
+        let len = call(make_ty, make, &mut raw_args);
         // NULL where the format failed (a negative length) and without memory
         let text = call(str_alloc_ty, str_alloc, &mut [len]);
         let none = LLVMBuildICmp(
@@ -1287,7 +1310,7 @@ fn text_callback<'ll>(
         let size = LLVMBuildZExt(llbuilder, size, NonNull::from(cx.ty_size()).as_ptr(), UNNAMED);
         raw_args[0] = text;
         raw_args[1] = size;
-        let written = call(snprintf_ty, snprintf, &mut raw_args);
+        let written = call(make_ty, make, &mut raw_args);
         LLVMBuildBr(llbuilder, done_bb);
 
         LLVMPositionBuilderAtEnd(llbuilder, done_bb);

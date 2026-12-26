@@ -23,7 +23,6 @@ extern FILE *fopen (const char *__name, const char *__mode);
 extern size_t fread (void *__ptr, size_t __size, size_t __n, FILE *__stream);
 extern int ferror (FILE *__stream);
 extern int fclose (FILE *__stream);
-extern double strtod (const char *__s, char **__end);
 extern double log(double);
 extern double log10(double);
 extern double pow(double, double);
@@ -2012,15 +2011,9 @@ static void tm_no_value(const TmTable *t, double *out, void *handle,
 
 // The number x for a message, with the fewest digits that are x again when
 // they are read, and six if that is enough: an input that is a little beyond
-// an end is not shown as the end
-static void tm_show(char *buf, double x) {
-  for (int digits = 6; digits <= 17; digits++) {
-    snprintf(buf, TM_SHOW_LEN, "%.*g", digits, x);
-    if (strtod(buf, NULL) == x) {
-      break;
-    }
-  }
-}
+// an end is not shown as the end. It is defined behind the functions that
+// write and read a number, at the end.
+static void tm_show(char *buf, double x);
 
 // The look-up in the `count` samples of the table for the inputs x: leaves the
 // coefficients in `out`. ws is what the look-up needs besides.
@@ -2919,6 +2912,629 @@ const char *str_intern(char *text, int made) {
   return text;
 }
 
+// The text of a format of C and its values, made here and not by the C library
+// (Verilog-AMS 2023, 9.4.3: "The format specifications in Table 9-23 are used
+// for real numbers and have the full formatting capabilities available in the
+// C language."). snprintf writes a real by the locale of the process that
+// loaded the library: under a locale with a decimal comma 1.5 is "1,5" there.
+// A task whose format has a real value calls fmt_text() in its place, so the
+// text of a module is the same in every process, on every target and in every
+// thread: the one that C defines under the C locale.
+//
+// fmt_text() takes what snprintf takes and returns what it returns, for the
+// formats that the compiler makes:
+//   %e %E %f %F %g %G   with the flags - + blank # 0, a field width and a
+//                       precision (numbers or *)
+//   %d %x %X %o %c %s   with flags, width and precision as C has them
+//   %%
+// A real is written with the exact digits of the double, rounded to nearest
+// and a tie to the even digit, whatever the rounding mode of the thread is. A
+// NaN has the sign of its sign bit. Nothing here calls the C library, reads the
+// locale or uses memory but locals of a fixed size.
+//
+// The digits: a double is m * 2^e2 with an integer m below 2^53. With e2 >= 0
+// it is an integer of at most 1024 bits, which is divided by 10^9 again and
+// again. With e2 < 0 its integer part is m >> -e2 and its fraction is a number
+// of -e2 bits (at most 1074), which is multiplied by 10^9 again and again: the
+// bits above -e2 are the next nine digits. A fraction of k bits has at most k
+// digits, so every double has at most 309 digits in front of the point and
+// 1074 behind it.
+
+// A function of the formatter: what is written as a loop here stays a loop,
+// and is not made a call of strlen or memset, which a library may not have.
+#define FM_OWN __attribute__((no_builtin))
+
+#define FM_LEFT 1u
+#define FM_PLUS 2u
+#define FM_SPACE 4u
+#define FM_ALT 8u
+#define FM_ZERO 16u
+
+// Where the text goes: at most cap characters are written, all are counted
+typedef struct {
+  char *out;
+  size_t cap;
+  uint64_t len;
+} FmSink;
+
+FM_OWN static void fm_put(FmSink *s, char c) {
+  if (s->len < s->cap) {
+    s->out[s->len] = c;
+  }
+  s->len++;
+}
+
+// n times the character c. Only what has room is written, so n may be as large
+// as a width or a precision that a module gives with *.
+FM_OWN static void fm_fill(FmSink *s, char c, uint64_t n) {
+  uint64_t room = s->len < s->cap ? s->cap - s->len : 0;
+  uint64_t w = n < room ? n : room;
+  for (uint64_t i = 0; i < w; i++) {
+    s->out[s->len + i] = c;
+  }
+  s->len += n;
+}
+
+// 32-bit limbs for 1074 bits and one more, the groups of nine digits of an
+// integer below 2^1024 (35), and the digits of a double: one place for a carry,
+// at most 315 in front of the point (35 groups) or 16 (an integer part below
+// 2^53) with at most 1080 behind it (120 groups of nine for 1074 digits)
+#define FM_LIMBS 36
+#define FM_GROUPS 36
+#define FM_NDIG 1104
+#define FM_E9 1000000000u
+
+// The decimal digits of a double: d[1 .. ni] in front of the point, d[ni + 1 ..
+// end - 1] behind it, each 0 to 9. d[0] is the place of a carry of the
+// rounding (lead is 0 if it is used, else 1). first is the index of the first
+// digit that is not 0 (1 for the number 0, with zero set). sticky says that the
+// double has digits behind d[end - 1] that are not all 0.
+typedef struct {
+  unsigned char d[FM_NDIG];
+  int32_t ni;
+  int32_t end;
+  int32_t first;
+  int32_t lead;
+  int32_t sticky;
+  int32_t zero;
+} FmDec;
+
+// Nine digits of g (below 10^9) behind the digits that are there
+FM_OWN static void fm_group(FmDec *x, uint32_t g) {
+  for (int32_t i = 8; i >= 0; i--) {
+    x->d[x->end + i] = (unsigned char)(g % 10u);
+    g /= 10u;
+  }
+  if (x->zero) {
+    for (int32_t i = 0; i < 9; i++) {
+      if (x->d[x->end + i]) {
+        x->first = x->end + i;
+        x->zero = 0;
+        break;
+      }
+    }
+  }
+  x->end += 9;
+}
+
+// The digits of m * 2^e2 (m below 2^53, e2 from -1074 to 971): all those in
+// front of the point, and behind it as many as the conversion needs to round:
+// with `fixed` prec + 1 digits behind the point, else prec + 2 digits from the
+// first one that is not 0. More only where a group of nine brings them, fewer
+// where the number ends before.
+FM_OWN static void fm_digits(FmDec *x, uint64_t m, int32_t e2, int32_t fixed,
+                             int64_t prec) {
+  uint32_t w[FM_LIMBS];
+  x->lead = 1;
+  x->sticky = 0;
+  x->zero = 1;
+  x->first = 1;
+  if (e2 >= 0) {
+    // an integer: m << e2, in at most 971 / 32 + 3 = 33 limbs
+    int32_t word = e2 >> 5, bit = e2 & 31, n = word + 3;
+    for (int32_t i = 0; i < n; i++) {
+      w[i] = 0;
+    }
+    w[word] = (uint32_t)(m << bit);
+    w[word + 1] = (uint32_t)((m << bit) >> 32);
+    w[word + 2] = bit ? (uint32_t)(m >> (64 - bit)) : 0;
+    while (n > 0 && w[n - 1] == 0) {
+      n--;
+    }
+    // Its groups of nine digits, the lowest first: each pass divides the
+    // integer by 10^9 and takes the remainder, until nothing is left. An
+    // integer below 2^1024 has 309 digits: 35 groups.
+    uint32_t g[FM_GROUPS];
+    int32_t ng = 0;
+    while (n > 0) {
+      uint64_t rem = 0;
+      for (int32_t i = n - 1; i >= 0; i--) {
+        uint64_t cur = (rem << 32) | w[i];
+        w[i] = (uint32_t)(cur / FM_E9);
+        rem = cur % FM_E9;
+      }
+      g[ng++] = (uint32_t)rem;
+      while (n > 0 && w[n - 1] == 0) {
+        n--;
+      }
+    }
+    x->end = 1;
+    for (int32_t i = ng - 1; i >= 0; i--) {
+      fm_group(x, g[i]);
+    }
+    if (ng == 0) {
+      x->d[1] = 0;
+      x->end = 2;
+    } else {
+      // without the zeros in front of the first group: the top group is not 0
+      int32_t skip = x->first - 1;
+      for (int32_t i = 1; i + skip < x->end; i++) {
+        x->d[i] = x->d[i + skip];
+      }
+      x->end -= skip;
+      x->first = 1;
+    }
+    x->ni = x->end - 1;
+    return;
+  }
+  const int32_t k = -e2;
+  uint64_t ip = k < 64 ? m >> k : 0;
+  uint64_t fr = k < 64 ? m & ((1ull << k) - 1) : m;
+  // the integer part, below 2^53: at most 16 digits
+  unsigned char t[20];
+  int32_t nt = 0;
+  do {
+    t[nt++] = (unsigned char)(ip % 10u);
+    ip /= 10u;
+  } while (ip);
+  for (int32_t i = 0; i < nt; i++) {
+    x->d[1 + i] = t[nt - 1 - i];
+  }
+  x->ni = nt;
+  x->end = nt + 1;
+  if (nt > 1 || x->d[1] != 0) {
+    x->zero = 0;
+  }
+  // the fraction: fr / 2^k, in nl limbs of which the top one has r bits
+  const int32_t nl = (k + 31) >> 5, r = k - 32 * (nl - 1);
+  for (int32_t i = 0; i < nl; i++) {
+    w[i] = 0;
+  }
+  w[0] = (uint32_t)fr;
+  if (nl > 1) {
+    w[1] = (uint32_t)(fr >> 32);
+  }
+  // Each pass multiplies the fraction by 10^9: what comes above its k bits
+  // are the next nine digits, and the fraction that is left has nine digits
+  // less. It is 0 after at most 120 passes (k <= 1074 digits), so d[] is
+  // never written beyond 1 + 16 + 1080; the limbs below lo are 0 and stay 0.
+  int32_t lo = 0;
+  for (;;) {
+    while (lo < nl && w[lo] == 0) {
+      lo++;
+    }
+    if (lo == nl) {
+      // the number ends here
+      return;
+    }
+    if (fixed ? x->end - 1 - x->ni >= prec + 1
+              : !x->zero && x->end - x->first >= prec + 2) {
+      x->sticky = 1;
+      return;
+    }
+    uint64_t carry = 0;
+    for (int32_t i = lo; i < nl; i++) {
+      uint64_t p = (uint64_t)w[i] * FM_E9 + carry;
+      w[i] = (uint32_t)p;
+      carry = p >> 32;
+    }
+    uint32_t g;
+    if (r == 32) {
+      g = (uint32_t)carry;
+    } else {
+      g = (w[nl - 1] >> r) | ((uint32_t)carry << (32 - r));
+      w[nl - 1] &= (1u << r) - 1;
+    }
+    fm_group(x, g);
+  }
+}
+
+// Rounds to the digits in front of d[cut], to nearest and a tie to the even
+// digit. cut is at least 2; nothing is done if the digits end before it.
+FM_OWN static void fm_round(FmDec *x, int64_t cut) {
+  if (cut >= x->end) {
+    return;
+  }
+  int32_t c = (int32_t)cut;
+  int32_t r = x->d[c];
+  // whether anything that is not 0 stands behind d[c]
+  int32_t rest = x->sticky;
+  for (int32_t i = c + 1; i < x->end && !rest; i++) {
+    rest = x->d[i] != 0;
+  }
+  int32_t up = r > 5 || (r == 5 && (rest || (x->d[c - 1] & 1)));
+  x->end = c;
+  x->sticky = 0;
+  if (!up) {
+    return;
+  }
+  // one more in the last place: the nines in front of it become 0, and the
+  // carry ends in the first digit that is no 9, or in d[0]
+  int32_t i = c - 1;
+  while (i >= 1 && x->d[i] == 9) {
+    x->d[i] = 0;
+    i--;
+  }
+  if (i == 0) {
+    x->d[0] = 1;
+    x->lead = 0;
+  } else {
+    x->d[i]++;
+  }
+  if (x->zero || i < x->first) {
+    x->first = i;
+    x->zero = 0;
+  }
+}
+
+// The digit at index i: 0 behind the digits that are there
+FM_OWN static char fm_digit(const FmDec *x, int64_t i) {
+  return (char)('0' + (i < x->end ? x->d[i] : 0));
+}
+
+// n digits from index `from` on: those that are there, then zeros, which are
+// counted and not stored
+FM_OWN static void fm_run(FmSink *s, const FmDec *x, int64_t from, int64_t n) {
+  int64_t have = x->end - from;
+  if (have < 0) {
+    have = 0;
+  }
+  if (have > n) {
+    have = n;
+  }
+  for (int64_t i = 0; i < have; i++) {
+    fm_put(s, (char)('0' + x->d[from + i]));
+  }
+  fm_fill(s, '0', (uint64_t)(n - have));
+}
+
+// One real conversion: conv is e, E, f, F, g or G; prec is negative if there is
+// none; width is not negative.
+FM_OWN static void fm_real(FmSink *s, double val, char conv, uint32_t flags,
+                           int64_t width, int64_t prec) {
+  union {
+    double val;
+    uint64_t bits;
+  } u;
+  u.val = val;
+  const int32_t neg = (int32_t)(u.bits >> 63);
+  const int32_t be = (int32_t)((u.bits >> 52) & 0x7FF);
+  const uint64_t frac = u.bits & ((1ull << 52) - 1);
+  const int32_t upper = conv == 'E' || conv == 'F' || conv == 'G';
+  const char sign =
+      neg ? '-' : (flags & FM_PLUS) ? '+' : (flags & FM_SPACE) ? ' ' : 0;
+  const uint64_t ns = sign != 0;
+  const uint64_t wd = (uint64_t)width;
+
+  if (be == 0x7FF) {
+    // inf and nan: never filled with zeros
+    const char *t = frac ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
+    uint64_t pad = wd > ns + 3 ? wd - ns - 3 : 0;
+    if (!(flags & FM_LEFT)) {
+      fm_fill(s, ' ', pad);
+    }
+    if (sign) {
+      fm_put(s, sign);
+    }
+    fm_put(s, t[0]);
+    fm_put(s, t[1]);
+    fm_put(s, t[2]);
+    if (flags & FM_LEFT) {
+      fm_fill(s, ' ', pad);
+    }
+    return;
+  }
+
+  FmDec x;
+  const uint64_t m = be ? frac | (1ull << 52) : frac;
+  const int32_t e2 = be ? be - 1075 : -1074;
+  // whether the text has an exponent, and the digits behind its point
+  int32_t style_e;
+  int64_t p;
+  if (conv == 'f' || conv == 'F') {
+    p = prec < 0 ? 6 : prec;
+    fm_digits(&x, m, e2, 1, p);
+    fm_round(&x, (int64_t)x.ni + 1 + p);
+    style_e = 0;
+  } else if (conv == 'e' || conv == 'E') {
+    p = prec < 0 ? 6 : prec;
+    fm_digits(&x, m, e2, 0, p);
+    fm_round(&x, (int64_t)x.first + 1 + p);
+    style_e = 1;
+  } else {
+    // g: P significant digits, as e if the exponent X is below -4 or not below
+    // P, else as f; without # the zeros at the end go, and the point with them.
+    // A value that the rounding takes up to 10^P has X = P and is written as e
+    // with its P - 1 zeros, as 10^P itself is: 999999.5 is "1.00000e+06" with
+    // "%#g" (glibc 2.43 writes "1.e+06" there).
+    int64_t P = prec < 0 ? 6 : prec == 0 ? 1 : prec;
+    fm_digits(&x, m, e2, 0, P - 1);
+    fm_round(&x, (int64_t)x.first + P);
+    int64_t X = (int64_t)x.ni - x.first;
+    style_e = X < -4 || X >= P;
+    p = style_e ? P - 1 : P - 1 - X;
+    if (!(flags & FM_ALT)) {
+      // the last digit that is not 0 among the p digits behind the point
+      int64_t from = style_e ? (int64_t)x.first + 1 : (int64_t)x.ni + 1;
+      int64_t last = from + p - 1;
+      if (last > x.end - 1) {
+        last = x.end - 1;
+      }
+      while (last >= from && x.d[last] == 0) {
+        last--;
+      }
+      p = last >= from ? last - from + 1 : 0;
+    }
+  }
+  const uint64_t point = p > 0 || (flags & FM_ALT);
+  // the characters behind the sign
+  uint64_t body;
+  int64_t X = 0;
+  uint64_t xd = 2;
+  if (style_e) {
+    X = (int64_t)x.ni - x.first;
+    uint64_t ax = (uint64_t)(X < 0 ? -X : X);
+    xd = ax >= 100 ? 3 : 2;
+    body = 1 + point + (uint64_t)p + 2 + xd;
+  } else {
+    body = (uint64_t)(x.ni + 1 - x.lead) + point + (uint64_t)p;
+  }
+  uint64_t pad = wd > ns + body ? wd - ns - body : 0;
+  if (!(flags & (FM_LEFT | FM_ZERO))) {
+    fm_fill(s, ' ', pad);
+  }
+  if (sign) {
+    fm_put(s, sign);
+  }
+  if ((flags & FM_ZERO) && !(flags & FM_LEFT)) {
+    fm_fill(s, '0', pad);
+  }
+  if (style_e) {
+    fm_put(s, fm_digit(&x, x.first));
+    if (point) {
+      fm_put(s, '.');
+    }
+    fm_run(s, &x, (int64_t)x.first + 1, p);
+    fm_put(s, upper ? 'E' : 'e');
+    fm_put(s, X < 0 ? '-' : '+');
+    uint32_t ax = (uint32_t)(X < 0 ? -X : X);
+    if (xd == 3) {
+      fm_put(s, (char)('0' + ax / 100u));
+    }
+    fm_put(s, (char)('0' + ax / 10u % 10u));
+    fm_put(s, (char)('0' + ax % 10u));
+  } else {
+    fm_run(s, &x, x.lead, (int64_t)x.ni + 1 - x.lead);
+    if (point) {
+      fm_put(s, '.');
+    }
+    fm_run(s, &x, (int64_t)x.ni + 1, p);
+  }
+  if (flags & FM_LEFT) {
+    fm_fill(s, ' ', pad);
+  }
+}
+
+// %d, %x, %X and %o of a 32-bit integer as C prints them
+FM_OWN static void fm_int(FmSink *s, int32_t val, char conv, uint32_t flags,
+                          int64_t width, int64_t prec) {
+  // the digits, the lowest first: at most 11 (octal)
+  char t[12];
+  int32_t n = 0;
+  uint32_t v = (uint32_t)val;
+  char sign = 0;
+  if (conv == 'd') {
+    if (val < 0) {
+      sign = '-';
+      v = 0u - v;
+    } else if (flags & FM_PLUS) {
+      sign = '+';
+    } else if (flags & FM_SPACE) {
+      sign = ' ';
+    }
+  }
+  const uint32_t base = conv == 'd' ? 10u : conv == 'o' ? 8u : 16u;
+  const char ten = conv == 'X' ? 'A' : 'a';
+  const uint32_t v0 = v;
+  while (v) {
+    uint32_t digit = v % base;
+    t[n++] = (char)(digit < 10u ? (uint32_t)'0' + digit
+                                : (uint32_t)ten + (digit - 10u));
+    v /= base;
+  }
+  // the digits: at least prec of them, one without a precision; none for 0
+  // with the precision 0
+  uint64_t nd = (uint64_t)n;
+  if (prec < 0) {
+    if (nd == 0) {
+      nd = 1;
+    }
+  } else if ((uint64_t)prec > nd) {
+    nd = (uint64_t)prec;
+  }
+  // what stands in front of the digits: a sign, or "0x" with #
+  uint64_t pre = sign != 0;
+  if (flags & FM_ALT) {
+    if (base == 16u && v0 != 0) {
+      pre = 2;
+    } else if (base == 8u && nd <= (uint64_t)n) {
+      nd = (uint64_t)n + 1;
+    }
+  }
+  uint64_t wd = (uint64_t)width;
+  uint64_t pad = wd > pre + nd ? wd - pre - nd : 0;
+  const int32_t zeros = (flags & FM_ZERO) && !(flags & FM_LEFT) && prec < 0;
+  if (!(flags & FM_LEFT) && !zeros) {
+    fm_fill(s, ' ', pad);
+  }
+  if (sign) {
+    fm_put(s, sign);
+  }
+  if (pre == 2) {
+    fm_put(s, '0');
+    fm_put(s, conv);
+  }
+  if (zeros) {
+    fm_fill(s, '0', pad);
+  }
+  fm_fill(s, '0', nd - (uint64_t)n);
+  while (n > 0) {
+    fm_put(s, t[--n]);
+  }
+  if (flags & FM_LEFT) {
+    fm_fill(s, ' ', pad);
+  }
+}
+
+// %s and %c: the n characters at t
+FM_OWN static void fm_chars(FmSink *s, const char *t, uint64_t n,
+                            uint32_t flags, int64_t width) {
+  uint64_t wd = (uint64_t)width;
+  uint64_t pad = wd > n ? wd - n : 0;
+  if (!(flags & FM_LEFT)) {
+    fm_fill(s, ' ', pad);
+  }
+  for (uint64_t i = 0; i < n; i++) {
+    fm_put(s, t[i]);
+  }
+  if (flags & FM_LEFT) {
+    fm_fill(s, ' ', pad);
+  }
+}
+
+// What snprintf(out, size, fmt, ...) gives under the C locale: the text, cut
+// to size - 1 characters and ended with a NUL if size is not 0, and the number
+// of characters of the whole text; -1 if that is above the largest int or if
+// the format has something that the compiler does not make.
+FM_OWN int fmt_text(char *out, size_t size, const char *fmt, ...) {
+  __builtin_va_list ap;
+  __builtin_va_start(ap, fmt);
+  FmSink s;
+  s.out = out;
+  s.cap = size ? size - 1 : 0;
+  s.len = 0;
+  int bad = 0;
+  const char *f = fmt;
+  while (*f) {
+    if (*f != '%') {
+      fm_put(&s, *f++);
+      continue;
+    }
+    f++;
+    uint32_t flags = 0;
+    for (;; f++) {
+      if (*f == '-') {
+        flags |= FM_LEFT;
+      } else if (*f == '+') {
+        flags |= FM_PLUS;
+      } else if (*f == ' ') {
+        flags |= FM_SPACE;
+      } else if (*f == '#') {
+        flags |= FM_ALT;
+      } else if (*f == '0') {
+        flags |= FM_ZERO;
+      } else {
+        break;
+      }
+    }
+    // a width and a precision of the format are numbers of at most four
+    // digits; those of a * are any int: a negative width is the flag - and its
+    // magnitude, a negative precision is none
+    int64_t width = 0, prec = -1;
+    if (*f == '*') {
+      width = __builtin_va_arg(ap, int);
+      if (width < 0) {
+        flags |= FM_LEFT;
+        width = -width;
+      }
+      f++;
+    } else {
+      for (; *f >= '0' && *f <= '9'; f++) {
+        if (width <= 0x7FFFFFFF) {
+          width = width * 10 + (*f - '0');
+        }
+      }
+    }
+    if (*f == '.') {
+      f++;
+      if (*f == '*') {
+        prec = __builtin_va_arg(ap, int);
+        if (prec < 0) {
+          prec = -1;
+        }
+        f++;
+      } else {
+        prec = 0;
+        for (; *f >= '0' && *f <= '9'; f++) {
+          if (prec <= 0x7FFFFFFF) {
+            prec = prec * 10 + (*f - '0');
+          }
+        }
+      }
+    }
+    const char c = *f;
+    if (c == 0) {
+      bad = 1;
+      break;
+    }
+    f++;
+    if (c == '%') {
+      fm_put(&s, '%');
+    } else if (c == 'e' || c == 'E' || c == 'f' || c == 'F' || c == 'g' ||
+               c == 'G') {
+      fm_real(&s, __builtin_va_arg(ap, double), c, flags, width, prec);
+    } else if (c == 'd' || c == 'x' || c == 'X' || c == 'o') {
+      fm_int(&s, __builtin_va_arg(ap, int), c, flags, width, prec);
+    } else if (c == 'c') {
+      char ch = (char)(unsigned char)__builtin_va_arg(ap, int);
+      fm_chars(&s, &ch, 1, flags, width);
+    } else if (c == 's') {
+      const char *t = __builtin_va_arg(ap, const char *);
+      if (t == NULL) {
+        // as glibc: the word if it has room in the precision
+        t = prec < 0 || prec >= 6 ? "(null)" : "";
+      }
+      // its characters, at most as many as the precision
+      uint64_t n = 0;
+      while ((prec < 0 || n < (uint64_t)prec) && t[n]) {
+        n++;
+      }
+      fm_chars(&s, t, n, flags, width);
+    } else {
+      bad = 1;
+      break;
+    }
+  }
+  __builtin_va_end(ap);
+  if (size) {
+    out[s.len < s.cap ? s.len : s.cap] = 0;
+  }
+  return bad || s.len > 0x7FFFFFFFull ? -1 : (int)s.len;
+}
+
+// The text of "%.*g" with `digits` significant digits for x, in the `size`
+// bytes at buf, which are enough for it and its NUL; returns its length
+FM_OWN static size_t fm_general(char *buf, size_t size, int digits, double x) {
+  FmSink s;
+  s.out = buf;
+  s.cap = size - 1;
+  s.len = 0;
+  fm_real(&s, x, 'g', 0, 0, digits);
+  size_t len = s.len < s.cap ? (size_t)s.len : s.cap;
+  buf[len] = 0;
+  return len;
+}
+
 // `$sscanf(str, format, destinations)` (Verilog-AMS 2023, 9.5.4.2). The compiler
 // has checked the format, a string literal: its conversions are `%%`, `%d`,
 // `%f`, `%e`, `%g`, `%r`, `%s` and `%m`, each but `%%` with an optional `*` and
@@ -3450,12 +4066,18 @@ const char *sscanf_str(const char *text, const char *format, int32_t k) {
 // a number if the field of the %g is all of them: what stands behind a number
 // ("1.5m", "1,5", "0x10"), "inf", "nan" and a NUL character leave a shorter
 // field or none.
-static int tm_number(const char *s, size_t n, double *val) {
+//
+// The characters are copied by a loop that stays a loop (FM_OWN) and is no
+// call of memcpy: a library with a table needs no function of the C library
+// for its numbers that it did not need before.
+FM_OWN static int tm_number(const char *s, size_t n, double *val) {
   char buf[TM_NUM_LEN];
   if (n == 0 || n >= TM_NUM_LEN) {
     return 0;
   }
-  memcpy(buf, s, n);
+  for (size_t i = 0; i < n; i++) {
+    buf[i] = s[i];
+  }
   buf[n] = 0;
   ScItem item;
   item.len = 0;
@@ -3466,4 +4088,19 @@ static int tm_number(const char *s, size_t n, double *val) {
   }
   *val = item.rval;
   return 1;
+}
+
+// The text is made and read here, as a real of a display task and a number of
+// a table file are, and not by snprintf and strtod of the C library: the
+// message has a point under every locale. TM_SHOW_LEN is more than the 24
+// characters of the longest text of 17 digits. An infinity is no number of a
+// table file: its text is that of 17 digits, "inf", as that of 6.
+static void tm_show(char *buf, double x) {
+  for (int digits = 6; digits <= 17; digits++) {
+    size_t len = fm_general(buf, TM_SHOW_LEN, digits, x);
+    double back;
+    if (tm_number(buf, len, &back) && back == x) {
+      break;
+    }
+  }
 }

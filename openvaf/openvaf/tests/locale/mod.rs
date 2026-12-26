@@ -19,13 +19,18 @@ use std::ffi::{c_char, CStr, CString, OsString};
 use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
+use std::time::Instant;
 
 use camino::Utf8PathBuf;
 use mini_harness::Result;
 
-use crate::file_tasks::{find, module, report};
-use crate::load::{record_log, take_log, EvalFlags, EvalRetFlags, OsdiDescriptor, OsdiModel};
-use crate::swrite::{load, Device, MODES};
+use crate::file_tasks::{find, module, report, same};
+use crate::load::{
+    provide_monitor, record_calls, record_files, record_log, take_calls, take_files, take_log,
+    EvalFlags, EvalRetFlags, OsdiDescriptor, OsdiModel, SimCall,
+};
+use crate::real_fmt::Rng;
+use crate::swrite::{load, no_params, Device, MODES, NONE, PLAIN};
 
 /// Locales of glibc, macOS and Windows whose decimal point is a comma
 pub(crate) const COMMA_LOCALES: &[&str] = &[
@@ -592,6 +597,414 @@ pub fn table_forms() -> Result<()> {
             }
             // a blank within a number makes two of it
             check("1 2. 5\n2 0\n", Err("line 1 has 3 columns".to_owned()))?;
+        }
+        eprintln!("{TEST}: under {name}: {} checks differ", wrong.len() - before);
+        Ok(())
+    })?;
+    report(&wrong, count);
+    Ok(())
+}
+
+/// What a module handed the mock simulator: the entry with its numbers (the level of
+/// `osdi_log`, the descriptor and the level of `osdi_fwrite`, whether it is `$fmonitor` and
+/// the descriptor of `osdi_monitor`), and the text
+fn handed(calls: Vec<SimCall>) -> Vec<(String, String)> {
+    calls
+        .into_iter()
+        .map(|call| match call {
+            SimCall::Log { lvl, text, .. } => (format!("log {lvl}"), text),
+            SimCall::Write { descriptor, lvl, text, .. } => {
+                (format!("write {descriptor} {lvl}"), text)
+            }
+            SimCall::Monitor { file, descriptor, text, .. } => {
+                (format!("monitor {file} {descriptor}"), text)
+            }
+        })
+        .collect()
+}
+
+/// Every task that makes a text, with real values; `x` is 1.5 at 0.5 V
+const FAMILIES: &str = r#"    parameter real q = 1.5;
+    (* desc = "t" *) string s;
+    (* desc = "t" *) string t;
+    (* desc = "t" *) string u;
+    integer fd;
+    real x;
+    analog begin
+        x = V(p, n) * 3.0;
+        $strobe("strobe %g %f %e %r|", x, x, x, x);
+        $display("display %g", x);
+        $write("write %g\n", x);
+        $monitor("monitor %g", x);
+        $debug("debug %g", x);
+        $info("info %g", x);
+        $warning("warning %g", x);
+        $error("error %g", x);
+        $strobe("bare", x, 2.0 * x);
+        $strobe("flags %+08.3f|%-12.4e|%#g|% g|%G|%E|%F|%*.*f|", x, x, x, x, x, x, x, 10, 3, x);
+        $strobe("big %g %f %r %R %.2r", 1234567.5 * x, 1234567.5 * x, 1234567.5 * x, 1e-7 * x, 1e-7 * x);
+        $strobe("mix %d|%5d|%-5d|%05d|%h|%H|%o|%b|%08b|%c|%s|%8s|%-8s|100%%|%m|%g", 1234567, 42, 42, 0 - 42, 255, 255, 8, 5, 5, 65, "str", "str", "str", x);
+        $strobe("%g,%g,%g,%g,%g,%g,%g,%g", x, x, x, x, x, x, x, x);
+        $strobe("@64@", @x64@);
+        fd = $fopen("out.txt");
+        $fdisplay(fd, "fdisplay %g", x);
+        $fwrite(fd, "fwrite %g", x);
+        $fstrobe(fd, "fstrobe %g", x);
+        $fmonitor(fd, "fmonitor %g", x);
+        $fdebug(fd, "fdebug %g", x);
+        $swrite(s, "swrite %g %f %e %r", x, x, x, x);
+        $sformat(t, "sformat %g %.3f", x, x);
+        $strobe("setup strobe %g %f", q, q);
+        $swrite(u, "setup swrite %g", q);
+        I(p, n) <+ 1e-3 * V(p, n);
+    end
+"#;
+
+/// `$fatal` with a real value
+const FATAL: &str = r#"    real x;
+    analog begin
+        x = V(p, n) * 3.0;
+        if (x > 1.0)
+            $fatal(0, "fatal %g %.2f", x, x);
+        I(p, n) <+ 1e-3 * V(p, n);
+    end
+"#;
+
+/// The texts of every task that makes one have a point where the process has a locale
+/// with another decimal point: the display tasks (`$strobe`, `$display`, `$write`,
+/// `$debug`, `$info`, `$warning`, `$error`, `$fatal`), `$monitor` and `$fmonitor` with the
+/// entry of the simulator, the file tasks, `$swrite` and `$sformat`; `%g`, `%f`, `%e` and
+/// `%r` with flags, a width and a precision as numbers and as `*`, a real without a format,
+/// integers, strings and `%m` beside a real, 8 and 64 values; in the evaluation and where
+/// the set-up of the instance makes the text. Each text is written by hand, and it is the
+/// same under the C locale, under a locale with a decimal comma and under one whose decimal
+/// point has two bytes.
+pub fn display() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const TEST: &str = "locale_display";
+    let families = FAMILIES
+        .replace("@64@", &vec!["%g"; 64].join(","))
+        .replace("@x64@", &vec!["x"; 64].join(", "));
+    let text = module("ld_families", &families) + &module("ld_fatal", FATAL);
+    let mut loaded = Vec::new();
+    for (mode, (flag, ..)) in MODES.into_iter().enumerate() {
+        let (libs, lib_file) = load(TEST, &text, mode)?;
+        // SAFETY: the library is one of this compiler
+        let has_monitor = unsafe { provide_monitor(&lib_file, true)? };
+        assert!(has_monitor, "ld_families{flag}: the library has the entry of $monitor");
+        loaded.push((flag, find(libs, "ld_families")?, find(libs, "ld_fatal")?));
+    }
+    let own = |entry: &str, text: &str| (entry.to_owned(), text.to_owned());
+    // what the set-up of the instance hands over, then the evaluation at 0.5 V
+    let setup_hand = vec![own("log 1", "setup strobe 1.5 1.500000\n")];
+    let eval_hand = vec![
+        own("log 1", "strobe 1.5 1.500000 1.500000e+00 1.500000 |\n"),
+        own("log 1", "display 1.5\n"),
+        own("log 1", "write 1.5\n"),
+        own("monitor 0 0", "monitor 1.5\n"),
+        own("log 0", "debug 1.5\n"),
+        own("log 2", "info 1.5\n"),
+        own("log 3", "warning 1.5\n"),
+        own("log 4", "error 1.5\n"),
+        own("log 1", "bare 1.5 3\n"),
+        own(
+            "log 1",
+            "flags +001.500|1.5000e+00  |1.50000| 1.5|1.5|1.500000E+00|1.500000|     1.500|\n",
+        ),
+        own("log 1", "big 1.85185e+06 1851851.250000 1.851851M 150.000000n 150.00n\n"),
+        own(
+            "log 1",
+            "mix 1234567|   42|42   |-0042|ff|FF|10|101|00000101|A|str|     str|str     \
+             |100%|xe|1.5\n",
+        ),
+        own("log 1", "1.5,1.5,1.5,1.5,1.5,1.5,1.5,1.5\n"),
+        own("log 1", &(vec!["1.5"; 64].join(",") + "\n")),
+        own("write 2 1", "fdisplay 1.5\n"),
+        own("write 2 1", "fwrite 1.5"),
+        own("write 2 1", "fstrobe 1.5\n"),
+        own("monitor 1 2", "fmonitor 1.5\n"),
+        own("write 2 0", "fdebug 1.5\n"),
+    ];
+    let strings_hand =
+        ("swrite 1.5 1.500000 1.500000e+00 1.500000 ", "sformat 1.5 1.500", "setup swrite 1.5");
+    let fatal_hand = vec![own("log 5", "fatal 1.5 1.50\n")];
+    let (mut wrong, mut count) = (Vec::new(), 0);
+    under_locales(TEST, &LOCALES, &mut |_, name| {
+        let before = wrong.len();
+        for &(flag, families, fatal) in &loaded {
+            let what = format!("ld_families{flag}, {name}");
+            record_calls();
+            let mut dev = Device::new(families, "xs", &no_params)?;
+            let found = handed(take_calls());
+            same(&format!("{what}: the set-up"), &found, &setup_hand, &mut wrong);
+            record_calls();
+            record_files(&[2]);
+            let ret = dev.eval("xe", PLAIN, 0.5);
+            let found = handed(take_calls());
+            let _ = take_files();
+            same(&format!("{what}: returned"), &ret, &NONE, &mut wrong);
+            // text for text, so that a difference names its task
+            same(&format!("{what}: texts"), &found.len(), &eval_hand.len(), &mut wrong);
+            for (found, hand) in found.iter().zip(&eval_hand) {
+                same(&format!("{what}: the evaluation"), found, hand, &mut wrong);
+            }
+            let found = (dev.text("s"), dev.text("t"), dev.text("u"));
+            same(&format!("{what}: the strings"), &found, &strings_hand, &mut wrong);
+            count += 4 + eval_hand.len();
+
+            let what = format!("ld_fatal{flag}, {name}");
+            let mut dev = Device::new(fatal, "xs", &no_params)?;
+            record_calls();
+            let ret = dev.eval("xe", PLAIN, 0.5);
+            let found = handed(take_calls());
+            same(
+                &format!("{what}: returned"),
+                &ret,
+                &EvalRetFlags::EVAL_RET_FLAG_FATAL,
+                &mut wrong,
+            );
+            same(&format!("{what}: the evaluation"), &found, &fatal_hand, &mut wrong);
+            count += 2;
+        }
+        eprintln!("{TEST}: under {name}: {} checks differ", wrong.len() - before);
+        Ok(())
+    })?;
+    report(&wrong, count);
+    Ok(())
+}
+
+/// The doubles that every run of [`round_trip`] has first: the largest, the smallest, the
+/// smallest normal one and the largest subnormal one, zero with either sign, and numbers
+/// that are not what their short text looks like
+const FIRST_DOUBLES: [f64; 16] = [
+    f64::MAX,
+    -f64::MAX,
+    5e-324,
+    -5e-324,
+    f64::MIN_POSITIVE,
+    2.225073858507201e-308,
+    0.0,
+    -0.0,
+    1.5,
+    0.1,
+    -0.3,
+    1e23,
+    9007199254740993.0,
+    123456789.125,
+    1e-7,
+    6.02214076e23,
+];
+
+/// A finite double: random bits, a subnormal number, one next to the largest, a short
+/// decimal number, a power of two or its neighbour
+fn finite(rng: &mut Rng) -> f64 {
+    let bits = match rng.below(10) {
+        0..=5 => loop {
+            let bits = rng.next();
+            if (bits >> 52) & 0x7ff != 0x7ff {
+                break bits;
+            }
+        },
+        6 => (rng.next() & ((1 << 52) - 1)) | (rng.below(2) << 63),
+        7 => (f64::MAX.to_bits() - rng.below(1 << 20)) | (rng.below(2) << 63),
+        8 => {
+            let text = format!("{}e{}", rng.within(-99999, 99999), rng.within(-30, 30));
+            text.parse::<f64>().unwrap().to_bits()
+        }
+        _ => (2f64.powi(rng.within(-1022, 1023)).to_bits() + rng.below(3)).saturating_sub(1),
+    };
+    f64::from_bits(bits)
+}
+
+/// Writes `count` doubles with `%.17g` and `%.16e` and reads each text with `%g`, in the
+/// mode `mode` of `MODES`; one in sixteen also with `%.1100f`. Returns the number of texts
+/// and how many of them are not read back as the double that was written, bit for bit.
+fn write_and_read(
+    what: &str,
+    mode: usize,
+    count: usize,
+    seed: u64,
+    wrong: &mut Vec<String>,
+) -> Result<(usize, usize)> {
+    let decls = |names: &[&str]| -> String {
+        names
+            .iter()
+            .map(|name| {
+                format!(
+                    "    (* desc = \"t\" *) integer n{name};\n    (* desc = \"t\" *) real \
+                     r{name};\n    (* desc = \"t\" *) string s{name};\n"
+                )
+            })
+            .collect()
+    };
+    let text = module(
+        "lr_trip",
+        &(decls(&["a", "b"])
+            + "    analog begin\n        $swrite(sa, \"%.17g\", V(p, n));\n        na = \
+               $sscanf(sa, \"%g\", ra);\n        $swrite(sb, \"%.16e\", V(p, n));\n        nb = \
+               $sscanf(sb, \"%g\", rb);\n        I(p, n) <+ 1e-3 * V(p, n);\n    end\n"),
+    ) + &module(
+        "lr_long",
+        &(decls(&["c"])
+            + "    analog begin\n        $swrite(sc, \"%.1100f\", V(p, n));\n        nc = \
+               $sscanf(sc, \"%g\", rc);\n        I(p, n) <+ 1e-3 * V(p, n);\n    end\n"),
+    );
+    let flag = MODES[mode].0;
+    let (libs, _) = load("locale_round_trip", &text, mode)?;
+    let mut trip = Device::new(find(libs, "lr_trip")?, "xs", &no_params)?;
+    let mut long = Device::new(find(libs, "lr_long")?, "xs", &no_params)?;
+    let mut rng = Rng(seed);
+    let (mut texts, mut differ) = (0, 0);
+    for at in 0..count {
+        let val = match FIRST_DOUBLES.get(at) {
+            Some(first) => *first,
+            None => finite(&mut rng),
+        };
+        trip.eval("xs", PLAIN, val);
+        let mut found = vec![
+            ("%.17g", trip.int("na"), trip.real("ra"), trip.text("sa")),
+            ("%.16e", trip.int("nb"), trip.real("rb"), trip.text("sb")),
+        ];
+        if at % 16 == 0 {
+            long.eval("xs", PLAIN, val);
+            found.push(("%.1100f", long.int("nc"), long.real("rc"), long.text("sc")));
+        }
+        for (fmt, assigned, read, text) in found {
+            texts += 1;
+            if assigned != 1 || read.to_bits() != val.to_bits() {
+                differ += 1;
+                if wrong.len() < 40 {
+                    let shown: String = text.chars().take(60).collect();
+                    wrong.push(format!(
+                        "lr_trip{flag}, {what}: {val:e} ({:#018x}) written with {fmt} as \
+                         {shown:?} is read as {read:e} ({:#018x}), $sscanf is {assigned}",
+                        val.to_bits(),
+                        read.to_bits()
+                    ));
+                }
+            }
+        }
+    }
+    Ok((texts, differ))
+}
+
+/// The doubles of [`round_trip`] under each locale: `counts` in each mode
+fn round_trips(test: &'static str, counts: [usize; 4], seed: u64) -> Result<()> {
+    let start = Instant::now();
+    let (mut wrong, mut count, mut texts, mut differ) = (Vec::new(), 0, 0, 0);
+    under_locales(test, &LOCALES[..2], &mut |number, name| {
+        let before = (texts, differ);
+        for (mode, doubles) in counts.into_iter().enumerate() {
+            let seed = seed + (4 * number + mode) as u64;
+            let (written, unread) = write_and_read(name, mode, doubles, seed, &mut wrong)?;
+            count += doubles;
+            texts += written;
+            differ += unread;
+        }
+        eprintln!(
+            "{test}: under {name}: {} of {} texts are not read back as the double that was \
+             written",
+            differ - before.1,
+            texts - before.0
+        );
+        Ok(())
+    })?;
+    eprintln!(
+        "{test}: {count} doubles, each written with %.17g and %.16e and one in sixteen with \
+         %.1100f ({texts} texts), and read with %g: {differ} texts are not read back bit for \
+         bit, {:.1} s",
+        start.elapsed().as_secs_f64()
+    );
+    report(&wrong, texts);
+    Ok(())
+}
+
+/// A real that `$swrite` wrote is the same real when `$sscanf` reads it: `%.17g` and
+/// `%.16e` of 20000 doubles (random bits, subnormal numbers, the largest, zero with either
+/// sign), and `%.1100f` of one in sixteen, read with `%g`, bit for bit; under the C locale
+/// and under a locale with a decimal comma, where the C library would write a comma that
+/// `$sscanf` does not read.
+pub fn round_trip() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+    round_trips("locale_round_trip", [8000, 4000, 4000, 4000], 0x0dd_ba11)
+}
+
+/// [`round_trip`] with 200000 other doubles under each locale (with `RUN_SLOW_TESTS`). Not
+/// more: a library keeps every text that it made.
+pub fn round_trip_slow() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) || stdx::skip_slow_tests() {
+        return Ok(());
+    }
+    round_trips("locale_round_trip_slow", [200_000, 0, 0, 0], 0x5_10e_ba11)
+}
+
+/// The message of a look-up beyond an end with `E` shows its numbers with a point under
+/// every locale, and with the digits that it has under the C locale: the input and the
+/// two ends, with the fewest digits that are the number again.
+pub fn table_message() -> Result<()> {
+    if stdx::IS_CI && cfg!(windows) {
+        return Ok(());
+    }
+
+    const TEST: &str = "locale_table_message";
+    let table = |samples: &str| {
+        format!(
+            "    (* desc = \"t\" *) real y;\n    analog begin\n        y = $table_model(V(p, n), \
+             {samples}, \"1E\");\n        I(p, n) <+ 1e-3 * y;\n    end\n"
+        )
+    };
+    let text = module("lm_ends", &table("'{-2.0, 0.1, 4.0}, '{1.0, 2.0, 3.0}"))
+        + &module("lm_sum", &table("'{0.1 + 0.2, 1.0}, '{1.0, 2.0}"))
+        + &module("lm_points", &table("'{-1.5, 0.0, 3.25}, '{1.0, 2.0, 3.0}"));
+    // the module, the input, and what the message says
+    let cases: [(&str, f64, &str); 11] = [
+        ("lm_ends", 4.5, "input 1 is 4.5, beyond the samples -2 to 4 at"),
+        ("lm_ends", 4.00001, "input 1 is 4.00001, beyond the samples -2 to 4 at"),
+        ("lm_ends", 4.000000001, "input 1 is 4.000000001, beyond the samples -2 to 4 at"),
+        (
+            "lm_ends",
+            4.000000000000001,
+            "input 1 is 4.000000000000001, beyond the samples -2 to 4 at",
+        ),
+        (
+            "lm_ends",
+            -2.0000000000000004,
+            "input 1 is -2.0000000000000004, beyond the samples -2 to 4 at",
+        ),
+        ("lm_ends", -1e30, "input 1 is -1e+30, beyond the samples -2 to 4 at"),
+        ("lm_ends", f64::INFINITY, "input 1 is inf, beyond the samples -2 to 4 at"),
+        ("lm_ends", f64::NEG_INFINITY, "input 1 is -inf, beyond the samples -2 to 4 at"),
+        ("lm_sum", 0.3, "input 1 is 0.3, beyond the samples 0.30000000000000004 to 1 at"),
+        ("lm_points", 3.2500001, "input 1 is 3.2500001, beyond the samples -1.5 to 3.25 at"),
+        ("lm_points", -1.75, "input 1 is -1.75, beyond the samples -1.5 to 3.25 at"),
+    ];
+    let mut loaded = Vec::new();
+    for (mode, (flag, ..)) in MODES.into_iter().enumerate() {
+        loaded.push((flag, load(TEST, &text, mode)?.0));
+    }
+    let (mut wrong, mut count) = (Vec::new(), 0);
+    under_locales(TEST, &LOCALES, &mut |_, name| {
+        let before = wrong.len();
+        for &(flag, libs) in &loaded {
+            for (module, input, hand) in cases {
+                let mut dev = Device::new(find(libs, module)?, "xs", &no_params)?;
+                record_log();
+                let ret = dev.eval("xs", PLAIN, input);
+                let said: Vec<String> = take_log().into_iter().map(|msg| msg.msg).collect();
+                let fatal = ret == EvalRetFlags::EVAL_RET_FLAG_FATAL;
+                if !(fatal && said.len() == 1 && said[0].contains(hand)) {
+                    wrong.push(format!(
+                        "{module}{flag}, {name}, {input:e}: returned {ret:?}\n   found \
+                         {said:?}\n by hand {hand:?} in a fatal error"
+                    ));
+                }
+                count += 1;
+            }
         }
         eprintln!("{TEST}: under {name}: {} checks differ", wrong.len() - before);
         Ok(())

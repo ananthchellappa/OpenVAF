@@ -62,6 +62,7 @@ mod percent_m;
 mod port_flow;
 mod random;
 mod react_ref;
+mod real_fmt;
 mod repeat;
 mod root_name;
 mod signal_flow;
@@ -3281,6 +3282,15 @@ harness! {
         Test::new("sscanf_supply", &sscanf::supply),
         Test::new("locale_table_read", &locale::table_read),
         Test::new("locale_table_forms", &locale::table_forms),
+        Test::new("locale_display", &locale::display),
+        Test::new("locale_round_trip", &locale::round_trip),
+        Test::new("locale_round_trip_slow", &locale::round_trip_slow),
+        Test::new("locale_table_message", &locale::table_message),
+        Test::new("fmt_edges", &real_fmt::edges),
+        Test::new("fmt_differential", &real_fmt::differential),
+        Test::new("fmt_differential_slow", &real_fmt::differential_slow),
+        Test::new("fmt_threads", &real_fmt::threads),
+        Test::new("fmt_unread", &real_fmt::unread),
         Test::new("siminit_default", &siminit::default),
         Test::new("siminit_setup_value", &siminit::setup_value),
         Test::new("siminit_event_kept", &siminit::event_kept),
