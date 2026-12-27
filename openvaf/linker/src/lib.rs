@@ -23,10 +23,14 @@ fn get_llvm_prefix() -> Option<String> {
         .ok()
 }
 
+/// Links the object files that `add_objects` names to `out_filename`. What a linker
+/// that ends with an error has written goes to `linker_output`, in front of the error of
+/// the link. Where it cannot be written there, the link has failed all the same.
 pub fn link(
     path: Option<Utf8PathBuf>,
     target: &Target,
     out_filename: &Utf8Path,
+    linker_output: &mut dyn Write,
     add_objects: impl FnOnce(&mut dyn Linker),
 ) -> Result<()> {
     let mut linker = linker_with_args(path, target, out_filename, add_objects);
@@ -46,7 +50,7 @@ pub fn link(
             let mut output = prog.stderr.clone();
             output.extend_from_slice(&prog.stdout);
             let escaped_output = escape_stdout_stderr_string(&output);
-            eprintln!("{}", escaped_output);
+            let _ = writeln!(linker_output, "{}", escaped_output);
             bail!("linking failed (see linker output for details)")
         }
         Ok(_) => Ok(()),

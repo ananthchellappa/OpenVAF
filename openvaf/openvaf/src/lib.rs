@@ -439,11 +439,22 @@ fn compile_(opts: &Opts) -> Result<CompilationTermination> {
     }
 
     // TODO configure linker
-    link(None, &opts.target, lib_file.as_ref(), |linker| {
+    // what a linker that fails has written is a message of the compiler: where it cannot
+    // be written it is dropped, and the link has failed all the same
+    let mut linker_output = QuietStderr::unbuffered();
+    let linked = link(None, &opts.target, lib_file.as_ref(), &mut linker_output, |linker| {
         for path in &paths {
             linker.add_object(path);
         }
-    })?;
+    });
+    // no library is made of the object files: they are removed, and the error is that of
+    // the link
+    if linked.is_err() {
+        for obj_file in &paths {
+            let _ = remove_file(obj_file);
+        }
+    }
+    linked?;
 
     for obj_file in paths {
         remove_file(obj_file).context("failed to delete intermediate compile artifact")?;

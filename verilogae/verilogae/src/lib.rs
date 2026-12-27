@@ -18,7 +18,7 @@ use std::sync::Once;
 use std::time::Instant;
 
 use anyhow::{anyhow, bail, Context, Result};
-use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Label, LabelStyle, Report};
+use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Label, LabelStyle, QuietStderr, Report};
 use basedb::VfsStorage;
 use camino::{Utf8Path, Utf8PathBuf};
 use hir_lower::CallTooDeep;
@@ -219,7 +219,7 @@ fn build_model(
     }
 
     // TODO configure linker
-    link(None, &target, dst, |linker| {
+    link(None, &target, dst, &mut QuietStderr::unbuffered(), |linker| {
         for obj in &object_files {
             linker.add_object(obj)
         }
