@@ -122,7 +122,10 @@ impl<'lt> Iterator for Postorder<'lt> {
 
 // Pascal's Postorder was wrong. Did not work for loops.
 // This one passses all tests, except for HiSIMHV (has loops that we are trying to fix).
-// TODO: rewrite this without using recursion
+//
+// The order is that of a walk that visits the successors of a block, the first one
+// first, before it gives the block itself, and that never visits a block twice. The
+// bytes of a library follow from this order.
 pub struct Postorder<'a> {
     cfg: &'a ControlFlowGraph,
     visited: BitSet<Block>,
@@ -143,15 +146,25 @@ impl<'a> Postorder<'a> {
         po
     }
 
-    fn dfs(&mut self, bb: Block) {
-        if !self.visited.insert(bb) {
-            return;
+    /// The walk from `root`. It does not call itself: a function can have a path of a
+    /// million blocks, and the stack of the walk is this list.
+    fn dfs(&mut self, root: Block) {
+        // the blocks of the path from `root` to the block that is visited, each with
+        // the successors that are not visited yet
+        let mut path = Vec::new();
+        if self.visited.insert(root) {
+            path.push((root, self.cfg.successors(root).iter()));
         }
-        for succ in self.cfg.successors(bb).iter() {
-            self.dfs(succ);
+        while let Some((bb, successors)) = path.last_mut() {
+            if let Some(succ) = successors.next() {
+                if self.visited.insert(succ) {
+                    path.push((succ, self.cfg.successors(succ).iter()));
+                }
+            } else {
+                self.result.push(*bb);
+                path.pop();
+            }
         }
-
-        self.result.push(bb);
     }
 }
 
@@ -241,3 +254,6 @@ impl ExactSizeIterator for ReversePostorder {
         self.idx
     }
 }
+
+#[cfg(test)]
+mod tests;
