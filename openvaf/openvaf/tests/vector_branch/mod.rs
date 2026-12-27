@@ -267,9 +267,22 @@ fn twins(
     src: &str,
     cases: &[(&str, Vec<Element>)],
 ) -> Result<Vec<Checked>> {
+    let mut twin_libs = |compact: bool| compile(&format!("{file}_ref"), twin_src, compact);
+    twins_of(file, &mut twin_libs, src, cases)
+}
+
+/// [`twins`] with the modules of the file of the twins from `twin_libs` (its argument is
+/// `compact`): a test that has compiled that file itself hands its modules over, and the
+/// file is not compiled once more.
+fn twins_of(
+    file: &str,
+    twin_libs: &mut dyn FnMut(bool) -> Result<&'static [OsdiDescriptor]>,
+    src: &str,
+    cases: &[(&str, Vec<Element>)],
+) -> Result<Vec<Checked>> {
     let mut checked = Vec::new();
     for compact in [false, true] {
-        let twin_libs = compile(&format!("{file}_ref"), twin_src, compact)?;
+        let twin_libs = twin_libs(compact)?;
         assert_eq!(twin_libs.len(), cases.len(), "compact={compact}");
         let mut expected = Vec::new();
         for (name, elements) in cases {
@@ -1102,7 +1115,9 @@ fn outcomes(file: &str, cases: &[&str], compiles: bool) -> Result<Vec<String>> {
                 .join(format!("openvaf_vector_branch_{file}_{k}_{compact}.va"));
             std::fs::write(&root_file, top_with(items))?;
             let accepted = std::panic::catch_unwind(|| {
-                refusal(&root_file, compact).is_none() && crate::compiles(&root_file, compact)
+                // compiled once: whether it is refused, and whether it compiles
+                let built = crate::outcome(&root_file, compact);
+                built.refusal().is_none() && built.compiles()
             });
             match accepted {
                 Ok(accepted) if accepted == compiles => (),
@@ -2379,11 +2394,18 @@ endmodule
         }
     };
     // the twin first, which has its branches written out
+    let mut twin_libs = Vec::new();
     for compact in [false, true] {
-        let twin = module(compile("parts_ref", TWIN, compact)?, "vb_part_ref");
+        let libs = compile("parts_ref", TWIN, compact)?;
+        let twin = module(libs, "vb_part_ref");
         check_part(&format!("vb_part_ref compact={compact}"), &Numbers::of(twin)?);
+        twin_libs.push((compact, libs));
     }
-    for (what, desc, numbers) in twins("parts", TWIN, SRC, &cases)? {
+    // the file of the twins is compiled above: its modules are those
+    let mut kept = |compact: bool| -> Result<&'static [OsdiDescriptor]> {
+        Ok(twin_libs.iter().find(|it| it.0 == compact).expect("compiled above").1)
+    };
+    for (what, desc, numbers) in twins_of("parts", &mut kept, SRC, &cases)? {
         // no unknown but the terminals
         assert_eq!(desc.num_terminals, desc.num_nodes, "{what}");
         if what.starts_with("vb_part ") {

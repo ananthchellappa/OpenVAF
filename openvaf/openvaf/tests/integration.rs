@@ -160,6 +160,55 @@ fn refusal(root_file: &Utf8Path, compact: bool) -> Option<String> {
         .map(|err| format!("{err:#}"))
 }
 
+/// What ONE compile of a file gave, for a helper that asks more than one thing of a row:
+/// [`refusal`], [`compiles`] and [`compile_and_load_modules`] each compile the file for
+/// themselves, so the three behind each other compile it three times. Each method here
+/// gives what the function of its name gives, from the one compile of [`outcome`].
+///
+/// It lives as long as the call of the helper that made it and is not kept anywhere: a
+/// test that compiles a file twice to hold the two libraries against each other still
+/// compiles it twice.
+struct Outcome {
+    input: Utf8PathBuf,
+    res: anyhow::Result<CompilationTermination>,
+}
+
+/// Compiles `root_file` once (`compact` disables `-s`)
+fn outcome(root_file: &Utf8Path, compact: bool) -> Outcome {
+    let opts = compile_opts(root_file, compact);
+    let res = openvaf::compile(&opts);
+    Outcome { input: opts.input, res }
+}
+
+impl Outcome {
+    /// What [`refusal`] gives
+    fn refusal(&self) -> Option<String> {
+        self.res
+            .as_ref()
+            .err()
+            .filter(|err| err.downcast_ref::<openvaf::InstantiationError>().is_some())
+            .map(|err| format!("{err:#}"))
+    }
+
+    /// What [`compiles`] gives; it ends the test with the error of a compile that ends
+    /// with one, as `compiles` does
+    fn compiles(&self) -> bool {
+        matches!(self.res.as_ref().unwrap(), CompilationTermination::Compiled { .. })
+    }
+
+    /// What [`compile_and_load_modules`] gives
+    fn modules(&self) -> &'static [OsdiDescriptor] {
+        match self.res.as_ref().unwrap() {
+            CompilationTermination::Compiled { lib_file } => unsafe {
+                load_osdi_lib(lib_file).unwrap()
+            },
+            CompilationTermination::FatalDiagnostic => {
+                panic!("openvaf: compilation of {} failed", self.input);
+            }
+        }
+    }
+}
+
 /// The library that [`compile_opts`] names for `root_file`
 fn lib_file_of(root_file: &Utf8Path, compact: bool) -> Utf8PathBuf {
     // A library stays loaded until the test process exits, and Windows does not let the linker
@@ -2643,6 +2692,9 @@ fn dead_code_test() -> Result<()> {
     let dir = Utf8PathBuf::try_from(std::env::temp_dir())?;
     let mut failures = Vec::new();
     for (k, (live, dead, left)) in CASES.iter().enumerate() {
+        // the file without the dead statement is the same in both orders: its facts are
+        // kept here, without `-s` and with it, and it is compiled once in each
+        let mut without_of: [Option<(Vec<u32>, [u32; 3])>; 2] = [None, None];
         // the dead statement after the live ones, and before them: its place in the lists
         // of the compiler differs
         for (order, body) in [format!("{live}\n        {dead}"), format!("{dead}\n        {live}")]
@@ -2687,7 +2739,11 @@ fn dead_code_test() -> Result<()> {
                     Ok((equations, [desc.instance_size, desc.module_flags, desc.num_states]))
                 };
                 let (with, rest) = facts(&format!("with_{order}"), body)?;
-                let (without, rest0) = facts("without", live)?;
+                let kept = &mut without_of[usize::from(compact)];
+                let (without, rest0) = match kept {
+                    Some(known) => known.clone(),
+                    None => kept.insert(facts("without", live)?).clone(),
+                };
                 let [size, flags, states] = rest;
                 let [size0, flags0, states0] = rest0;
                 let storage = size > size0;

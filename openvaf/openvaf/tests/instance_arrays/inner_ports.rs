@@ -2628,11 +2628,12 @@ pub fn paths_into_blocks() -> Result<()> {
         &twin,
         Some(476.0),
     ));
-    check("paths_into_blocks", &reviewed, &mut found)?;
+    let of_twins = check_and_keep("paths_into_blocks", &reviewed, &mut found)?;
     for (mode, (said, ..)) in MODES.iter().enumerate() {
-        for case in &reviewed {
+        for (k, case) in reviewed.iter().enumerate() {
             found.checks += 1;
-            let libs = compiled(&format!("paths_into_blocks_{}", case.name), &case.src(), mode)?;
+            // the modules of the case in this way, as they were compiled for its twin
+            let libs = of_twins[mode][k].clone();
             let top = libs.ok().and_then(|libs| find(libs, "top"));
             let residual = top.and_then(|top| seen(top, 0, &[]).residuals.first().copied());
             let got = residual.map(|(resistive, _)| resistive / (voltage(0, 0) - voltage(1, 0)));
@@ -2755,12 +2756,13 @@ fn assigned(
 /// The cases as [`check`] holds them, and the current into `a` of `top` for each volt from
 /// `a` to `b` where a case says it: nothing leads from `a` to a third node of `top`
 fn check_current(group: &str, cases: &[Case], found: &mut Found) -> Result<()> {
-    check(group, cases, found)?;
+    let of_twins = check_and_keep(group, cases, found)?;
     for (mode, (said, ..)) in MODES.iter().enumerate() {
-        for case in cases {
+        for (k, case) in cases.iter().enumerate() {
             let Some(g) = case.g else { continue };
             found.checks += 1;
-            let libs = compiled(&format!("{group}_{}", case.name), &case.src(), mode)?;
+            // the modules of the case in this way, as they were compiled for its twin
+            let libs = of_twins[mode][k].clone();
             let top = libs.ok().and_then(|libs| find(libs, "top"));
             let residual = top.and_then(|top| seen(top, 0, &[]).residuals.first().copied());
             let got = residual.map(|(resistive, _)| resistive / (voltage(0, 0) - voltage(1, 0)));
@@ -3827,11 +3829,12 @@ impl BusRows {
 
     /// The cases as [`check`] holds them, and the entries by hand in the three ways
     fn check(&self, group: &str, found: &mut Found) -> Result<()> {
-        check(group, &self.cases, found)?;
+        let of_twins = check_and_keep(group, &self.cases, found)?;
         for (mode, (said, ..)) in MODES.iter().enumerate() {
-            for (case, by_hand) in self.cases.iter().zip(&self.by_hand) {
+            for (k, (case, by_hand)) in self.cases.iter().zip(&self.by_hand).enumerate() {
                 found.checks += 1;
-                let libs = compiled(&format!("{group}_{}", case.name), &case.src(), mode)?;
+                // the modules of the case in this way, as they were compiled for its twin
+                let libs = of_twins[mode][k].clone();
                 // what does not compile is said where it is held against its twin
                 let Some(top) = libs.ok().and_then(|libs| find(libs, "top")) else { continue };
                 let seen = seen(top, 0, &[]);

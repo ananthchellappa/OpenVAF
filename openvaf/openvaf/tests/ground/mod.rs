@@ -639,6 +639,9 @@ pub fn ties() -> Result<()> {
 
     let mut wrong = Vec::new();
     for compact in [true, false] {
+        // Three files have a row for each value of sw. The files that are compiled in this
+        // mode, by name and text, and their modules: a file is compiled for its first row.
+        let mut compiled: Vec<(&str, String, &'static [crate::load::OsdiDescriptor])> = Vec::new();
         for (name, ties, sw, grounded, groups) in &cases {
             let what = format!("compact={compact}, {name}, sw={sw}");
             let mut body: Vec<String> = ties
@@ -659,8 +662,16 @@ pub fn ties() -> Result<()> {
             );
             let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
                 .join(format!("openvaf_ground_ties_{compact}_{name}.va"));
-            std::fs::write(&root_file, source)?;
-            let libs = compile_and_load_modules(&root_file, compact);
+            let known = compiled.iter().find(|(known, text, _)| known == name && *text == source);
+            let libs = match known {
+                Some(&(_, _, libs)) => libs,
+                None => {
+                    std::fs::write(&root_file, &source)?;
+                    let libs = compile_and_load_modules(&root_file, compact);
+                    compiled.push((*name, source, libs));
+                    libs
+                }
+            };
             let desc = libs
                 .iter()
                 .find(|desc| unsafe { osdi_str(desc.name) } == "top")

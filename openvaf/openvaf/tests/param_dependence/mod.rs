@@ -1431,21 +1431,37 @@ const CONST_REFUSED_PLACES: [(&str, &str); 12] = [
 /// as it refuses any source that is not Verilog-A: it compiles it, it ends with an error
 /// that is no diagnostic, or it panics (the message).
 fn not_refused(root_file: &camino::Utf8Path, compact: bool) -> Option<String> {
+    not_refused_with_library(root_file, compact).0
+}
+
+/// [`not_refused`], and the library where the compiler has written one: a test that goes
+/// on with the modules loads them from it, and the source is not compiled a second time
+fn not_refused_with_library(
+    root_file: &camino::Utf8Path,
+    compact: bool,
+) -> (Option<String>, Option<Utf8PathBuf>) {
     let opts = crate::compile_opts(root_file, compact);
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| openvaf::compile(&opts)));
     match res {
-        Ok(Ok(openvaf::CompilationTermination::FatalDiagnostic)) => None,
-        Ok(Ok(openvaf::CompilationTermination::Compiled { .. })) => Some("compiled".to_owned()),
-        Ok(Err(err)) => Some(format!("error: {err:#}")),
+        Ok(Ok(openvaf::CompilationTermination::FatalDiagnostic)) => (None, None),
+        Ok(Ok(openvaf::CompilationTermination::Compiled { lib_file })) => {
+            (Some("compiled".to_owned()), Some(lib_file))
+        }
+        Ok(Err(err)) => (Some(format!("error: {err:#}")), None),
         Err(panic) => {
             let msg = panic
                 .downcast_ref::<String>()
                 .map(String::as_str)
                 .or_else(|| panic.downcast_ref::<&str>().copied())
                 .unwrap_or("no message");
-            Some(format!("panic: {msg}"))
+            (Some(format!("panic: {msg}")), None)
         }
     }
+}
+
+/// The modules of the library `lib_file` that a compile has written, loaded
+fn modules_of(lib_file: &camino::Utf8Path) -> &'static [OsdiDescriptor] {
+    unsafe { crate::load::load_osdi_lib(lib_file).unwrap() }
 }
 
 /// A parameter whose default value or range, and a local parameter whose value, reads
@@ -6420,9 +6436,9 @@ pub fn const_function_init() -> Result<()> {
             std::fs::write(&root_file, src)?;
             let what =
                 format!("compact={compact}: an array parameter as a whole, called by {caller}");
-            let outcome = not_refused(&root_file, compact);
+            let (outcome, lib_file) = not_refused_with_library(&root_file, compact);
             assert_eq!(outcome.as_deref(), Some("compiled"), "{what}");
-            let desc = module(compile_and_load_modules(&root_file, compact), "m");
+            let desc = module(modules_of(&lib_file.expect("compiled")), "m");
             let (model, set_up) = model_set_up(desc, &[]);
             assert_eq!((set_up.flags, set_up.out_of_range), (0, 0), "{what}");
             assert_eq!(model.real_param(desc.param_id("p")), kept, "{what}: p");
@@ -6845,13 +6861,13 @@ pub fn const_function_given() -> Result<()> {
             let src = netlist_module(name, GIVEN_FUNCTIONS, decls, stmts, 2);
             std::fs::write(&root_file, format!("`include \"disciplines.vams\"\n{src}"))?;
             count += 1;
-            let outcome = not_refused(&root_file, compact);
+            let (outcome, lib_file) = not_refused_with_library(&root_file, compact);
             if outcome.as_deref() != Some("compiled") {
                 let outcome = outcome.unwrap_or_else(|| "refused with diagnostics".to_owned());
                 wrong.push(format!("{name}{mode}: not compiled: {outcome}"));
                 continue;
             }
-            let desc = module(compile_and_load_modules(&root_file, compact), name);
+            let desc = module(modules_of(&lib_file.expect("compiled")), name);
             for net in nets {
                 let what = format!("{name}{mode} model {:?}", net.model);
                 let Some((checks, found)) = within(SET_UP_LIMIT, move || netlist_wrong(desc, net))

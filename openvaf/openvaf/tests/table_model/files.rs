@@ -732,8 +732,13 @@ pub fn bad_files() -> Result<()> {
     ];
     let decls = "parameter string f = \"\";";
     for compact in [true, false] {
+        // the module of the first call (`one`), for what follows the loop
+        let mut of_one = None;
         for (k, call) in [one, second, two].into_iter().enumerate() {
             let desc = compile("file_bad", k, compact, &src(decls, call)).expect("compiles");
+            if k == 0 {
+                of_one = Some(desc);
+            }
             for &(of, name, text, ref parts) in &cases {
                 if of != call {
                     continue;
@@ -774,7 +779,7 @@ pub fn bad_files() -> Result<()> {
 
         // A file that is no table and then is one: the instance that read it stays
         // without a table, one that starts later has it.
-        let desc = compile("file_bad", 0, compact, &src(decls, one)).expect("compiles");
+        let desc = of_one.expect("compiles");
         let file = write_file("bad", &format!("mended_{compact}"), "0 1\n1 x\n2 4\n");
         let model = desc.new_model();
         model.set_str_param(desc.param_id("f"), c_name(&file));

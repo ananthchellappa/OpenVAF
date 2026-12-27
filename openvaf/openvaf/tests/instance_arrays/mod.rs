@@ -593,10 +593,13 @@ fn compiled(
     })
 }
 
-/// What is wrong with `case` in the way `mode` of [`MODES`]: `None` if `top` is `twin`
-fn difference(group: &str, case: &Case, mode: usize) -> Result<Option<String>> {
-    let libs = match compiled(&format!("{group}_{}", case.name), &case.src(), mode)? {
-        Ok(libs) => libs,
+/// What [`compiled`] gave for a file: its modules, or what the compiler says
+type Modules = std::result::Result<&'static [OsdiDescriptor], String>;
+
+/// What is wrong with `case`, whose file [`compiled`] to `built`: `None` if `top` is `twin`
+fn difference(case: &Case, built: &Modules) -> Result<Option<String>> {
+    let libs = match built {
+        Ok(libs) => *libs,
         Err(said) => return Ok(Some(said.lines().next().unwrap_or_default().to_owned())),
     };
     let (Some(top), Some(twin)) = (find(libs, "top"), find(libs, "twin")) else {
@@ -658,15 +661,27 @@ impl Found {
 /// Compiles the cases of the test `group` in the three ways and says which of them are not
 /// as their twins
 fn check(group: &str, cases: &[Case], found: &mut Found) -> Result<()> {
+    check_and_keep(group, cases, found).map(|_| ())
+}
+
+/// [`check`], and what the compile of each case gave in each way (`[mode][case]`), for the
+/// further checks of a test on the same cases: a case is compiled once in a way. What comes
+/// back lives as long as the test's call that asked for it.
+fn check_and_keep(group: &str, cases: &[Case], found: &mut Found) -> Result<Vec<Vec<Modules>>> {
+    let mut kept = Vec::new();
     for (mode, (said, ..)) in MODES.iter().enumerate() {
+        let mut of_mode = Vec::new();
         for case in cases {
             found.checks += 1;
-            if let Some(what) = difference(group, case, mode)? {
+            let built = compiled(&format!("{group}_{}", case.name), &case.src(), mode)?;
+            if let Some(what) = difference(case, &built)? {
                 found.wrong.push(format!("{}{said}: not as its twin: {what}", case.name));
             }
+            of_mode.push(built);
         }
+        kept.push(of_mode);
     }
-    Ok(())
+    Ok(kept)
 }
 
 /// How the compiler refuses a file

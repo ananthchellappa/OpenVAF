@@ -195,9 +195,9 @@ pub fn several_inputs() -> Result<()> {
         case(&[IN_B, IN_A], &plane, Some("2,1")),
         case(&[IN_B, IN_A], &plane, Some("3,2")),
     ];
-    check("quadratic_plane", &cases, &two_input_points())?;
+    let modules = check_and_keep("quadratic_plane", &cases, &two_input_points())?;
     for (k, case) in cases.iter().enumerate() {
-        let desc = compile("quadratic_plane", k, true, &src("", &case.stmts)).unwrap();
+        let desc = modules[&(true, k)];
         for v in two_input_points() {
             let at = evaluate(desc, v)?;
             let plane = 0.5 * v[A] + v[B];
@@ -432,8 +432,8 @@ pub fn sizes() -> Result<()> {
         .collect();
     let cases = [case(&[IN_A], &rows, Some("2")), case(&[IN_A], &rows, Some("2CL"))];
     let at = [-6.0, -5.0, -4.99, -1.2345, 0.0, 0.0025, 3.3333, 4.999, 5.0, 7.5];
-    check("quadratic_many", &cases, &along_a(&at))?;
-    let desc = compile("quadratic_many", 0, true, &src("", &cases[0].stmts)).unwrap();
+    let modules = check_and_keep("quadratic_many", &cases, &along_a(&at))?;
+    let desc = modules[&(true, 0)];
     for a in [-4.0, -1.2345, 0.0025, 3.3333] {
         let got = evaluate(desc, [a, 0.0, 0.0])?;
         let slope = 0.9 * (0.9 * a).cos() + 0.2;

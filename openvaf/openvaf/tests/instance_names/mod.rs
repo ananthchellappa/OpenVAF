@@ -30,7 +30,7 @@ use mini_harness::Result;
 
 use crate::load::{osdi_str, EvalFlags, OsdiDescriptor, ParameterFlags};
 use crate::networks::Rng;
-use crate::{compile_and_load_modules, refusal};
+use crate::{compile_and_load_modules, outcome, refusal};
 
 /// `leaf` is 6.5 * g between its ports: 3 * g of the variable of `blk`, 2 * g of the
 /// variable of the same name of `inner`, and half of the first once more by its path
@@ -230,13 +230,15 @@ fn difference(k: usize, items: &str, branches: &[Branch], compact: bool) -> Resu
     let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
         .join(format!("openvaf_instance_names_{compact}_{k}.va"));
     std::fs::write(&root_file, src(items))?;
-    if let Some(said) = refusal(&root_file, compact) {
+    // compiled once: whether it is refused, whether it compiles, and its modules
+    let built = outcome(&root_file, compact);
+    if let Some(said) = built.refusal() {
         return Ok(Some(format!("refused: {}", said.lines().next().unwrap_or_default())));
     }
-    if !crate::compiles(&root_file, compact) {
+    if !built.compiles() {
         return Ok(Some("does not compile".to_owned()));
     }
-    let libs = compile_and_load_modules(&root_file, compact);
+    let libs = built.modules();
     let desc = module(libs, "top");
 
     let branches: Vec<Branch> = branches.iter().copied().chain([(1e-6, "a", "b")]).collect();
@@ -703,7 +705,9 @@ fn generated_difference(seed: u64, high: usize, compact: bool) -> Result<(bool, 
         (top_names, top_branches) = (names, branches);
     }
 
-    let said = refusal(&root_file, compact);
+    // compiled once: whether it is refused, whether it compiles, and its modules
+    let built = outcome(&root_file, compact);
+    let said = built.refusal();
     if !twice.is_empty() {
         let Some(said) = said else {
             return Ok((true, Some(format!("not refused, and two items have the name {twice:?}"))));
@@ -722,11 +726,11 @@ fn generated_difference(seed: u64, high: usize, compact: bool) -> Result<(bool, 
     if let Some(said) = said {
         return Ok((false, Some(format!("no two items have one name: {said}"))));
     }
-    if !crate::compiles(&root_file, compact) {
+    if !built.compiles() {
         return Ok((false, Some("does not compile".to_owned())));
     }
 
-    let libs = compile_and_load_modules(&root_file, compact);
+    let libs = built.modules();
     let desc = module(libs, &format!("m{}", all.len() - 1));
     // the nodes are the ports and the inner nets
     let is_net = |name: &&String| top_branches.iter().any(|(_, hi, lo)| hi == *name || lo == *name);

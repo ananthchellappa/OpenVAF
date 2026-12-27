@@ -627,7 +627,23 @@ fn compare(what: &str, at: &Outcome, exp: std::result::Result<D, String>, tol: T
 /// Compiles the module of each case, with `-s` and without, and compares for every set of
 /// potentials; the differences come back, one line each.
 fn differences(test: &str, cases: &[Case], points: &[[f64; 3]], tol: Tol) -> Result<Vec<String>> {
+    Ok(differences_and_modules(test, cases, points, tol)?.0)
+}
+
+/// The modules that [`differences`] compiled, by `compact` and the number of the case; a
+/// case that does not compile has none
+type Modules = std::collections::BTreeMap<(bool, usize), &'static OsdiDescriptor>;
+
+/// [`differences`], and the module of each case, for the further checks of a test on the
+/// same rows: a row is compiled once in a mode
+fn differences_and_modules(
+    test: &str,
+    cases: &[Case],
+    points: &[[f64; 3]],
+    tol: Tol,
+) -> Result<(Vec<String>, Modules)> {
     let mut differences: Vec<String> = Vec::new();
+    let mut modules = Modules::new();
     for compact in [true, false] {
         for (k, case) in cases.iter().enumerate() {
             let stmts = &case.stmts;
@@ -635,6 +651,7 @@ fn differences(test: &str, cases: &[Case], points: &[[f64; 3]], tol: Tol) -> Res
                 differences.push(format!("compact={compact} {stmts}: does not compile"));
                 continue;
             };
+            modules.insert((compact, k), desc);
             for &v in points {
                 let what = format!("compact={compact} {stmts} at {v:?}");
                 let at = evaluate(desc, v)?;
@@ -643,18 +660,23 @@ fn differences(test: &str, cases: &[Case], points: &[[f64; 3]], tol: Tol) -> Res
             }
         }
     }
-    Ok(differences)
+    Ok((differences, modules))
 }
 
 fn check(test: &str, cases: &[Case], points: &[[f64; 3]]) -> Result<()> {
-    let differences = differences(test, cases, points, TOL)?;
+    check_and_keep(test, cases, points).map(|_| ())
+}
+
+/// [`check`], and the modules that it compiled ([`differences_and_modules`])
+fn check_and_keep(test: &str, cases: &[Case], points: &[[f64; 3]]) -> Result<Modules> {
+    let (differences, modules) = differences_and_modules(test, cases, points, TOL)?;
     assert!(
         differences.is_empty(),
         "{} differences:\n{}",
         differences.len(),
         differences.join("\n")
     );
-    Ok(())
+    Ok(modules)
 }
 
 /// The potentials `(a, 0.5, -0.25)` for each `a`
@@ -821,11 +843,11 @@ pub fn two_inputs() -> Result<()> {
         case(&[IN_B, IN_A], &plane, Some("1L,1L")),
         case(&[IN_B, IN_A], &plane, Some("3,3")),
     ];
-    check("two_inputs_plane", &cases, &two_input_points())?;
+    let modules = check_and_keep("two_inputs_plane", &cases, &two_input_points())?;
     // "f(x,y)=0.5x + y": a plane is what linear interpolation and a natural spline give
     // back, also beyond the samples
     for (k, case) in cases.iter().enumerate() {
-        let desc = compile("two_inputs_plane", k, true, &src("", &case.stmts)).unwrap();
+        let desc = modules[&(true, k)];
         for v in two_input_points() {
             let at = evaluate(desc, v)?;
             let plane = 0.5 * v[A] + v[B];
@@ -1891,10 +1913,10 @@ pub fn sizes() -> Result<()> {
     // of this file are computed twice
     let at = [-4.0, -3.0, -2.9976, -1.23456, 0.0011, 0.0026, 1.0003, 3.14159, 6.9912, 8.5];
     let tol = Tol { floors: (1.0, 1.0), ..TOL };
-    let found = differences("sizes_large", &cases, &along_a(&at), tol)?;
+    let (found, modules) = differences_and_modules("sizes_large", &cases, &along_a(&at), tol)?;
     assert!(found.is_empty(), "{}", found.join("\n"));
     // and the spline is the sine within what 2000 samples give
-    let desc = compile("sizes_large", 1, true, &src(&decls, &cases[1].stmts)).unwrap();
+    let desc = modules[&(true, 1)];
     for a in [-2.5, -1.0, 0.1234, 2.0, 6.5] {
         let at = evaluate(desc, [a, 0.0, 0.0])?;
         assert!(

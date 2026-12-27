@@ -240,9 +240,26 @@ fn hand_values(
 /// The modules of `text` against those of its twin and against `rows`, in the three
 /// modes: what is not as expected goes to `wrong`. Returns the number of checks.
 fn check(name: &str, text: &str, rows: &[Row], wrong: &mut Vec<String>) -> Result<usize> {
+    Ok(check_and_keep(name, text, rows, wrong)?.0)
+}
+
+/// What [`compiled`] gave for a file: its modules, or why there are none
+type Modules = std::result::Result<&'static [OsdiDescriptor], String>;
+
+/// [`check`], and what the compile of the file gave in each mode, for the further checks
+/// of a test on the same file: `None` in a mode in which `check` did not come to compile
+/// it, because its twin is refused
+fn check_and_keep(
+    name: &str,
+    text: &str,
+    rows: &[Row],
+    wrong: &mut Vec<String>,
+) -> Result<(usize, Vec<Option<Modules>>)> {
     let (text, twin) = texts(text);
     let mut count = 0;
+    let mut kept = Vec::new();
     for (mode, (flag, ..)) in MODES.into_iter().enumerate() {
+        kept.push(None);
         // the twin first: it has the hand values with any compiler
         count += 1;
         let twins = match compiled(&format!("{name}_twin"), &twin, mode)? {
@@ -255,7 +272,9 @@ fn check(name: &str, text: &str, rows: &[Row], wrong: &mut Vec<String>) -> Resul
         count += hand_values(twins, &format!("the twin of {name}{flag}"), rows, wrong)?;
 
         count += 1;
-        let libs = match compiled(name, &text, mode)? {
+        let built = compiled(name, &text, mode)?;
+        kept[mode] = Some(built.clone());
+        let libs = match built {
             Ok(libs) => libs,
             Err(why) => {
                 wrong.push(format!("{name}{flag}: the file {why}"));
@@ -289,7 +308,7 @@ fn check(name: &str, text: &str, rows: &[Row], wrong: &mut Vec<String>) -> Resul
             }
         }
     }
-    Ok(count)
+    Ok((count, kept))
 }
 
 fn report(wrong: &[String], count: usize) {
@@ -738,11 +757,17 @@ pub fn called_from() -> Result<()> {
         row("o_function", 7.0),
     ];
     let mut wrong = Vec::new();
-    let mut count = check("called_from", &text, &rows, &mut wrong)?;
+    let (mut count, kept) = check_and_keep("called_from", &text, &rows, &mut wrong)?;
     // the bound and the excluded value are 6, the value of the function
     let (text, _) = texts(&text);
     for (mode, (flag, ..)) in MODES.into_iter().enumerate() {
-        let Ok(libs) = compiled("called_from", &text, mode)? else { continue };
+        // the file as `check` compiled it in this mode; where `check` did not come to it,
+        // it is compiled here
+        let built = match kept[mode].clone() {
+            Some(built) => built,
+            None => compiled("called_from", &text, mode)?,
+        };
+        let Ok(libs) = built else { continue };
         for (module, value, refused) in [
             ("c_range", 6.5, true),
             ("c_range", 6.0, false),

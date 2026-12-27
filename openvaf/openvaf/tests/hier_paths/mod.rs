@@ -44,7 +44,7 @@ use mini_harness::Result;
 
 use crate::load::{osdi_str, EvalFlags, OsdiDescriptor};
 use crate::networks::Rng;
-use crate::{compile_and_load_modules, compiles, refusal};
+use crate::outcome;
 
 const MODULES: &str = r#"`include "disciplines.vams"
 module leaf(p, n);
@@ -436,13 +436,15 @@ fn difference(name: &str, src: &str, compact: bool) -> Result<Option<String>> {
     let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
         .join(format!("openvaf_hier_paths_{name}_{compact}.va"));
     std::fs::write(&root_file, src)?;
-    if let Some(said) = refusal(&root_file, compact) {
+    // compiled once: whether it is refused, whether it compiles, and its modules
+    let built = outcome(&root_file, compact);
+    if let Some(said) = built.refusal() {
         return Ok(Some(format!("refused: {}", said.lines().next().unwrap_or_default())));
     }
-    if !compiles(&root_file, compact) {
+    if !built.compiles() {
         return Ok(Some("does not compile".to_owned()));
     }
-    let libs = compile_and_load_modules(&root_file, compact);
+    let libs = built.modules();
     let found = seen(module(libs, "top"), 3)?;
     let expected = seen(module(libs, "twin"), 3)?;
     Ok(different(&found, &expected))
@@ -812,11 +814,12 @@ pub fn blocks() -> Result<()> {
             let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
                 .join(format!("openvaf_hier_paths_blocks_{k}_{compact}.va"));
             std::fs::write(&root_file, BLOCKS.replace("PATHS", paths).replace("INTO", &into))?;
-            if !compiles(&root_file, compact) {
+            let built = outcome(&root_file, compact);
+            if !built.compiles() {
                 wrong.push(format!("compact={compact} {paths}: does not compile"));
                 continue;
             }
-            let libs = compile_and_load_modules(&root_file, compact);
+            let libs = built.modules();
             let expected = [
                 ("deepm", "p", "n", value),
                 ("top", "a", "b", value + if parameters { value } else { 0.0 }),
@@ -892,7 +895,8 @@ pub fn refused() -> Result<()> {
                 .join(format!("openvaf_hier_paths_refused_{k}_{compact}.va"));
             std::fs::write(&root_file, src(items, ""))?;
             let accepted = std::panic::catch_unwind(|| {
-                refusal(&root_file, compact).is_none() && compiles(&root_file, compact)
+                let built = outcome(&root_file, compact);
+                built.refusal().is_none() && built.compiles()
             });
             match accepted {
                 Ok(false) => (),
@@ -969,7 +973,8 @@ pub fn refused_arrays() -> Result<()> {
                 .join(format!("openvaf_hier_paths_refused_arrays_{k}_{compact}.va"));
             std::fs::write(&root_file, array_src(items, ""))?;
             let accepted = std::panic::catch_unwind(|| {
-                refusal(&root_file, compact).is_none() && compiles(&root_file, compact)
+                let built = outcome(&root_file, compact);
+                built.refusal().is_none() && built.compiles()
             });
             match accepted {
                 Ok(false) => (),
@@ -1327,16 +1332,17 @@ fn generated_files(arrays: bool) -> Result<()> {
             if arrays { "arrays_" } else { "" }
         ));
         std::fs::write(&root_file, text(&all))?;
-        if let Some(said) = refusal(&root_file, compact) {
+        let built = outcome(&root_file, compact);
+        if let Some(said) = built.refusal() {
             wrong
                 .push(format!("seed {seed}: refused: {}", said.lines().next().unwrap_or_default()));
             continue;
         }
-        if !compiles(&root_file, compact) {
+        if !built.compiles() {
             wrong.push(format!("seed {seed}: does not compile"));
             continue;
         }
-        let libs = compile_and_load_modules(&root_file, compact);
+        let libs = built.modules();
         for k in 0..all.len() {
             modules += 1;
             paths += all[k].reads.len();
@@ -1416,8 +1422,9 @@ pub fn long_and_wide() -> Result<()> {
         let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
             .join(format!("openvaf_hier_paths_long_and_wide_{compact}.va"));
         std::fs::write(&root_file, &src)?;
-        assert_eq!(refusal(&root_file, compact), None);
-        let libs = compile_and_load_modules(&root_file, compact);
+        let built = outcome(&root_file, compact);
+        assert_eq!(built.refusal(), None);
+        let libs = built.modules();
 
         // `chain`: 2 S and 3 S in series, and 2 * V(mid, n) once more
         let desc = module(libs, "chain");
@@ -1504,8 +1511,9 @@ pub fn long_and_wide_arrays() -> Result<()> {
         let root_file = Utf8PathBuf::try_from(std::env::temp_dir())?
             .join(format!("openvaf_hier_paths_long_and_wide_arrays_{compact}.va"));
         std::fs::write(&root_file, &src)?;
-        assert_eq!(refusal(&root_file, compact), None);
-        let libs = compile_and_load_modules(&root_file, compact);
+        let built = outcome(&root_file, compact);
+        assert_eq!(built.refusal(), None);
+        let libs = built.modules();
 
         // `chain`: 2 S between p and the net `mid` of each of the 2^(depth + 1) modules at
         // the end, and 2 * V(mid, n) of the one that the path leads to
@@ -1779,7 +1787,8 @@ pub fn vector_branches() -> Result<()> {
                 .join(format!("openvaf_hier_paths_vector_branches_twin_{k}_{compact}.va"));
             let twin_alone = vector_module("twin", twin);
             std::fs::write(&alone, format!("`include \"disciplines.vams\"\n{twin_alone}"))?;
-            if refusal(&alone, compact).is_some() || !compiles(&alone, compact) {
+            let built = outcome(&alone, compact);
+            if built.refusal().is_some() || !built.compiles() {
                 wrong.push(format!("compact={compact} {twin:?}: the twin does not compile"));
                 continue;
             }
@@ -1837,7 +1846,8 @@ pub fn vector_branches_refused() -> Result<()> {
                 .join(format!("openvaf_hier_paths_vector_refused_{k}_{compact}.va"));
             std::fs::write(&root_file, vector_src(&format!("{x1}{items}"), ""))?;
             let accepted = std::panic::catch_unwind(|| {
-                refusal(&root_file, compact).is_none() && compiles(&root_file, compact)
+                let built = outcome(&root_file, compact);
+                built.refusal().is_none() && built.compiles()
             });
             match accepted {
                 Ok(false) => (),
