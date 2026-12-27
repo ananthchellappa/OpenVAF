@@ -23,6 +23,7 @@ llvm23 = ["openvaf/llvm23"]
 [dependencies]
 
 openvaf = { version = "0.1.2", path = "../openvaf", default-features = false }
+stdx = { version = "0.0.0", path = "../../lib/stdx" }
 
 clap = "4"
 directories-next = "2"
@@ -40,7 +41,6 @@ mimalloc = { version = "*", default-features = false}
 
 [dev-dependencies]
 xshell = "0.2.3"
-stdx = { version = "0.0.0", path = "../../lib/stdx" }
 mini_harness = { version = "0.0.1", path = "../../lib/mini_harness" }
 
 [[test]]

@@ -9,6 +9,9 @@ use mir::{Block, ControlFlowGraph, Function, Inst, InstructionData, Opcode};
 use mir_opt::{simplify_cfg, sparse_conditional_constant_propagation};
 pub use module_info::{collect_modules, ModuleInfo};
 use stdx::impl_debug_display;
+// `print!` and `println!` of stdx, not those of the standard library: a dump that cannot be
+// written is no panic
+use stdx::{print, println};
 
 use typed_index_collections::TiVec;
 

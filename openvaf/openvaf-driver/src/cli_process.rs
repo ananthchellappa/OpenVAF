@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{self, Write};
 use std::process::exit;
 
 use anyhow::{bail, Context, Result};
@@ -14,16 +14,17 @@ use crate::cli_def::{
     DUMPUNOPTIR, DUMPUNOPTMIR, HIDDENSTATE, IEEE1364, INCLUDE, INPUT, LINTS, OPT_LVL, OUTPUT,
     SUPPORTED_TARGETS, TARGET, TARGET_CPU, WARN,
 };
-use crate::{CompilationDestination, Opts};
+use crate::{status_with_stdout, CompilationDestination, Opts};
 
 pub fn matches_to_opts(matches: ArgMatches) -> Result<Opts> {
+    // a list that cannot be written is kept as a dump is, see `status_with_stdout`
     if matches.get_flag(LINTS) {
-        print_lints();
-        exit(0)
+        stdx::stdout::write_with(print_lints);
+        exit(status_with_stdout(0))
     }
     if matches.get_flag(SUPPORTED_TARGETS) {
-        print_targets();
-        exit(0)
+        stdx::stdout::write_with(print_targets);
+        exit(status_with_stdout(0))
     }
 
     let input: Utf8PathBuf = matches.get_one::<Utf8PathBuf>(INPUT).unwrap().clone();
@@ -128,47 +129,49 @@ pub fn matches_to_opts(matches: ArgMatches) -> Result<Opts> {
     })
 }
 
-fn print_lints() {
+fn print_lints() -> io::Result<()> {
     let mut stdout = termcolor::StandardStream::stdout(ColorChoice::Auto);
 
-    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Red))).unwrap();
-    writeln!(&mut stdout, "ERRORS:").unwrap();
-    stdout.set_color(&ColorSpec::new()).unwrap();
+    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Red)))?;
+    writeln!(&mut stdout, "ERRORS:")?;
+    stdout.set_color(&ColorSpec::new())?;
     for lint in builtin_lints::ALL {
         if lint.default_lvl == LintLevel::Deny {
-            writeln!(&mut stdout, "    {}", lint.name).unwrap();
+            writeln!(&mut stdout, "    {}", lint.name)?;
         }
     }
 
-    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Yellow))).unwrap();
-    writeln!(&mut stdout, "WARNINGS:").unwrap();
-    stdout.set_color(&ColorSpec::new()).unwrap();
+    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Yellow)))?;
+    writeln!(&mut stdout, "WARNINGS:")?;
+    stdout.set_color(&ColorSpec::new())?;
 
     for lint in builtin_lints::ALL {
         if lint.default_lvl == LintLevel::Warn {
-            writeln!(&mut stdout, "    {}", lint.name).unwrap();
+            writeln!(&mut stdout, "    {}", lint.name)?;
         }
     }
 
-    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Green))).unwrap();
-    writeln!(&mut stdout, "ALLOWED:").unwrap();
-    stdout.set_color(&ColorSpec::new()).unwrap();
+    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Green)))?;
+    writeln!(&mut stdout, "ALLOWED:")?;
+    stdout.set_color(&ColorSpec::new())?;
 
     for lint in builtin_lints::ALL {
         if lint.default_lvl == LintLevel::Allow {
-            writeln!(&mut stdout, "    {}", lint.name).unwrap();
+            writeln!(&mut stdout, "    {}", lint.name)?;
         }
     }
+    Ok(())
 }
 
-fn print_targets() {
+fn print_targets() -> io::Result<()> {
     let mut stdout = termcolor::StandardStream::stdout(ColorChoice::Auto);
 
-    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Yellow))).unwrap();
-    writeln!(&mut stdout, "TARGETS:").unwrap();
-    stdout.set_color(&ColorSpec::new()).unwrap();
+    stdout.set_color(ColorSpec::new().set_fg(Some(Color::Yellow)))?;
+    writeln!(&mut stdout, "TARGETS:")?;
+    stdout.set_color(&ColorSpec::new())?;
 
     for target in get_target_names() {
-        writeln!(&mut stdout, "    {}", target).unwrap();
+        writeln!(&mut stdout, "    {}", target)?;
     }
+    Ok(())
 }

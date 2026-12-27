@@ -1,12 +1,15 @@
 use std::cell::Cell;
 use std::fmt::Display;
-use std::io::Write;
+use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use codespan_reporting::diagnostic::Severity;
 use codespan_reporting::files::Files;
 pub use codespan_reporting::term::termcolor::{Ansi, Buffer, ColorChoice, NoColor};
-use codespan_reporting::term::termcolor::{BufferedStandardStream, WriteColor};
+use codespan_reporting::term::termcolor::{
+    BufferedStandardStream, ColorSpec, StandardStream, WriteColor,
+};
 use codespan_reporting::term::{
     emit_to_write_style, Chars, Config, DisplayStyle, Styles, StylesWriter,
 };
@@ -127,6 +130,69 @@ impl<'a> Files<'_> for FileSrc<'a> {
     }
 }
 
+/// Set by the first write to stderr that fails, see [`QuietStderr`]
+static STDERR_LOST: AtomicBool = AtomicBool::new(false);
+
+/// Stderr for the messages of the compiler. A message that cannot be written, because
+/// the reader of the pipe has left (`2>&1 | head -1`) or the device is full, is dropped,
+/// and nothing more is written to stderr, by this stream or by another one: what was
+/// written is the start of the messages. No write returns an error, so the compile goes
+/// on and ends with the status that it has earned.
+pub struct QuietStderr<W>(W);
+
+impl QuietStderr<StandardStream> {
+    /// Writes at once: for a line
+    pub fn unbuffered() -> Self {
+        QuietStderr(StandardStream::stderr(ColorChoice::Auto))
+    }
+}
+
+impl QuietStderr<BufferedStandardStream> {
+    /// Writes when it is flushed: a diagnostic as a whole
+    fn buffered() -> Self {
+        QuietStderr(BufferedStandardStream::stderr(ColorChoice::Auto))
+    }
+}
+
+impl<W> QuietStderr<W> {
+    /// Runs `write`, unless a write to stderr has failed before
+    fn write_with(&mut self, write: impl FnOnce(&mut W) -> io::Result<()>) -> io::Result<()> {
+        if !STDERR_LOST.load(Ordering::Relaxed) && write(&mut self.0).is_err() {
+            STDERR_LOST.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+impl<W: Write> Write for QuietStderr<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.write_with(|stderr| stderr.write_all(buf))?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.write_with(|stderr| stderr.flush())
+    }
+}
+
+impl<W: WriteColor> WriteColor for QuietStderr<W> {
+    fn supports_color(&self) -> bool {
+        self.0.supports_color()
+    }
+
+    fn set_color(&mut self, spec: &ColorSpec) -> io::Result<()> {
+        self.write_with(|stderr| stderr.set_color(spec))
+    }
+
+    fn reset(&mut self) -> io::Result<()> {
+        self.write_with(|stderr| stderr.reset())
+    }
+
+    fn is_synchronous(&self) -> bool {
+        self.0.is_synchronous()
+    }
+}
+
 pub struct ConsoleSink<'a> {
     warning_cnt: usize,
     error_cnt: usize,
@@ -142,9 +208,10 @@ pub struct ConsoleSink<'a> {
 
 impl<'a> ConsoleSink<'a> {
     /// The sink that prints to stderr. A diagnostic is written as a whole when it is
-    /// complete, not a character at a time.
+    /// complete, not a character at a time. One that cannot be written is dropped, see
+    /// [`QuietStderr`]; it is counted all the same.
     pub fn new(db: &'a dyn BaseDB) -> ConsoleSink<'a> {
-        ConsoleSink::new_with(db, Box::new(BufferedStandardStream::stderr(ColorChoice::Auto)))
+        ConsoleSink::new_with(db, Box::new(QuietStderr::buffered()))
     }
 
     pub fn buffer(db: &'a dyn BaseDB, buffer: &'a mut Buffer) -> ConsoleSink<'a> {

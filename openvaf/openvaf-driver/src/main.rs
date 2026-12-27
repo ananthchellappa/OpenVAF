@@ -1,4 +1,5 @@
-use std::io::Write;
+use std::fmt::Display;
+use std::io;
 use std::process::exit;
 use std::sync::Mutex;
 
@@ -7,8 +8,11 @@ use camino::Utf8PathBuf;
 use clap::ArgMatches;
 use cli_def::{main_command, INPUT};
 use mimalloc::MiMalloc;
-use openvaf::{compile, expand, CompilationDestination, CompilationTermination, Opts};
-use termcolor::{Color, ColorChoice, ColorSpec, StandardStream, WriteColor};
+use openvaf::{compile, expand, CompilationDestination, CompilationTermination, Opts, QuietStderr};
+// `println!` of stdx, not that of the standard library: a name that cannot be written is no
+// panic
+use stdx::println;
+use termcolor::{Color, ColorSpec, WriteColor};
 
 use crate::cli_def::{DUMP_JSON, PRINT_EXPANSION};
 use crate::cli_process::matches_to_opts;
@@ -32,32 +36,55 @@ pub fn main() {
         .filter_level(log::LevelFilter::Off)
         .parse_env(env)
         .init();
-    match wrapped_main(matches) {
-        Ok(err_code) => exit(err_code),
+    let status = match wrapped_main(matches) {
+        Ok(err_code) => err_code,
         Err(err) => {
-            let mut stderr = StandardStream::stderr(ColorChoice::Auto);
-
+            // a line that cannot be written is dropped: no write to this stream is an error
+            let mut stderr = QuietStderr::unbuffered();
             for cause in err.chain() {
-                stderr.set_color(ColorSpec::new().set_fg(Some(Color::Red)).set_bold(true)).unwrap();
-                write!(&mut stderr, "error").unwrap();
-                stderr.set_color(ColorSpec::new().set_bold(true)).unwrap();
-                write!(&mut stderr, ":").unwrap();
-                stderr.set_color(&ColorSpec::new()).unwrap();
-                writeln!(&mut stderr, " {cause}").unwrap();
+                let _ = error_line(&mut stderr, cause);
             }
-
-            stderr.set_color(ColorSpec::new().set_fg(Some(Color::Red)).set_bold(true)).unwrap();
-            write!(&mut stderr, "error").unwrap();
-            stderr.set_color(ColorSpec::new().set_bold(true)).unwrap();
-            write!(&mut stderr, ":").unwrap();
-            stderr.set_color(&ColorSpec::new()).unwrap();
-            writeln!(&mut stderr, " failed to compile {input}").unwrap();
+            let _ = error_line(&mut stderr, format_args!("failed to compile {input}"));
             // no library was written: a caller (make, a simulator) must not take this for
             // success. What is wrong with an instantiation is an error of the source.
             let of_the_source = err.chain().any(|cause| cause.is::<openvaf::InstantiationError>());
-            exit(if of_the_source { DATA_ERROR } else { FAILURE });
+            if of_the_source {
+                DATA_ERROR
+            } else {
+                FAILURE
+            }
         }
+    };
+    exit(status_with_stdout(status));
+}
+
+/// The status of a run that would end with `status`, once it is known what became of the
+/// dumps and lists on the standard output (see `stdx::stdout`). A reader that has left
+/// (`| head -1`) has read what it wanted: that is no error. Any other write that failed
+/// (the device is full) is: a line says so, and the status is [`FAILURE`] in place of 0.
+pub fn status_with_stdout(status: i32) -> i32 {
+    match stdx::stdout::failure() {
+        Some((kind, reason)) if kind != io::ErrorKind::BrokenPipe => {
+            let message = format!("cannot write to the standard output: {reason}");
+            let _ = error_line(&mut QuietStderr::unbuffered(), message);
+            if status == 0 {
+                FAILURE
+            } else {
+                status
+            }
+        }
+        _ => status,
     }
+}
+
+/// Writes the line `error: <message>`
+fn error_line(stderr: &mut impl WriteColor, message: impl Display) -> io::Result<()> {
+    stderr.set_color(ColorSpec::new().set_fg(Some(Color::Red)).set_bold(true))?;
+    write!(stderr, "error")?;
+    stderr.set_color(ColorSpec::new().set_bold(true))?;
+    write!(stderr, ":")?;
+    stderr.set_color(&ColorSpec::new())?;
+    writeln!(stderr, " {message}")
 }
 
 /// Errors of the source (EX_DATAERR): those that are reported as diagnostics, and those of

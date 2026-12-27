@@ -16,6 +16,9 @@ use mir_llvm::{
     Builder, BuilderVal, BuiltCallbackFun, CallbackFun, CodegenCx, InlineCallbackBuilder, UNNAMED,
 };
 use sim_back::SimUnknownKind;
+// `println!` of stdx, not that of the standard library: a warning that cannot be written is
+// no panic
+use stdx::println;
 
 use crate::bitfield::is_flag_set;
 use crate::compilation_unit::{general_callbacks, table_callbacks, OsdiCompilationUnit};

@@ -1,4 +1,4 @@
-pub use sink::{print_all, ConsoleSink, DiagnosticSink};
+pub use sink::{print_all, ConsoleSink, DiagnosticSink, QuietStderr};
 
 use crate::lints::{Lint, LintData, LintLevel, LintSrc};
 use crate::{BaseDB, FileId};

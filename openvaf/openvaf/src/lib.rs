@@ -17,6 +17,7 @@ use std::io::Write;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
+pub use basedb::diagnostics::QuietStderr;
 use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Label, LabelStyle, Report};
 pub use basedb::lints::{builtin as builtin_lints, LintLevel};
 use basedb::BaseDB;
@@ -28,9 +29,12 @@ pub use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::LLVMBackend;
 pub use paths::AbsPathBuf;
 use sim_back::{collect_modules, print_intern, print_module};
+// `print!` and `println!` of stdx, not those of the standard library: a dump that cannot be
+// written is no panic
+use stdx::{print, println};
 pub use target::host_triple;
 pub use target::spec::{get_target_names, Target};
-use termcolor::{Color, ColorChoice, ColorSpec, StandardStream, WriteColor};
+use termcolor::{Color, ColorSpec, WriteColor};
 
 mod cache;
 
@@ -292,7 +296,8 @@ fn expand_(opts: &Opts) -> Result<CompilationTermination> {
     }
 
     let seconds = Instant::elapsed(&start).as_secs_f64();
-    let mut stderr = StandardStream::stderr(ColorChoice::Auto);
+    // a line that cannot be written is dropped: no write to this stream is an error
+    let mut stderr = QuietStderr::unbuffered();
     stderr.set_color(ColorSpec::new().set_fg(Some(Color::Green)).set_bold(true))?;
     write!(&mut stderr, "Finished")?;
     stderr.set_color(&ColorSpec::new())?;
@@ -445,7 +450,8 @@ fn compile_(opts: &Opts) -> Result<CompilationTermination> {
     }
 
     let seconds = Instant::elapsed(&start).as_secs_f64();
-    let mut stderr = StandardStream::stderr(ColorChoice::Auto);
+    // a line that cannot be written is dropped: no write to this stream is an error
+    let mut stderr = QuietStderr::unbuffered();
     stderr.set_color(ColorSpec::new().set_fg(Some(Color::Green)).set_bold(true))?;
     write!(&mut stderr, "Finished")?;
     stderr.set_color(&ColorSpec::new())?;

@@ -10,6 +10,28 @@ macro_rules! eprintln {
     }}
 }
 
+/// Writes to the standard output as `std::print!` does; a write that fails is no panic
+/// but is kept, see [`stdout`](crate::stdout). Import it by name: `use stdx::print;`.
+#[macro_export]
+macro_rules! print {
+    ($($arg:tt)*) => {
+        $crate::stdout::print(::std::format_args!($($arg)*))
+    };
+}
+
+/// Writes a line to the standard output as `std::println!` does; a write that fails is
+/// no panic but is kept, see [`stdout`](crate::stdout). Import it by name:
+/// `use stdx::println;`.
+#[macro_export]
+macro_rules! println {
+    () => {
+        $crate::stdout::print(::std::format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        $crate::stdout::print(::std::format_args!("{}\n", ::std::format_args!($($arg)*)))
+    };
+}
+
 /// Appends formatted string to a `String`.
 #[macro_export]
 macro_rules! format_to {

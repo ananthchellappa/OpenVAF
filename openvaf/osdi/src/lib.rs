@@ -33,6 +33,9 @@ use mir_llvm::{CodegenCx, LLVMBackend, ModuleLlvm};
 use ndatable::nda_arrays;
 use salsa::ParallelDatabase;
 use sim_back::{CompiledModule, ModuleInfo, NotCompiled};
+// `println!` of stdx, not that of the standard library: a dump that cannot be written is no
+// panic
+use stdx::println;
 use stdx::{impl_debug_display, impl_idx_from};
 use syntax::sourcemap::FileSpan;
 use target::spec::Target;
