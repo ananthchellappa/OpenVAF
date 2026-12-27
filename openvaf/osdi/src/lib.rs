@@ -28,6 +28,7 @@ use hir_lower::{CallBackKind, HirInterner, ParamKind, PlaceKind};
 use lasso::Rodeo;
 use llvm_sys::target::{LLVMABISizeOfType, LLVMDisposeTargetData};
 use llvm_sys::target_machine::LLVMCodeGenOptLevel;
+use mir::Function;
 use mir_llvm::{CodegenCx, LLVMBackend, ModuleLlvm};
 use ndatable::nda_arrays;
 use salsa::ParallelDatabase;
@@ -165,6 +166,68 @@ fn emit_object(
     if let Err(err) = llmod.emit_object(path.as_ref()) {
         not_written.lock().unwrap().push((path.to_owned(), err.to_string()));
     }
+}
+
+/// The longest chain of values ([`Function::value_depth`]) of a function whose code a
+/// worker thread generates on its own stack, which has 2 megabytes. A function with a
+/// longer chain gets a thread of its own, see [`spawn_job`].
+///
+/// What was measured (debug builds with LLVM 21 on two x86-64 machines): the
+/// optimisation of LLVM filled the stack of a worker at 18,500 statements
+/// `x = x + 1.0;` in a row, about 113 bytes a link, and at 14,103 links where each
+/// statement converts to an integer and back, 149 to 159 bytes a link. The thread of a
+/// longer chain has 512 bytes of stack for each link.
+const WORKER_VALUE_DEPTH: usize = 4096;
+
+/// The name of the thread that generates the code of a function with a long chain. The
+/// system prints it where such a thread fills its stack.
+const LONG_FUNCTION_THREAD: &str = "long-function";
+
+/// The stack of that thread for a chain of `depth` links, in bytes: the 2 MiB of a
+/// worker and 512 bytes for each link, more than three times what a link was measured
+/// to take (see [`WORKER_VALUE_DEPTH`])
+fn long_function_stack(depth: usize) -> usize {
+    depth.saturating_mul(512).saturating_add(2 << 20)
+}
+
+/// Runs `job` on a new thread with a stack of `stack` bytes and waits for it. A panic
+/// of the job goes on in this thread. Where the system makes no such thread (the
+/// address space is limited, the stack has no room in it), the job runs in this thread.
+fn on_new_thread(stack: usize, job: impl FnOnce() + Send) {
+    // the thread that runs the job takes it: where no thread is made it is still here
+    let job = Mutex::new(Some(job));
+    let run = || {
+        let job = job.lock().unwrap().take();
+        if let Some(job) = job {
+            job();
+        }
+    };
+    let thread = std::thread::Builder::new().name(LONG_FUNCTION_THREAD.to_owned());
+    std::thread::scope(|scope| match thread.stack_size(stack).spawn_scoped(scope, &run) {
+        Ok(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(_) => run(),
+    })
+}
+
+/// Gives `job`, which generates the code of `func`, to a worker thread, as
+/// `scope.spawn` does. Where the chain of values of `func` is longer than
+/// [`WORKER_VALUE_DEPTH`], the worker that has the job runs it on a thread of its own
+/// with a stack for that chain and waits for it. So as many threads generate code at a
+/// time as there are workers, whatever the functions are, and nothing depends on the
+/// stack of the thread that called [`compile`].
+fn spawn_job<'scope>(
+    scope: &rayon_core::Scope<'scope>,
+    func: &'scope Function,
+    job: impl FnOnce() + Send + 'scope,
+) {
+    scope.spawn(move |_| {
+        let depth = func.value_depth();
+        if depth > WORKER_VALUE_DEPTH {
+            on_new_thread(long_function_stack(depth), job);
+        } else {
+            job();
+        }
+    });
 }
 
 pub fn compile<'a>(
@@ -310,7 +373,7 @@ pub fn compile<'a>(
             let unoptirs_clone = Arc::clone(&unoptirs);
             let irs_clone = Arc::clone(&irs);
             let _db = db.snapshot();
-            scope.spawn(move |_| {
+            spawn_job(scope, module.model_param_setup, move || {
                 let name = format!("setup_model_{}", &module.sym);
                 let name1 = name.clone();
                 let llmod = unsafe { back.new_module(&name, opt_lvl).unwrap() };
@@ -343,7 +406,7 @@ pub fn compile<'a>(
             let unoptirs_clone = Arc::clone(&unoptirs);
             let irs_clone = Arc::clone(&irs);
             let _db = db.snapshot();
-            scope.spawn(move |_| {
+            spawn_job(scope, &module.init.func, move || {
                 let name = format!("setup_instance_{}", &module.sym);
                 let name1 = name.clone();
                 let llmod = unsafe { back.new_module(&name, opt_lvl).unwrap() };
@@ -378,7 +441,7 @@ pub fn compile<'a>(
             let unoptirs_clone = Arc::clone(&unoptirs);
             let irs_clone = Arc::clone(&irs);
             let _db = db.snapshot();
-            scope.spawn(move |_| {
+            spawn_job(scope, module.eval, move || {
                 let access = format!("eval_{}", &module.sym);
                 let name1 = access.clone();
                 let llmod = unsafe { back.new_module(&access, opt_lvl).unwrap() };
@@ -692,3 +755,183 @@ fn lltype<'ll>(ty: &Type, cx: &CodegenCx<'_, 'll>) -> &'ll llvm_sys::LLVMType {
 pub struct Offset(u32);
 impl_idx_from!(Offset(u32));
 impl_debug_display! {match Offset{Offset(id) => "lim{id}";}}
+
+#[cfg(test)]
+mod thread_tests {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Mutex;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use mir::builder::InstBuilder;
+    use mir::cursor::{Cursor, FuncCursor};
+    use mir::Function;
+
+    use super::{
+        long_function_stack, on_new_thread, spawn_job, LONG_FUNCTION_THREAD, WORKER_VALUE_DEPTH,
+    };
+
+    /// Runs each job as the code generation of the function beside it, in one scope,
+    /// and waits for all of them. `workers` is the number of workers of a pool that is
+    /// made for these jobs; `None`: the pool of the process.
+    fn run<'a>(workers: Option<usize>, jobs: Vec<(&'a Function, Job<'a>)>) {
+        let spawn_all = move |scope: &rayon_core::Scope<'a>| {
+            for (func, job) in jobs {
+                spawn_job(scope, func, job);
+            }
+        };
+        match workers {
+            Some(workers) => {
+                let pool = rayon_core::ThreadPoolBuilder::new().num_threads(workers);
+                pool.build().unwrap().scope(spawn_all)
+            }
+            None => rayon_core::scope(spawn_all),
+        }
+    }
+
+    type Job<'a> = Box<dyn FnOnce() + Send + 'a>;
+
+    /// A function whose longest chain of values has `links` links
+    fn chain(links: usize) -> Function {
+        let mut func = Function::new();
+        let block = func.layout.append_new_block();
+        let mut sum = func.dfg.make_param(0u32.into());
+        let one = func.dfg.f64const(1.0);
+        let mut cursor = FuncCursor::new(&mut func).at_bottom(block);
+        for _ in 0..links {
+            sum = cursor.ins().fadd(sum, one);
+        }
+        func
+    }
+
+    /// The job of a function with a chain of [`WORKER_VALUE_DEPTH`] links runs on a
+    /// worker thread. That of a function with one link more runs on a thread of its
+    /// own, which is no worker and not the thread that waits for the scope, and which
+    /// has the name of such a thread.
+    #[test]
+    fn job_of_a_long_chain_runs_on_a_thread_of_its_own() {
+        let (short, long) = (chain(WORKER_VALUE_DEPTH), chain(WORKER_VALUE_DEPTH + 1));
+        let empty = Function::new();
+        assert_eq!(short.value_depth(), WORKER_VALUE_DEPTH);
+        let here = thread::current().id();
+        let ran = Mutex::new(Vec::new());
+        let note = |name: &'static str| -> Job<'_> {
+            let ran = &ran;
+            Box::new(move || {
+                let thread = thread::current();
+                let on_worker = rayon_core::current_thread_index().is_some();
+                let named = thread.name() == Some(LONG_FUNCTION_THREAD);
+                ran.lock().unwrap().push((name, on_worker, thread.id() == here, named));
+            })
+        };
+        run(None, vec![(&short, note("short")), (&long, note("long")), (&empty, note("empty"))]);
+        let mut ran = ran.into_inner().unwrap();
+        ran.sort();
+        // the name, on a worker, on this thread, with the name of a thread of its own
+        let expected = [
+            ("empty", true, false, false),
+            ("long", false, false, true),
+            ("short", true, false, false),
+        ];
+        assert_eq!(ran, expected);
+    }
+
+    /// The stack of that thread: the 2 MiB of a worker and 512 bytes for each link
+    #[test]
+    fn stack_of_a_long_function_grows_with_its_chain() {
+        assert_eq!(long_function_stack(WORKER_VALUE_DEPTH + 1), (2 << 20) + 512 * 4097);
+        assert_eq!(long_function_stack(1_000_000), 2 * 1024 * 1024 + 512_000_000);
+        // a number that has no place in a `usize` is the largest one, not a small one
+        assert_eq!(long_function_stack(usize::MAX / 512), usize::MAX);
+        assert_eq!(long_function_stack(usize::MAX), usize::MAX);
+    }
+
+    /// With one worker one job runs at a time, whether its chain is long or not: the
+    /// worker waits for the thread of a long function. Six jobs, three of them long,
+    /// each stays 30 ms.
+    #[test]
+    fn one_worker_runs_one_job_at_a_time() {
+        let (short, long) = (chain(1), chain(WORKER_VALUE_DEPTH + 1));
+        let (running, most, done) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+        let job = || -> Job<'_> {
+            let (running, most, done) = (&running, &most, &done);
+            Box::new(move || {
+                most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+                thread::sleep(Duration::from_millis(30));
+                running.fetch_sub(1, SeqCst);
+                done.fetch_add(1, SeqCst);
+            })
+        };
+        let funcs = [&short, &long, &long, &short, &long, &short];
+        run(Some(1), funcs.into_iter().map(|func| (func, job())).collect());
+        assert_eq!(done.load(SeqCst), 6);
+        assert_eq!(most.load(SeqCst), 1, "the largest number of jobs that ran at a time");
+    }
+
+    /// With two workers two long jobs run at the same time: each one stays until the
+    /// other one has started, for five seconds at most
+    #[test]
+    fn two_workers_run_two_long_jobs_at_a_time() {
+        let long = chain(WORKER_VALUE_DEPTH + 1);
+        let (started, met) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let job = || -> Job<'_> {
+            let (started, met) = (&started, &met);
+            Box::new(move || {
+                started.fetch_add(1, SeqCst);
+                let limit = Instant::now() + Duration::from_secs(5);
+                while started.load(SeqCst) < 2 && Instant::now() < limit {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                // the first job that started says whether the two ran at a time
+                if started.load(SeqCst) == 2 {
+                    met.fetch_add(1, SeqCst);
+                }
+            })
+        };
+        run(Some(2), vec![(&long, job()), (&long, job())]);
+        assert_eq!(started.load(SeqCst), 2);
+        assert_eq!(met.load(SeqCst), 2, "the jobs that saw the other one start");
+    }
+
+    /// Where the system makes the thread, the job runs once, on that thread. Where it
+    /// does not (a stack of half the address space of the processor, for which no
+    /// system has room), the job runs once, on the thread that asked.
+    #[test]
+    fn job_runs_once_with_and_without_a_thread() {
+        let here = thread::current().id();
+        let stack = long_function_stack(WORKER_VALUE_DEPTH + 1);
+        for (stack, on_this_thread) in [(stack, false), (usize::MAX / 2 + 1, true)] {
+            let ran = Mutex::new(Vec::new());
+            on_new_thread(stack, || ran.lock().unwrap().push(thread::current().id() == here));
+            assert_eq!(ran.into_inner().unwrap(), [on_this_thread], "a stack of {stack} bytes");
+        }
+    }
+
+    /// A job that panics ends the scope with its panic, whether it runs on a thread of
+    /// its own or on a worker, and the other jobs have all run by then
+    #[test]
+    fn panic_of_a_job_leaves_the_scope() {
+        let (short, long) = (chain(1), chain(WORKER_VALUE_DEPTH + 1));
+        for (panics, workers) in [(&long, None), (&short, None), (&long, Some(1))] {
+            let done = AtomicUsize::new(0);
+            let count = || -> Job<'_> {
+                let done = &done;
+                Box::new(move || {
+                    done.fetch_add(1, SeqCst);
+                })
+            };
+            let mut jobs: Vec<(&Function, Job<'_>)> = Vec::new();
+            for func in [&short, &long, &short, &short] {
+                jobs.push((func, count()));
+            }
+            jobs.push((panics, Box::new(|| panic!("the job that panics"))));
+            for func in [&short, &long, &short, &short] {
+                jobs.push((func, count()));
+            }
+            let panic = catch_unwind(AssertUnwindSafe(|| run(workers, jobs))).unwrap_err();
+            assert_eq!(panic.downcast_ref::<&str>(), Some(&"the job that panics"));
+            assert_eq!(done.load(SeqCst), 8);
+        }
+    }
+}

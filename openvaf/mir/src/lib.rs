@@ -28,6 +28,7 @@ mod instructions;
 mod layout;
 mod serialize;
 mod validation;
+mod value_depth;
 
 pub mod arith;
 pub mod builder;
