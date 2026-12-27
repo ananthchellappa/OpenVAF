@@ -15,45 +15,79 @@ use typed_index_collections::TiVec;
 
 use crate::diagnostics::PreprocessorDiagnostic::{self, UnexpectedEof};
 use crate::parser::{CompilerDirective, FullTokenIdx, LineDirective, Parser, PreprocessorToken};
-use crate::processor::{Macro, MacroArg, MacroCall, ParsedToken, ParsedTokenKind, Processor};
-use crate::sourcemap::{CtxSpan, SourceMap};
+use crate::processor::{
+    Level, Macro, MacroArg, MacroCall, Nesting, ParsedToken, ParsedTokenKind, Processor,
+};
+use crate::sourcemap::CtxSpan;
 use crate::Diagnostics;
 
+/// A level of the nesting begins at the token that `p` stands at ([`Nesting::enter`]).
+///
+/// A function of its own: the functions that read a level call themselves once for each
+/// level, and what the count needs (the place of the token) does not stand in their
+/// frames.
+fn enter(p: &Parser<'_, '_>, err: &mut Diagnostics, nesting: &mut Nesting, level: Level) -> bool {
+    nesting.enter(level, p.current_span(), err)
+}
+
+/// A conditional up to its `` `endif ``. `p` stands at its `` `ifdef `` or `` `ifndef ``
+/// (`inverted`).
 pub(crate) fn parse_condition<'a>(
     p: &mut Parser<'a, '_>,
     err: &mut Diagnostics,
     processor: &mut Processor<'a>,
-    inverted: bool,
+    mut inverted: bool,
 ) {
     // let tspan = trace_span!("parsing macro condition");
     // let _tspan = tspan.enter();
 
-    let name = p.current_text();
-
-    if p.expect(PreprocessorToken::SimpleIdent, "an identifier", err) {
-        // trace!(name = name, "condition");
-        if processor.is_macro_defined(name) != inverted {
-            parse_if_body::<true, false>(p, err, processor, false); // condition is true
-        } else {
-            parse_if_body::<false, true>(p, err, processor, false); // condition is false. find an else or endif
-        }
-    } else {
-        // Just try to skip to the end of the if
-        parse_if_body::<false, false>(p, err, processor, false)
+    // The conditional is a level of the nesting: a conditional in the text that is read
+    // of it is read by this function again
+    if !enter(p, err, &mut processor.nesting, Level::Conditional) {
+        return;
     }
+    p.bump();
+    loop {
+        let name = p.current_text();
+
+        let elsif = if p.expect(PreprocessorToken::SimpleIdent, "an identifier", err) {
+            // trace!(name = name, "condition");
+            if processor.is_macro_defined(name) != inverted {
+                parse_if_body::<true, false>(p, err, processor, false) // condition is true
+            } else {
+                parse_if_body::<false, true>(p, err, processor, false) // condition is false. find an else or endif
+            }
+        } else {
+            // Just try to skip to the end of the if
+            parse_if_body::<false, false>(p, err, processor, false)
+        };
+        // An `elsif behind the parts that were skipped was passed: its condition is read as
+        // that of the `ifdef was. However many of them follow one another, they are read
+        // here one after the other, and are no nesting.
+        if !elsif {
+            break;
+        }
+        inverted = false;
+    }
+    processor.nesting.leave(Level::Conditional);
 }
 
 // `after_else`: the `else of this conditional was passed. A conditional has one, and no
 // `elsif behind it: such a directive is an error, and its text is skipped as it was.
+//
+// Returns whether it has stopped behind an `elsif of this conditional whose condition is
+// to be read (`CONSIDER_ELSE`): the caller reads it. Otherwise the conditional has ended,
+// or the file, or the nesting has passed its limit.
 fn parse_if_body<'a, const PROCESS: bool, const CONSIDER_ELSE: bool>(
     p: &mut Parser<'a, '_>,
     err: &mut Diagnostics,
     processor: &mut Processor<'a>,
     mut after_else: bool,
-) {
+) -> bool {
     // The conditionals that are open in a part that is skipped, and whether the `else of
     // each was passed: what is skipped is read for its conditionals, as it is for an
-    // `ifdef without its `endif
+    // `ifdef without its `endif. They are kept in this list and are no levels of the
+    // nesting: however deep they stand in one another, this loop reads them.
     let mut inner: Vec<bool> = Vec::new();
     loop {
         match p.current() {
@@ -71,7 +105,7 @@ fn parse_if_body<'a, const PROCESS: bool, const CONSIDER_ELSE: bool>(
                 // as one of a part that is skipped
                 CompilerDirective::Else | CompilerDirective::ElseIf if PROCESS => {
                     parse_if_body::<false, false>(p, err, processor, after_else);
-                    return;
+                    return false;
                 }
 
                 directive @ (CompilerDirective::Else | CompilerDirective::ElseIf) => {
@@ -91,8 +125,7 @@ fn parse_if_body<'a, const PROCESS: bool, const CONSIDER_ELSE: bool>(
                         }
                     } else if CONSIDER_ELSE && own {
                         p.bump();
-                        parse_condition(p, err, processor, false);
-                        break;
+                        return true;
                     }
                 }
 
@@ -109,12 +142,16 @@ fn parse_if_body<'a, const PROCESS: bool, const CONSIDER_ELSE: bool>(
         }
 
         if PROCESS {
-            processor.process_token(p, err)
+            processor.process_token(p, err);
+            if processor.nesting.passed() {
+                break;
+            }
         } else {
             // ignore tokens
             p.bump()
         }
     }
+    false
 }
 
 pub(crate) fn parse_include<'a>(
@@ -149,7 +186,7 @@ pub(crate) fn parse_include<'a>(
 pub(crate) fn parse_define<'a>(
     p: &mut Parser<'a, '_>,
     err: &mut Diagnostics,
-    sm: &mut SourceMap,
+    nesting: &mut Nesting,
     end: FullTokenIdx,
 ) -> Option<(&'a str, Macro<'a>)> {
     let start = p.current_range();
@@ -210,7 +247,11 @@ pub(crate) fn parse_define<'a>(
     let mut body = Vec::new();
 
     while p.before(end) {
-        parse_macro_token(p, err, &args, &mut body, sm, end)
+        parse_macro_token(p, err, &args, &mut body, nesting, end);
+        if nesting.passed() {
+            // in the calls of the text: it is not read to its end, and is no macro
+            return None;
+        }
     }
     // p.bump();
 
@@ -230,7 +271,7 @@ fn parse_macro_token<'a>(
     err: &mut Diagnostics,
     args: &[&'a str],
     dst: &mut Vec<ParsedToken<'a>>,
-    sm: &mut SourceMap,
+    nesting: &mut Nesting,
     end: FullTokenIdx,
 ) {
     // trace!(token = display(p.current()), "parse macro token");
@@ -252,7 +293,8 @@ fn parse_macro_token<'a>(
     if p.at(PreprocessorToken::CompilerDirective) {
         match p.compiler_directive() {
             CompilerDirective::Macro => {
-                let (call, range) = parse_macro_call(p, err, args, sm, end);
+                // where the nesting has passed its limit, the caller drops what is read
+                let (call, range) = parse_macro_call(p, err, args, nesting, end);
                 dst.push(ParsedToken { range, kind: ParsedTokenKind::MacroCall(call) });
                 p.save_trivia_behind_previous_to_macro(dst, end, err);
             }
@@ -291,11 +333,14 @@ fn parse_macro_token<'a>(
 
     p.bump_to_macro(dst, end, err)
 }
+/// The call of a macro with its arguments. Where the nesting passes its limit, in this
+/// call or in one among its arguments ([`Nesting::passed`]), the call is not read to its
+/// end, and what is returned is no call.
 pub(crate) fn parse_macro_call<'a>(
     p: &mut Parser<'a, '_>,
     err: &mut Diagnostics,
     args: &[&'a str],
-    sm: &mut SourceMap,
+    nesting: &mut Nesting,
     end: FullTokenIdx,
 ) -> (MacroCall<'a>, TextRange) {
     // let tspan = trace_span!("parsing macro call");
@@ -303,7 +348,10 @@ pub(crate) fn parse_macro_call<'a>(
 
     let start = p.current_range();
     let name = &p.current_text()[1..];
-    let followed = p.followed_by_bracket_without_space();
+    // The call is a level of the nesting: a call among its arguments is read by this
+    // function again. Where it is one level too many, nothing but its name is read.
+    let entered = enter(p, err, nesting, Level::MacroCall);
+    let followed = entered && p.followed_by_bracket_without_space();
     p.bump();
     // the parentheses and the commas of the list, for a macro that takes none of it
     let mut list = Vec::new();
@@ -345,7 +393,10 @@ pub(crate) fn parse_macro_call<'a>(
                         break 'outer;
                     }
                 }
-                parse_macro_token(p, err, args, &mut dst, sm, end)
+                parse_macro_token(p, err, args, &mut dst, nesting, end);
+                if nesting.passed() {
+                    break 'outer;
+                }
             }
 
             if p.at(PreprocessorToken::Comma) {
@@ -361,6 +412,9 @@ pub(crate) fn parse_macro_call<'a>(
         TiVec::new()
     };
 
+    if entered {
+        nesting.leave(Level::MacroCall);
+    }
     let span = start.cover(p.previous_range());
     (MacroCall { name, arg_bindings, list }, span)
 }

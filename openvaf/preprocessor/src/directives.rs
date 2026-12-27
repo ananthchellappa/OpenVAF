@@ -21,6 +21,9 @@
 use tokens::parser::SyntaxKind;
 
 use crate::parser::LineDirective;
+use crate::processor::{Level, Nesting};
+use crate::sourcemap::CtxSpan;
+use crate::Diagnostics;
 
 const NET_TYPES: [&str; 11] =
     ["wire", "tri", "tri0", "tri1", "wand", "triand", "wor", "trior", "trireg", "uwire", "none"];
@@ -142,9 +145,22 @@ fn number(kind: SyntaxKind, text: &str) -> Option<f64> {
 }
 
 /// The tokens of a constant expression of numbers, read from the left
+///
+/// A sign and a parenthesis in front of an operand are levels of the nesting: `factor`
+/// calls itself for what follows them. The count of these levels is kept here, and
+/// nothing of it in the frames of `sum`, `product` and `factor`, which are as large as
+/// they were without a count.
 struct TransitionTime<'a, 'b> {
-    tokens: &'b [(SyntaxKind, &'a str)],
+    tokens: &'b [(SyntaxKind, &'a str, CtxSpan)],
     pos: usize,
+    /// The levels that are open where the directive stands, and those of the expression
+    nesting: &'b mut Nesting,
+    err: &'b mut Diagnostics,
+    /// The signs that stand in front of the operand that is read next. Their levels end
+    /// with that operand.
+    signs: u32,
+    /// For each parenthesis that is open, the signs that stand in front of it
+    signs_of_parentheses: Vec<u32>,
 }
 
 impl TransitionTime<'_, '_> {
@@ -188,18 +204,69 @@ impl TransitionTime<'_, '_> {
 
     // factor ::= ( + | - ) factor | ( sum ) | number
     fn factor(&mut self) -> Option<f64> {
-        if self.eat(SyntaxKind::PLUS) {
+        if self.open(SyntaxKind::PLUS) {
             self.factor()
-        } else if self.eat(SyntaxKind::MINUS) {
+        } else if self.open(SyntaxKind::MINUS) {
             Some(-self.factor()?)
-        } else if self.eat(SyntaxKind::L_PAREN) {
+        } else if self.open(SyntaxKind::L_PAREN) {
             let val = self.sum()?;
-            self.eat(SyntaxKind::R_PAREN).then_some(val)
+            self.close().then_some(val)
         } else {
-            let (kind, text) = *self.tokens.get(self.pos)?;
-            self.pos += 1;
-            number(kind, text)
+            self.number()
         }
+    }
+
+    /// Passes the sign or the parenthesis `kind` in front of an operand, which is a level
+    /// of the nesting: what follows it is read by `factor` again.
+    ///
+    /// `false` if it does not stand here, and also if it is one level too many: that is
+    /// reported, the token stays, and as it is no number the expression has no value.
+    fn open(&mut self, kind: SyntaxKind) -> bool {
+        let span = match self.tokens.get(self.pos) {
+            Some(&(found, _, span)) if found == kind => span,
+            _ => return false,
+        };
+        let level = if kind == SyntaxKind::L_PAREN { Level::Parenthesis } else { Level::Sign };
+        if !self.nesting.enter(level, span, self.err) {
+            return false;
+        }
+        self.pos += 1;
+        if kind == SyntaxKind::L_PAREN {
+            self.signs_of_parentheses.push(self.signs);
+            self.signs = 0;
+        } else {
+            self.signs += 1;
+        }
+        true
+    }
+
+    /// Passes the parenthesis that closes an operand, if it stands here: its level ends,
+    /// and with it those of the signs in front of the operand
+    fn close(&mut self) -> bool {
+        let closed = self.eat(SyntaxKind::R_PAREN);
+        if closed {
+            self.nesting.leave(Level::Parenthesis);
+            let signs = self.signs_of_parentheses.pop().unwrap_or(0);
+            self.nesting.leave_all(Level::Sign, signs);
+        }
+        closed
+    }
+
+    /// The operand that is a number: the levels of the signs in front of it end with it
+    fn number(&mut self) -> Option<f64> {
+        let (kind, text, _) = *self.tokens.get(self.pos)?;
+        self.pos += 1;
+        self.nesting.leave_all(Level::Sign, self.signs);
+        self.signs = 0;
+        number(kind, text)
+    }
+
+    /// The levels that an expression has left open which is none (a parenthesis that is
+    /// not closed, a sign without an operand) end with it
+    fn leave_open(&mut self) {
+        let signs = self.signs + self.signs_of_parentheses.iter().sum::<u32>();
+        self.nesting.leave_all(Level::Sign, signs);
+        self.nesting.leave_all(Level::Parenthesis, self.signs_of_parentheses.len() as u32);
     }
 }
 
@@ -210,10 +277,21 @@ impl TransitionTime<'_, '_> {
 /// is not negative ("if specified shall be non-negative", 4.5.8, of the rise and fall time
 /// that it stands for).
 ///
-/// `tokens` are those of the rest of the line without blanks and comments. `None` if they
-/// are not such an expression, or its value is negative or no number.
-pub(crate) fn transition_time(tokens: &[(SyntaxKind, &str)]) -> Option<f64> {
-    let mut expr = TransitionTime { tokens, pos: 0 };
-    let val = expr.sum()?;
+/// `tokens` are those of the rest of the line without blanks and comments, each with its
+/// place. `None` if they are not such an expression, or its value is negative or no number.
+///
+/// Each parenthesis and each sign in front of an operand is a level of `nesting`. `None`
+/// also where they pass its limit: that is reported to `err`, and [`Nesting::passed`]
+/// says so.
+pub(crate) fn transition_time(
+    tokens: &[(SyntaxKind, &str, CtxSpan)],
+    nesting: &mut Nesting,
+    err: &mut Diagnostics,
+) -> Option<f64> {
+    let mut expr =
+        TransitionTime { tokens, pos: 0, nesting, err, signs: 0, signs_of_parentheses: vec![] };
+    let val = expr.sum();
+    expr.leave_open();
+    let val = val?;
     (expr.pos == tokens.len() && val >= 0.0 && val.is_finite()).then_some(val)
 }

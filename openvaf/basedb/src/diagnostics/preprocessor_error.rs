@@ -73,6 +73,22 @@ impl Diagnostic for PreprocessorDiagnostic {
                     }])
                     .with_notes(vec!["help: does a file include itself?".to_owned()])
             }
+            PreprocessorDiagnostic::NestingTooDeep { span, .. } => {
+                let span = span.to_file_span(&sm);
+
+                Report::error()
+                    .with_labels(vec![Label {
+                        style: LabelStyle::Primary,
+                        file_id: span.file,
+                        range: span.range.into(),
+                        message: "nested too deep".to_owned(),
+                    }])
+                    .with_notes(vec![
+                        "nothing else of the source is read".to_owned(),
+                        "each conditional, each macro call and each parenthesis or sign of `default_transition that is open here is one level"
+                            .to_owned(),
+                    ])
+            }
             PreprocessorDiagnostic::UnsupportedCompDir { span, .. } => {
                 let span = span.to_file_span(&sm);
 

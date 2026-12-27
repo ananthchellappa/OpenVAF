@@ -29,6 +29,9 @@ pub(crate) struct Processor<'a> {
     active_macros: Vec<&'a str>,
     /// How many files deep the file that is being read is included
     include_depth: u32,
+    /// The conditionals, macro calls, parentheses and signs that are open at the place
+    /// that is being read
+    pub(crate) nesting: Nesting,
     /// `` `default_transition ``: how many tokens stand in front of the directive in the
     /// text that leaves the preprocessor, and its transition time
     pub(crate) default_transitions: Vec<(usize, f64)>,
@@ -109,6 +112,110 @@ pub(crate) fn is_file_or_line(name: &str) -> bool {
 /// limit that to no less than 15 levels. A file that includes itself reaches any limit.
 pub(crate) const MAX_INCLUDE_DEPTH: u32 = 100;
 
+/// How many conditionals, calls of macros and parentheses and signs of the time of a
+/// `` `default_transition `` may be open at one place, all of them together. The
+/// preprocessor calls itself once for each of them, on the stack of the compile: without
+/// a limit 130,000 conditionals in one another filled its 256 megabytes (debug build),
+/// and the compiler was stopped by the system.
+///
+/// The count is kept here and not in the functions that call themselves: where the
+/// compile runs on the stack of the caller (under a limit of the address space), as many
+/// levels fit in that stack as did before there was a count.
+pub(crate) const MAX_NESTING: u32 = 10_000;
+
+/// What is open at a place of the text: a level of the nesting each
+#[derive(Clone, Copy)]
+pub(crate) enum Level {
+    /// `` `ifdef `` or `` `ifndef `` of a text that is read, up to its `` `endif ``. Its
+    /// `` `else `` and each `` `elsif `` are no level of their own. A conditional of a
+    /// part that is skipped is none: such a part is read for its `` `endif `` by a loop,
+    /// however deep its conditionals stand in one another.
+    Conditional,
+    /// The call of a macro whose arguments are being read, or that is being expanded: a
+    /// call among its arguments or in the text of the macro is the next level
+    MacroCall,
+    /// A parenthesis of the time of a `` `default_transition ``
+    Parenthesis,
+    /// A sign in front of an operand of that time
+    Sign,
+}
+
+/// The levels that are open at the place that is being read, counted together: the text
+/// of an included file and the text of a macro go on with the count of the place that
+/// includes or calls them.
+///
+/// Where one more than [`MAX_NESTING`] would be open, that is the one error of the
+/// source. Nothing else of it is read then: the loops that read a file, a conditional, a
+/// call and the text of a macro end where [`Nesting::passed`] says so, no further call is
+/// expanded ([`Nesting::enter`] refuses it), and [`Processor::run`] drops the tokens and
+/// what was reported behind the error on the way out of the levels.
+///
+/// `passed` and `reported` are two fields and no `Option<usize>`: with such a field the
+/// compiler laid the count out in front of every other field of the [`Processor`], whose
+/// `source_map` was then no longer at its beginning, and the frame of each function that
+/// uses the source map was larger by a pointer to it. That was 16 bytes for each level of
+/// a macro call that is expanded (debug build).
+#[derive(Default)]
+pub(crate) struct Nesting {
+    /// How many levels of each kind are open, in the order of [`Level`]
+    open: [u32; 4],
+    /// Whether the limit was passed
+    passed: bool,
+    /// The number of diagnostics up to the error of the limit, where it was passed
+    reported: usize,
+}
+
+impl Nesting {
+    /// A level begins at `span`. `false` if it is one more than [`MAX_NESTING`], which is
+    /// reported to `err`, or if the limit was passed before: the level is not open then,
+    /// and nothing of it is to be read.
+    pub(crate) fn enter(&mut self, level: Level, span: CtxSpan, err: &mut Diagnostics) -> bool {
+        if self.passed {
+            return false;
+        }
+        if self.open.iter().sum::<u32>() < MAX_NESTING {
+            self.open[level as usize] += 1;
+            return true;
+        }
+        // the kinds that are open here, with that of the level that is not
+        let mut open = self.open;
+        open[level as usize] += 1;
+        let [conditionals, calls, parentheses, signs] = open.map(|open| open != 0);
+        let of_the_time = match (parentheses, signs) {
+            (true, true) => Some("the parentheses and signs of `default_transition"),
+            (true, false) => Some("the parentheses of `default_transition"),
+            (false, true) => Some("the signs of `default_transition"),
+            (false, false) => None,
+        };
+        let kinds =
+            [conditionals.then_some("conditionals"), calls.then_some("macro calls"), of_the_time];
+        let nested: Vec<&str> = kinds.into_iter().flatten().collect();
+        err.push(PreprocessorDiagnostic::NestingTooDeep {
+            nested: nested.join(" and "),
+            limit: MAX_NESTING,
+            span,
+        });
+        self.passed = true;
+        self.reported = err.len();
+        false
+    }
+
+    /// A level that [`Nesting::enter`] has opened ends
+    pub(crate) fn leave(&mut self, level: Level) {
+        self.open[level as usize] -= 1;
+    }
+
+    /// `count` levels of a kind that [`Nesting::enter`] has opened end together
+    pub(crate) fn leave_all(&mut self, level: Level, count: u32) {
+        self.open[level as usize] -= count;
+    }
+
+    /// Whether the limit was passed: nothing else of the source is read
+    pub(crate) fn passed(&self) -> bool {
+        self.passed
+    }
+}
+
 impl<'a> Processor<'a> {
     pub fn new(
         storage: &'a ScopedTextArea,
@@ -137,6 +244,7 @@ impl<'a> Processor<'a> {
             include_dirs: sources.include_dirs(root_file),
             active_macros: Vec::new(),
             include_depth: 0,
+            nesting: Nesting::default(),
             default_transitions: Vec::new(),
             inputs: Vec::new(),
         };
@@ -153,6 +261,14 @@ impl<'a> Processor<'a> {
             Parser::new(self.arena.get(0), SourceContext::ROOT, working_dir, &mut dst, &mut err);
         self.process_file(parser, &mut err);
 
+        if self.nesting.passed {
+            // The source is nested too deep, and its rest was not read. Nothing of it
+            // leaves: the parser would report the half of a text. What was reported
+            // behind the error, on the way out of the levels, is of that rest too.
+            err.truncate(self.nesting.reported);
+            dst.clear();
+            self.default_transitions.clear();
+        }
         (self.keep_tokens_apart(dst), err)
     }
 
@@ -372,18 +488,19 @@ impl<'a> Processor<'a> {
         dst: &mut Vec<Token>,
         errors: &mut Diagnostics,
     ) {
+        // The call is a level of the nesting: a call among its arguments or in the text
+        // of the macro is expanded by this function again
+        if !self.nesting.enter(Level::MacroCall, span, errors) {
+            return;
+        }
         if is_file_or_line(call.name) {
             self.file_or_line(call, span, args, dst, errors);
-            return;
-        }
-        // A macro whose text calls the macro again, itself or by way of another macro, has
-        // no end: the call is an error and gives no text
-        if self.active_macros.contains(&call.name) {
+        } else if self.active_macros.contains(&call.name) {
+            // A macro whose text calls the macro again, itself or by way of another macro,
+            // has no end: the call is an error and gives no text
             errors
                 .push(PreprocessorDiagnostic::MacroRecursion { name: call.name.to_owned(), span });
-            return;
-        }
-        if let Some(def) = self.macros.get(&call.name).cloned() {
+        } else if let Some(def) = self.macros.get(&call.name).cloned() {
             let new_args = self.call_arguments(call, span, args, errors);
 
             if new_args.len() == def.arg_cnt || def.arg_cnt == 0 {
@@ -410,6 +527,7 @@ impl<'a> Processor<'a> {
         } else {
             errors.push(MacroNotFound { name: call.name.to_owned(), span })
         }
+        self.nesting.leave(Level::MacroCall);
     }
 
     /// The text of each argument of a call, with the macros in it expanded
@@ -512,8 +630,11 @@ impl<'a> Processor<'a> {
         p.bump();
         let first = p.dst.len();
         let start = p.current_range().start();
-        while p.at_directive_argument() {
+        while p.at_directive_argument() && !self.nesting.passed() {
             self.process_token(p, err)
+        }
+        if self.nesting.passed() {
+            return;
         }
         let end = p.previous_range().end();
         let args = p.dst.split_off(first);
@@ -531,22 +652,24 @@ impl<'a> Processor<'a> {
             return;
         }
 
-        let texts: Vec<(SyntaxKind, Arc<str>, TextRange)> = args
+        let texts: Vec<(SyntaxKind, Arc<str>, TextRange, CtxSpan)> = args
             .iter()
             .filter(|token| !token.kind.is_trivia())
             .filter_map(|token| {
                 // `__LINE__ is a number too
                 if let Some(made) = self.source_map.made_text(token.span.ctx) {
-                    return Some((token.kind, made.clone(), token.span.range));
+                    return Some((token.kind, made.clone(), token.span.range, token.span));
                 }
                 let FileSpan { file, range } = token.span.to_file_span(&self.source_map);
-                Some((token.kind, self.sources.file_text(file).ok()?, range))
+                Some((token.kind, self.sources.file_text(file).ok()?, range, token.span))
             })
             .collect();
-        let tokens: Vec<(SyntaxKind, &str)> =
-            texts.iter().map(|(kind, text, range)| (*kind, &text[*range])).collect();
-        match transition_time(&tokens) {
+        let tokens: Vec<(SyntaxKind, &str, CtxSpan)> =
+            texts.iter().map(|(kind, text, range, span)| (*kind, &text[*range], *span)).collect();
+        match transition_time(&tokens, &mut self.nesting, err) {
             Some(time) => self.default_transitions.push((first, time)),
+            // its parentheses and signs pass the limit of the nesting: that is the error
+            None if self.nesting.passed() => (),
             None => err.push(PreprocessorDiagnostic::InvalidDirectiveArguments {
                 name: name.to_owned(),
                 expected: TRANSITION_TIME,
@@ -563,7 +686,7 @@ impl<'a> Processor<'a> {
             counted: (0.into(), 1),
             name: None,
         });
-        while !p.at(PreprocessorToken::Eof) {
+        while !p.at(PreprocessorToken::Eof) && !self.nesting.passed() {
             self.process_token(&mut p, err)
         }
         // "the expansions of `__FILE__ and `__LINE__ revert to the values they had before
@@ -574,7 +697,7 @@ impl<'a> Processor<'a> {
     pub(crate) fn process_token(&mut self, p: &mut Parser<'a, '_>, err: &mut Diagnostics) {
         match p.current() {
             PreprocessorToken::Define { end } => {
-                if let Some((name, def)) = parse_define(p, err, &mut self.source_map, end) {
+                if let Some((name, def)) = parse_define(p, err, &mut self.nesting, end) {
                     if name == "define"
                         || CompilerDirective::of(name) != CompilerDirective::Macro
                         || is_file_or_line(name)
@@ -616,16 +739,16 @@ impl<'a> Processor<'a> {
                         }
                     }
                 }
+                // the directive is passed by `parse_condition`, which marks it where it is
+                // one conditional too many
                 CompilerDirective::IfDef => {
                     // let _span = debug_span!("preprocessing `ifdef");
                     // let _tspan = _span.enter();
-                    p.bump();
                     parse_condition(p, err, self, false);
                 }
                 CompilerDirective::IfNotDef => {
                     // let _span = debug_span!("preprocessing `ifndef");
                     // let _tspan = _span.enter();
-                    p.bump();
                     parse_condition(p, err, self, true);
                 }
                 CompilerDirective::Undef => {
@@ -699,9 +822,12 @@ impl<'a> Processor<'a> {
                     }
                 }
                 CompilerDirective::Macro => {
-                    let (call, range) =
-                        parse_macro_call(p, err, &[], &mut self.source_map, p.end());
+                    // the end first: the address of the count is not kept over a call
+                    let end = p.end();
+                    let (call, range) = parse_macro_call(p, err, &[], &mut self.nesting, end);
                     let span = CtxSpan { range, ctx: p.ctx() };
+                    // Where the nesting has passed its limit in the calls among the
+                    // arguments, nothing is expanded: `call_macro` begins no level then.
                     self.call_macro(&call, span, TiSlice::from_ref(&[]), p.dst, err);
                     // `T `N is `real x`: the blanks behind the call stay behind its text
                     p.save_trivia_behind_previous(err);

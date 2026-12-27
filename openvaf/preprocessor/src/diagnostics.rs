@@ -29,6 +29,10 @@ pub enum PreprocessorDiagnostic {
     MacroNamedLikeDirective { name: String, span: CtxSpan },
     // More than `limit` files that include one another
     IncludeTooDeep { limit: u32, span: CtxSpan },
+    // Conditionals, macro calls and the parentheses and signs of a `default_transition that
+    // are open more than `limit` levels deep at one place. `nested` names those of them
+    // that are open at `span`, where the level begins that passes the limit.
+    NestingTooDeep { nested: String, limit: u32, span: CtxSpan },
     FileNotFound { file: String, error: io::ErrorKind, span: Option<CtxSpan> },
     InvalidTextFormat { span: Option<CtxSpan>, file: VfsPath, err: InvalidTextFormatErr },
     UnexpectedEof { expected: &'static str, span: CtxSpan },
@@ -53,6 +57,7 @@ impl_display! {
         DirectiveWithoutIfdef { name, .. } => "{} without `ifdef", name;
         MacroNamedLikeDirective { name, .. } => "`{} is a compiler directive: it cannot be the name of a macro", name;
         IncludeTooDeep { limit, .. } => "files are included more than {} deep", limit;
+        NestingTooDeep { nested, limit, .. } => "{} are nested more than {} levels deep", nested, limit;
         FileNotFound { file, error, .. } => "failed to read '{}': {}", file, std::io::Error::from(*error);
         InvalidTextFormat {  file, ..} => "failed to read {}: file contents are not valid text", file;
         UnexpectedEof { expected ,..} => "unexpected EOF, expected {}",expected;
