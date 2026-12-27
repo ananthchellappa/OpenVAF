@@ -1,7 +1,7 @@
 use bitset::BitSet;
 use hir::{BranchWrite, CompilationDB, Node, Parameter};
 use hir_lower::{
-    CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation, ParamKind, PlaceKind,
+    CallTooDeep, CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation, ParamKind, PlaceKind,
     TransitionSlot,
 };
 use lasso::Rodeo;
@@ -231,6 +231,15 @@ pub enum NotCompiled {
     /// that a first value calls. Without `-s` these are compiled: nothing is kept, and
     /// every evaluation works the value out.
     NoInitialValue(PlaceKind),
+    /// A call of an analog function stands more than [`hir_lower::MAX_CALL_DEPTH`]
+    /// levels deep, counted through the functions that call it: the lowering ended there.
+    CallTooDeep(CallTooDeep),
+}
+
+impl From<CallTooDeep> for NotCompiled {
+    fn from(call: CallTooDeep) -> NotCompiled {
+        NotCompiled::CallTooDeep(call)
+    }
 }
 
 impl From<NeverEnds> for NotCompiled {
@@ -344,11 +353,12 @@ impl<'a> CompiledModule<'a> {
         dump_hs: bool,
     ) -> Result<CompiledModule<'a>, NotCompiled> {
         // full Verilog-A semantics (hidden state, events) unless compiling a compact model
-        let setup_statements =
-            (!compact).then(|| Context::detect_setup_statements(db, literals, module));
+        let setup_statements = (!compact)
+            .then(|| Context::detect_setup_statements(db, literals, module))
+            .transpose()?;
         let hidden_vars = match &setup_statements {
             Some(setup_statements) => {
-                Context::detect_hidden_state(db, literals, module, setup_statements)
+                Context::detect_hidden_state(db, literals, module, setup_statements)?
             }
             None => Vec::new(),
         };
@@ -361,7 +371,7 @@ impl<'a> CompiledModule<'a> {
             &hidden_vars,
             compact,
             setup_statements.as_ref(),
-        );
+        )?;
 
         // slew(), last_crossing(), transition(), and random number generator state
         // is always hidden state. So is the offset of an idt() with a reset, the
@@ -459,7 +469,7 @@ impl<'a> CompiledModule<'a> {
             .filter_map(|(param, info)| info.is_instance.then_some(*param))
             .collect();
         // Add initialization of instance parameters
-        init.intern.insert_param_init(db, &mut init.func, literals, false, true, &inst_params);
+        init.intern.insert_param_init(db, &mut init.func, literals, false, true, &inst_params)?;
         // A `$fatal` and a jump statement of an analog function that such a value calls
         // leave a block behind them that nothing leads to. This function is not simplified
         // again, as the set-up of the model below is.
@@ -477,17 +487,22 @@ impl<'a> CompiledModule<'a> {
         let mut set_up = |of_instance: &[bool]| {
             let mut func = Function::default();
             let mut intern = HirInterner::default();
-            let (taken_out, given) =
-                intern.insert_model_param_init(db, &mut func, literals, &model_params, of_instance);
+            let (taken_out, given) = intern.insert_model_param_init(
+                db,
+                &mut func,
+                literals,
+                &model_params,
+                of_instance,
+            )?;
             cx.cfg.compute(&func);
             simplify_cfg(&mut func, &mut cx.cfg);
             sparse_conditional_constant_propagation(&mut func, &cx.cfg);
             simplify_cfg(&mut func, &mut cx.cfg);
-            (func, intern, taken_out, given)
+            Ok::<_, CallTooDeep>((func, intern, taken_out, given))
         };
-        let (model_param_setup, model_param_intern, taken_out, given) = set_up(&of_instance);
+        let (model_param_setup, model_param_intern, taken_out, given) = set_up(&of_instance)?;
         // whether every parameter comes to its end is seen with each `$fatal` in its place
-        let plain = taken_out.then(|| set_up(&[]));
+        let plain = taken_out.then(|| set_up(&[])).transpose()?;
         let (func, intern, given) = match &plain {
             Some((func, intern, _, given)) => (func, intern, given),
             None => (&model_param_setup, &model_param_intern, &given),

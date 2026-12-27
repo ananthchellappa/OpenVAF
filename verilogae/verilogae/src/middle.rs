@@ -1,6 +1,8 @@
 use ahash::AHashSet;
 use bitset::{BitSet, SparseBitMatrix};
-use hir_lower::{CallBackKind, HiddenStateKey, HirInterner, MirBuilder, ParamKind, PlaceKind};
+use hir_lower::{
+    CallBackKind, CallTooDeep, HiddenStateKey, HirInterner, MirBuilder, ParamKind, PlaceKind,
+};
 use lasso::Rodeo;
 use mir::{ControlFlowGraph, DominatorTree, Function, ValueDef};
 use mir_autodiff::auto_diff;
@@ -60,10 +62,12 @@ impl FuncSpec {
     }
 }
 
+/// The error is a call of an analog function that the lowering refused
+/// ([`CallTooDeep`]): there is no code of the module then.
 pub fn build_module_mir(
     db: &CompilationDB,
     info: &ModelInfo,
-) -> (Function, HirInterner, Rodeo, ControlFlowGraph) {
+) -> Result<(Function, HirInterner, Rodeo, ControlFlowGraph), CallTooDeep> {
     let dep_break: AHashSet<_> =
         info.functions.iter().flat_map(|func| func.dependency_breaking.iter().copied()).collect();
 
@@ -82,7 +86,7 @@ pub fn build_module_mir(
         &mut outputs.iter().copied(),
     )
     .with_tagged_reads(dep_break)
-    .build(&mut literals);
+    .build(&mut literals)?;
 
     // remove unused sideeffects
     for (id, _) in intern.callbacks.iter_enumerated() {
@@ -92,7 +96,7 @@ pub fn build_module_mir(
     let mut output_values = BitSet::new_empty(func.dfg.num_values());
     output_values.extend(intern.outputs.values().filter_map(|it| it.expand()));
 
-    intern.insert_var_init(db, &mut func, &mut literals, |_| true);
+    intern.insert_var_init(db, &mut func, &mut literals, |_| true)?;
 
     let mut cfg = ControlFlowGraph::new();
     cfg.compute(&func);
@@ -121,20 +125,22 @@ pub fn build_module_mir(
     inst_combine(&mut func);
     simplify_cfg(&mut func, &mut cfg);
 
-    (func, intern, literals, cfg)
+    Ok((func, intern, literals, cfg))
     // (func, intern, literals, Vec::new(), cfg)
 }
 
+/// The error is that of [`build_module_mir`], for a call in the value or the range of a
+/// parameter.
 pub fn build_param_init_mir(
     db: &CompilationDB,
     info: &ModelInfo,
     literals: &mut Rodeo,
-) -> (Function, HirInterner) {
+) -> Result<(Function, HirInterner), CallTooDeep> {
     let mut func = Function::default();
     let mut intern = HirInterner::default();
 
     let params: Vec<_> = info.params.keys().copied().collect();
-    intern.insert_param_init(db, &mut func, literals, true, false, &params);
+    intern.insert_param_init(db, &mut func, literals, true, false, &params)?;
 
-    (func, intern)
+    Ok((func, intern))
 }

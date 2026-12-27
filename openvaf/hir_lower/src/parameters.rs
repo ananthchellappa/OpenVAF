@@ -14,7 +14,7 @@ use syntax::ast::ConstraintKind;
 use crate::body::BodyLoweringCtx;
 use crate::callbacks::ParamInfoKind;
 use crate::ctx::{LoweringCtx, Stopped};
-use crate::{CallBackKind, HirInterner, ParamKind, PlaceKind};
+use crate::{CallBackKind, CallTooDeep, HirInterner, ParamKind, PlaceKind};
 
 #[derive(Clone, Copy, Debug)]
 struct CmpOps {
@@ -50,6 +50,8 @@ impl CmpOps {
 // Instance parameter value in instance setup is read from instance, if not available there then it is read from model
 // Storing the default values is performed in setup.rs at MIR->IR translation.
 impl HirInterner {
+    /// The error is a call of an analog function that stands too deep, in the value or
+    /// the range of a parameter: `func` and the interner are of no use then.
     pub fn insert_param_init(
         &mut self,
         db: &CompilationDB,
@@ -58,8 +60,8 @@ impl HirInterner {
         build_min_max: bool,
         build_stores: bool,
         params: &[Parameter],
-    ) {
-        self.param_init(db, func, literals, build_min_max, build_stores, params, &[]);
+    ) -> Result<(), CallTooDeep> {
+        self.param_init(db, func, literals, build_min_max, build_stores, params, &[]).map(|_| ())
     }
 
     /// [`Self::insert_param_init`] for the set-up of the model, which works out every
@@ -77,7 +79,8 @@ impl HirInterner {
     ///
     /// Returns whether a `$fatal` was taken out, and for each of `params` the branch on
     /// whether it is given: its value begins where that goes if it is not. A value that
-    /// asks `$param_given` of the parameter has a branch of its own.
+    /// asks `$param_given` of the parameter has a branch of its own. The error is that of
+    /// [`Self::insert_param_init`].
     pub fn insert_model_param_init(
         &mut self,
         db: &CompilationDB,
@@ -85,7 +88,7 @@ impl HirInterner {
         literals: &mut Rodeo,
         params: &[Parameter],
         of_instance: &[bool],
-    ) -> (bool, Vec<Inst>) {
+    ) -> Result<(bool, Vec<Inst>), CallTooDeep> {
         self.param_init(db, func, literals, false, true, params, of_instance)
     }
 
@@ -99,7 +102,7 @@ impl HirInterner {
         build_stores: bool,
         params: &[Parameter],
         of_instance: &[bool],
-    ) -> (bool, Vec<Inst>) {
+    ) -> Result<(bool, Vec<Inst>), CallTooDeep> {
         let mut taken_out = false;
         let mut given = Vec::with_capacity(params.len());
         let mut default_vals = if build_stores { vec![GRAVESTONE; params.len()] } else { vec![] };
@@ -384,6 +387,7 @@ impl HirInterner {
         }
         ctx.ensured_sealed();
         ctx.func.func.layout.append_inst_to_bb(term, ctx.current_block());
+        let lowered = ctx.ended(());
         // What a loop of an analog function reads and does not assign is, inside of the
         // loop, another name of the value in front of it. A function that is built loses
         // these names at its end (`FunctionBuilder::finalize`); this one is edited.
@@ -395,7 +399,7 @@ impl HirInterner {
             *val = replace(&mut self.outputs[&PlaceKind::Param(param)], Some(output_val).into())
                 .unwrap_unchecked();
         }
-        (taken_out, given)
+        lowered.map(|()| (taken_out, given))
     }
 }
 

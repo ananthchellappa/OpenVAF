@@ -24,7 +24,7 @@ use base_n::CASE_INSENSITIVE;
 use camino::{Utf8Path, Utf8PathBuf};
 use hir::{CompilationDB, ParamSysFun, Type};
 use hir_def::db::HirDefDB;
-use hir_lower::{CallBackKind, HirInterner, ParamKind, PlaceKind};
+use hir_lower::{CallBackKind, CallTooDeep, HirInterner, ParamKind, PlaceKind};
 use lasso::Rodeo;
 use llvm_sys::target::{LLVMABISizeOfType, LLVMDisposeTargetData};
 use llvm_sys::target_machine::LLVMCodeGenOptLevel;
@@ -34,6 +34,7 @@ use ndatable::nda_arrays;
 use salsa::ParallelDatabase;
 use sim_back::{CompiledModule, ModuleInfo, NotCompiled};
 use stdx::{impl_debug_display, impl_idx_from};
+use syntax::sourcemap::FileSpan;
 use target::spec::Target;
 use typed_indexmap::TiSet;
 
@@ -100,6 +101,10 @@ pub enum CompileError {
     /// is not known where the instance is set up (see [`NotCompiled::NoInitialValue`]).
     /// `what` names it: `'x'` for the variable `x`.
     NoInitialValue { module: String, what: String },
+    /// A call of the analog function `function` stands more than
+    /// [`hir_lower::MAX_CALL_DEPTH`] levels deep, counted through the functions that call
+    /// it (see [`NotCompiled::CallTooDeep`]). `call` has its level and its place.
+    CallTooDeep { module: String, function: String, call: CallTooDeep },
     /// An object file of the library cannot be written: the folder of the library is
     /// read-only, the disk is full, a folder has the name of the file. `reason` is what the
     /// system says. No object file is left behind.
@@ -124,6 +129,9 @@ impl std::fmt::Display for CompileError {
                 f,
                 "the initial value of {what} of module '{module}' is not known when the instance is set up"
             ),
+            CompileError::CallTooDeep { module, function, .. } => {
+                f.write_str(&CallTooDeep::message_of(function, module))
+            }
             CompileError::NotWritten { file, reason } => {
                 write!(f, "the object file {file} cannot be written: {reason}")
             }
@@ -151,7 +159,17 @@ impl CompileError {
                 "with -s a variable that keeps its value gets its initial value from the set-up of the instance; assign it under @(initial_step) instead"
                     .to_owned(),
             ],
+            CompileError::CallTooDeep { .. } => vec![CallTooDeep::NOTE.to_owned()],
             CompileError::NotWritten { .. } => Vec::new(),
+        }
+    }
+
+    /// The place in the source that the error is about, with what to say there. Most of
+    /// these errors are about a module as a whole and have none.
+    pub fn place(&self) -> Option<(FileSpan, String)> {
+        match self {
+            CompileError::CallTooDeep { call, .. } => Some((call.call?, call.label())),
+            _ => None,
         }
     }
 }
@@ -277,6 +295,9 @@ pub fn compile<'a>(
                             _ => "the seed of a random number generator".to_owned(),
                         };
                         CompileError::NoInitialValue { module, what }
+                    }
+                    NotCompiled::CallTooDeep(call) => {
+                        CompileError::CallTooDeep { module, function: call.function.name(db), call }
                     }
                 }
             })?;

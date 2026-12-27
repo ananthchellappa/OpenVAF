@@ -12,6 +12,7 @@ use hir_ty::types::{Signature, Ty};
 use syntax::ast;
 pub use syntax::ast::{BinaryOp, UnaryOp};
 use syntax::name::AsName;
+use syntax::sourcemap::FileSpan;
 use syntax::{AstNode, TextRange};
 
 use crate::{
@@ -138,6 +139,14 @@ impl<'a> BodyRef<'a> {
         let line = db.line_index(span.file).line_col(span.range.start()).line;
         let path = db.file_path(span.file);
         Some((path.name().unwrap_or_else(|| path.to_string()), line + 1))
+    }
+
+    /// Where the expression `expr` is written: its file and its place there. For a message
+    /// of the compiler about the expression.
+    pub fn expr_span(&self, db: &CompilationDB, expr: ExprId) -> Option<FileSpan> {
+        let root_file = db.compilation_unit().root_file();
+        let src = db.body_source_map(self.id).expr_map_back[expr].as_ref()?.range();
+        Some(db.parse(root_file).to_file_span(src, &db.sourcemap(root_file)))
     }
 
     /// What `%m` prints behind the name of the instance of the simulator in the display

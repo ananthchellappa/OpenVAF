@@ -80,9 +80,11 @@ endmodule
     db.set_full_semantics_flag(true).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
-    let setup_statements = Context::detect_setup_statements(&db, &mut literals, &modules[0]);
+    let setup_statements =
+        Context::detect_setup_statements(&db, &mut literals, &modules[0]).unwrap();
     let found: Vec<String> =
         Context::detect_hidden_state(&db, &mut literals, &modules[0], &setup_statements)
+            .unwrap()
             .into_iter()
             .map(|var| var.name(&db).to_string())
             .collect();
@@ -166,7 +168,7 @@ endmodule
         db.set_full_semantics_flag(true).unwrap();
         let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
         let mut literals = Rodeo::new();
-        let plan = Context::detect_setup_statements(&db, &mut literals, &modules[0]);
+        let plan = Context::detect_setup_statements(&db, &mut literals, &modules[0]).unwrap();
         let mut found: Vec<String> =
             plan.vars.iter().map(|var| var.name(&db).to_string()).collect();
         found.sort();
@@ -261,9 +263,11 @@ endmodule
     db.set_full_semantics_flag(true).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
-    let setup_statements = Context::detect_setup_statements(&db, &mut literals, &modules[0]);
+    let setup_statements =
+        Context::detect_setup_statements(&db, &mut literals, &modules[0]).unwrap();
     let mut found: Vec<String> =
         Context::detect_hidden_state(&db, &mut literals, &modules[0], &setup_statements)
+            .unwrap()
             .into_iter()
             .map(|var| var.name(&db).to_string())
             .collect();
@@ -418,9 +422,11 @@ fn hidden_state() {
     let mut literals = Rodeo::new();
     for module in &modules {
         let name = module.module.name(&db);
-        let setup_statements = Context::detect_setup_statements(&db, &mut literals, module);
+        let setup_statements =
+            Context::detect_setup_statements(&db, &mut literals, module).unwrap();
         let mut found: Vec<String> =
             Context::detect_hidden_state(&db, &mut literals, module, &setup_statements)
+                .unwrap()
                 .into_iter()
                 .map(|var| var.name(&db).to_string())
                 .collect();
@@ -468,7 +474,7 @@ endmodule
     let db = CompilationDB::new_virtual(&src).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
-    let context = Context::new(&db, &mut literals, &modules[0], &[], false);
+    let context = Context::new(&db, &mut literals, &modules[0], &[], false).unwrap();
     let func = &context.func;
     [func.dfg.num_values(), func.dfg.num_insts(), func.layout.num_blocks()]
 }
@@ -527,7 +533,7 @@ endmodule
     let db = CompilationDB::new_virtual(src).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
-    let context = Context::new(&db, &mut literals, &modules[0], &[], false);
+    let context = Context::new(&db, &mut literals, &modules[0], &[], false).unwrap();
     let func = &context.func;
 
     let mut phis = 0;
@@ -597,7 +603,7 @@ endmodule
     let db = CompilationDB::new_virtual(&src).unwrap();
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
-    let context = Context::new(&db, &mut literals, &modules[0], &[], true);
+    let context = Context::new(&db, &mut literals, &modules[0], &[], true).unwrap();
     let func = &context.func;
     [func.dfg.num_values(), func.dfg.num_insts(), func.layout.num_blocks()]
 }

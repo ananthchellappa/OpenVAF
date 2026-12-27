@@ -2,8 +2,8 @@ use ahash::{AHashMap, AHashSet};
 use bitset::{BitSet, SparseBitMatrix};
 use hir::{CompilationDB, StmtId, Variable};
 use hir_lower::{
-    CallBackKind, EventKind, EventSite, HiddenStateKey, HirInterner, LoweredBlocks, MirBuilder,
-    ParamKind, PlaceKind, SetupStatements,
+    CallBackKind, CallTooDeep, EventKind, EventSite, HiddenStateKey, HirInterner, LoweredBlocks,
+    MirBuilder, ParamKind, PlaceKind, SetupStatements,
 };
 use lasso::Rodeo;
 use mir::{
@@ -55,12 +55,15 @@ impl<'a> Context<'a> {
         module: &'a ModuleInfo,
         hidden_state_vars: &[Variable],
         compact: bool,
-    ) -> Self {
+    ) -> Result<Self, CallTooDeep> {
         Self::with_setup_statements(db, literals, module, hidden_state_vars, compact, None)
     }
 
     /// `setup_statements`: of [`detect_setup_statements`](Self::detect_setup_statements),
-    /// with full Verilog-A semantics
+    /// with full Verilog-A semantics.
+    ///
+    /// The error, here and in the two functions below, is a call of an analog function
+    /// that the lowering refused: there is no code of the module then.
     pub fn with_setup_statements(
         db: &'a CompilationDB,
         literals: &mut Rodeo,
@@ -68,7 +71,7 @@ impl<'a> Context<'a> {
         hidden_state_vars: &[Variable],
         compact: bool,
         setup_statements: Option<&SetupStatements>,
-    ) -> Self {
+    ) -> Result<Self, CallTooDeep> {
         let hidden_state: AHashSet<Variable> = hidden_state_vars.iter().copied().collect();
         let (mut func, mut intern) = MirBuilder::new(
             db,
@@ -105,13 +108,13 @@ impl<'a> Context<'a> {
         .with_hidden_state(hidden_state_vars)
         .with_compact(compact)
         .with_setup_statements(setup_statements)
-        .build(literals);
+        .build(literals)?;
         // The HiddenState parameters of hidden state variables are kept. They are
         // read from the accepted state slot. Their initializers are lowered by the
         // MirBuilder before the analog initial blocks.
-        intern.insert_var_init(db, &mut func, literals, |var| !hidden_state.contains(&var));
+        intern.insert_var_init(db, &mut func, literals, |var| !hidden_state.contains(&var))?;
 
-        Context {
+        Ok(Context {
             hidden_state,
             output_values: BitSet::new_empty(func.dfg.num_values()),
             func,
@@ -122,7 +125,7 @@ impl<'a> Context<'a> {
             module,
             op_dependent_insts: BitSet::new_empty(0),
             op_dependent_vals: Vec::new(),
-        }
+        })
     }
 
     /// Finds the statements `@(initial_step) statement` at the top of the analog block that
@@ -158,7 +161,7 @@ impl<'a> Context<'a> {
         db: &CompilationDB,
         literals: &mut Rodeo,
         module: &ModuleInfo,
-    ) -> SetupStatements {
+    ) -> Result<SetupStatements, CallTooDeep> {
         let asking = SetupStatements { asking: true, ..SetupStatements::default() };
         let (mut func, intern) = MirBuilder::new(
             db,
@@ -177,12 +180,12 @@ impl<'a> Context<'a> {
         .with_blocks(LoweredBlocks::Analog)
         .with_compact(false)
         .with_setup_statements(Some(&asking))
-        .build(literals);
+        .build(literals)?;
 
         let mut plan = SetupStatements::default();
         plan.at_event.extend(intern.setup_stmts.iter().copied());
         if intern.setup_stmt_vars.is_empty() {
-            return plan;
+            return Ok(plan);
         }
 
         // the same passes as for the hidden state, with every value that is asked about
@@ -288,7 +291,7 @@ impl<'a> Context<'a> {
             plan.vars.insert(var);
             plan.at_event.remove(&stmt);
         }
-        plan
+        Ok(plan)
     }
 
     /// Find variables whose value must be carried from one evaluation to the next.
@@ -331,7 +334,7 @@ impl<'a> Context<'a> {
         literals: &mut Rodeo,
         module: &ModuleInfo,
         setup_statements: &SetupStatements,
-    ) -> Vec<Variable> {
+    ) -> Result<Vec<Variable>, CallTooDeep> {
         let is_real_output = |kind: PlaceKind| match kind {
             PlaceKind::Contribute { .. }
             | PlaceKind::ImplicitResidual { .. }
@@ -372,7 +375,7 @@ impl<'a> Context<'a> {
         .with_blocks(LoweredBlocks::Analog)
         .with_compact(false)
         .with_setup_statements(Some(setup_statements))
-        .build(literals);
+        .build(literals)?;
 
         let event_assigned: AHashSet<Variable> =
             module.module.analog_block(db).event_assigned_vars(db).into_iter().collect();
@@ -393,7 +396,7 @@ impl<'a> Context<'a> {
             // they are passed through optbarriers that are kept alive.
             let init = intern.insert_init_state(db, &mut func, literals, module.module, |var| {
                 constant.contains(&var)
-            });
+            })?;
 
             // Simplify with the final and the initial values of all variables kept alive
             let mut output_values = BitSet::new_empty(func.dfg.num_values() + 1);
@@ -482,10 +485,10 @@ impl<'a> Context<'a> {
             &control_dep,
         );
 
-        modified
+        Ok(modified
             .into_iter()
             .filter_map(|(var, param, _)| (!func.dfg.value_dead(param)).then_some(var))
-            .collect()
+            .collect())
     }
 
     /// Removes the entries of the events table that no event control that can be

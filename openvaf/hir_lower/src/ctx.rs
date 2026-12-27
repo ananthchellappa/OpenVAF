@@ -9,8 +9,8 @@ use mir_build::{FuncInstBuilder, FunctionBuilder, Place};
 use typed_indexmap::TiSet;
 
 use crate::{
-    CallBackKind, HiddenStateKey, HirInterner, ImplicitEquation, ImplicitEquationKind, LimitState,
-    ParamKind, PlaceKind, SetupStatements,
+    CallBackKind, CallTooDeep, HiddenStateKey, HirInterner, ImplicitEquation, ImplicitEquationKind,
+    LimitState, ParamKind, PlaceKind, SetupStatements,
 };
 
 pub struct LoweringCtx<'a, 'c> {
@@ -111,6 +111,16 @@ pub struct LoweringCtx<'a, 'c> {
     pub(crate) setup_candidates: AHashSet<StmtId>,
     /// The statement of the set-up whose body is lowered
     pub(crate) setup_stmt: Option<SetupStmt>,
+    /// How many statements and expressions the lowering is in: the calls of `lower_stmt`
+    /// and `lower_expr` of `BodyLoweringCtx` that have not returned. The statements of an
+    /// analog function are lowered where it is called, so this goes on through the
+    /// functions on the way to a call: see [`MAX_CALL_DEPTH`](crate::MAX_CALL_DEPTH).
+    pub(crate) depth: u32,
+    /// The first call that stands deeper than [`MAX_CALL_DEPTH`](crate::MAX_CALL_DEPTH).
+    /// The lowering ends there: no statement and no call of an analog function is lowered
+    /// behind it, and what was lowered is of no use. Every function of this crate that
+    /// lowers returns it as its error ([`Self::ended`]).
+    pub(crate) call_too_deep: Option<CallTooDeep>,
 }
 
 /// A parameter whose working out in the set-up of the model may have stopped at a `$fatal`
@@ -194,6 +204,17 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
             setup_statements: SetupStatements::default(),
             setup_candidates: AHashSet::default(),
             setup_stmt: None,
+            depth: 0,
+            call_too_deep: None,
+        }
+    }
+
+    /// `lowered`, unless the lowering ended at a call that stands too deep
+    /// ([`Self::call_too_deep`])
+    pub(crate) fn ended<T>(&self, lowered: T) -> Result<T, CallTooDeep> {
+        match self.call_too_deep {
+            Some(call) => Err(call),
+            None => Ok(lowered),
         }
     }
 

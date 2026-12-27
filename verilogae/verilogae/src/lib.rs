@@ -17,9 +17,11 @@ use std::io::Write;
 use std::sync::Once;
 use std::time::Instant;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
+use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Label, LabelStyle, Report};
 use basedb::VfsStorage;
 use camino::{Utf8Path, Utf8PathBuf};
+use hir_lower::CallTooDeep;
 use lasso::Rodeo;
 #[cfg(unix)]
 use libloading::os::unix::Library;
@@ -103,6 +105,32 @@ fn build_local_model(path: &Utf8Path, full_compile: bool, opts: &Opts) -> Result
     build_model(db, path, full_compile, true, opts, &file).map(|_| file)
 }
 
+/// Ends the compile at a call of an analog function that the lowering refused, as the
+/// compiler (`openvaf-r`) does: with its message, which names the place of the call, and
+/// with the error that an error of the source ends with (`ModelInfo::collect`).
+fn call_too_deep(
+    db: &CompilationDB,
+    info: &ModelInfo,
+    file: &str,
+    call: CallTooDeep,
+) -> anyhow::Error {
+    let mut report = Report::error()
+        .with_message(call.message(db, &info.module.name(db)))
+        .with_notes(vec![CallTooDeep::NOTE.to_owned()]);
+    if let Some(place) = call.call {
+        report = report.with_labels(vec![Label {
+            style: LabelStyle::Primary,
+            file_id: place.file,
+            range: place.range.into(),
+            message: call.label(),
+        }]);
+    }
+    let mut sink = ConsoleSink::new(db);
+    sink.add_report(report);
+    sink.summary(&file);
+    anyhow!("compilation failed")
+}
+
 fn build_model(
     db: CompilationDB,
     path: &Utf8Path,
@@ -136,9 +164,11 @@ fn build_model(
     let mut object_files = vec![cache_dir.join(format!("{}_modelinfo.o", file))];
 
     if full_compile {
-        let (func, intern, mut literals, cfg) = build_module_mir(&db, &info);
+        let (func, intern, mut literals, cfg) =
+            build_module_mir(&db, &info).map_err(|call| call_too_deep(&db, &info, file, call))?;
         let interned_model = info.intern_model(&db, &mut literals);
-        let param_init = build_param_init_mir(&db, &info, &mut literals);
+        let param_init = build_param_init_mir(&db, &info, &mut literals)
+            .map_err(|call| call_too_deep(&db, &info, file, call))?;
 
         let mut cx = back::CodegenCtx {
             model_info: &info,
@@ -175,7 +205,8 @@ fn build_model(
         let mut literals = Rodeo::default();
 
         let interned_model = info.intern_model(&db, &mut literals);
-        let param_init = build_param_init_mir(&db, &info, &mut literals);
+        let param_init = build_param_init_mir(&db, &info, &mut literals)
+            .map_err(|call| call_too_deep(&db, &info, file, call))?;
 
         let cx = back::CodegenCtx {
             model_info: &info,

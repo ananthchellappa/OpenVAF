@@ -18,6 +18,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
         } else {
             return;
         };
+        // behind a call that stands too deep nothing is lowered (`LoweringCtx::call_too_deep`)
+        if self.ctx.call_too_deep.is_some() {
+            return;
+        }
+        // one level deeper, until this returns (`LoweringCtx::depth`)
+        self.ctx.depth += 1;
         match stmnt {
             Stmt::Expr(expr) => {
                 self.lower_expr(expr);
@@ -139,6 +145,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
             }
             Stmt::Case { discr, case_arms } => self.lower_case(discr, case_arms),
         }
+        self.ctx.depth -= 1;
     }
 
     /// `@(initial_step(phases))` and `@(final_step(phases))` run their body only

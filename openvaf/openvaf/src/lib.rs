@@ -17,7 +17,7 @@ use std::io::Write;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Report};
+use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Label, LabelStyle, Report};
 pub use basedb::lints::{builtin as builtin_lints, LintLevel};
 use basedb::BaseDB;
 use camino::Utf8PathBuf;
@@ -359,10 +359,19 @@ fn compile_(opts: &Opts) -> Result<CompilationTermination> {
         Ok(compiled) => compiled,
         // the library cannot be written: that is no error of the source
         Err(err @ osdi::CompileError::NotWritten { .. }) => anyhow::bail!("{err}"),
-        // an error that is only seen in the compiled module: it has no place in the source
+        // an error that is only seen in the compiled module: most have no place in the
+        // source
         Err(err) => {
             let mut sink = ConsoleSink::new(&db);
-            let report = Report::error().with_message(err.to_string()).with_notes(err.notes());
+            let mut report = Report::error().with_message(err.to_string()).with_notes(err.notes());
+            if let Some((place, what)) = err.place() {
+                report = report.with_labels(vec![Label {
+                    style: LabelStyle::Primary,
+                    file_id: place.file,
+                    range: place.range.into(),
+                    message: what,
+                }]);
+            }
             sink.add_report(report);
             sink.summary(&db.compilation_unit().name(&db));
             return Ok(CompilationTermination::FatalDiagnostic);

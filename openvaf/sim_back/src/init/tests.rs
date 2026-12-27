@@ -17,7 +17,7 @@ fn run_test(src: &str) {
     let db = CompilationDB::new_virtual(src).unwrap();
     let module = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap().remove(0);
     let mut literals = Rodeo::new();
-    let mut cx = Context::new(&db, &mut literals, &module, &[], true);
+    let mut cx = Context::new(&db, &mut literals, &module, &[], true).unwrap();
     let init = build_init(&mut cx);
     let name = module.module.name(&db);
     let test_dir = openvaf_test_data("init");
@@ -113,9 +113,10 @@ fn hidden_state() {
     let mut literals = Rodeo::new();
     for module in &modules {
         let name = module.module.name(&db);
-        let setup_statements = Context::detect_setup_statements(&db, &mut literals, module);
+        let setup_statements =
+            Context::detect_setup_statements(&db, &mut literals, module).unwrap();
         let hidden_state =
-            Context::detect_hidden_state(&db, &mut literals, module, &setup_statements);
+            Context::detect_hidden_state(&db, &mut literals, module, &setup_statements).unwrap();
         let mut cx = Context::with_setup_statements(
             &db,
             &mut literals,
@@ -123,7 +124,8 @@ fn hidden_state() {
             &hidden_state,
             false,
             Some(&setup_statements),
-        );
+        )
+        .unwrap();
         let init = build_init(&mut cx);
 
         let mut outputs = String::new();
@@ -163,7 +165,7 @@ fn text_calls(decl: &str, stmt: &str) -> (usize, usize) {
     let db = CompilationDB::new_virtual(&src).unwrap();
     let module = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap().remove(0);
     let mut literals = Rodeo::new();
-    let mut cx = Context::new(&db, &mut literals, &module, &[], true);
+    let mut cx = Context::new(&db, &mut literals, &module, &[], true).unwrap();
     let init = build_init(&mut cx);
     let count = |dump: String| {
         let ids: Vec<&str> = dump

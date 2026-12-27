@@ -7,19 +7,21 @@ use mir_build::{FunctionBuilder, FunctionBuilderContext};
 
 use crate::body::BodyLoweringCtx;
 use crate::ctx::LoweringCtx;
-use crate::{HiddenStateKey, HirInterner, ParamKind, PlaceKind};
+use crate::{CallTooDeep, HiddenStateKey, HirInterner, ParamKind, PlaceKind};
 
 impl HirInterner {
     /// Replaces the `HiddenState` parameters of the variables selected by `filter`
     /// with the variable initializers, which are lowered in a new entry block.
-    /// Returns the initial value of each replaced variable.
+    /// Returns the initial value of each replaced variable. The error is a call of an
+    /// analog function that stands too deep in such an initializer: `func` and the
+    /// interner are of no use then.
     pub fn insert_var_init(
         &mut self,
         db: &CompilationDB,
         func: &mut Function,
         literals: &mut Rodeo,
         filter: impl Fn(Variable) -> bool,
-    ) -> AHashMap<Variable, Value> {
+    ) -> Result<AHashMap<Variable, Value>, CallTooDeep> {
         let old_vals = func.dfg.num_values();
         let mut ctx = FunctionBuilderContext::default();
         let (builder, term) = FunctionBuilder::edit(func, literals, &mut ctx, false);
@@ -47,6 +49,7 @@ impl HirInterner {
 
         ctx.ensured_sealed();
         ctx.func.func.layout.append_inst_to_bb(term, ctx.current_block());
+        let init = ctx.ended(init);
         // What a loop of an analog function that a first value calls reads and does not
         // assign is, inside of the loop, another name of the value in front of it. A
         // function that is built loses these names at its end; this one is edited
@@ -67,6 +70,9 @@ impl HirInterner {
     /// For a module with full Verilog-A semantics, the only kind that keeps a variable:
     /// the set-up of the instance runs the analog initial blocks, and what they ask the
     /// simulator with `$simparam` is a call of the set-up ([`crate::CallBackKind::SimParam`]).
+    ///
+    /// The error is that of [`Self::insert_var_init`], also for a call in an analog
+    /// initial block.
     pub fn insert_init_state(
         &mut self,
         db: &CompilationDB,
@@ -74,7 +80,7 @@ impl HirInterner {
         literals: &mut Rodeo,
         module: Module,
         filter: impl Fn(Variable) -> bool,
-    ) -> AHashMap<Variable, Value> {
+    ) -> Result<AHashMap<Variable, Value>, CallTooDeep> {
         let old_vals = func.dfg.num_values();
         let mut ctx = FunctionBuilderContext::default();
         let (builder, term) = FunctionBuilder::edit(func, literals, &mut ctx, false);
@@ -119,6 +125,7 @@ impl HirInterner {
 
         ctx.ensured_sealed();
         ctx.func.func.layout.append_inst_to_bb(term, ctx.current_block());
+        let init = ctx.ended(init);
         // the other names that a loop makes, as in `insert_var_init`
         func.dfg.strip_alias_after(old_vals);
         init

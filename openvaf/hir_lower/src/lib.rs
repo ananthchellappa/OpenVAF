@@ -18,6 +18,7 @@ use mir_build::{FunctionBuilder, FunctionBuilderContext, RetBuilder};
 use rustc_hash::FxHasher;
 use stdx::packed_option::PackedOption;
 use stdx::{impl_debug_display, impl_idx_from};
+use syntax::sourcemap::FileSpan;
 use typed_index_collections::TiVec;
 use typed_indexmap::{map, TiMap, TiSet};
 
@@ -42,6 +43,72 @@ pub mod fmt;
 mod parameters;
 mod state;
 mod stmt;
+
+/// The deepest level at which the call of an analog function is lowered. A level is a
+/// statement or an expression that the lowering is in: of `analog begin x = f(1.0); end`
+/// the block is level 1, the assignment level 2 and the call level 3, and in a function
+/// that is called at level L its statement is level L + 1. The value of a parameter and
+/// the first value of a variable are level 1.
+///
+/// The lowering calls itself once for each level, and it lowers the statements of an
+/// analog function where the function is called. The limit of the nesting of a source
+/// bounds each function, not a chain of them: 25 functions that each call the next one
+/// as the first of 9,900 terms of a sum are 247,528 levels and filled the stack of the
+/// compile (256 MiB). A call that stands deeper than this is not lowered, the lowering
+/// ends there, and the module is not compiled ([`CallTooDeep`]).
+///
+/// Measured before there was this limit, in a debug build: the heaviest level is a call
+/// of an analog function in an argument of a call of one, which filled that stack
+/// between 40,003 and 42,003 levels (the call in the index of an output argument) and
+/// between 44,003 and 46,003 (in an input argument); calls of `exp` in one another
+/// filled it between 66,003 and 68,003 levels, a sum between 198,023 and 247,528. Below
+/// the deepest call that is lowered a function adds what the nesting of a source
+/// allows: at most 4,998 levels of such calls of `exp`, or 9,995 of a sum. With the
+/// limit the compile of the heaviest chain needs 61 MiB of stack for its 10,000 levels,
+/// and 81 MiB with such calls of `exp` below them.
+pub const MAX_CALL_DEPTH: u32 = 10_000;
+
+/// The first call of an analog function that stands deeper than [`MAX_CALL_DEPTH`], where
+/// the lowering ended. What was lowered has the initial value of the function in the
+/// place of that call and nothing of what follows it: it is of no use. So this is the
+/// error of every function of this crate that lowers ([`MirBuilder::build`] and the
+/// functions of [`HirInterner`] that lower into a function that exists), and nothing gets
+/// the code without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallTooDeep {
+    /// The function that is called
+    pub function: hir::Function,
+    /// The level of the call
+    pub level: u32,
+    /// Where the call is written
+    pub call: Option<FileSpan>,
+}
+
+impl CallTooDeep {
+    /// What a message says below the error
+    pub const NOTE: &'static str = "the compiler puts the statements of an analog function \
+                                    where it is called: the levels are the statements and \
+                                    expressions around the call, and around the call of each \
+                                    function on the way to it";
+
+    /// The error, for the module `module` whose lowering it ended
+    pub fn message(&self, db: &CompilationDB, module: &str) -> String {
+        Self::message_of(&self.function.name(db), module)
+    }
+
+    /// The error of a call of the function `function` in the module `module`
+    pub fn message_of(function: &str, module: &str) -> String {
+        format!(
+            "the call of analog function '{function}' in module '{module}' is nested more than \
+             {MAX_CALL_DEPTH} levels deep"
+        )
+    }
+
+    /// What a message says at the place of the call
+    pub fn label(&self) -> String {
+        format!("this call is at level {}", self.level)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImplicitEquationKind {
@@ -959,7 +1026,9 @@ impl<'a> MirBuilder<'a> {
         self
     }
 
-    pub fn build(self, literals: &mut Rodeo) -> (Function, HirInterner) {
+    /// Lowers the module. The error is a call of an analog function that stands too deep:
+    /// nothing of the module is returned then.
+    pub fn build(self, literals: &mut Rodeo) -> Result<(Function, HirInterner), CallTooDeep> {
         let mut func = Function::default();
         let mut interner = HirInterner::default();
 
@@ -1256,6 +1325,7 @@ impl<'a> MirBuilder<'a> {
         ctx.intern.outputs.extend(hidden_state_init);
         ctx.func.ins().ret();
         ctx.func.finalize();
+        let lowered = ctx.ended(());
         // the hints of the branches that a flow of zero opens are at the end
         for &inst in &stale_hints {
             func.dfg.zap_inst(inst);
@@ -1264,7 +1334,7 @@ impl<'a> MirBuilder<'a> {
         for uses in interner.callback_uses.iter_mut() {
             uses.retain(|inst| !stale_hints.contains(inst));
         }
-        (func, interner)
+        lowered.map(|()| (func, interner))
     }
 }
 

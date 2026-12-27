@@ -28,8 +28,9 @@ use crate::callbacks::TABLE_STORE_VALS;
 use crate::ctx::LoweringCtx;
 use crate::fmt::{DisplayKind, FmtArg, FmtArgKind};
 use crate::{
-    CallBackKind, CrossingSlot, CurrentKind, HiddenStateKey, IdtKind, ImplicitEquation,
-    ImplicitEquationKind, NoiseTable, ParamKind, PlaceKind, RandomGen, RetFlag, TransitionSlot,
+    CallBackKind, CallTooDeep, CrossingSlot, CurrentKind, HiddenStateKey, IdtKind,
+    ImplicitEquation, ImplicitEquationKind, NoiseTable, ParamKind, PlaceKind, RandomGen, RetFlag,
+    TransitionSlot, MAX_CALL_DEPTH,
 };
 
 /// What a call gives an argument of an analog function that is an array, for its elements
@@ -87,6 +88,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
     pub fn lower_expr(&mut self, expr: ExprId) -> Value {
         let old_loc = self.ctx.get_srcloc();
         self.ctx.set_srcloc(mir::SourceLoc::new(u32::from(expr) as i32 + 1));
+        // one level deeper, until this returns (`LoweringCtx::depth`)
+        self.ctx.depth += 1;
 
         let mut res = match self.body.get_expr(expr) {
             Expr::Read(Ref::Variable(var)) => self.ctx.read_variable(var),
@@ -120,7 +123,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 self.ctx.ins().phi(&[then_src, else_src])
             }
             Expr::Call { args, fun } => match fun {
-                ResolvedFun::User { func, limit } => self.lower_user_fun(func, limit, args),
+                ResolvedFun::User { func, limit } => self.lower_user_fun(expr, func, limit, args),
                 ResolvedFun::BuiltIn(builtin) => self.lower_builtin(expr, builtin, args),
             },
             Expr::Array { vals, .. } => self.lower_array(expr, vals),
@@ -130,6 +133,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 Literal::Float(val) => self.ctx.fconst(val.into()),
                 Literal::Inf => {
                     self.ctx.set_srcloc(old_loc);
+                    self.ctx.depth -= 1;
                     match self.body.expr_type(expr) {
                         Type::Real => return INFINITY,
                         Type::Integer => return self.ctx.iconst(i32::MAX),
@@ -143,6 +147,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
             res = self.ctx.insert_cast(res, &src, dst)
         };
         self.ctx.set_srcloc(old_loc);
+        self.ctx.depth -= 1;
         res
     }
 
@@ -269,7 +274,14 @@ impl BodyLoweringCtx<'_, '_, '_> {
         self.ctx.ins().binary1(op, lhs_, rhs_)
     }
 
-    fn lower_user_fun(&mut self, fun: hir::Function, lim: bool, args: &[ExprId]) -> Value {
+    /// `call` is the expression of the call, for the place of a call that is refused
+    fn lower_user_fun(
+        &mut self,
+        call: ExprId,
+        fun: hir::Function,
+        lim: bool,
+        args: &[ExprId],
+    ) -> Value {
         if lim {
             if self.ctx.no_equations {
                 return self.lower_expr(args[0]);
@@ -280,13 +292,13 @@ impl BodyLoweringCtx<'_, '_, '_> {
             let enable_lim = self.ctx.use_param(ParamKind::EnableLim);
             let res = self.lower_select_with(
                 enable_lim,
-                |mut cx| cx.lower_user_fun_impl(fun, args, Some([new_val, old_val])),
+                |mut cx| cx.lower_user_fun_impl(call, fun, args, Some([new_val, old_val])),
                 |_| new_val,
             );
 
             self.ctx.finish_limit(state, res)
         } else {
-            self.lower_user_fun_impl(fun, args, None)
+            self.lower_user_fun_impl(call, fun, args, None)
         }
     }
 
@@ -393,6 +405,24 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
     }
 
+    /// The call `call` of `fun` that is not lowered: the first one that stands deeper than
+    /// [`MAX_CALL_DEPTH`], which is kept with its place and its level
+    /// ([`LoweringCtx::call_too_deep`](crate::ctx::LoweringCtx::call_too_deep)), or one
+    /// that the lowering comes to behind that one. Its value is the initial value of the
+    /// function, so what is lowered is of no use. A function of its own:
+    /// `lower_user_fun_impl` is on the stack once for each call that is open, and its
+    /// frame is to hold nothing of this.
+    #[cold]
+    #[inline(never)]
+    fn refuse_call(&mut self, call: ExprId, fun: hir::Function) -> Value {
+        if self.ctx.call_too_deep.is_none() {
+            let place = self.body.expr_span(self.ctx.db, call);
+            let level = self.ctx.depth;
+            self.ctx.call_too_deep = Some(CallTooDeep { function: fun, level, call: place });
+        }
+        self.initial_value(&fun.return_ty(self.ctx.db))
+    }
+
     /// The call of an analog function, compiled in place: the arguments get their values,
     /// the statements of the function follow, and the `output` and `inout` arguments are
     /// written back. `lim` has the values of the first two arguments of a function that
@@ -413,12 +443,25 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// the call: "inout arguments are not “pass by reference”, but more closely related to
     /// “copy in” and “copy out”" (4.7.2.4). The elements of an `output` argument start
     /// as zero or as the empty string, like a single `output` argument.
+    ///
+    /// The statements of the function are lowered here, inside the expression that calls
+    /// it, so a chain of functions is as deep as all of them together: the limit of the
+    /// nesting of a source (`parser::MAX_DEPTH`) bounds each function and not the chain.
+    /// A call that stands deeper than [`MAX_CALL_DEPTH`] is not lowered, and the lowering
+    /// ends there: no call that it comes to afterwards is lowered either
+    /// ([`Self::refuse_call`]), so a text in which many paths lead to such a call costs
+    /// what one path costs. `call` is the expression of the call.
     fn lower_user_fun_impl(
         &mut self,
+        call: ExprId,
         fun: hir::Function,
         args: &[ExprId],
         lim: Option<[Value; 2]>,
     ) -> Value {
+        if self.ctx.depth > MAX_CALL_DEPTH || self.ctx.call_too_deep.is_some() {
+            return self.refuse_call(call, fun);
+        }
+
         // FIXME proper path for functions
         let mut path = self.path.to_owned();
         path.push_str(&fun.name(self.ctx.db));

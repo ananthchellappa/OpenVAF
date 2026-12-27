@@ -25,7 +25,8 @@ fn lower(db: &CompilationDB) {
             &mut required_vars,
         )
         .with_ctx(&mut ctx)
-        .build(&mut Rodeo::new());
+        .build(&mut Rodeo::new())
+        .unwrap();
     }
 }
 fn integration_test(dir: &Path) -> Result {
@@ -57,7 +58,8 @@ fn mir_test(file: &Path) -> Result {
         },
         &mut empty_iter,
     )
-    .build(&mut literals);
+    .build(&mut literals)
+    .unwrap();
 
     expect_file![file.with_extension("mir")].assert_eq(&mir.0.to_debug_string());
     Ok(())
@@ -235,6 +237,7 @@ fn twins(file: &Path, expected_pairs: usize, text: fn(String) -> String) {
             &mut empty_iter,
         )
         .build(&mut Rodeo::new())
+        .unwrap()
         .0
         .to_debug_string()
     };
@@ -269,6 +272,7 @@ fn repeat_count_once_test() -> Result {
         &mut empty_iter,
     )
     .build(&mut Rodeo::new())
+    .unwrap()
     .0;
     let mut cfg = ControlFlowGraph::new();
     cfg.compute(&func);
