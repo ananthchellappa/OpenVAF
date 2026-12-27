@@ -6,7 +6,7 @@ use hir_def::db::HirDefDB;
 use hir_def::item_tree::diagnostics::ItemTreeDiagnosticWrapped;
 use hir_def::nameres::diagnostics::{DefDiagnostic, DefDiagnosticWrapped};
 use hir_def::nameres::{DefMap, LocalScopeId, ScopeDefItem, ScopeOrigin};
-use hir_def::DefWithBodyId;
+use hir_def::{DefWithBodyId, Lookup, ParamId};
 use hir_ty::diagnostics::InferenceDiagnosticWrapped;
 use hir_ty::validation::{
     self, BodyValidationDiagnostic, BodyValidationDiagnosticWrapped,
@@ -52,6 +52,12 @@ pub(crate) fn collect(db: &CompilationDB, root_file: FileId, sink: &mut impl Dia
     let flat = root_file != db.source_file();
     collect_def_map(db, &def_map, root_file, &parse, &sm, &ast_id_map, sink, flat);
     let root_scope = def_map.root();
+    // The types of the parameters of every module, before a body of any module is checked:
+    // a module reads a parameter of a module that stands behind it through its instance
+    // of that module (`x1.q`), in its analog block or in the initial value of a variable.
+    for child in def_map[root_scope].children.values() {
+        param_types(db, &def_map, *child);
+    }
     for child in def_map[root_scope].children.values() {
         // the names of this module alone: what is wrong in another module of the file is said
         let mut held = Held { names: Vec::new(), flat };
@@ -136,6 +142,47 @@ impl Held {
         };
         report.severity == Severity::Error
             && report.labels.iter().any(|label| label.style == LabelStyle::Primary && marks(label))
+    }
+}
+
+/// Asks for the type of each parameter of `scope`, of its functions and of its named
+/// blocks that has no declared one, in the order of the declarations.
+///
+/// Such a parameter has the type of its value, and the value reads parameters that are
+/// declared before it ("[...] constant numbers and previously defined parameters.",
+/// Verilog-AMS 2023, 3.4): asked for in this order, each type is found from types that
+/// are known. The bodies of a module are checked before its declarations, and where an
+/// analog block read the last parameter of a chain (`parameter q1 = q0;`,
+/// `parameter q2 = q1;` and so on), the types were asked for from the last one down to
+/// the first, each inside the one before: 20,000 of them filled the stack on which a
+/// source is checked. The analog block can be that of another module, which has an
+/// instance of this one: the types are asked for before any body of the file is checked.
+fn param_types(db: &CompilationDB, def_map: &DefMap, scope: LocalScopeId) {
+    fn untyped(db: &CompilationDB, def_map: &DefMap, scope: LocalScopeId, dst: &mut Vec<ParamId>) {
+        for def in def_map[scope].declarations.values() {
+            let inner = match def {
+                ScopeDefItem::ParamId(param) => {
+                    if db.param_data(*param).ty.is_none() {
+                        dst.push(*param)
+                    }
+                    continue;
+                }
+                ScopeDefItem::FunctionId(fun) => Some(db.function_def_map(*fun)),
+                ScopeDefItem::BlockId(block) => db.block_def_map(*block),
+                _ => None,
+            };
+            if let Some(inner) = inner {
+                untyped(db, &inner, inner.entry(), dst)
+            }
+        }
+    }
+
+    let mut params = Vec::new();
+    untyped(db, def_map, scope, &mut params);
+    // the order by which a parameter is one that is declared before another
+    params.sort_by_key(|param| param.lookup(db).id);
+    for param in params {
+        db.param_ty(param);
     }
 }
 

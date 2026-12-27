@@ -119,23 +119,36 @@ fn node_discipline(db: &dyn HirTyDB, node: NodeId) -> Option<DisciplineId> {
     def_map.resolve_local_item_in_scope(def_map.root(), discipline).ok()
 }
 
-/// A parameter without a declared type has the type of its value. A value that reads the
-/// parameter (`parameter q = q;`), and parameters whose values read each other, have none
-/// to take: the type is the error type. The error that the user gets is that of the
-/// declaration (`BodyValidationDiagnostic::IllegalParamAccess`).
+/// The type of a parameter where the question for it asks for it again. No source is
+/// known to get here any more: a value or a range that reads the parameter itself
+/// (`parameter q = q;`), or one of a ring of parameters whose values read each other, reads
+/// a parameter without a declared type that is declared at or behind its own, and the
+/// type of that one is not asked for ([`param_ty`]). Should a question return to itself
+/// all the same, the answer is the one that such a parameter has: the error type.
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn param_ty_recover(_db: &dyn HirTyDB, _cycel: &salsa::Cycle, _param: &ParamId) -> Type {
     Type::Err
 }
 
+/// The type of a parameter: the declared one, or without one that of its value.
+///
+/// A parameter without a declared type whose value or range reads a parameter without a
+/// declared type that is declared at or behind it (itself, a later one) has none to
+/// take, and neither has one that reads a parameter that has none for this reason
+/// (`InferenceResult::param_without_type`): it has the error type, whatever the rest of
+/// its value is. So has every parameter of a ring. The error that the user gets is that
+/// of the declaration (`BodyValidationDiagnostic::IllegalParamAccess`); where the
+/// parameter is used, nothing is said of its type (`Ty::is_unknown`).
 fn param_ty(db: &dyn HirTyDB, param: ParamId) -> Type {
     match db.param_data(param).ty.clone() {
         Some(ty) => ty,
         None => {
             let default_expr = db.param_exprs(param).default;
-            db.inference_result(param.into()).expr_types[default_expr]
-                .to_value()
-                .unwrap_or(Type::Err)
+            let infere = db.inference_result(param.into());
+            if infere.param_without_type {
+                return Type::Err;
+            }
+            infere.expr_types[default_expr].to_value().unwrap_or(Type::Err)
         }
     }
 }

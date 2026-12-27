@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::mem;
 use std::sync::Arc;
 
@@ -14,7 +15,8 @@ use hir_def::nameres::{
 };
 use hir_def::{
     BranchId, BuiltIn, BusDecl, DefWithBodyId, Expr, ExprId, FunctionArgLoc, FunctionId,
-    LocalFunctionArgId, Lookup, NatureId, NodeId, ParamSysFun, Path, Stmt, StmtId, Type, VarId,
+    LocalFunctionArgId, Lookup, NatureId, NodeId, ParamId, ParamSysFun, Path, Stmt, StmtId, Type,
+    VarId,
 };
 use stdx::impl_from;
 use stdx::iter::zip;
@@ -135,6 +137,12 @@ pub struct InferenceResult {
     /// the samples and how each input is looked up.
     pub table_models: AHashMap<ExprId, TableModel>,
     pub diagnostics: Vec<InferenceDiagnostic>,
+    /// The body is that of a parameter without a declared type, and its value or its range
+    /// reads a parameter that gives it no type: one without a declared type that is
+    /// declared at or behind it (the parameter itself, a later one), or one that has none
+    /// for this reason. The parameter takes no type from the rest of its value, and
+    /// `HirTyDB::param_ty` is the error type.
+    pub param_without_type: bool,
 }
 
 /// The values of an assignment pattern that stands for a whole array, in the order of the
@@ -365,15 +373,20 @@ impl InferenceResult {
             whole_array_params: AHashSet::new(),
             refused_uses: AHashSet::new(),
             expr_stmt_ty: None,
+            unknown_param: false,
             owner: id,
         };
         ctx.expr_stmt_ty = match id {
             DefWithBodyId::ParamId(param) => match &db.param_data(param).ty {
                 Some(ty) => Some(ty.clone()),
                 // parameter type is inferred if omitted
-                None => ctx
-                    .infere_expr(body.entry_stmts[0], db.param_exprs(param).default)
-                    .and_then(|ty| ty.to_value()),
+                None => {
+                    let ty = ctx.infere_expr(body.entry_stmts[0], db.param_exprs(param).default);
+                    // a value that gives no type: the range is held against none
+                    ctx.unknown_param =
+                        ctx.result.param_without_type || ty.as_ref().is_some_and(Ty::is_unknown);
+                    ty.filter(|_| !ctx.unknown_param).and_then(|ty| ty.to_value())
+                }
             },
             DefWithBodyId::VarId(var) => Some(db.var_data(var).ty.clone()),
             _ => None,
@@ -403,12 +416,77 @@ struct Ctx<'a> {
     /// For behavioural (anlog body and function) and untype (nature attr)
     /// bodys this is simply none
     expr_stmt_ty: Option<Type>,
+    /// The body is that of a parameter without a declared type whose value gives it none
+    /// (it reads a parameter that has none, [`Ty::is_unknown`]): nothing is expected of
+    /// its value and of its range
+    unknown_param: bool,
     owner: DefWithBodyId,
 }
 
 impl Ctx<'_> {
+    /// Whether the parameter `param`, which the body reads, gives it no type: the body is
+    /// that of a parameter without a declared type, and `param` has none either and is
+    /// that parameter or one that is declared behind it.
+    ///
+    /// The value and the range of a parameter read parameters that are declared before it
+    /// ("[...] constant numbers and previously defined parameters.", Verilog-AMS 2023,
+    /// 3.4): such a read is an error of the declaration
+    /// (`BodyValidationDiagnostic::IllegalParamAccess`). The type of `param` is that of
+    /// its value, which may read this parameter or one behind itself in turn: asked for
+    /// here, the types of a chain of such parameters were asked for one inside the other,
+    /// in whichever order the chain was checked, and 20,000 of them filled the stack on
+    /// which a source is checked. A ring of such parameters asked for the type of its
+    /// first one inside the question for it.
+    ///
+    /// The parameter that has such a read has no type itself ([`Ctx::param_ty`]): the rest
+    /// of its value says nothing of the type that it has once its declaration is right
+    /// (`abs(q)` of a real `q` is no integer).
+    fn gives_no_type(&self, param: ParamId) -> bool {
+        let DefWithBodyId::ParamId(owner) = self.owner else { return false };
+        let db = self.db;
+        let untyped = |param: ParamId| db.param_data(param).ty.is_none();
+        let (declared, read) = (owner.lookup(db.upcast()).id, param.lookup(db.upcast()).id);
+        declared <= read && untyped(owner) && untyped(param)
+    }
+
+    /// The type of the parameter `param`, which the body reads: the error type where it
+    /// gives none ([`Ctx::gives_no_type`]).
+    ///
+    /// A parameter without a declared type that reads such a parameter has no type itself
+    /// ([`InferenceResult::param_without_type`]), and so has each one that reads a
+    /// parameter that has none for this reason: whatever the rest of its value is
+    /// (`p > 0 ? "a" : "b"`). So every parameter of a ring has the error type, as the
+    /// recovery of the cycle gave it to them: one of them reads a later one, and the
+    /// others read it through each other.
+    fn param_ty(&mut self, param: ParamId) -> Type {
+        if self.gives_no_type(param) {
+            self.result.param_without_type = true;
+            return Type::Err;
+        }
+        let ty = self.db.param_ty(param);
+        if ty == Type::Err && !self.result.param_without_type {
+            let db = self.db;
+            let untyped = |param: ParamId| db.param_data(param).ty.is_none();
+            if let DefWithBodyId::ParamId(owner) = self.owner {
+                // the type of `param` was asked for: its body is checked
+                if untyped(owner)
+                    && untyped(param)
+                    && db.inference_result(param.into()).param_without_type
+                {
+                    self.result.param_without_type = true;
+                }
+            }
+        }
+        ty
+    }
+
     pub fn infere_stmt(&mut self, stmt: StmtId) {
         match self.body.stmts[stmt] {
+            // the value and the bounds of a parameter that has no type: nothing is expected
+            // of them
+            Stmt::Expr(expr) if self.unknown_param => {
+                self.infere_expr(stmt, expr);
+            }
             Stmt::Expr(expr) => {
                 // TODO lint for side effect free expressions
                 self.infere_assignment(stmt, expr, self.expr_stmt_ty.clone());
@@ -487,7 +565,9 @@ impl Ctx<'_> {
             Stmt::Case { discr, ref case_arms } => {
                 if let Some(ty) = self.infere_expr(stmt, discr) {
                     // the discriminant is compared with the values of the arms: a name that
-                    // is not a value (a named event, a net) can not stand here
+                    // is not a value (a named event, a net) can not stand here. Of one whose
+                    // type is not known nothing is expected of the values of the arms.
+                    let unknown = ty.is_unknown();
                     let req = match ty.to_value() {
                         Some(val) => TyRequirement::Val(val),
                         None => {
@@ -500,6 +580,9 @@ impl Ctx<'_> {
                         if let CaseCond::Vals(vals) = &case.cond {
                             for val in vals {
                                 if let Some(val_ty) = self.infere_expr(stmt, *val) {
+                                    if unknown {
+                                        continue;
+                                    }
                                     self.expect::<false>(
                                         *val,
                                         None,
@@ -649,6 +732,9 @@ impl Ctx<'_> {
         array: ArrayDecl,
     ) {
         let db = self.db;
+        // the elements of an array of parameters can have the error type: nothing is said
+        // of the type of the elements then
+        let mut unknown_elems = false;
         let (dst_elems, elem_ty) = match array.first {
             ArrayElemId::Var(first) => {
                 (Some(array.elements(db.upcast())), db.var_data(first).ty.clone())
@@ -660,7 +746,9 @@ impl Ctx<'_> {
                     maybe_different_operand: None,
                     assignment_kind: ast::AssignOp::Assign,
                 });
-                (None, db.param_ty(first))
+                let elem_ty = db.param_ty(first);
+                unknown_elems |= elem_ty == Type::Err;
+                (None, elem_ty)
             }
         };
         let len = array.len() as usize;
@@ -712,9 +800,13 @@ impl Ctx<'_> {
                 };
                 let src_ty = match src.first {
                     ArrayElemId::Var(first) => db.var_data(first).ty.clone(),
-                    ArrayElemId::Param(first) => db.param_ty(first),
+                    ArrayElemId::Param(first) => {
+                        let src_ty = db.param_ty(first);
+                        unknown_elems |= src_ty == Type::Err;
+                        src_ty
+                    }
                 };
-                if !src_ty.is_semantically_equivalent(&elem_ty) {
+                if !unknown_elems && !src_ty.is_semantically_equivalent(&elem_ty) {
                     let err = ArrayAssignError::ElemTy { expected: elem_ty, found: src_ty };
                     self.result.diagnostics.push(mismatch(err));
                     return;
@@ -950,7 +1042,7 @@ impl Ctx<'_> {
                         // an array parameter is given or not as a whole: for `$param_given`
                         // it is its first element, all of them are set at once
                         if self.whole_array_params.contains(&expr) {
-                            let ty = Ty::Param(self.db.param_ty(first), first);
+                            let ty = Ty::Param(self.param_ty(first), first);
                             self.result.expr_types[expr] = ty.clone();
                             return Some(ty);
                         }
@@ -979,10 +1071,10 @@ impl Ctx<'_> {
                     ScopeDefItem::DisciplineId(discipline) => Ty::Discipline(discipline),
                     ScopeDefItem::NodeId(node) => Ty::Node(node),
                     ScopeDefItem::VarId(var) => Ty::Var(self.db.var_data(var).ty.clone(), var),
-                    ScopeDefItem::ParamId(param) => Ty::Param(self.db.param_ty(param), param),
+                    ScopeDefItem::ParamId(param) => Ty::Param(self.param_ty(param), param),
                     ScopeDefItem::AliasParamId(param) => match self.db.resolve_alias(param)? {
                         Alias::Cycel => return None,
-                        Alias::Param(param) => Ty::Param(self.db.param_ty(param), param),
+                        Alias::Param(param) => Ty::Param(self.param_ty(param), param),
                         Alias::ParamSysFun(param) => {
                             self.result.resolved_calls.insert(expr, ResolvedFun::Param(param));
                             Ty::Val(Type::Real)
@@ -1091,6 +1183,11 @@ impl Ctx<'_> {
             Expr::UnaryOp { expr: arg, op: UnaryOp::Identity } => self.infere_expr(stmt, arg)?,
             Expr::UnaryOp { expr: arg, op: UnaryOp::Neg } => {
                 let ty = self.infere_expr(stmt, arg)?;
+                // the type is that of the operand, which is not known
+                if ty.is_unknown() {
+                    self.result.expr_types[expr] = Ty::Val(Type::Err);
+                    return Some(Ty::Val(Type::Err));
+                }
                 let variant = self.expect::<false>(
                     arg,
                     Some(expr),
@@ -1339,11 +1436,17 @@ impl Ctx<'_> {
                     self.result.diagnostics.push(mismatch(ArrayArgError::NoArray));
                     return;
                 };
-                let src_ty = match src.first {
-                    ArrayElemId::Var(first) => db.var_data(first).ty.clone(),
-                    ArrayElemId::Param(first) => db.param_ty(first),
+                // the elements of an array of parameters that have the error type are read
+                // with the error of their declaration: nothing is said of their type
+                let (src_ty, unknown_elems) = match src.first {
+                    ArrayElemId::Var(first) => (db.var_data(first).ty.clone(), false),
+                    ArrayElemId::Param(first) => {
+                        let src_ty = self.param_ty(first);
+                        let unknown = src_ty == Type::Err;
+                        (src_ty, unknown)
+                    }
                 };
-                if !src_ty.is_semantically_equivalent(&elem_ty) {
+                if !unknown_elems && !src_ty.is_semantically_equivalent(&elem_ty) {
                     let err = ArrayArgError::ElemTy { expected: elem_ty, found: src_ty };
                     self.result.diagnostics.push(mismatch(err));
                     return;
@@ -1842,7 +1945,7 @@ impl Ctx<'_> {
             }
             let expected = if conversion.is_text() { TEXT } else { NUMBER };
             // what has no type was reported
-            if found_ty != Ty::Val(Type::Err)
+            if !found_ty.is_unknown()
                 && !expected.iter().any(|requirement| found_ty.satisfies_exact(requirement))
             {
                 // one error for a destination that is no value (a net): the signature
@@ -2122,6 +2225,10 @@ impl Ctx<'_> {
             } else {
                 self.infere_array(stmt, &elems, repeat)?
             };
+            // a list with a value whose type is not known: nothing is said of it
+            if ty.is_unknown() {
+                return None;
+            }
             // a list of real values: no strings, and no pattern of patterns
             let is_list = match &ty {
                 Ty::Val(Type::EmptyArray) => true,
@@ -2243,6 +2350,11 @@ impl Ctx<'_> {
                     }
                     true
                 }
+                // a value whose type is not known may be the name of a file
+                Some(found) if found.is_unknown() => {
+                    failed = true;
+                    false
+                }
                 Some(_) => {
                     err(self, input, NoiseTableError::Input);
                     false
@@ -2320,6 +2432,12 @@ impl Ctx<'_> {
                 inputs.push(arg);
                 continue;
             };
+            // A value whose type is not known may be an input or the name of the file:
+            // which of the arguments are the data source is not known, and nothing more
+            // is said of the call.
+            if arg_ty.is_unknown() {
+                return (ty, false);
+            }
             if matches!(arg_ty.to_value(), Some(Type::String)) {
                 file = Some((arg, matches!(arg_ty, Ty::Param(..))));
                 rest = &args[i + 1..];
@@ -2400,7 +2518,8 @@ impl Ctx<'_> {
         for &arg in arrays {
             if !is_array(self, arg) {
                 let found = if arg == last { last_ty.take() } else { self.infere_expr(stmt, arg) };
-                if let Some(found_ty) = found {
+                // nothing is said of a value whose type is not known
+                if let Some(found_ty) = found.filter(|found| !found.is_unknown()) {
                     let expected =
                         Cow::Borrowed(&[TyRequirement::ArrayAnyLength { ty: Type::Real }][..]);
                     self.result
@@ -2413,7 +2532,7 @@ impl Ctx<'_> {
             // "The numbers shall be real or integer."
             let elem_ty = array_of(self, arg).map(|array| match array.first {
                 ArrayElemId::Var(first) => self.db.var_data(first).ty.clone(),
-                ArrayElemId::Param(first) => self.db.param_ty(first),
+                ArrayElemId::Param(first) => self.param_ty(first),
             });
             if let Some(found) = elem_ty.filter(|ty| !ty.is_convertible_to(&Type::Real)) {
                 err(self, Some(arg), TableModelError::ElemTy { found });
@@ -2499,6 +2618,9 @@ impl Ctx<'_> {
     /// The type of the assignment pattern with the list `args`, which stands `repeat`
     /// times (`'{repeat{...}}`): each value of the list is looked at once.
     fn infere_array(&mut self, stmt: StmtId, args: &[ExprId], repeat: u32) -> Option<Ty> {
+        // A value whose type is not known ([`Ty::is_unknown`]): the list has no type that
+        // is known, and nothing is said of the types of the values from that one on.
+        let unknown = Cell::new(false);
         let infere_value_ty = |sel: &mut Self, arg| -> Option<Type> {
             sel.infere_expr(stmt, arg).and_then(|ty| {
                 let res = ty.to_value();
@@ -2511,21 +2633,26 @@ impl Ctx<'_> {
                         }
                         .into(),
                     )
+                } else if ty.is_unknown() {
+                    unknown.set(true);
                 }
-                res
+                res.filter(|_| !unknown.get())
             })
         };
 
         let mut iter = args.iter();
-        let (ty, first_expr) = loop {
+        let first = loop {
             let arg = match iter.next() {
                 Some(arg) => arg,
-                None => return None,
+                None => break None,
             };
 
             if let Some(ty) = infere_value_ty(self, *arg) {
-                break (ty, *arg);
+                break Some((ty, *arg));
             }
+        };
+        let Some((ty, first_expr)) = first else {
+            return unknown.get().then_some(Ty::Val(Type::Err));
         };
 
         // the type of the values so far, and the value that it comes from: the first one,
@@ -2554,6 +2681,10 @@ impl Ctx<'_> {
                 }
             }
         });
+
+        if unknown.get() {
+            return Some(Ty::Val(Type::Err));
+        }
 
         for arg in args {
             if let Some(arg_ty) = self.result.expr_types[*arg].to_value() {
@@ -2616,6 +2747,13 @@ impl Ctx<'_> {
     ) -> (Option<Ty>, bool) {
         debug_assert!(signatures.iter().any(|sig| sig.args.len() == args.len()));
         let arg_types: Vec<_> = args.iter().map(|arg| self.infere_expr(stmt, *arg)).collect();
+        // An argument whose type is not known ([`Ty::is_unknown`]) fits whatever is
+        // expected of it, like an argument without a type. No signature is chosen by it,
+        // so that what the other arguments do not fit is not known either: nothing is
+        // said of the arguments, and the call has the type that all signatures give or
+        // none that is known. (It had the type of the first signature that the other
+        // arguments fit: `q + 1` was an integer whatever `q` is.)
+        let unknown = arg_types.iter().flatten().any(Ty::is_unknown);
         let mut valid_args = true;
 
         let mut candidates: Vec<_> = signatures.keys().collect();
@@ -2625,7 +2763,7 @@ impl Ctx<'_> {
         // all of them end before an argument that is there
         let mut too_many = None;
         for (i, (arg, ty)) in zip(args, &arg_types).enumerate() {
-            if let Some(ty) = ty {
+            if let Some(ty) = ty.as_ref().filter(|ty| !ty.is_unknown()) {
                 new_candidates.clone_from(&candidates);
                 new_candidates.retain(|candidate| {
                     signatures[*candidate]
@@ -2675,6 +2813,11 @@ impl Ctx<'_> {
         }
 
         candidates.retain(|sig| signatures[*sig].args.len() == args.len());
+
+        if unknown {
+            let ty = default_return_ty(&signatures.raw).unwrap_or(Ty::Val(Type::Err));
+            return (Some(ty), false);
+        }
 
         if !errors.is_empty() || candidates.is_empty() {
             self.result.diagnostics.push(
@@ -2767,6 +2910,9 @@ impl Ctx<'_> {
                     }
                 }
             }
+            // nothing is said of a value whose type is not known where another kind of
+            // thing is expected (a net, a variable, a named event)
+            None if ty.is_unknown() => (),
             None => self
                 .result
                 .diagnostics
@@ -3142,7 +3288,7 @@ impl Ctx<'_> {
         match self.resolve_path(stmt, expr, &synth_path)? {
             ScopeDefItem::NodeId(node) => Some(Ty::Node(node)),
             ScopeDefItem::VarId(var) => Some(Ty::Var(self.db.var_data(var).ty.clone(), var)),
-            ScopeDefItem::ParamId(param) => Some(Ty::Param(self.db.param_ty(param), param)),
+            ScopeDefItem::ParamId(param) => Some(Ty::Param(self.param_ty(param), param)),
             _ => None,
         }
     }
@@ -3213,7 +3359,7 @@ impl Ctx<'_> {
         match self.resolve_path(stmt, expr, &path)? {
             ScopeDefItem::NodeId(node) => Some(Ty::Node(node)),
             ScopeDefItem::VarId(var) => Some(Ty::Var(self.db.var_data(var).ty.clone(), var)),
-            ScopeDefItem::ParamId(param) => Some(Ty::Param(self.db.param_ty(param), param)),
+            ScopeDefItem::ParamId(param) => Some(Ty::Param(self.param_ty(param), param)),
             // an element of a vector branch (`top.br[1]`): "hierarchical_branch_identifier [
             // constant_expression ]" (Verilog-AMS 2023, Syntax 5-3)
             ScopeDefItem::BranchId(branch) if self.db.branch_data(branch).elem.is_some() => {

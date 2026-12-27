@@ -276,6 +276,18 @@ impl Ty {
         }
     }
 
+    /// Whether this is a value whose type is not known: a parameter that has the error
+    /// type (`HirTyDB::param_ty`: its declaration has an error and gives it no type), or
+    /// an expression whose type depends on such an operand.
+    ///
+    /// The error is that of the declaration. Where the value is used, nothing is said of
+    /// its type and none is made up for it: it fits what is expected of it, an operator or
+    /// a call with it has the type that all of its signatures give or is unknown too, and
+    /// no message names a type that is not there (`[missing]`).
+    pub fn is_unknown(&self) -> bool {
+        matches!(self, Ty::Param(Type::Err, _) | Ty::Val(Type::Err))
+    }
+
     pub fn unwrap_func(&self) -> FunctionId {
         if let Ty::UserFunction(func) = *self {
             func
