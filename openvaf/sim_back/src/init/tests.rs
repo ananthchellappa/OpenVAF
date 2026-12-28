@@ -114,9 +114,10 @@ fn hidden_state() {
     for module in &modules {
         let name = module.module.name(&db);
         let setup_statements =
-            Context::detect_setup_statements(&db, &mut literals, module).unwrap();
+            Context::detect_setup_statements(&db, &mut literals, module, false).unwrap();
         let hidden_state =
-            Context::detect_hidden_state(&db, &mut literals, module, &setup_statements).unwrap();
+            Context::detect_hidden_state(&db, &mut literals, module, &setup_statements, false)
+                .unwrap();
         let mut cx = Context::with_setup_statements(
             &db,
             &mut literals,
@@ -124,6 +125,7 @@ fn hidden_state() {
             &hidden_state,
             false,
             Some(&setup_statements),
+            false,
         )
         .unwrap();
         let init = build_init(&mut cx);

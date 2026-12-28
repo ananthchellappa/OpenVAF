@@ -719,6 +719,12 @@ pub struct HirInterner {
     /// The statements that were lowered as statements of the set-up and must not be: see
     /// [`SetupStatements::at_event`]. What was lowered is of no use then.
     pub setup_stmts_refused: Vec<StmtId>,
+    /// Each `$fatal` is lowered under a condition that is always true and that no pass
+    /// looks into: see [`MirBuilder::with_fatal_under_condition`]. It is kept here for
+    /// what is lowered into the function of the module later, the first values of its
+    /// variables and its analog initial blocks ([`Self::insert_var_init`],
+    /// [`Self::insert_init_state`]). Never set for the values of the parameters.
+    pub fatal_under_condition: bool,
 }
 
 pub type LiveParams<'a> = FilterMap<
@@ -744,6 +750,7 @@ impl Default for HirInterner {
             setup_stmts: Vec::default(),
             setup_stmt_vars: Vec::default(),
             setup_stmts_refused: Vec::default(),
+            fatal_under_condition: false,
         }
     }
 }
@@ -933,6 +940,7 @@ pub struct MirBuilder<'a> {
     lower_equations: bool,
     compact: bool,
     setup_statements: Option<&'a SetupStatements>,
+    fatal_under_condition: bool,
 }
 
 impl<'a> MirBuilder<'a> {
@@ -955,6 +963,7 @@ impl<'a> MirBuilder<'a> {
             tag_writes: false,
             compact: true,
             setup_statements: None,
+            fatal_under_condition: false,
         }
     }
 
@@ -1016,6 +1025,19 @@ impl<'a> MirBuilder<'a> {
         self
     }
 
+    /// For a module whose every evaluation runs `$fatal`, which has no end as it is
+    /// written: "$fatal shall generate a run-time fatal assertion error" (Verilog-AMS
+    /// 2023, 9.7.3), so the module is compiled, and what stands behind the task needs its
+    /// places (the unknowns, the entries of the matrix, what is kept). Each `$fatal` of
+    /// the module is lowered as `if (always) $fatal(...);`, where `always` is the constant
+    /// 1 behind an `optbarrier`: no pass of this compiler takes the flow behind the task
+    /// away. The task still ends the flow where it runs, and it runs wherever the flow
+    /// comes to it.
+    pub fn with_fatal_under_condition(mut self, fatal_under_condition: bool) -> Self {
+        self.fatal_under_condition = fatal_under_condition;
+        self
+    }
+
     pub fn with_ctx(mut self, ctx: &'a mut FunctionBuilderContext) -> Self {
         self.ctx = Some(ctx);
         self
@@ -1031,6 +1053,7 @@ impl<'a> MirBuilder<'a> {
     pub fn build(self, literals: &mut Rodeo) -> Result<(Function, HirInterner), CallTooDeep> {
         let mut func = Function::default();
         let mut interner = HirInterner::default();
+        interner.fatal_under_condition = self.fatal_under_condition;
 
         let mut ctx_;
         let ctx = if let Some(ctx) = self.ctx {

@@ -28,6 +28,7 @@ mod display;
 mod escaped;
 mod events;
 mod expressions;
+mod fatal_paths;
 mod file_tasks;
 mod first_value;
 mod flow_probe;
@@ -3070,6 +3071,10 @@ harness! {
         Test::new("local_params_hidden", &local_params::hidden),
         Test::new("local_params_out_of_range", &local_params::out_of_range),
         Test::new("local_params_by_order", &local_params::by_order),
+        Test::new("fatal_paths_every_path_compiles", &fatal_paths::every_path_compiles),
+        Test::new("fatal_paths_every_path_in_evaluation", &fatal_paths::every_path_in_evaluation),
+        Test::new("fatal_paths_text_with_value", &fatal_paths::text_with_value),
+        Test::new("fatal_paths_without_arguments", &fatal_paths::without_arguments),
         Test::new("arrays_declaration", &arrays::declaration),
         Test::new("arrays_runtime_index", &arrays::runtime_index),
         Test::new("arrays_evaluation_order", &arrays::evaluation_order),

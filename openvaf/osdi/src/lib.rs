@@ -177,6 +177,46 @@ impl CompileError {
     }
 }
 
+/// What the compiler says about a module that it compiles
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompileWarning {
+    /// Every evaluation of the module runs `$fatal` (see [`CompiledModule::always_fatal`])
+    AlwaysFatal { module: String },
+}
+
+impl std::fmt::Display for CompileWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CompileWarning::AlwaysFatal { module } => {
+                write!(f, "every evaluation of module '{module}' runs $fatal")
+            }
+        }
+    }
+}
+
+impl CompileWarning {
+    /// What it means, for the lines below the message
+    pub fn notes(&self) -> Vec<String> {
+        match self {
+            CompileWarning::AlwaysFatal { .. } => vec![
+                "$fatal stands on every way through the analog block: an instance of the module ends the simulation with its text, at the set-up of the instance or in its first evaluation"
+                    .to_owned(),
+            ],
+        }
+    }
+}
+
+/// The warnings of the modules that were compiled, in the order of the modules
+pub fn warnings(db: &CompilationDB, modules: &[CompiledModule<'_>]) -> Vec<CompileWarning> {
+    modules
+        .iter()
+        .filter(|module| module.always_fatal)
+        .map(|module| CompileWarning::AlwaysFatal {
+            module: module.info.module.name(db).to_string(),
+        })
+        .collect()
+}
+
 /// Writes the object file of a module. A file that cannot be written is kept, with what
 /// the system says, for the error of the compilation
 fn emit_object(

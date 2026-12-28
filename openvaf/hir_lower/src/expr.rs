@@ -424,6 +424,39 @@ impl BodyLoweringCtx<'_, '_, '_> {
         }
     }
 
+    /// `$fatal(args)`: its text, the flag that ends the simulation, and the end of the
+    /// flow. What is lowered behind it goes into a block that nothing leads to.
+    fn lower_fatal(&mut self, args: &[ExprId]) {
+        self.ins_display(DisplayKind::Fatal, true, args);
+        let ends = if self.ctx.model_copy {
+            // The model's copy of a value that is kept with the instance: its
+            // working out ends here and the set-up of the model goes on
+            // (`LoweringCtx::join_abandoned`). The set-up of the instance is the
+            // one that ends with the `$fatal`.
+            let abandon = self.ctx.abandon_block();
+            self.ctx.ins().jump(abandon);
+            true
+        } else if !self.ctx.leaves_out_system_task() {
+            // the values of a statement of the set-up are computed as if the run
+            // went on: it ends where the system tasks of the statement run
+            // Fatal code is 0 (used for translation MIR->IR)
+            let call_args = vec![];
+            self.ctx.call(CallBackKind::SetRetFlag(RetFlag::Abort), &call_args);
+            self.ctx.ins().exit();
+            true
+        } else {
+            false
+        };
+        if ends {
+            // Create unreachable block for the remainder of iftrue (after $fatal).
+            // Seal it (it is the replacement of the original iftrue block).
+            // Because it has no incoming edges it will be removed from MIR.
+            let unreachable_bb = self.ctx.create_block();
+            self.ctx.switch_to_block(unreachable_bb);
+            self.ctx.seal_block(unreachable_bb);
+        }
+    }
+
     /// The call `call` of `fun` that is not lowered: the first one that stands deeper than
     /// [`MAX_CALL_DEPTH`], which is kept with its place and its level
     /// ([`LoweringCtx::call_too_deep`](crate::ctx::LoweringCtx::call_too_deep)), or one
@@ -930,33 +963,17 @@ impl BodyLoweringCtx<'_, '_, '_> {
             }
 
             BuiltIn::fatal => {
-                self.ins_display(DisplayKind::Fatal, true, args);
-                let ends = if self.ctx.model_copy {
-                    // The model's copy of a value that is kept with the instance: its
-                    // working out ends here and the set-up of the model goes on
-                    // (`LoweringCtx::join_abandoned`). The set-up of the instance is the
-                    // one that ends with the `$fatal`.
-                    let abandon = self.ctx.abandon_block();
-                    self.ctx.ins().jump(abandon);
-                    true
-                } else if !self.ctx.leaves_out_system_task() {
-                    // the values of a statement of the set-up are computed as if the run
-                    // went on: it ends where the system tasks of the statement run
-                    // Fatal code is 0 (used for translation MIR->IR)
-                    let call_args = vec![];
-                    self.ctx.call(CallBackKind::SetRetFlag(RetFlag::Abort), &call_args);
-                    self.ctx.ins().exit();
-                    true
+                if self.ctx.intern.fatal_under_condition {
+                    // `if (always) $fatal(...);`: the flow goes on behind the task, see
+                    // `MirBuilder::with_fatal_under_condition`
+                    let always = self.ctx.ins().optbarrier(TRUE);
+                    self.lower_cond_with(always, |mut ctx, reached| {
+                        if reached {
+                            ctx.lower_fatal(args);
+                        }
+                    });
                 } else {
-                    false
-                };
-                if ends {
-                    // Create unreachable block for the remainder of iftrue (after $fatal).
-                    // Seal it (it is the replacement of the original iftrue block).
-                    // Because it has no incoming edges it will be removed from MIR.
-                    let unreachable_bb = self.ctx.create_block();
-                    self.ctx.switch_to_block(unreachable_bb);
-                    self.ctx.seal_block(unreachable_bb);
+                    self.lower_fatal(args);
                 }
 
                 GRAVESTONE

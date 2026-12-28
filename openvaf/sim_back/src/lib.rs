@@ -1,10 +1,13 @@
 use bitset::BitSet;
 use hir::{BranchWrite, CompilationDB, Node, Parameter};
+use hir_lower::fmt::DisplayKind;
 use hir_lower::{
-    CallTooDeep, CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation, ParamKind, PlaceKind,
-    TransitionSlot,
+    CallBackKind, CallTooDeep, CurrentKind, HiddenStateKey, HirInterner, ImplicitEquation,
+    ParamKind, PlaceKind, RetFlag, TransitionSlot,
 };
 use lasso::Rodeo;
+use mir::builder::InstBuilder;
+use mir::cursor::{Cursor, FuncCursor};
 use mir::{Block, ControlFlowGraph, Function, Inst, InstructionData, Opcode};
 use mir_opt::{simplify_cfg, sparse_conditional_constant_propagation};
 pub use module_info::{collect_modules, ModuleInfo};
@@ -70,6 +73,11 @@ pub struct CompiledModule<'a> {
     pub hidden_state: Vec<HiddenStateKey>,
     /// Compiled as a compact model (without full Verilog-A semantics, `-s`)
     pub compact: bool,
+    /// Every evaluation of the module runs `$fatal`: the task stands on every way through
+    /// the analog block. "$fatal shall generate a run-time fatal assertion error"
+    /// (Verilog-AMS 2023, 9.7.3), so the module is compiled, and an instance of it ends
+    /// the simulation with the text of the task. The compiler says so with a warning.
+    pub always_fatal: bool,
 }
 
 pub fn print_module(
@@ -345,6 +353,124 @@ fn param_without_end(
     None
 }
 
+/// Lowers `module`: its MIR, and what it keeps from one evaluation to the next.
+/// `fatal_under_condition`: see [`Context::with_setup_statements`].
+fn lower<'a>(
+    db: &'a CompilationDB,
+    module: &'a ModuleInfo,
+    literals: &mut Rodeo,
+    compact: bool,
+    fatal_under_condition: bool,
+) -> Result<(Context<'a>, Vec<HiddenStateKey>), CallTooDeep> {
+    // full Verilog-A semantics (hidden state, events) unless compiling a compact model
+    let setup_statements = (!compact)
+        .then(|| Context::detect_setup_statements(db, literals, module, fatal_under_condition))
+        .transpose()?;
+    let hidden_vars = match &setup_statements {
+        Some(setup_statements) => Context::detect_hidden_state(
+            db,
+            literals,
+            module,
+            setup_statements,
+            fatal_under_condition,
+        )?,
+        None => Vec::new(),
+    };
+
+    // Build MIR for the module
+    let cx = Context::with_setup_statements(
+        db,
+        literals,
+        module,
+        &hidden_vars,
+        compact,
+        setup_statements.as_ref(),
+        fatal_under_condition,
+    )?;
+
+    // slew(), last_crossing(), transition(), and random number generator state
+    // is always hidden state. So is the offset of an idt() with a reset, the
+    // only hidden state that a compact model can have.
+    let mut hidden_state: Vec<_> = hidden_vars.into_iter().map(HiddenStateKey::Var).collect();
+    hidden_state.extend(cx.intern.params.raw.keys().filter_map(|kind| match *kind {
+        ParamKind::HiddenState(
+            key @ (HiddenStateKey::Slew(_)
+            | HiddenStateKey::LastCrossing(..)
+            | HiddenStateKey::Random(_)
+            | HiddenStateKey::IdtOffset(_)),
+        ) => Some(key),
+        _ => None,
+    }));
+    // eval never reads the accepted input of a transition()
+    hidden_state.extend(cx.intern.outputs.keys().filter_map(|kind| match *kind {
+        PlaceKind::Transition(i, TransitionSlot::Input) => Some(HiddenStateKey::Transition(i)),
+        _ => None,
+    }));
+    Ok((cx, hidden_state))
+}
+
+/// The parts of a `$fatal` in the block `bb` of `func`, if the block ends with `exit`: the
+/// calls that set the flag which ends the simulation, and whether the block has the text of
+/// the task. The lowering puts the text, the flag and the `exit` in one block, in this
+/// order, and nothing else makes an `exit`.
+fn fatal_parts(func: &Function, intern: &HirInterner, bb: Block) -> Option<(Vec<Inst>, bool)> {
+    let term = func.layout.last_inst(bb)?;
+    if func.dfg.insts[term].opcode() != Opcode::Exit {
+        return None;
+    }
+    let mut flags = Vec::new();
+    let mut has_text = false;
+    for inst in func.layout.block_insts(bb) {
+        if let InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] {
+            match intern.callbacks[func_ref] {
+                CallBackKind::SetRetFlag(RetFlag::Abort) => flags.push(inst),
+                CallBackKind::Print { kind: DisplayKind::Fatal, .. } => has_text = true,
+                _ => (),
+            }
+        }
+    }
+    Some((flags, has_text))
+}
+
+/// The flag of a `$fatal` follows its text: no call of the library ends with the error
+/// and without the text of the task.
+///
+/// Where the text of a `$fatal` depends on the operating point (`$fatal(1, "v=%g",
+/// V(a, b));`) and whether the task runs does not (`if (p) ...`), the evaluation has the
+/// text, and the set-up of the instance had the flag and the `exit`, which do not depend
+/// on the operating point: the simulation ended at the set-up without a word. Here the
+/// flag goes where the text is. The set-up still ends at the task, without the error: what
+/// stands behind the task does not run there either (a loop that the task guards). The
+/// first evaluation comes to the task by the same conditions, says the text and ends with
+/// the error. What the set-up left undone behind the task, no evaluation reads.
+///
+/// For the functions as [`Initialization::new`] leaves them, before the values of the
+/// parameters are lowered into the set-up: their `$fatal` is whole.
+fn flag_follows_text(cx: &mut Context<'_>, init: &mut Initialization) {
+    let blocks: Vec<Block> = init.func.layout.blocks().collect();
+    for bb in blocks {
+        if let Some((flags, false)) = fatal_parts(&init.func, &init.intern, bb) {
+            for flag in flags {
+                init.func.dfg.zap_inst(flag);
+                init.func.layout.remove_inst(flag);
+            }
+        }
+    }
+
+    let abort = CallBackKind::SetRetFlag(RetFlag::Abort);
+    let Some(abort) = cx.intern.callbacks.index(&abort) else { return };
+    let blocks: Vec<Block> = cx.func.layout.blocks().collect();
+    for bb in blocks {
+        let Some((flags, true)) = fatal_parts(&cx.func, &cx.intern, bb) else { continue };
+        if !flags.is_empty() {
+            continue;
+        }
+        let Some(exit) = cx.func.layout.last_inst(bb) else { continue };
+        let flag = FuncCursor::new(&mut cx.func).at_inst(exit).ins().call(abort, &[]);
+        cx.intern.callback_uses[abort].push(flag);
+    }
+}
+
 impl<'a> CompiledModule<'a> {
     pub fn new(
         db: &CompilationDB,
@@ -355,60 +481,54 @@ impl<'a> CompiledModule<'a> {
         compact: bool,
         dump_hs: bool,
     ) -> Result<CompiledModule<'a>, NotCompiled> {
-        // full Verilog-A semantics (hidden state, events) unless compiling a compact model
-        let setup_statements = (!compact)
-            .then(|| Context::detect_setup_statements(db, literals, module))
-            .transpose()?;
-        let hidden_vars = match &setup_statements {
-            Some(setup_statements) => {
-                Context::detect_hidden_state(db, literals, module, setup_statements)?
+        // What `--dump-hs` and `--dump-unopt-mir` print of a lowering
+        let dump = |cx: &Context<'_>, hidden_state: &[HiddenStateKey], literals: &Rodeo| {
+            let mut dump = String::new();
+            if dump_hs {
+                dump.push_str(&hidden_state_dump(db, module, hidden_state));
             }
-            None => Vec::new(),
+            if dump_unopt_mir {
+                let name = module.module.name(db);
+                dump.push_str(&format!("Unoptimized MIR (no DAE) of {name}\n"));
+                dump.push_str(&format!("{}\n", cx.func.print(literals)));
+            }
+            dump
         };
 
-        // Build MIR for the module
-        let mut cx = Context::with_setup_statements(
-            db,
-            literals,
-            module,
-            &hidden_vars,
-            compact,
-            setup_statements.as_ref(),
-        )?;
-
-        // slew(), last_crossing(), transition(), and random number generator state
-        // is always hidden state. So is the offset of an idt() with a reset, the
-        // only hidden state that a compact model can have.
-        let mut hidden_state: Vec<_> = hidden_vars.into_iter().map(HiddenStateKey::Var).collect();
-        hidden_state.extend(cx.intern.params.raw.keys().filter_map(|kind| match *kind {
-            ParamKind::HiddenState(
-                key @ (HiddenStateKey::Slew(_)
-                | HiddenStateKey::LastCrossing(..)
-                | HiddenStateKey::Random(_)
-                | HiddenStateKey::IdtOffset(_)),
-            ) => Some(key),
-            _ => None,
-        }));
-        // eval never reads the accepted input of a transition()
-        hidden_state.extend(cx.intern.outputs.keys().filter_map(|kind| match *kind {
-            PlaceKind::Transition(i, TransitionSlot::Input) => Some(HiddenStateKey::Transition(i)),
-            _ => None,
-        }));
-        if dump_hs {
-            print!("{}", hidden_state_dump(db, module, &hidden_state));
-        }
-
-        if dump_unopt_mir {
-            println!("Unoptimized MIR (no DAE) of {}", module.module.name(db));
-            print_mir(literals, &cx.func);
+        let (mut cx, mut hidden_state) = lower(db, module, literals, compact, false)?;
+        // A module with a `$fatal` may be lowered again below. Its dumps wait until the
+        // lowering that is compiled is known, so that each of them is printed once.
+        let mut waiting = dump(&cx, &hidden_state, literals);
+        if !cx.has_exit() {
+            print!("{}", std::mem::take(&mut waiting));
         }
 
         // Some basic optimization
         cx.compute_outputs(true);
         cx.compute_cfg();
         cx.optimize(OptimiziationStage::Initial);
-        if !cx.end_is_reached() {
+        let mut always_fatal = false;
+        if cx.end_is_reached() {
+            print!("{}", waiting);
+        } else if !cx.runs_fatal_only() {
+            print!("{}", waiting);
             return Err(NeverEnds.into());
+        } else {
+            // Nothing but `$fatal` stands in the way to the end: every evaluation runs the
+            // task. "$fatal shall generate a run-time fatal assertion error" (Verilog-AMS
+            // 2023, 9.7.3), so the module is compiled. It is lowered again with the flow
+            // going on behind each `$fatal`: so the module has its end, and what stands
+            // behind the task has its places in the library, as in any module.
+            (cx, hidden_state) = lower(db, module, literals, compact, true)?;
+            print!("{}", dump(&cx, &hidden_state, literals));
+            cx.compute_outputs(true);
+            cx.compute_cfg();
+            cx.optimize(OptimiziationStage::Initial);
+            // a loop that is never left is refused as it was
+            if !cx.ends_without_fatal() {
+                return Err(NeverEnds.into());
+            }
+            always_fatal = true;
         }
         debug_assert!(cx.func.validate());
         // The blocks that are never reached are known now
@@ -441,6 +561,7 @@ impl<'a> CompiledModule<'a> {
         // This removes all instructions that do not depend on op from module MIR.
         cx.refresh_op_dependent_insts();
         let mut init = Initialization::new(&mut cx, gvn).map_err(NotCompiled::NoInitialValue)?;
+        flag_follows_text(&mut cx, &mut init);
         // What the set-up asks the simulator with `$simparam` is no call of an evaluation:
         // the evaluation reads what the set-up was given. A call that the set-up cannot
         // make is not meant, one that depends on the operating point (under `analysis()`
@@ -540,6 +661,7 @@ impl<'a> CompiledModule<'a> {
             node_collapse,
             hidden_state,
             compact,
+            always_fatal,
         })
     }
 }

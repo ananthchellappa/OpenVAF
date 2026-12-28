@@ -8,7 +8,7 @@ use hir_lower::{
 use lasso::Rodeo;
 use mir::{
     strip_optbarrier, Block, ControlFlowGraph, DominatorTree, Function, Inst, InstructionData,
-    Opcode, Value, FALSE,
+    Opcode, Value, ValueDef, FALSE, TRUE,
 };
 use mir_opt::{
     aggressive_dead_code_elimination, aggressive_dead_code_elimination_with_param_edges,
@@ -56,11 +56,16 @@ impl<'a> Context<'a> {
         hidden_state_vars: &[Variable],
         compact: bool,
     ) -> Result<Self, CallTooDeep> {
-        Self::with_setup_statements(db, literals, module, hidden_state_vars, compact, None)
+        Self::with_setup_statements(db, literals, module, hidden_state_vars, compact, None, false)
     }
 
     /// `setup_statements`: of [`detect_setup_statements`](Self::detect_setup_statements),
     /// with full Verilog-A semantics.
+    ///
+    /// `fatal_under_condition`, here and in the two functions below: each `$fatal` of the
+    /// module is lowered under a condition that is always true
+    /// ([`MirBuilder::with_fatal_under_condition`]). For a module whose every evaluation
+    /// runs `$fatal`; the three functions are called alike.
     ///
     /// The error, here and in the two functions below, is a call of an analog function
     /// that the lowering refused: there is no code of the module then.
@@ -71,6 +76,7 @@ impl<'a> Context<'a> {
         hidden_state_vars: &[Variable],
         compact: bool,
         setup_statements: Option<&SetupStatements>,
+        fatal_under_condition: bool,
     ) -> Result<Self, CallTooDeep> {
         let hidden_state: AHashSet<Variable> = hidden_state_vars.iter().copied().collect();
         let (mut func, mut intern) = MirBuilder::new(
@@ -108,6 +114,7 @@ impl<'a> Context<'a> {
         .with_hidden_state(hidden_state_vars)
         .with_compact(compact)
         .with_setup_statements(setup_statements)
+        .with_fatal_under_condition(fatal_under_condition)
         .build(literals)?;
         // The HiddenState parameters of hidden state variables are kept. They are
         // read from the accepted state slot. Their initializers are lowered by the
@@ -161,6 +168,7 @@ impl<'a> Context<'a> {
         db: &CompilationDB,
         literals: &mut Rodeo,
         module: &ModuleInfo,
+        fatal_under_condition: bool,
     ) -> Result<SetupStatements, CallTooDeep> {
         let asking = SetupStatements { asking: true, ..SetupStatements::default() };
         let (mut func, intern) = MirBuilder::new(
@@ -180,6 +188,7 @@ impl<'a> Context<'a> {
         .with_blocks(LoweredBlocks::Analog)
         .with_compact(false)
         .with_setup_statements(Some(&asking))
+        .with_fatal_under_condition(fatal_under_condition)
         .build(literals)?;
 
         let mut plan = SetupStatements::default();
@@ -334,6 +343,7 @@ impl<'a> Context<'a> {
         literals: &mut Rodeo,
         module: &ModuleInfo,
         setup_statements: &SetupStatements,
+        fatal_under_condition: bool,
     ) -> Result<Vec<Variable>, CallTooDeep> {
         let is_real_output = |kind: PlaceKind| match kind {
             PlaceKind::Contribute { .. }
@@ -375,6 +385,7 @@ impl<'a> Context<'a> {
         .with_blocks(LoweredBlocks::Analog)
         .with_compact(false)
         .with_setup_statements(Some(setup_statements))
+        .with_fatal_under_condition(fatal_under_condition)
         .build(literals)?;
 
         let event_assigned: AHashSet<Variable> =
@@ -463,8 +474,20 @@ impl<'a> Context<'a> {
             let out = intern.outputs.get(&key.output())?.expand()?;
             (out != param).then_some((param, out))
         });
-        let next_eval: AHashMap<Value, Value> =
-            modified.iter().map(|&(_, param, out)| (param, out)).chain(builtin_state).collect();
+        // A module whose end is never reached has no final values: the block that made
+        // them is gone with all that is not reached, and no evaluation follows one that
+        // does not end. Such a module is refused or lowered again behind this search
+        // (see `CompiledModule::new`), which must not ask for an instruction that is gone.
+        let is_made = |val: Value| match func.dfg.value_def(val) {
+            ValueDef::Result(inst, _) => func.layout.inst_block(inst).is_some(),
+            _ => true,
+        };
+        let next_eval: AHashMap<Value, Value> = modified
+            .iter()
+            .map(|&(_, param, out)| (param, out))
+            .chain(builtin_state)
+            .filter(|&(_, out)| is_made(out))
+            .collect();
 
         // Keep only the real outputs and side effects alive
         output_values.clear();
@@ -612,6 +635,148 @@ impl<'a> Context<'a> {
     pub fn end_is_reached(&self) -> bool {
         let end = self.func.layout.last_block();
         self.cfg.postorder(&self.func).any(|bb| Some(bb) == end)
+    }
+
+    /// Whether `bb` ends with `exit`: the block of a `$fatal`, which is all that ends so
+    fn ends_with_exit(&self, bb: Block) -> bool {
+        let term = self.func.layout.last_inst(bb);
+        term.is_some_and(|term| self.func.dfg.insts[term].opcode() == Opcode::Exit)
+    }
+
+    /// Whether the module has a `$fatal` that ends the flow, reached or not. One without
+    /// has its end or a loop that is never left, whatever the passes find.
+    pub fn has_exit(&self) -> bool {
+        self.func.layout.blocks().any(|bb| self.ends_with_exit(bb))
+    }
+
+    /// For a module whose end is not reached ([`end_is_reached`](Self::end_is_reached)):
+    /// whether that is because of `$fatal` alone, as far as the passes know. It is unless
+    /// a loop that is reached is one that its condition never leaves: the constant
+    /// propagation has found the condition to be true, and the branch at the head of the
+    /// loop is a jump into it. Such a loop goes round until a statement of its body leaves
+    /// it, which here is a `$fatal` or leads to one, and the module is refused as before:
+    /// a loop that nothing leaves (`while (1 == 1) x = x + 1;`), also where another path
+    /// has the task, and one that the task leaves where a parameter or the operating
+    /// point says so (`while (1 == 1) if (V(a) > 1) $fatal(0);`).
+    ///
+    /// Else every path from the first block comes to a block without a successor, and the
+    /// last block of the module is none of them. Each is the `exit` of a `$fatal`: every
+    /// block that is reached leads to the task, and every evaluation that ends runs it.
+    /// The module is lowered again with each `$fatal` under a condition
+    /// ([`MirBuilder::with_fatal_under_condition`]) and asked
+    /// [`ends_without_fatal`](Self::ends_without_fatal).
+    ///
+    /// The loops are the strongly connected parts of the blocks that are reached, found
+    /// by two walks: forwards, for the order in which the blocks are left, and backwards
+    /// from each block in the reverse of that order. A loop is left by its condition
+    /// where a branch that the lowering made the head of a loop (`br_loop`) has a
+    /// destination outside of the part.
+    pub fn runs_fatal_only(&self) -> bool {
+        let order: Vec<Block> = self.cfg.postorder(&self.func).collect();
+        let mut reached = BitSet::new_empty(self.func.layout.num_blocks());
+        for &bb in &order {
+            reached.insert(bb);
+        }
+        let mut part: AHashMap<Block, usize> = AHashMap::with_capacity(order.len());
+        let mut parts = 0;
+        let mut walk = Vec::new();
+        for &first in order.iter().rev() {
+            if part.contains_key(&first) {
+                continue;
+            }
+            part.insert(first, parts);
+            walk.push(first);
+            while let Some(bb) = walk.pop() {
+                for pred in self.cfg.pred_iter(bb) {
+                    if reached.contains(pred) && !part.contains_key(&pred) {
+                        part.insert(pred, parts);
+                        walk.push(pred);
+                    }
+                }
+            }
+            parts += 1;
+        }
+
+        let mut is_loop = vec![false; parts];
+        let mut is_left = vec![false; parts];
+        for &bb in &order {
+            let of = part[&bb];
+            is_loop[of] |= self.cfg.succ_iter(bb).any(|succ| part[&succ] == of);
+            let Some(term) = self.func.layout.last_inst(bb) else { continue };
+            if let InstructionData::Branch { then_dst, else_dst, loop_entry: true, .. } =
+                self.func.dfg.insts[term]
+            {
+                is_left[of] |= part[&then_dst] != of || part[&else_dst] != of;
+            }
+        }
+        !(0..parts).any(|of| is_loop[of] && !is_left[of])
+    }
+
+    /// The block of a `$fatal` that was lowered under a condition that is always true, if
+    /// `bb` ends with the branch on that condition: an `optbarrier` of the constant 1,
+    /// which nothing else branches on (`MirBuilder::with_fatal_under_condition`)
+    fn fatal_block(&self, bb: Block) -> Option<Block> {
+        let term = self.func.layout.last_inst(bb)?;
+        let InstructionData::Branch { cond, then_dst, .. } = self.func.dfg.insts[term] else {
+            return None;
+        };
+        let cond = self.func.dfg.value_def(cond).inst()?;
+        let always = matches!(
+            self.func.dfg.insts[cond],
+            InstructionData::Unary { opcode: Opcode::OptBarrier, arg: TRUE }
+        );
+        always.then_some(then_dst)
+    }
+
+    /// For a module that was lowered with each `$fatal` under a condition: whether the
+    /// analog block ends wherever no `$fatal` runs. That is, every block that is reached
+    /// without the block of a `$fatal` leads to the last block without one.
+    ///
+    /// Stricter than [`end_is_reached`](Self::end_is_reached), which one path to the end
+    /// is enough for: this module is compiled because every evaluation runs `$fatal`, so
+    /// no loop that is never left has a place in it. That is here a loop behind the task,
+    /// which no evaluation comes to (`$fatal(0); while (1 == 1) x = x + 1;`), and a loop
+    /// that only its `$fatal` leaves (`while (1 == 1) $fatal(0);`): a loop without an end
+    /// as it is written, refused as one.
+    pub fn ends_without_fatal(&self) -> bool {
+        let layout = &self.func.layout;
+        let (Some(entry), Some(end)) = (layout.entry_block(), layout.last_block()) else {
+            return false;
+        };
+        let is_edge = |bb: Block, succ: Block| self.fatal_block(bb) != Some(succ);
+        let mut reached = BitSet::new_empty(layout.num_blocks());
+        reached.insert(entry);
+        let mut blocks = vec![entry];
+        let mut next = 0;
+        while let Some(&bb) = blocks.get(next) {
+            next += 1;
+            for succ in self.cfg.succ_iter(bb) {
+                if is_edge(bb, succ) && reached.insert(succ) {
+                    blocks.push(succ);
+                }
+            }
+        }
+
+        // the blocks that lead to the end, from the last ones that were reached backwards:
+        // so they are found in few rounds
+        let mut leads = BitSet::new_empty(layout.num_blocks());
+        let mut left = blocks.len();
+        let mut changed = true;
+        while changed && left != 0 {
+            changed = false;
+            for &bb in blocks.iter().rev() {
+                if leads.contains(bb) {
+                    continue;
+                }
+                let mut succs = self.cfg.succ_iter(bb);
+                if bb == end || succs.any(|succ| is_edge(bb, succ) && leads.contains(succ)) {
+                    leads.insert(bb);
+                    left -= 1;
+                    changed = true;
+                }
+            }
+        }
+        left == 0
     }
 
     pub fn compute_cfg(&mut self) {

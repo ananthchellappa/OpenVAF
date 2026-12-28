@@ -529,6 +529,16 @@ fn compile_(opts: &Opts) -> Result<CompilationTermination> {
             return Ok(CompilationTermination::FatalDiagnostic);
         }
     };
+    // what the compiler says about a module that it has compiled
+    let warnings = osdi::warnings(&db, &compiled_modules);
+    if !warnings.is_empty() {
+        let mut sink = ConsoleSink::new(&db);
+        for warning in &warnings {
+            let report = Report::warning();
+            sink.add_report(report.with_message(warning.to_string()).with_notes(warning.notes()));
+        }
+        sink.summary(&db.compilation_unit().name(&db));
+    }
 
     // Dump natures, disciplines, and their attributes
     /*

@@ -81,9 +81,9 @@ endmodule
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
     let setup_statements =
-        Context::detect_setup_statements(&db, &mut literals, &modules[0]).unwrap();
+        Context::detect_setup_statements(&db, &mut literals, &modules[0], false).unwrap();
     let found: Vec<String> =
-        Context::detect_hidden_state(&db, &mut literals, &modules[0], &setup_statements)
+        Context::detect_hidden_state(&db, &mut literals, &modules[0], &setup_statements, false)
             .unwrap()
             .into_iter()
             .map(|var| var.name(&db).to_string())
@@ -168,7 +168,8 @@ endmodule
         db.set_full_semantics_flag(true).unwrap();
         let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
         let mut literals = Rodeo::new();
-        let plan = Context::detect_setup_statements(&db, &mut literals, &modules[0]).unwrap();
+        let plan =
+            Context::detect_setup_statements(&db, &mut literals, &modules[0], false).unwrap();
         let mut found: Vec<String> =
             plan.vars.iter().map(|var| var.name(&db).to_string()).collect();
         found.sort();
@@ -264,9 +265,9 @@ endmodule
     let modules = crate::collect_modules(&db, false, &mut ConsoleSink::new(&db)).unwrap();
     let mut literals = Rodeo::new();
     let setup_statements =
-        Context::detect_setup_statements(&db, &mut literals, &modules[0]).unwrap();
+        Context::detect_setup_statements(&db, &mut literals, &modules[0], false).unwrap();
     let mut found: Vec<String> =
-        Context::detect_hidden_state(&db, &mut literals, &modules[0], &setup_statements)
+        Context::detect_hidden_state(&db, &mut literals, &modules[0], &setup_statements, false)
             .unwrap()
             .into_iter()
             .map(|var| var.name(&db).to_string())
@@ -423,9 +424,9 @@ fn hidden_state() {
     for module in &modules {
         let name = module.module.name(&db);
         let setup_statements =
-            Context::detect_setup_statements(&db, &mut literals, module).unwrap();
+            Context::detect_setup_statements(&db, &mut literals, module, false).unwrap();
         let mut found: Vec<String> =
-            Context::detect_hidden_state(&db, &mut literals, module, &setup_statements)
+            Context::detect_hidden_state(&db, &mut literals, module, &setup_statements, false)
                 .unwrap()
                 .into_iter()
                 .map(|var| var.name(&db).to_string())

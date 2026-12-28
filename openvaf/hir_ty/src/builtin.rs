@@ -455,10 +455,18 @@ const SSCANF: BuiltinInfo = BuiltinInfo::varargs(
     &[SignatureData { args: Cow::Borrowed(&[Val(String), Val(String)]), return_ty: Type::Integer }],
     true,
 );
-const FATAL: BuiltinInfo = BuiltinInfo::varargs(
-    &[SignatureData { args: Cow::Borrowed(&[Val(Integer)]), return_ty: Type::Void }],
-    true,
-);
+// "fatal_message_task ::= $fatal [ ( finish_number [ , message_argument { ,
+// message_argument } ] ) ] ;" (Verilog-AMS 2023, Syntax 9-7): the finish number may be left
+// out, with and without the parentheses. One signature with the least count of zero, and
+// not a second one without arguments: the signatures of a task with a list are filled up to
+// the arguments of the call with any value, and `$fatal("text")` would pass as that one.
+const FATAL: BuiltinInfo = BuiltinInfo {
+    min_args: 0,
+    ..BuiltinInfo::varargs(
+        &[SignatureData { args: Cow::Borrowed(&[Val(Integer)]), return_ty: Type::Void }],
+        true,
+    )
+};
 
 macro_rules! copied_builtins {
     {$($name: ident = $val: ident)*}=> {
