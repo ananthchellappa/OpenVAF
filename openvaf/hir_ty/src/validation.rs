@@ -819,7 +819,7 @@ impl Diagnostic for BodyValidationDiagnosticWrapped<'_> {
                     (
                         "call to $simparam in a constant is evaluated before the simulation",
                         "call to $simparam in a constant",
-                        "help: the value of paramaeters like \"gmin\' or \"sourceScaleFactor\" may vary between iterations",
+                        "help: the value of parameters like \"gmin\" or \"sourceScaleFactor\" may vary between iterations",
                     )
                 };
 

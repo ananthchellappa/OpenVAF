@@ -22,7 +22,7 @@ warning[L015]: call to $simparam in a constant is evaluated before the simulatio
 144 |         real s = $simparam("x", 1.0);
     |                  ^^^^^^^^^^^^^^^^^^^ call to $simparam in a constant
     |
-    = help: the value of paramaeters like "gmin' or "sourceScaleFactor" may vary between iterations
+    = help: the value of parameters like "gmin" or "sourceScaleFactor" may vary between iterations
     = variant_const_simparam is set to warn by default
 
 error: '$temperature' is not allowed in constants

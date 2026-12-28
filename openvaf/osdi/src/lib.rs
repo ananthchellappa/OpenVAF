@@ -644,24 +644,34 @@ pub fn compile<'a>(
         }
     });
 
-    if dump_unopt_ir {
-        let unoptirs_clone = Arc::clone(&unoptirs);
-        let unoptirs = unoptirs_clone.lock().unwrap();
-        for ((i, fname), v) in unoptirs.iter() {
-            println!("LLVM IR for {} in {}", fname, mnames[*i]);
-            println!("{}", v);
+    // A dump has one order, whichever job ended first: module by module as the modules
+    // stand in the compilation unit, and of each module `access`, `setup_model`,
+    // `setup_instance` and `eval`. The name of the function ends the key, so that no two
+    // entries of a table have the same one.
+    let print_irs = |title: &str, irs: &Mutex<HashMap<(usize, String), String, _>>| {
+        const ORDER: [&str; 4] = ["access_", "setup_model_", "setup_instance_", "eval_"];
+        let irs = irs.lock().unwrap();
+        let mut irs: Vec<_> = irs
+            .iter()
+            .map(|((i, fname), ir)| {
+                let place = ORDER.iter().position(|start| fname.starts_with(start));
+                ((*i, place, fname), ir)
+            })
+            .collect();
+        irs.sort_unstable_by_key(|(key, _)| *key);
+        for ((i, _, fname), ir) in irs {
+            println!("{} for {} in {}", title, fname, mnames[i]);
+            println!("{}", ir);
             println!();
         }
+    };
+
+    if dump_unopt_ir {
+        print_irs("LLVM IR", &unoptirs);
     }
 
     if dump_ir {
-        let irs_clone = Arc::clone(&irs);
-        let irs = irs_clone.lock().unwrap();
-        for ((i, fname), v) in irs.iter() {
-            println!("Optimized LLVM IR for {} in {}", fname, mnames[*i]);
-            println!("{}", v);
-            println!();
-        }
+        print_irs("Optimized LLVM IR", &irs);
     }
 
     paths.push(main_file);

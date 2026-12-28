@@ -179,9 +179,9 @@ fn without_time(messages: &[u8]) -> Vec<String> {
 }
 
 /// Whether `read` is the start of `whole`. An IR dump has a section for each function,
-/// which starts with a line `LLVM IR for …` or `Optimized LLVM IR for …`; the functions
-/// are generated side by side, and the order of their sections changes from run to run.
-/// So the sections of `whole` may be in another order in `read`.
+/// which starts with a line `LLVM IR for …` or `Optimized LLVM IR for …`. The sections
+/// stand in one order in every run (the tests of `dump_order.rs` ask for it); this check
+/// does not: the sections of `whole` may be in another order in `read`.
 fn is_start(whole: &[u8], mut read: &[u8]) -> bool {
     let header = |at: usize| {
         (at == 0 || whole[at - 1] == b'\n')
