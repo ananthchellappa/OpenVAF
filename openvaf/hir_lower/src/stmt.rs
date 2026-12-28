@@ -439,6 +439,10 @@ impl BodyLoweringCtx<'_, '_, '_> {
         )
     }
 
+    /// Seals the blocks that it makes and no other. The block in which the case starts
+    /// is the caller's: it is the head of a loop when the case stands in a function that
+    /// is called in the condition of the loop, and has all its predecessors only behind
+    /// the body of the loop.
     fn lower_case(&mut self, discr: ExprId, case_arms: &[Case]) {
         let discr_op = match self.body.expr_type(discr) {
             Type::Real => Opcode::Feq,
@@ -464,8 +468,6 @@ impl BodyLoweringCtx<'_, '_, '_> {
             let body_head = self.ctx.create_block();
 
             for val in vals {
-                self.ctx.ensured_sealed();
-
                 // Lower the condition (val == discriminant)
                 let val_ = self.lower_expr(*val);
 
@@ -474,9 +476,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 let cond = self.ctx.ins().binary1(discr_op, val_, discr);
                 self.ctx.set_srcloc(old_loc);
 
-                // Create the next block
+                // Create the next block. Only this branch leads to it, so it is sealed
+                // here: the default arm starts in the last one, and its statement may
+                // leave it for blocks of its own (an if, a loop).
                 let next_block = self.ctx.create_block();
                 self.ctx.ins().branch(cond, body_head, next_block, false);
+                self.ctx.seal_block(next_block);
 
                 self.ctx.switch_to_block(next_block);
             }
@@ -494,13 +499,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
         if let Some(default_case) =
             case_arms.iter().find(|arm| matches!(arm.cond, CaseCond::Default))
         {
-            // the block of the default arm has its one predecessor: a statement that leaves
-            // it for a block of its own (an if, a loop) reads its variables through it
-            self.ctx.ensured_sealed();
             self.lower_stmt(default_case.body);
         }
 
-        self.ctx.ensured_sealed();
         self.ctx.ins().jump(end);
 
         self.ctx.seal_block(end);

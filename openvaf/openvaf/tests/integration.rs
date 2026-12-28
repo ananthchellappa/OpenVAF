@@ -49,6 +49,7 @@ mod load;
 mod local_params;
 mod locale;
 mod loops;
+mod lowering;
 mod math;
 mod mock_sim;
 mod monitor;
@@ -2914,6 +2915,9 @@ harness! {
         Test::new("jumps_strings", &jumps::strings),
         Test::new("jumps_endless", &jumps::endless),
         Test::new("loops_prints", &loops::prints),
+        Test::new("case_default_arm", &lowering::case_default_arm),
+        Test::new("case_in_loop_condition", &lowering::case_in_loop_condition),
+        Test::new("case_in_loop_of_parameters", &lowering::case_in_loop_of_parameters),
         Test::new("output_vars_blocks", &output_vars::blocks),
         Test::new("escaped_at_ports", &escaped::at_ports),
         Test::new("escaped_nets", &escaped::nets),
