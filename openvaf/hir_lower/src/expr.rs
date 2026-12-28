@@ -287,18 +287,37 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 return self.lower_expr(args[0]);
             }
             let new_val = self.lower_expr(args[0]);
-            let state = self.ctx.start_limit(new_val);
-            let old_val = self.ctx.use_param(ParamKind::PrevState(state));
+            let limit = self.ctx.start_limit(new_val);
+            let old_val = self.ctx.use_param(ParamKind::PrevState(limit.state));
+            // The function is lowered where it runs, in the branch of an evaluation with
+            // limiting, and its arguments with it. A call of `$limit` among them has to
+            // run in every evaluation, as it does in a statement in front of this one:
+            // without limiting it stores what its probe reads, and the next iteration
+            // with limiting starts from that. So an argument that holds such a call is
+            // lowered here, in front of the branch, as a whole, like the arguments of a
+            // function of the simulator. Every other argument stays in the branch: a
+            // task or an analog operator in it runs only while the simulator limits, as
+            // it does where no argument holds such a call. A call that is never run,
+            // in an argument that a function of the language leaves out, is no such
+            // call (`BodyRef::evaluated_args`).
+            let compact = self.ctx.compact;
+            let early: Vec<Option<Value>> = args[2..]
+                .iter()
+                .map(|&arg| self.body.contains_limit(&[arg], compact).then(|| self.lower_expr(arg)))
+                .collect();
             let enable_lim = self.ctx.use_param(ParamKind::EnableLim);
             let res = self.lower_select_with(
                 enable_lim,
-                |mut cx| cx.lower_user_fun_impl(call, fun, args, Some([new_val, old_val])),
+                |mut cx| {
+                    let lim = Some([new_val, old_val]);
+                    cx.lower_user_fun_impl(call, fun, args, lim, &early)
+                },
                 |_| new_val,
             );
 
-            self.ctx.finish_limit(state, res)
+            self.ctx.finish_limit(limit, res)
         } else {
-            self.lower_user_fun_impl(call, fun, args, None)
+            self.lower_user_fun_impl(call, fun, args, None, &[])
         }
     }
 
@@ -428,6 +447,9 @@ impl BodyLoweringCtx<'_, '_, '_> {
     /// written back. `lim` has the values of the first two arguments of a function that
     /// `$limit` calls (the new and the old value of what is limited); `args` are then the
     /// arguments of `$limit`, of which the first two are not arguments of the function.
+    /// `early` has, for each argument behind these two, its value if the caller has lowered
+    /// it already ([`Self::lower_user_fun`]): such an argument is not lowered again. An
+    /// argument without an entry or with `None` is lowered here.
     ///
     /// The arguments of a function are the same places for every call of it. A call can
     /// stand in an argument of a call of the same function (`f(a, f(b, c))`, Verilog-AMS
@@ -457,6 +479,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
         fun: hir::Function,
         args: &[ExprId],
         lim: Option<[Value; 2]>,
+        early: &[Option<Value>],
     ) -> Value {
         if self.ctx.depth > MAX_CALL_DEPTH || self.ctx.call_too_deep.is_some() {
             return self.refuse_call(call, fun);
@@ -521,10 +544,15 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
         // the values of all arguments, then their places
         let inits: Vec<ArgInit> = zip(&args, &arrays)
-            .map(|(&(arg, expr), array)| {
+            .enumerate()
+            .map(|(i, (&(arg, expr), array))| {
                 let is_input = arg.is_input(db);
                 match array {
-                    None if is_input => ArgInit::Value(self.lower_expr(expr)),
+                    // a function of `$limit` has no other arguments than these
+                    None if is_input => ArgInit::Value(match early.get(i) {
+                        Some(&Some(val)) => val,
+                        _ => self.lower_expr(expr),
+                    }),
                     None => ArgInit::Value(self.initial_value(&arg.ty(db))),
                     Some((elems, _)) if !is_input => {
                         let init = self.initial_value(&arg.ty(db));
@@ -646,6 +674,11 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
     fn lower_builtin(&mut self, expr: ExprId, builtin: BuiltIn, args: &[ExprId]) -> Value {
         let signature = self.body.get_call_signature(expr);
+        // The arguments that are evaluated, and no others: what is left out by the mode
+        // (`transition`, `slew`, `last_crossing`) or always (`idtmod`, a random function
+        // with a type string) is decided there, also for `lower_user_fun`, which looks
+        // for a call of `$limit` in an argument.
+        let args = self.body.evaluated_args(expr, builtin, args, self.ctx.compact);
         match builtin {
             BuiltIn::abs => {
                 let (negate, comparison, zero) = match_signature!(signature:
@@ -1183,8 +1216,8 @@ impl BodyLoweringCtx<'_, '_, '_> {
 
             BuiltIn::limit if signature == LIMIT_BUILTIN_FUNCTION && !self.ctx.no_equations => {
                 let new_val = self.lower_expr(args[0]);
-                let state = self.ctx.start_limit(new_val);
-                let prev_val = self.ctx.use_param(ParamKind::PrevState(state));
+                let limit = self.ctx.start_limit(new_val);
+                let prev_val = self.ctx.use_param(ParamKind::PrevState(limit.state));
                 let name = self.body.as_literal(args[1]).unwrap().unwrap_str();
                 let name = self.ctx.func.interner.get_or_intern(name);
                 let mut call_args = vec![new_val, prev_val];
@@ -1202,7 +1235,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
                     }
                 });
 
-                self.ctx.finish_limit(state, res)
+                self.ctx.finish_limit(limit, res)
             }
             BuiltIn::discontinuity => {
                 // without an argument it behaves as $discontinuity(0)
@@ -1257,11 +1290,12 @@ impl BodyLoweringCtx<'_, '_, '_> {
                 // The absdelay result is V(z); eq_z's equation is handled by the simulator
                 z_val
             }
-            BuiltIn::slew if !self.ctx.compact && args.len() > 1 => self.lower_slew(args),
+            // a compact model has the first argument of these two alone (`args`, see above)
+            BuiltIn::slew if args.len() > 1 => self.lower_slew(args),
             BuiltIn::transition if !self.ctx.compact => self.lower_transition(args),
             BuiltIn::slew | BuiltIn::transition | BuiltIn::limit => self.lower_expr(args[0]),
-            BuiltIn::last_crossing if !self.ctx.compact => self.lower_last_crossing(args),
-            // compact models have no crossings
+            BuiltIn::last_crossing if !args.is_empty() => self.lower_last_crossing(args),
+            // compact models have no crossings, and no argument of the call
             BuiltIn::last_crossing => self.ctx.fconst(-1.0),
 
             BuiltIn::laplace_nd
@@ -1336,9 +1370,11 @@ impl BodyLoweringCtx<'_, '_, '_> {
         // RandomNext and RandomValue both take the old state (followed by the
         // generator arguments)
         match RandomForm::new(builtin, signature).unwrap() {
+            // `args` of a call with a type string are what its mean needs
+            // (`BodyRef::evaluated_args`): start and end
             RandomForm::Typed if builtin == BuiltIn::rdist_uniform => {
-                let start = self.lower_expr(args[1]);
-                let end = self.lower_expr(args[2]);
+                let start = self.lower_expr(args[0]);
+                let end = self.lower_expr(args[1]);
                 let sum = self.ctx.ins().fadd(start, end);
                 let half = self.ctx.fconst(0.5);
                 self.ctx.ins().fmul(sum, half)
@@ -1353,10 +1389,10 @@ impl BodyLoweringCtx<'_, '_, '_> {
                         | BuiltIn::rdist_chi_square
                 ) =>
             {
-                self.lower_expr(args[1])
+                self.lower_expr(args[0])
             }
             // mean
-            RandomForm::Typed if builtin == BuiltIn::rdist_erlang => self.lower_expr(args[2]),
+            RandomForm::Typed if builtin == BuiltIn::rdist_erlang => self.lower_expr(args[0]),
             // $arandom, $rdist_t (0 also for df <= 1, where the mean is undefined)
             RandomForm::Typed => zero,
             RandomForm::VarSeed => {

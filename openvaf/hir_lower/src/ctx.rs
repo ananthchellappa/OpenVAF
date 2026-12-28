@@ -13,6 +13,18 @@ use crate::{
     LimitState, ParamKind, PlaceKind, SetupStatements,
 };
 
+/// A call of `$limit` that is being lowered: what [`LoweringCtx::start_limit`] hands to
+/// [`LoweringCtx::finish_limit`]
+pub struct LimitCall {
+    /// The state of the probe that the call limits
+    pub state: LimitState,
+    /// The place of the call in the list of the calls of its probe
+    /// ([`HirInterner::lim_state`])
+    entry: usize,
+    /// Whether the call stands in an argument of another call of `$limit`
+    nested: bool,
+}
+
 pub struct LoweringCtx<'a, 'c> {
     pub db: &'a CompilationDB,
     pub func: FunctionBuilder<'c>,
@@ -602,8 +614,12 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
     /// for the limit call. `probe` is the first argument (voltage or current probe)
     /// to `$limit`.
     ///
-    /// The returned limit state *must* be passed to `finish_limit` to ensure corectness
-    pub fn start_limit(&mut self, probe: Value) -> LimitState {
+    /// The returned call *must* be passed to `finish_limit` to ensure corectness.
+    ///
+    /// An argument of the call may be a call of `$limit` again, which is started and
+    /// finished in between. It behaves as the same call in a statement before this one:
+    /// each call has an entry of its own in the list of its probe.
+    pub fn start_limit(&mut self, probe: Value) -> LimitCall {
         if let Some(stmt) = &mut self.setup_stmt {
             stmt.refused = true;
         }
@@ -614,18 +630,20 @@ impl<'a, 'c> LoweringCtx<'a, 'c> {
         }
         let dst = self.intern.lim_state.raw.entry(unknown);
         let state = LimitState::from(dst.index());
-        // value is a placeholder that will be populated by insert_limit
-        dst.or_default().push((F_ZERO, probe != unknown));
-        debug_assert!(!self.inside_lim);
-        self.inside_lim = true;
-        state
+        let calls = dst.or_default();
+        let entry = calls.len();
+        // value is a placeholder that will be populated by finish_limit
+        calls.push((F_ZERO, probe != unknown));
+        let nested = std::mem::replace(&mut self.inside_lim, true);
+        LimitCall { state, entry, nested }
     }
 
-    pub fn finish_limit(&mut self, state: LimitState, mut val: Value) -> Value {
-        val = self.call1(CallBackKind::StoreLimit(state), &[val]);
-        self.intern.lim_state[state].last_mut().unwrap().0 = val;
+    pub fn finish_limit(&mut self, call: LimitCall, mut val: Value) -> Value {
+        val = self.call1(CallBackKind::StoreLimit(call.state), &[val]);
+        // not the last entry of the list: a call in an argument has made one behind it
+        self.intern.lim_state[call.state][call.entry].0 = val;
         debug_assert!(self.inside_lim);
-        self.inside_lim = false;
+        self.inside_lim = call.nested;
         val
     }
 

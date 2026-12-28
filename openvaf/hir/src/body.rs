@@ -6,6 +6,7 @@ pub use hir_def::expr::{Event, GlobalEvent, MonitoredEvent};
 use hir_def::nameres::{function_vars, ArrayElems};
 use hir_def::DefWithBodyId;
 pub use hir_def::{/*expr::CaseCond,*/ BuiltIn, Case, ExprId, Literal, ParamSysFun, StmtId, Type,};
+use hir_ty::builtin::LIMIT_BUILTIN_FUNCTION;
 use hir_ty::db::HirTyDB;
 use hir_ty::inference;
 use hir_ty::types::{Signature, Ty};
@@ -17,7 +18,7 @@ use syntax::{AstNode, TextRange};
 
 use crate::{
     Branch, BranchWrite, CompilationDB, Function, FunctionArg, NamedEvent, NatureAttribute, Node,
-    Parameter, Variable,
+    Parameter, RandomForm, Variable,
 };
 
 #[derive(Debug, Clone)]
@@ -298,6 +299,68 @@ impl<'a> BodyRef<'a> {
         self.body.exprs[expr]
             .walk_child_exprs(|child| found = found || self.contains_analog_operator(child));
         found
+    }
+
+    /// The arguments of the call `expr` of the function `fun` of the language that are
+    /// evaluated, of its arguments `args`: all but those that the lowering leaves out.
+    /// Without `-s` (`compact`) a `transition` and a `slew` are their first argument and
+    /// `last_crossing` is a constant. In every mode the tolerance of `idtmod` is not
+    /// used, and a random function with a type string is the mean of its distribution:
+    /// its seed and what the mean does not need are left out.
+    ///
+    /// The lowering of a function of the language has its arguments from here, and
+    /// [`contains_limit`](Self::contains_limit) looks into these alone: the two cannot
+    /// differ in which arguments are evaluated. (A tolerance of `ddt`, `idt` and
+    /// `laplace_*` is not used either; it is a constant, in which no call of `$limit`
+    /// can stand.)
+    pub fn evaluated_args<'b>(
+        &self,
+        expr: ExprId,
+        fun: BuiltIn,
+        args: &'b [ExprId],
+        compact: bool,
+    ) -> &'b [ExprId] {
+        let typed = RandomForm::new(fun, self.get_call_signature(expr)) == Some(RandomForm::Typed);
+        match fun {
+            BuiltIn::transition | BuiltIn::slew if compact => &args[..1],
+            BuiltIn::last_crossing if compact => &[],
+            BuiltIn::idtmod => &args[..args.len().min(4)],
+            // (seed, start, end, type), (seed, k, mean, type); no argument for a mean of 0
+            BuiltIn::rdist_uniform if typed => &args[1..3],
+            BuiltIn::rdist_erlang if typed => &args[2..3],
+            BuiltIn::arandom | BuiltIn::rdist_t if typed => &[],
+            // (seed, mean, ...)
+            _ if typed => &args[1..2],
+            _ => args,
+        }
+    }
+
+    /// Whether a call of `$limit` that keeps a state is evaluated in one of `exprs`, at
+    /// any depth: a call with a function of the simulator or of the module. (`$limit`
+    /// with a probe alone is that probe and keeps none.) Such a call has to run in every
+    /// evaluation. A call in an argument that a function of the language leaves out
+    /// ([`evaluated_args`](Self::evaluated_args); `compact`: without `-s`) is never run
+    /// and does not count.
+    ///
+    /// A loop over the expressions that are left to look at, and no recursion: a nest of
+    /// thousands of calls costs no stack. It ends at the first such call.
+    pub fn contains_limit(&self, exprs: &[ExprId], compact: bool) -> bool {
+        let mut left = exprs.to_vec();
+        while let Some(expr) = left.pop() {
+            match (self.infere.resolved_calls.get(&expr), &self.body.exprs[expr]) {
+                (Some(&inference::ResolvedFun::User { limit: true, .. }), _) => return true,
+                (Some(&inference::ResolvedFun::BuiltIn(BuiltIn::limit)), _)
+                    if self.get_call_signature(expr) == LIMIT_BUILTIN_FUNCTION =>
+                {
+                    return true
+                }
+                (Some(&inference::ResolvedFun::BuiltIn(fun)), hir_def::Expr::Call { args, .. }) => {
+                    left.extend(self.evaluated_args(expr, fun, args, compact))
+                }
+                (_, other) => other.walk_child_exprs(|child| left.push(child)),
+            }
+        }
+        false
     }
 
     pub fn get_call_signature(&self, expr: ExprId) -> Signature {

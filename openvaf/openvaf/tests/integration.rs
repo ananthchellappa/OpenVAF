@@ -52,6 +52,7 @@ mod mock_sim;
 mod monitor;
 mod nature_attrs;
 mod natures;
+mod nested_limit;
 mod networks;
 mod noise;
 mod noise_table;
@@ -3085,6 +3086,37 @@ harness! {
         Test::new("genvar_instance", &genvar::instance),
         Test::new("repeat_twins", &repeat::twins),
         Test::new("discontinuity", &discontinuity_test),
+        Test::new("nested_limit_same_probe", &nested_limit::nested_same_probe),
+        Test::new("nested_limit_other_probe", &nested_limit::nested_other_probe),
+        Test::new("nested_limit_in_user_function", &nested_limit::nested_in_user_function),
+        Test::new("nested_limit_discontinuity", &nested_limit::discontinuity_behind_the_inner_call),
+        Test::new("nested_limit_three_deep", &nested_limit::three_deep),
+        Test::new("nested_limit_two_in_one_call", &nested_limit::two_in_one_call),
+        Test::new("nested_limit_two_statements", &nested_limit::two_statements),
+        Test::new("nested_limit_first_argument", &nested_limit::first_argument),
+        Test::new("nested_limit_other_branch", &nested_limit::other_branch),
+        Test::new("nested_limit_task_in_argument", &nested_limit::task_in_argument),
+        Test::new("nested_limit_noise_in_argument", &nested_limit::noise_in_argument),
+        Test::new("nested_limit_reversed_probe", &nested_limit::reversed_probe),
+        Test::new("nested_limit_flow_probe", &nested_limit::flow_probe),
+        Test::new("nested_limit_plain_arguments", &nested_limit::plain_arguments),
+        Test::new("nested_limit_flow_outside", &nested_limit::flow_outside),
+        Test::new("nested_limit_two_calls_deep", &nested_limit::two_calls_deep),
+        Test::new("nested_limit_task_beside_argument", &nested_limit::task_beside_argument),
+        Test::new(
+            "nested_limit_operator_beside_argument",
+            &nested_limit::operator_beside_argument,
+        ),
+        Test::new("nested_limit_four_arguments", &nested_limit::four_arguments),
+        Test::new("nested_limit_dropped_call", &nested_limit::dropped_call),
+        Test::new(
+            "nested_limit_dropped_call_beside_output",
+            &nested_limit::dropped_call_beside_output,
+        ),
+        Test::new(
+            "nested_limit_dropped_by_other_functions",
+            &nested_limit::dropped_by_other_functions,
+        ),
         Test::new("display_formats", &display::formats),
         Test::new("display_widths", &display::widths),
         Test::new("display_file_and_line", &display::file_and_line),
