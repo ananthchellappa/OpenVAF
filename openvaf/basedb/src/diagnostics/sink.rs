@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::fmt::Display;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -28,6 +28,12 @@ const MAX_FULL_ERRORS: usize = 100;
 /// place for each repetition (each further declaration of a net) shows the first of them
 /// and says how many more there are.
 const MAX_LABELS: usize = 10;
+
+/// The bytes of a line of the source, without its end, that a diagnostic shows. A
+/// machine-made source can have a line of megabytes: a diagnostic whose full form would
+/// show a longer line is printed without the lines of the source, with a note of that
+/// line's length.
+const MAX_LINE_BYTES: usize = 4096;
 
 pub trait DiagnosticSink {
     fn add_report(&mut self, report: Report);
@@ -130,6 +136,25 @@ impl<'a> Files<'_> for FileSrc<'a> {
     }
 }
 
+/// The colours of a standard stream of the compiler: those that the environment allows
+/// (`TERM`, `NO_COLOR`) where `stream` is a terminal, and none where it is a file or a
+/// pipe, which would get the escape codes as text. A reader that shows colours (a pager,
+/// a log) asks for them with `CLICOLOR_FORCE`: set to anything but the empty text or
+/// `0`, it gives the colours on every stream, whatever `TERM` says, unless `NO_COLOR` is
+/// set and not empty. That is asked here: the colour library does not ask `NO_COLOR`
+/// where the colours are forced.
+pub fn color_choice(stream: &impl IsTerminal) -> ColorChoice {
+    let set = |name: &str| std::env::var_os(name).filter(|text| !text.is_empty());
+    let forced = set("CLICOLOR_FORCE").is_some_and(|text| text != "0");
+    if forced && set("NO_COLOR").is_none() {
+        ColorChoice::Always
+    } else if stream.is_terminal() {
+        ColorChoice::Auto
+    } else {
+        ColorChoice::Never
+    }
+}
+
 /// Set by the first write to stderr that fails, see [`QuietStderr`]
 static STDERR_LOST: AtomicBool = AtomicBool::new(false);
 
@@ -143,14 +168,14 @@ pub struct QuietStderr<W>(W);
 impl QuietStderr<StandardStream> {
     /// Writes at once: for a line
     pub fn unbuffered() -> Self {
-        QuietStderr(StandardStream::stderr(ColorChoice::Auto))
+        QuietStderr(StandardStream::stderr(color_choice(&io::stderr())))
     }
 }
 
 impl QuietStderr<BufferedStandardStream> {
     /// Writes when it is flushed: a diagnostic as a whole
     fn buffered() -> Self {
-        QuietStderr(BufferedStandardStream::stderr(ColorChoice::Auto))
+        QuietStderr(BufferedStandardStream::stderr(color_choice(&io::stderr())))
     }
 }
 
@@ -355,6 +380,43 @@ fn one_line(report: &mut Report) {
     }
 }
 
+/// Takes the lines of the source out of `report` where its full form shows a line of
+/// more than [`MAX_LINE_BYTES`] bytes. What is left is the message, behind it the place
+/// that the short form names (that of the first primary label, or else of the first
+/// label), and the notes, of which a last one names the line and its length. Of the
+/// lines that a label reaches over the full form shows the first ones and the last ones,
+/// as many as `config` says, and it shows a single line between two lines that it shows.
+fn hide_long_line(files: &FileSrc<'_>, config: &Config, report: &mut Report) -> Option<()> {
+    let mut shown = Vec::new();
+    for label in &report.labels {
+        let first = files.line_index(label.file_id, label.range.start).ok()?;
+        let last = files.line_index(label.file_id, label.range.end).ok()?;
+        let head = first..=last.min(first + config.start_context_lines);
+        let tail = first.max(last.saturating_sub(config.end_context_lines))..=last;
+        shown.extend(head.chain(tail).map(|line| (label.file_id, line)));
+    }
+    shown.sort_unstable();
+    let between = |pair: &[(FileId, usize)]| {
+        let ((file, line), next) = (pair[0], pair[1]);
+        (next == (file, line + 2)).then_some((file, line + 1))
+    };
+    let between: Vec<_> = shown.windows(2).filter_map(between).collect();
+    let (file, line, bytes) = shown.into_iter().chain(between).find_map(|(file, line)| {
+        let range = files.line_range(file, line).ok()?;
+        let bytes = files.source(file).ok()?[range].trim_end_matches(['\n', '\r']).len();
+        (bytes > MAX_LINE_BYTES).then_some((file, line + 1, bytes))
+    })?;
+    let primary = report.labels.iter().find(|label| label.style == LabelStyle::Primary);
+    let label = primary.or(report.labels.first())?;
+    let place = files.location(label.file_id, label.range.start).ok()?;
+    let (row, column) = (place.line_number, place.column_number);
+    let (at, name) = (files.name(label.file_id).ok()?, files.name(file).ok()?);
+    report.message = format!("{}\n --> {at}:{row}:{column}", report.message);
+    report.notes.push(format!("the source is not shown: line {line} of {name} has {bytes} bytes"));
+    report.labels.clear();
+    Some(())
+}
+
 impl DiagnosticSink for ConsoleSink<'_> {
     fn add_report(&mut self, mut report: Report) {
         match report.severity {
@@ -371,6 +433,8 @@ impl DiagnosticSink for ConsoleSink<'_> {
             Severity::Warning => self.warning_cnt += 1,
             _ => (),
         }
+        let files =
+            FileSrc { db: self.db, anon_paths: self.anon_paths, last_column: &self.last_column };
         // this error and what follows it, where the errors in front of it are the full ones
         let short = self.error_cnt > MAX_FULL_ERRORS;
         let config = if short {
@@ -378,16 +442,12 @@ impl DiagnosticSink for ConsoleSink<'_> {
             &self.short_config
         } else {
             limit_labels(&mut report);
+            hide_long_line(&files, &self.config, &mut report);
             &self.config
         };
         let mut writer = StylesWriter::new(&mut *self.dst, &self.styles);
-        emit_to_write_style(
-            &mut writer,
-            config,
-            &FileSrc { db: self.db, anon_paths: self.anon_paths, last_column: &self.last_column },
-            &report,
-        )
-        .expect("Span emitting should never fail");
+        emit_to_write_style(&mut writer, config, &files, &report)
+            .expect("Span emitting should never fail");
         self.dst.flush().expect("Span emitting should never fail");
     }
 }

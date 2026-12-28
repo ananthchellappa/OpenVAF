@@ -17,7 +17,7 @@ use std::io::Write;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-pub use basedb::diagnostics::QuietStderr;
+pub use basedb::diagnostics::sink::{color_choice, QuietStderr};
 use basedb::diagnostics::{ConsoleSink, DiagnosticSink, Label, LabelStyle, Report};
 pub use basedb::lints::{builtin as builtin_lints, LintLevel};
 use basedb::BaseDB;

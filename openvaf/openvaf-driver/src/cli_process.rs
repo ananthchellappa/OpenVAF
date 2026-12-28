@@ -7,7 +7,7 @@ use clap::ArgMatches;
 use openvaf::{
     builtin_lints, get_target_names, host_triple, AbsPathBuf, LLVMCodeGenOptLevel, LintLevel,
 };
-use termcolor::{Color, ColorChoice, ColorSpec, WriteColor};
+use termcolor::{Color, ColorSpec, WriteColor};
 
 use crate::cli_def::{
     ALLOW, BATCHMODE, CACHE_DIR, CODEGEN, DEFINE, DENY, DRYRUN, DUMPHS, DUMPIR, DUMPMIR,
@@ -130,7 +130,7 @@ pub fn matches_to_opts(matches: ArgMatches) -> Result<Opts> {
 }
 
 fn print_lints() -> io::Result<()> {
-    let mut stdout = termcolor::StandardStream::stdout(ColorChoice::Auto);
+    let mut stdout = termcolor::StandardStream::stdout(openvaf::color_choice(&io::stdout()));
 
     stdout.set_color(ColorSpec::new().set_fg(Some(Color::Red)))?;
     writeln!(&mut stdout, "ERRORS:")?;
@@ -164,7 +164,7 @@ fn print_lints() -> io::Result<()> {
 }
 
 fn print_targets() -> io::Result<()> {
-    let mut stdout = termcolor::StandardStream::stdout(ColorChoice::Auto);
+    let mut stdout = termcolor::StandardStream::stdout(openvaf::color_choice(&io::stdout()));
 
     stdout.set_color(ColorSpec::new().set_fg(Some(Color::Yellow)))?;
     writeln!(&mut stdout, "TARGETS:")?;
