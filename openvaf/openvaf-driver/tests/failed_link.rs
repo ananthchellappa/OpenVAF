@@ -8,7 +8,10 @@
 //! A link is made to fail in three ways that do not depend on the machine:
 //!
 //! - a folder has the name of the library, so the linker cannot write it. The library
-//!   is not named with `-o` then, which refuses a folder: it goes beside the source;
+//!   is not named with `-o` then, which refuses a folder: it goes beside the source.
+//!   On Linux the linker writes under another name beside the library
+//!   (`library_place.rs`): there the link is made, and it is the compiler that cannot
+//!   give the library its name;
 //! - the linker gets one more input file, which is not there: the words of
 //!   `OPENVAF_LDFLAGS` are added to its command;
 //! - the linker cannot be started: the compiler looks for it in the folders of `PATH`,
@@ -16,7 +19,8 @@
 //!   without `PATH`).
 //!
 //! In the first two the linker runs and ends with an error, which the compiler passes
-//! on. The status and the messages of the compiler are what they were.
+//! on (but for the folder on Linux, which is an error of the compiler). The status and
+//! the messages of the compiler are what they were.
 //!
 //! The compiler is run as a process of its own, each run in a folder of its own: what
 //! is in it afterwards beside the source is what the run left.
@@ -203,6 +207,12 @@ fn fails(name: &str, count: usize, link: Link, args: &[&str], workers: u32) {
     assert_eq!(code, Some(1), "{name}: {messages}");
     let said = match link {
         Link::Made => unreachable!(),
+        // the linker has written under another name, which the compiler cannot change
+        // to that of the library
+        Link::Blocked if cfg!(target_os = "linux") => {
+            messages.contains("error: the library m.osdi cannot be written: ")
+                && !messages.contains("linking failed")
+        }
         // the words of the linker and then those of the compiler
         Link::Blocked | Link::Missing => {
             let named = messages.find(if link == Link::Blocked { "m.osdi" } else { MISSING });

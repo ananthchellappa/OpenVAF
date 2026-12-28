@@ -24,7 +24,7 @@ use basedb::BaseDB;
 use camino::Utf8PathBuf;
 use hir::CompilationDB;
 pub use hir::InstantiationError;
-use linker::link;
+use linker::{link, link_to_new_name};
 pub use llvm_sys::target_machine::LLVMCodeGenOptLevel;
 use mir_llvm::LLVMBackend;
 pub use paths::AbsPathBuf;
@@ -306,6 +306,136 @@ fn expand_(opts: &Opts) -> Result<CompilationTermination> {
     Ok(CompilationTermination::Compiled { lib_file: Utf8PathBuf::default() })
 }
 
+/// The object files of the library `lib_file` of `modules` modules, as `osdi::compile`
+/// names them: four for each module, which are numbered from 1 in base 36 (`m.o1` to
+/// `m.o4` for the first module of `m.osdi`), and one of the library (`m.o`)
+fn object_files(
+    lib_file: &camino::Utf8Path,
+    modules: usize,
+) -> impl Iterator<Item = Utf8PathBuf> + '_ {
+    let numbers = (1..=4 * modules).map(|i| base_n::encode(i as u128, base_n::CASE_INSENSITIVE));
+    numbers
+        .chain(std::iter::once(String::new()))
+        .map(move |number| lib_file.with_extension(format!("o{number}")))
+}
+
+/// Whether the linker of `target` writes the library under another name in the folder
+/// of the library ([`link_name`]). It does for an ELF library on Unix. The linker of
+/// ELF puts nothing of the name of its output into the library, and a file gets a name
+/// that another file has in one step there. The other linkers are told the name of the
+/// library, as before. By their manuals, that of macOS takes the path of its output
+/// for the name that the library has of itself, and that of Visual Studio names
+/// further files after its output. None of them was run with another name: for them
+/// the link is as it was ([`link`]), and the compiler changes and removes nothing under
+/// the name of the library. What lies under the other name is removed before the
+/// linker starts ([`clear_link_name`]).
+fn links_beside(target: &Target) -> bool {
+    use target::spec::LinkerFlavor;
+    cfg!(unix)
+        && target.options.linker_flavor == LinkerFlavor::Ld
+        && !target.options.is_like_windows
+}
+
+/// A number that this process draws once, from the random state of the standard
+/// library
+fn drawn_number() -> u64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    static DRAWN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *DRAWN.get_or_init(|| RandomState::new().build_hasher().finish())
+}
+
+/// The name under which the linker writes the library `lib_file`: in the folder of the
+/// library, so that the file becomes the library by a change of its name, and with the
+/// number of this process and of this call in it, so that two compiles that make the
+/// same library at the same time, in two processes or in two threads of one, each
+/// write a file of their own. Between the two is the number that the process has drawn
+/// ([`drawn_number`]), in 16 digits of base 16: two compilers that share a folder and
+/// not the numbers of their processes (in two containers, on two machines) do not
+/// share the name either. It begins with the name of the library, of which it has 200
+/// bytes at most: the name of a file may have 255 bytes, and a library whose name is
+/// that long is still linked.
+fn link_name(lib_file: &camino::Utf8Path) -> Utf8PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let name = lib_file.file_name().unwrap_or_default();
+    let mut len = name.len().min(200);
+    while !name.is_char_boundary(len) {
+        len -= 1;
+    }
+    let (process, drawn) = (std::process::id(), drawn_number());
+    lib_file.with_file_name(format!("{}.tmp{process}-{drawn:016x}-{call}", &name[..len]))
+}
+
+/// Removes what lies under the other name `link_file` of the linker ([`link_name`])
+/// before the linker starts: a file there is of no library of this compile, and is not
+/// taken for what the linker makes. What cannot be removed (a folder) is an error.
+fn clear_link_name(link_file: &camino::Utf8Path) -> Result<()> {
+    match remove_file(link_file) {
+        // nothing has the name
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => anyhow::bail!("the library {link_file} cannot be written: {err}"),
+        Ok(()) => Ok(()),
+    }
+}
+
+/// Whether a file has the name `output` that is the file `source`: under the name of
+/// the source, under another spelling of it, or by a link
+fn is_same_file(output: &camino::Utf8Path, source: &camino::Utf8Path) -> bool {
+    // the numbers of the device and of the file in it
+    #[cfg(unix)]
+    let file = |name: &camino::Utf8Path| {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(name).ok().map(|file| (file.dev(), file.ino()))
+    };
+    // the whole path, without links: a second name of the file is not seen
+    #[cfg(not(unix))]
+    let file = |name: &camino::Utf8Path| name.canonicalize().ok();
+    let output = file(output);
+    output.is_some() && output == file(source)
+}
+
+/// What tells the file that has the name `file` from one that gets the name later: the
+/// numbers of its device and of the file in it, its size, and the time of its last
+/// change. `None`: no file has the name.
+#[cfg(unix)]
+fn file_identity(file: &camino::Utf8Path) -> Option<(u64, u64, u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let file = std::fs::symlink_metadata(file).ok()?;
+    Some((file.dev(), file.ino(), file.size(), file.mtime(), file.mtime_nsec()))
+}
+
+/// Not asked where the linker writes to the name of the library
+#[cfg(not(unix))]
+fn file_identity(_file: &camino::Utf8Path) -> Option<(u64, u64, u64, i64, i64)> {
+    None
+}
+
+/// Has the linker of `target` make the library `lib_file` of the object files
+/// `objects` under the other name `link_file` ([`link_name`]): what lies under that
+/// name is removed, the linker writes there, and the file gets the name of the library
+/// when the link is made. `program` is the linker (`None`: that of the system). After
+/// an error a file of the other name may be there: the caller removes it.
+fn link_under_other_name(
+    program: Option<Utf8PathBuf>,
+    target: &Target,
+    lib_file: &camino::Utf8Path,
+    link_file: &camino::Utf8Path,
+    linker_output: &mut dyn Write,
+    objects: &[Utf8PathBuf],
+) -> Result<()> {
+    clear_link_name(link_file)?;
+    link_to_new_name(program, target, link_file, linker_output, |linker| {
+        for path in objects {
+            linker.add_object(path);
+        }
+    })?;
+    // it fails where a folder has the name of the library
+    std::fs::rename(link_file, lib_file)
+        .map_err(|err| anyhow::anyhow!("the library {lib_file} cannot be written: {err}"))
+}
+
 pub fn compile(opts: &Opts) -> Result<CompilationTermination> {
     with_stack(|| compile_(opts))
 }
@@ -344,6 +474,20 @@ fn compile_(opts: &Opts) -> Result<CompilationTermination> {
     if opts.dry_run {
         return Ok(CompilationTermination::Compiled { lib_file });
     }
+    // the library would take the place of the source
+    if is_same_file(&lib_file, &opts.input) {
+        anyhow::bail!("the output {lib_file} is the source file");
+    }
+    // the compiler would write an object file to the name of the library, over what is
+    // there, and the linker would be told to write the file that it reads
+    if object_files(&lib_file, modules.len()).any(|object_file| object_file == lib_file) {
+        anyhow::bail!(
+            "the library cannot be named {lib_file}: the compiler writes an object file of \
+             that name beside it"
+        );
+    }
+    // what has the name of the library before this compile writes its first file
+    let lib_file_before = file_identity(&lib_file);
     // HIR lowering into MIR happens here
     let compiled = osdi::compile(
         &db,
@@ -439,19 +583,48 @@ fn compile_(opts: &Opts) -> Result<CompilationTermination> {
     }
 
     // TODO configure linker
+    // The linker of an ELF library writes under another name. The file gets the name
+    // of the library when the link is made: until then that name has what it had
+    // before the compile, and never what a linker has left that failed or was stopped.
+    let link_file = links_beside(&opts.target).then(|| link_name(&lib_file));
     // what a linker that fails has written is a message of the compiler: where it cannot
     // be written it is dropped, and the link has failed all the same
     let mut linker_output = QuietStderr::unbuffered();
-    let linked = link(None, &opts.target, lib_file.as_ref(), &mut linker_output, |linker| {
-        for path in &paths {
-            linker.add_object(path);
-        }
-    });
-    // no library is made of the object files: they are removed, and the error is that of
-    // the link
+    let linked = match &link_file {
+        Some(link_file) => link_under_other_name(
+            None,
+            &opts.target,
+            &lib_file,
+            link_file,
+            &mut linker_output,
+            &paths,
+        ),
+        // The other linkers are told the name of the library, and the link is what it
+        // was before the library of Linux got another place: the compiler changes and
+        // removes nothing under that name, before the linker and after it.
+        None => link(None, &opts.target, lib_file.as_ref(), &mut linker_output, |linker| {
+            for path in &paths {
+                linker.add_object(path);
+            }
+        }),
+    };
+    // no library is made of the object files: they are removed with what the linker
+    // has written under the other name, and the error is that of the link
     if linked.is_err() {
         for obj_file in &paths {
             let _ = remove_file(obj_file);
+        }
+        if let Some(link_file) = &link_file {
+            let _ = remove_file(link_file);
+            // Another compile has given the library's name to a file since this one
+            // had read its source. The two wrote the same object files, so that library
+            // may be linked of a file that this compile had not yet written to its end:
+            // a linker takes an object file without bytes and says nothing. It is
+            // removed, as a linker that fails removes the output that it was told to
+            // write.
+            if lib_file_before != file_identity(&lib_file) {
+                let _ = remove_file(&lib_file);
+            }
         }
     }
     linked?;
@@ -600,5 +773,148 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{} of {} rows: {wrong:#?}", wrong.len(), rows.len());
+    }
+
+    /// The linker writes under another name for the ELF libraries, those of Linux,
+    /// where the compiler runs on Unix, and for no other library
+    #[test]
+    fn linker_writes_under_another_name_for_elf_libraries_only() {
+        use super::{get_target_names, links_beside, Target};
+        let beside = |name: &str| links_beside(&Target::search(name).unwrap());
+        let elf = ["x86_64-unknown-linux", "aarch64-unknown-linux", "riscv64-unknown-linux"];
+        let others = [
+            "x86_64-pc-windows",
+            "aarch64-pc-windows",
+            "x86_64-pc-windows-gnu",
+            "x86_64-apple-darwin",
+            "aarch64-apple-darwin",
+            "wasm32-unknown-emscripten",
+        ];
+        for name in elf {
+            assert_eq!(beside(name), cfg!(unix), "{name}");
+        }
+        for name in others {
+            assert!(!beside(name), "{name}");
+        }
+        // no target is left out
+        for name in get_target_names() {
+            assert!(elf.contains(&name) || others.contains(&name), "{name}");
+        }
+    }
+
+    /// The other name of the linker is in the folder of the library, begins with the
+    /// name of the library, has the number of the process, then a number that the
+    /// process has drawn, of 16 digits in base 16 and the same in each call, and is a
+    /// new one in each call by the number of the call
+    #[test]
+    fn other_name_of_the_linker() {
+        use camino::Utf8Path;
+
+        use super::link_name;
+        let lib_file = Utf8Path::new("dir/m.osdi");
+        // the number that the process has drawn, and that of the call
+        let numbers = || -> (String, String) {
+            let name = link_name(lib_file);
+            assert_eq!(name.parent(), lib_file.parent(), "{name}");
+            let process = format!("m.osdi.tmp{}-", std::process::id());
+            let numbers = name.file_name().unwrap().strip_prefix(&process);
+            let numbers = numbers.and_then(|numbers| numbers.split_once('-'));
+            let (drawn, call) = numbers.unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(drawn.len(), 16, "{name}");
+            assert!(drawn.bytes().all(|digit| digit.is_ascii_hexdigit()), "{name}");
+            assert!(!call.is_empty() && call.bytes().all(|digit| digit.is_ascii_digit()), "{name}");
+            (drawn.to_owned(), call.to_owned())
+        };
+        let (first, second) = (numbers(), numbers());
+        assert_eq!(first.0, second.0);
+        assert_ne!(first.1, second.1);
+
+        // names of 254 and of 255 bytes, the longest that a file may have: 124 letters
+        // of two bytes and six or seven of one. The other name has 200 bytes of it, or
+        // one less where a letter would be cut.
+        for start in ["a", "ab"] {
+            let long = format!("{start}{}.osdi", "\u{e4}".repeat(124));
+            let name = link_name(&Utf8Path::new("dir").join(&long));
+            assert_eq!(name.parent(), Some(Utf8Path::new("dir")), "{name}");
+            let name = name.file_name().unwrap();
+            let (kept, _) = name.split_once(".tmp").unwrap();
+            assert!(long.starts_with(kept) && [199, 200].contains(&kept.len()), "{name}");
+            assert!(name.len() <= 255, "{name}");
+        }
+    }
+
+    /// The object files of a library are named as `osdi::compile` names them: four for
+    /// each module, counted from 1 in base 36, then that of the library
+    #[test]
+    fn object_files_of_a_library() {
+        use camino::Utf8Path;
+
+        use super::object_files;
+        let names = |lib_file: &str, modules| -> Vec<String> {
+            object_files(Utf8Path::new(lib_file), modules).map(|file| file.into_string()).collect()
+        };
+        assert_eq!(names("m.osdi", 0), ["m.o"]);
+        assert_eq!(names("m.osdi", 1), ["m.o1", "m.o2", "m.o3", "m.o4", "m.o"]);
+        assert_eq!(names("dir/m.x.osdi", 1)[3..], ["dir/m.x.o4", "dir/m.x.o"]);
+        assert_eq!(names("m", 3)[9..], ["m.oa", "m.ob", "m.oc", "m.o"]);
+        assert_eq!(names("m.osdi", 9)[34..], ["m.oz", "m.o10", "m.o"]);
+        assert_eq!(names("m.osdi", 5000).len(), 20001);
+    }
+
+    /// What lies under the other name of the linker is removed before the linker
+    /// starts: a file is gone, nothing there is no error, and what cannot be removed
+    /// (a folder) is the error that the library cannot be written
+    #[test]
+    fn what_lies_under_the_other_name_is_removed_before_the_link() {
+        use camino::Utf8PathBuf;
+
+        use super::{clear_link_name, link_name};
+        let dir = Utf8PathBuf::try_from(std::env::temp_dir()).unwrap();
+        let dir = dir.join(format!("openvaf_other_name_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = link_name(&dir.join("m.osdi"));
+        // nothing has the name
+        assert!(clear_link_name(&name).is_ok());
+        std::fs::write(&name, "a file of an earlier link").unwrap();
+        assert!(clear_link_name(&name).is_ok());
+        assert!(!name.exists());
+        std::fs::create_dir(&name).unwrap();
+        let error = clear_link_name(&name).unwrap_err().to_string();
+        assert!(error.starts_with(&format!("the library {name} cannot be written: ")), "{error}");
+        assert!(name.is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file that lies under the other name of the linker when the link begins is not
+    /// taken for the library. The linker here (`true`) ends without an error and
+    /// writes nothing: that is the error that it made no library, nothing gets the
+    /// name of the library, and the file is gone. Without the removal in front of the
+    /// linker ([`clear_link_name`](super::clear_link_name)) the link was made, and the
+    /// file that lay there was the library.
+    #[cfg(unix)]
+    #[test]
+    fn file_under_the_other_name_is_not_taken_for_the_library() {
+        use camino::Utf8PathBuf;
+
+        use super::{link_name, link_under_other_name, Target};
+        let dir = Utf8PathBuf::try_from(std::env::temp_dir()).unwrap();
+        let dir = dir.join(format!("openvaf_lay_there_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib_file = dir.join("m.osdi");
+        let link_file = link_name(&lib_file);
+        std::fs::write(&link_file, "a file of an earlier link").unwrap();
+        let target = Target::search("x86_64-unknown-linux").unwrap();
+        let linker = Some(Utf8PathBuf::from("true"));
+        let mut said: Vec<u8> = Vec::new();
+        let linked = link_under_other_name(linker, &target, &lib_file, &link_file, &mut said, &[]);
+        let error = linked.map_err(|err| err.to_string());
+        let left: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().map(|file| file.unwrap().path()).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let no_library = "the linker ended without an error and made no library";
+        assert_eq!(error, Err(no_library.to_owned()));
+        assert!(left.is_empty(), "{left:?}");
     }
 }

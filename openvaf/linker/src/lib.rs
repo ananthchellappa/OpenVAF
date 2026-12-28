@@ -26,12 +26,49 @@ fn get_llvm_prefix() -> Option<String> {
 /// Links the object files that `add_objects` names to `out_filename`. What a linker
 /// that ends with an error has written goes to `linker_output`, in front of the error of
 /// the link. Where it cannot be written there, the link has failed all the same.
+///
+/// What has the name `out_filename` is the linker's alone: a linker that ends without
+/// an error has linked, whatever has the name then, and what a linker that failed has
+/// written there stays. Every linker that cannot be started is "not found".
 pub fn link(
     path: Option<Utf8PathBuf>,
     target: &Target,
     out_filename: &Utf8Path,
     linker_output: &mut dyn Write,
     add_objects: impl FnOnce(&mut dyn Linker),
+) -> Result<()> {
+    link_(path, target, out_filename, linker_output, add_objects, false)
+}
+
+/// Links as [`link`] does, to a new name: one that nothing has when the linker starts,
+/// which the caller sees to. So what has the name `out_filename` afterwards is what
+/// this linker has made, and two things can be told that [`link`] does not tell:
+///
+/// - A linker that ends without an error and has left nothing under the name has made
+///   no library (`--version` is among its words, a program of the user stands in its
+///   place): that is an error, behind what the linker has said.
+/// - A linker that cannot be started is "not found" only where it was not found.
+///
+/// What a linker that failed has written under the name stays here too: the caller
+/// removes it.
+pub fn link_to_new_name(
+    path: Option<Utf8PathBuf>,
+    target: &Target,
+    out_filename: &Utf8Path,
+    linker_output: &mut dyn Write,
+    add_objects: impl FnOnce(&mut dyn Linker),
+) -> Result<()> {
+    link_(path, target, out_filename, linker_output, add_objects, true)
+}
+
+/// What [`link`] does, and with `new_name` what [`link_to_new_name`] does
+fn link_(
+    path: Option<Utf8PathBuf>,
+    target: &Target,
+    out_filename: &Utf8Path,
+    linker_output: &mut dyn Write,
+    add_objects: impl FnOnce(&mut dyn Linker),
+    new_name: bool,
 ) -> Result<()> {
     let mut linker = linker_with_args(path, target, out_filename, add_objects);
 
@@ -46,14 +83,23 @@ pub fn link(
         remove_file(import_lib_path).context("failed to delete importlib")?;
     }
     match res {
-        Ok(prog) if !prog.status.success() => {
+        // under a new name a linker that has ended without an error and has left
+        // nothing has not made its output
+        Ok(prog) if !prog.status.success() || (new_name && !out_filename.exists()) => {
             let mut output = prog.stderr.clone();
             output.extend_from_slice(&prog.stdout);
             let escaped_output = escape_stdout_stderr_string(&output);
             let _ = writeln!(linker_output, "{}", escaped_output);
+            if prog.status.success() {
+                bail!("the linker ended without an error and made no library")
+            }
             bail!("linking failed (see linker output for details)")
         }
         Ok(_) => Ok(()),
+        // it was found: it may not be executed, the list of its arguments is too long
+        Err(err) if new_name && err.kind() != io::ErrorKind::NotFound => {
+            bail!("the linker cannot be started: {}", err)
+        }
         Err(err) => bail!("linker not found: {}", err),
     }
 }
@@ -393,4 +439,366 @@ impl Command {
     //     }
     //     Ok(())
     // }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::SystemTime;
+    use std::{fs, process, thread};
+
+    use camino::{Utf8Path, Utf8PathBuf};
+    use target::spec::{get_target_names, Target};
+
+    use super::{link, link_to_new_name};
+
+    /// The error of a link whose linker ended with an error or was ended by a signal
+    const FAILED: &str = "linking failed (see linker output for details)";
+
+    /// The error of a link to a new name whose linker ended without an error and left
+    /// nothing under the name
+    const NO_LIBRARY: &str = "the linker ended without an error and made no library";
+
+    /// The text of a file that has the name of the output before the link
+    const EARLIER: &str = "a file";
+
+    /// Whether a test is at its links. One test at a time writes its scripts and
+    /// starts programs: a script that one thread has open while another starts a
+    /// program cannot be started.
+    static LINKING: AtomicBool = AtomicBool::new(false);
+
+    /// The one test that is at its links, until this is dropped
+    struct OneAtATime;
+
+    impl OneAtATime {
+        fn wait() -> OneAtATime {
+            while LINKING.swap(true, Ordering::SeqCst) {
+                thread::yield_now();
+            }
+            OneAtATime
+        }
+    }
+
+    impl Drop for OneAtATime {
+        fn drop(&mut self) {
+            LINKING.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// The folder of a test, among the temporary files of the system. It is removed
+    /// with all that is in it when the test ends, also when the test fails.
+    struct Dir(Utf8PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Dir {
+        /// The output of the link
+        fn out(&self) -> Utf8PathBuf {
+            self.0.join("out").join("m.osdi")
+        }
+
+        /// What is in the folder of the output, in the order of the names
+        fn left(&self) -> Vec<String> {
+            let mut left: Vec<String> = fs::read_dir(self.0.join("out"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            left.sort();
+            left
+        }
+
+        /// What has the name of the output, where nothing else is in its folder
+        fn has(&self) -> Has {
+            let out = self.out();
+            match self.left().as_slice() {
+                [] => Has::Nothing,
+                [name] if name == "m.osdi" && out.is_dir() => Has::Folder,
+                [name] if name == "m.osdi" => {
+                    let changed = fs::metadata(&out).unwrap().modified().unwrap();
+                    Has::File(fs::read_to_string(&out).unwrap(), changed)
+                }
+                others => Has::Others(others.to_vec()),
+            }
+        }
+    }
+
+    /// What is in the folder of the output
+    #[derive(Debug, PartialEq)]
+    enum Has {
+        Nothing,
+        /// A file under the name of the output: its text, and the time of its last
+        /// change
+        File(String, SystemTime),
+        /// A folder under the name of the output
+        Folder,
+        /// Not only what has the name of the output
+        Others(Vec<String>),
+    }
+
+    /// The new folder of the test `test` for the linker of `target`, with the empty
+    /// folder `out`, where the output goes
+    fn folder(test: &str, target: &str) -> Dir {
+        let name = format!("openvaf_linker_{}_{}_{}", process::id(), test, target);
+        let dir = Utf8PathBuf::try_from(std::env::temp_dir()).unwrap().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("out")).unwrap();
+        Dir(dir)
+    }
+
+    /// What has the name of the output before a link
+    #[derive(Clone, Copy, Debug)]
+    enum Earlier {
+        Nothing,
+        /// A file, last changed long before the test
+        File,
+        /// Such a file that may not be written
+        ReadOnly,
+        Folder,
+    }
+
+    /// Puts what `earlier` says under the name of the output in `dir`. Returns what
+    /// has the name then.
+    fn lay(dir: &Dir, earlier: Earlier) -> Has {
+        let out = dir.out();
+        match earlier {
+            Earlier::Nothing => (),
+            Earlier::Folder => fs::create_dir(&out).unwrap(),
+            Earlier::File | Earlier::ReadOnly => {
+                fs::write(&out, EARLIER).unwrap();
+                let mut touch = process::Command::new("touch");
+                touch.arg("-t").arg("200109090146.40").arg(out.as_str());
+                assert!(touch.status().unwrap().success());
+                if let Earlier::ReadOnly = earlier {
+                    fs::set_permissions(&out, fs::Permissions::from_mode(0o444)).unwrap();
+                }
+            }
+        }
+        dir.has()
+    }
+
+    /// What stands in the place of the linker
+    #[derive(Clone, Copy, Debug)]
+    enum Program<'a> {
+        /// A shell script. For it `$OUT` is the output.
+        Script(&'a str),
+        /// No file
+        NotFound,
+        /// A file that may not be executed
+        NotExecutable,
+    }
+
+    /// Puts `program` in the place of a linker in `dir`. Returns its path.
+    fn linker(dir: &Dir, program: Program) -> Utf8PathBuf {
+        let file = dir.0.join("linker");
+        match program {
+            Program::Script(script) => {
+                let script = format!("#!/bin/sh\nOUT='{}'\n{}\n", dir.out(), script);
+                fs::write(&file, script).unwrap();
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            Program::NotFound => (),
+            Program::NotExecutable => {
+                fs::write(&file, "no program").unwrap();
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+            }
+        }
+        file
+    }
+
+    /// Links to the output in `dir` with the linker of `target`, in whose place
+    /// `program` stands. Returns the error of the link.
+    fn link_with(dir: &Dir, target: &str, program: Program) -> Result<(), String> {
+        let (out, file) = (dir.out(), linker(dir, program));
+        let target = Target::search(target).unwrap();
+        let mut said: Vec<u8> = Vec::new();
+        let linked = link(Some(file), &target, &out, &mut said, |linker| {
+            linker.add_object(Utf8Path::new("m.o"))
+        });
+        linked.map_err(|err| err.to_string())
+    }
+
+    /// Links as [`link_with`] does, with [`link_to_new_name`]
+    fn link_to_new_name_with(dir: &Dir, target: &str, program: Program) -> Result<(), String> {
+        let (out, file) = (dir.out(), linker(dir, program));
+        let target = Target::search(target).unwrap();
+        let mut said: Vec<u8> = Vec::new();
+        let linked = link_to_new_name(Some(file), &target, &out, &mut said, |linker| {
+            linker.add_object(Utf8Path::new("m.o"))
+        });
+        linked.map_err(|err| err.to_string())
+    }
+
+    /// What has the name of the output after a link
+    #[derive(Clone, Copy, Debug)]
+    enum After {
+        /// What had it before, a file with its bytes and its time
+        AsItWas,
+        /// A file with this text
+        Text(&'static str),
+        /// The file of before with its bytes and another time
+        Touched,
+        Nothing,
+    }
+
+    /// Whether `has` is what `after` says, where `before` had the name before the link
+    fn is_after(has: &Has, after: After, before: &Has) -> bool {
+        match (after, has) {
+            (After::AsItWas, has) => has == before,
+            (After::Text(text), Has::File(found, _)) => found == text,
+            (After::Touched, Has::File(found, changed)) => {
+                found == EARLIER && *before != Has::File(found.clone(), *changed)
+            }
+            (After::Nothing, Has::Nothing) => true,
+            _ => false,
+        }
+    }
+
+    /// The link does nothing to what has the name of its output, before the linker
+    /// and after it, and looks at nothing there, for the linker of every target, as
+    /// it did before the library of Linux got another place. A linker that ends
+    /// without an error has linked, whether it has made its output or not, and what a
+    /// linker that failed or was stopped has written under the name stays. In a row:
+    /// what has the name before the link, the script in the place of the linker,
+    /// whether the link is made, and what has the name afterwards. For a while the
+    /// link set the time of a file under the name and put it back, took a file that
+    /// the linker had not written for no output, and removed what a linker that
+    /// failed had written.
+    #[test]
+    fn link_leaves_the_name_of_its_output_to_the_linker() {
+        use Earlier::{File, Folder, ReadOnly};
+        let _one = OneAtATime::wait();
+        let (nothing, as_it_was) = (Earlier::Nothing, After::AsItWas);
+        let (cut, library) = (After::Text("cut\n"), After::Text("library\n"));
+        let rows: &[(Earlier, &str, bool, After)] = &[
+            // the linker writes nothing
+            (nothing, "exit 1", false, as_it_was),
+            (nothing, "exit 0", true, as_it_was),
+            (File, "exit 1", false, as_it_was),
+            (File, "kill -9 $$", false, as_it_was),
+            (File, "exit 0", true, as_it_was),
+            (ReadOnly, "exit 1", false, as_it_was),
+            (ReadOnly, "exit 0", true, as_it_was),
+            (Folder, "exit 1", false, as_it_was),
+            (Folder, "exit 0", true, as_it_was),
+            // it writes and fails, or is stopped
+            (nothing, "echo cut > \"$OUT\"; exit 1", false, cut),
+            (nothing, "echo cut > \"$OUT\"; kill -9 $$", false, cut),
+            (File, "echo cut > \"$OUT\"; exit 1", false, cut),
+            (File, "echo cut > \"$OUT\"; kill -9 $$", false, cut),
+            (File, "rm \"$OUT\"; echo cut > \"$OUT\"; exit 1", false, cut),
+            (ReadOnly, "rm -f \"$OUT\"; echo cut > \"$OUT\"; kill -9 $$", false, cut),
+            (File, "touch \"$OUT\"; exit 1", false, After::Touched),
+            // it removes what has the name
+            (File, "rm \"$OUT\"; exit 1", false, After::Nothing),
+            (File, "rm \"$OUT\"; exit 0", true, After::Nothing),
+            // it makes its output
+            (nothing, "echo library > \"$OUT\"; exit 0", true, library),
+            (File, "echo library > \"$OUT\"; exit 0", true, library),
+            (File, "echo library > \"$OUT.new\"; mv \"$OUT.new\" \"$OUT\"; exit 0", true, library),
+        ];
+        let mut wrong = Vec::new();
+        for target in get_target_names() {
+            for &(earlier, script, made, after) in rows {
+                let dir = folder("left", target);
+                let before = lay(&dir, earlier);
+                let linked = link_with(&dir, target, Program::Script(script));
+                let expected = if made { Ok(()) } else { Err(FAILED.to_owned()) };
+                let has = dir.has();
+                if linked != expected || !is_after(&has, after, &before) {
+                    let row = format!("{} {:?} `{}`", target, earlier, script);
+                    wrong.push(format!("{}: {:?}, {:?}", row, linked, has));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong: {:#?}", wrong.len(), wrong);
+    }
+
+    /// A linker that cannot be started is "not found" for the link, whether no file
+    /// has its name or it is a file that may not be executed, as before, and what has
+    /// the name of the output is as it was. For a while a linker that was found had
+    /// words of its own here too; they are those of [`link_to_new_name`] now.
+    #[test]
+    fn linker_that_is_not_started_is_not_found() {
+        let _one = OneAtATime::wait();
+        let mut wrong = Vec::new();
+        for target in get_target_names() {
+            for program in [Program::NotFound, Program::NotExecutable] {
+                for earlier in [Earlier::Nothing, Earlier::File, Earlier::ReadOnly] {
+                    let dir = folder("not_started", target);
+                    let before = lay(&dir, earlier);
+                    let linked = link_with(&dir, target, program);
+                    let not_found = "linker not found: ";
+                    let said = matches!(&linked, Err(said) if said.starts_with(not_found));
+                    let has = dir.has();
+                    if !said || has != before {
+                        let row = format!("{} {:?} {:?}", target, program, earlier);
+                        wrong.push(format!("{}: {:?}, {:?}", row, linked, has));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong: {:#?}", wrong.len(), wrong);
+    }
+
+    /// A link to a new name, one that nothing has when the linker starts, for the
+    /// linker of every target: a linker that ends without an error and has left
+    /// nothing under the name has made no library, which is an error, and a linker
+    /// that is found and cannot be started is not "not found". What a linker that
+    /// failed has written stays under the name: the caller removes it. In a row: the
+    /// program in the place of the linker, the error (the whole text, or its start
+    /// where it ends with `: `; none: the link is made), and what has the name
+    /// afterwards.
+    #[test]
+    fn link_to_a_new_name_knows_a_linker_that_made_nothing() {
+        let _one = OneAtATime::wait();
+        let (cut, library) = (After::Text("cut\n"), After::Text("library\n"));
+        let rows: &[(Program, Option<&str>, After)] = &[
+            (Program::Script("exit 0"), Some(NO_LIBRARY), After::Nothing),
+            (Program::Script("echo library > \"$OUT\"; exit 0"), None, library),
+            (Program::Script("exit 1"), Some(FAILED), After::Nothing),
+            (Program::Script("kill -9 $$"), Some(FAILED), After::Nothing),
+            (Program::Script("echo cut > \"$OUT\"; exit 1"), Some(FAILED), cut),
+            (Program::Script("echo cut > \"$OUT\"; kill -9 $$"), Some(FAILED), cut),
+            (Program::NotFound, Some("linker not found: "), After::Nothing),
+            (Program::NotExecutable, Some("the linker cannot be started: "), After::Nothing),
+        ];
+        let mut wrong = Vec::new();
+        for target in get_target_names() {
+            for &(program, error, after) in rows {
+                let dir = folder("new_name", target);
+                let linked = link_to_new_name_with(&dir, target, program);
+                let said = match (&linked, error) {
+                    (Ok(()), None) => true,
+                    (Err(said), Some(error)) if error.ends_with(": ") => said.starts_with(error),
+                    (Err(said), Some(error)) => said == error,
+                    _ => false,
+                };
+                let has = dir.has();
+                if !said || !is_after(&has, after, &Has::Nothing) {
+                    wrong.push(format!("{} {:?}: {:?}, {:?}", target, program, linked, has));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong: {:#?}", wrong.len(), wrong);
+    }
+
+    /// The link to a new name does not look at the name before the linker starts: a
+    /// file that lies there counts as what the linker has made. The caller removes
+    /// what lies under the name before.
+    #[test]
+    fn link_to_a_new_name_takes_a_file_that_lay_there_for_the_output() {
+        let _one = OneAtATime::wait();
+        for target in get_target_names() {
+            let dir = folder("lay_there", target);
+            let before = lay(&dir, Earlier::File);
+            let linked = link_to_new_name_with(&dir, target, Program::Script("exit 0"));
+            assert_eq!(linked, Ok(()), "{}", target);
+            assert_eq!(dir.has(), before, "{}", target);
+        }
+    }
 }
