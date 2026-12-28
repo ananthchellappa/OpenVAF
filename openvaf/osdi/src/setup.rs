@@ -498,6 +498,10 @@ impl<'ll> OsdiCompilationUnit<'_, '_, 'll> {
         // Fill constants section of instance data
         unsafe { inst_data.store_consts(cx, instance, builder.llbuilder) };
 
+        // No string output variable is a null pointer after the set-up, however the set-up
+        // ends: here, in front of its code, which can leave with `$fatal`.
+        unsafe { inst_data.store_empty_strings(cx, instance, builder.llbuilder) };
+
         // the words of the set-up for pairs of nets: this call has marked none yet
         for &pair in &inst_data.one_node {
             let word = unsafe { &*inst_data.one_node_ptr(builder.llbuilder, instance, pair) };

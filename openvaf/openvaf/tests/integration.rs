@@ -73,6 +73,7 @@ mod simparam;
 mod simstr;
 mod small_signal;
 mod sscanf;
+mod string_outputs;
 mod strings;
 mod switch;
 mod swrite;
@@ -3140,6 +3141,25 @@ harness! {
         Test::new("random_param_range_functions", &random::param_range_functions),
         Test::new("bus_port_dac", &bus_port_dac_test),
         Test::new("string_variable_default", &string_variable_default_test),
+        Test::new("string_outputs_empty_after_setup", &string_outputs::empty_after_setup),
+        Test::new(
+            "string_outputs_empty_after_setup_without_new_hidden_state",
+            &string_outputs::empty_after_setup_without_new_hidden_state,
+        ),
+        Test::new(
+            "string_outputs_empty_after_fatal_in_first_evaluation",
+            &string_outputs::empty_after_fatal_in_first_evaluation,
+        ),
+        Test::new(
+            "string_outputs_empty_after_fatal_in_the_setup",
+            &string_outputs::empty_after_fatal_in_the_setup,
+        ),
+        Test::new(
+            "string_outputs_text_stays_after_a_later_setup",
+            &string_outputs::text_stays_after_a_later_setup,
+        ),
+        Test::new("string_outputs_text_of_an_evaluation", &string_outputs::text_of_an_evaluation),
+        Test::new("string_outputs_constant_and_parameter", &string_outputs::constant_and_parameter),
         Test::new("hierarchy_bus_slices", &hierarchy_bus_slices_test),
         Test::new("hierarchy_variable_width_slices", &hierarchy_variable_width_slices_test),
         Test::new("jacobian_const", &jacobian_const::flags_test),

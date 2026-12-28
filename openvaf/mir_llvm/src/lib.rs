@@ -422,6 +422,14 @@ impl ModuleLlvm {
         unsafe { &*self.llmod_raw }
     }
     pub fn optimize(&self) {
+        self.optimize_at_most(self.opt_lvl)
+    }
+
+    /// As [`optimize`](Self::optimize), but with the passes of `level` where the level of
+    /// the module is higher. The code is still generated at the level of the module: the
+    /// target machine is not changed.
+    pub fn optimize_at_most(&self, level: llvm_sys::target_machine::LLVMCodeGenOptLevel) {
+        let level = if (level as u32) < (self.opt_lvl as u32) { level } else { self.opt_lvl };
         let llmod = self.llmod();
 
         unsafe {
@@ -429,7 +437,7 @@ impl ModuleLlvm {
             let options = LLVMCreatePassBuilderOptions(); //this is opaque LLVMPassBuilderOptionsRef
 
             // Set optimization level
-            let opt_level = match self.opt_lvl {
+            let opt_level = match level {
                 llvm_sys::target_machine::LLVMCodeGenOptLevel::LLVMCodeGenLevelNone => {
                     "default<O0>"
                 }

@@ -229,6 +229,50 @@ fn emit_object(
     }
 }
 
+/// What a module of LLVM of its own is made for: the descriptors of the library, and
+/// four functions of each module
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FunctionKind {
+    Descriptor,
+    Access,
+    SetupModel,
+    SetupInstance,
+    Eval,
+}
+
+/// The level of the passes of LLVM and the level of its code generator
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Levels {
+    passes: LLVMCodeGenOptLevel,
+    code: LLVMCodeGenOptLevel,
+}
+
+/// The levels for the code of `kind` where the level of the compile (`-O`) is `level`.
+/// Both are that level, but for the passes of the function that sets a model up: they
+/// are those of the first level from the second level on.
+///
+/// That function tests for every parameter whether it was given, all at its start.
+/// From the second level on LLVM joins these tests into one vector (the SLP
+/// vectoriser), at a cost that grows with the square of the number of parameters. The
+/// first level has no such pass.
+fn levels_of(kind: FunctionKind, level: LLVMCodeGenOptLevel) -> Levels {
+    use LLVMCodeGenOptLevel::{
+        LLVMCodeGenLevelAggressive, LLVMCodeGenLevelDefault, LLVMCodeGenLevelLess,
+        LLVMCodeGenLevelNone,
+    };
+    let passes = match kind {
+        FunctionKind::SetupModel => match level {
+            LLVMCodeGenLevelDefault | LLVMCodeGenLevelAggressive => LLVMCodeGenLevelLess,
+            LLVMCodeGenLevelNone | LLVMCodeGenLevelLess => level,
+        },
+        FunctionKind::Descriptor
+        | FunctionKind::Access
+        | FunctionKind::SetupInstance
+        | FunctionKind::Eval => level,
+    };
+    Levels { passes, code: level }
+}
+
 /// The longest chain of values ([`Function::value_depth`]) of a function whose code a
 /// worker thread generates on its own stack, which has 2 megabytes. A function with a
 /// longer chain gets a thread of its own, see [`spawn_job`].
@@ -407,7 +451,8 @@ pub fn compile<'a>(
             scope.spawn(move |_| {
                 let access = format!("access_{}", &module.sym);
                 let name1 = access.clone();
-                let llmod = unsafe { back.new_module(&access, opt_lvl).unwrap() };
+                let levels = levels_of(FunctionKind::Access, opt_lvl);
+                let llmod = unsafe { back.new_module(&access, levels.code).unwrap() };
                 let cx = new_codegen(back, &llmod, literals_);
                 let tys = OsdiTys::new(&cx, NonNull::from(target_data_).as_ptr());
                 let cguint = OsdiCompilationUnit::new(&_db, module, &cx, &tys, false);
@@ -424,7 +469,7 @@ pub fn compile<'a>(
                     if symbols::needs_local_symbols(target) {
                         symbols::localize_symbols(&llmod);
                     }
-                    llmod.optimize();
+                    llmod.optimize_at_most(levels.passes);
                     emit_object(&llmod, path, not_written);
                 }
 
@@ -440,7 +485,8 @@ pub fn compile<'a>(
             spawn_job(scope, module.model_param_setup, move || {
                 let name = format!("setup_model_{}", &module.sym);
                 let name1 = name.clone();
-                let llmod = unsafe { back.new_module(&name, opt_lvl).unwrap() };
+                let levels = levels_of(FunctionKind::SetupModel, opt_lvl);
+                let llmod = unsafe { back.new_module(&name, levels.code).unwrap() };
                 let cx = new_codegen(back, &llmod, literals_);
                 let tys = OsdiTys::new(&cx, NonNull::from(target_data_).as_ptr());
                 let cguint = OsdiCompilationUnit::new(&_db, module, &cx, &tys, false);
@@ -457,7 +503,7 @@ pub fn compile<'a>(
                     if symbols::needs_local_symbols(target) {
                         symbols::localize_symbols(&llmod);
                     }
-                    llmod.optimize();
+                    llmod.optimize_at_most(levels.passes);
                     emit_object(&llmod, path, not_written);
                 }
 
@@ -473,7 +519,8 @@ pub fn compile<'a>(
             spawn_job(scope, &module.init.func, move || {
                 let name = format!("setup_instance_{}", &module.sym);
                 let name1 = name.clone();
-                let llmod = unsafe { back.new_module(&name, opt_lvl).unwrap() };
+                let levels = levels_of(FunctionKind::SetupInstance, opt_lvl);
+                let llmod = unsafe { back.new_module(&name, levels.code).unwrap() };
                 let cx = new_codegen(back, &llmod, literals_);
                 let tys = OsdiTys::new(&cx, NonNull::from(target_data_).as_ptr());
                 let mut cguint = OsdiCompilationUnit::new(&_db, module, &cx, &tys, false);
@@ -492,7 +539,7 @@ pub fn compile<'a>(
                     if symbols::needs_local_symbols(target) {
                         symbols::localize_symbols(&llmod);
                     }
-                    llmod.optimize();
+                    llmod.optimize_at_most(levels.passes);
                     emit_object(&llmod, path, not_written);
                 }
 
@@ -508,7 +555,8 @@ pub fn compile<'a>(
             spawn_job(scope, module.eval, move || {
                 let access = format!("eval_{}", &module.sym);
                 let name1 = access.clone();
-                let llmod = unsafe { back.new_module(&access, opt_lvl).unwrap() };
+                let levels = levels_of(FunctionKind::Eval, opt_lvl);
+                let llmod = unsafe { back.new_module(&access, levels.code).unwrap() };
                 let cx = new_codegen(back, &llmod, literals_);
                 let tys = OsdiTys::new(&cx, NonNull::from(target_data_).as_ptr());
                 let cguint = OsdiCompilationUnit::new(&_db, module, &cx, &tys, true);
@@ -525,7 +573,7 @@ pub fn compile<'a>(
                     if symbols::needs_local_symbols(target) {
                         symbols::localize_symbols(&llmod);
                     }
-                    llmod.optimize();
+                    llmod.optimize_at_most(levels.passes);
                     emit_object(&llmod, path, not_written);
                 }
 
@@ -536,7 +584,8 @@ pub fn compile<'a>(
             });
         }
 
-        let llmod = unsafe { back.new_module(&name, opt_lvl).unwrap() };
+        let levels = levels_of(FunctionKind::Descriptor, opt_lvl);
+        let llmod = unsafe { back.new_module(&name, levels.code).unwrap() };
         let cx = new_codegen(back, &llmod, &literals);
         let tys = OsdiTys::new(&cx, NonNull::from(target_data).as_ptr());
 
@@ -678,7 +727,7 @@ pub fn compile<'a>(
             if symbols::needs_local_symbols(target) {
                 symbols::localize_symbols(&llmod);
             }
-            llmod.optimize();
+            llmod.optimize_at_most(levels.passes);
             // println!("{}", llmod.to_str());
             emit_object(&llmod, &main_file, not_written);
         }
@@ -1006,6 +1055,41 @@ mod thread_tests {
             let panic = catch_unwind(AssertUnwindSafe(|| run(workers, jobs))).unwrap_err();
             assert_eq!(panic.downcast_ref::<&str>(), Some(&"the job that panics"));
             assert_eq!(done.load(SeqCst), 8);
+        }
+    }
+}
+
+#[cfg(test)]
+mod level_tests {
+    use super::LLVMCodeGenOptLevel::{
+        LLVMCodeGenLevelAggressive as O3, LLVMCodeGenLevelDefault as O2,
+        LLVMCodeGenLevelLess as O1, LLVMCodeGenLevelNone as O0,
+    };
+    use super::{levels_of, FunctionKind, Levels};
+
+    /// Every kind of function at every level of `-O`: the level of its passes and the
+    /// level of its code generator. Both are the level of `-O`, but for the passes of
+    /// the function that sets a model up, which are those of the first level from the
+    /// second level on.
+    #[test]
+    fn levels_of_every_kind_at_every_level() {
+        use FunctionKind::{Access, Descriptor, Eval, SetupInstance, SetupModel};
+        // for `-O 0` to `-O 3`: the level of the passes and that of the code generator
+        let expected = [
+            (Descriptor, [(O0, O0), (O1, O1), (O2, O2), (O3, O3)]),
+            (Access, [(O0, O0), (O1, O1), (O2, O2), (O3, O3)]),
+            (SetupModel, [(O0, O0), (O1, O1), (O1, O2), (O1, O3)]),
+            (SetupInstance, [(O0, O0), (O1, O1), (O2, O2), (O3, O3)]),
+            (Eval, [(O0, O0), (O1, O1), (O2, O2), (O3, O3)]),
+        ];
+        for (kind, at_level) in expected {
+            for (level, (passes, code)) in [O0, O1, O2, O3].into_iter().zip(at_level) {
+                assert_eq!(
+                    levels_of(kind, level),
+                    Levels { passes, code },
+                    "{kind:?} at {level:?}"
+                );
+            }
         }
     }
 }

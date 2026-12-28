@@ -1428,6 +1428,45 @@ impl<'ll> OsdiInstanceData<'ll> {
         }
     }
 
+    /// Stores the empty string in every string output variable that an evaluation stores
+    /// ([`EvalOutput::Calculated`]) and whose place holds a null pointer. The data of an
+    /// instance start as zeros, and a simulator may read an output variable before the
+    /// first evaluation, or after one that ran `$fatal` and stored nothing: after a
+    /// set-up of instance data that the simulator gave zeroed, no string output variable
+    /// is a null pointer. A later set-up finds the text of the last evaluation and
+    /// leaves it, as it leaves a real or an integer output variable.
+    ///
+    /// The value of a declaration (`string t = "init";`) is not stored here: it shows
+    /// from the first evaluation on, as that of a real does.
+    ///
+    /// An evaluation can still store a null pointer: for a text that the set-up computes
+    /// where the set-up ran `$fatal`, and with `-s` for a text that the instance keeps
+    /// where its first set-up did not ask for a new hidden state.
+    pub unsafe fn store_empty_strings(
+        &self,
+        cx: &CodegenCx<'_, 'll>,
+        ptr: &'ll llvm_sys::LLVMValue,
+        llbuilder: &llvm_sys::LLVMBuilder,
+    ) {
+        let builder_ptr = NonNull::from(llbuilder).as_ptr();
+        let ty_ptr = NonNull::from(cx.ty_ptr()).as_ptr();
+        let null = NonNull::from(cx.const_null_ptr()).as_ptr();
+        for output in self.opvars.values() {
+            let EvalOutput::Calculated(slot) = *output else { continue };
+            if !std::ptr::eq(*self.eval_outputs.get_index(slot).unwrap().1, cx.ty_ptr()) {
+                continue;
+            }
+            let (dst, _) = self.eval_output_slot_ptr(llbuilder, ptr, slot);
+            let dst = NonNull::from(dst).as_ptr();
+            let empty = NonNull::from(cx.const_str_uninterned("")).as_ptr();
+            let old = LLVMBuildLoad2(builder_ptr, ty_ptr, dst, UNNAMED);
+            let eq = LLVMIntPredicate::LLVMIntEQ;
+            let is_null = LLVMBuildICmp(builder_ptr, eq, old, null, UNNAMED);
+            let text = LLVMBuildSelect(builder_ptr, is_null, empty, old, UNNAMED);
+            LLVMBuildStore(builder_ptr, text, dst);
+        }
+    }
+
     /// Struct element of the accepted (`pending == false`) or the pending
     /// (`pending == true`) slot of the `pos`-th hidden state
     pub fn hidden_state_elem(&self, pos: u32, pending: bool) -> u32 {
