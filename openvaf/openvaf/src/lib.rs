@@ -164,9 +164,12 @@ fn address_space_limit() -> Option<u64> {
 /// space of `address_space` bytes: one for each 256 MiB that the limit has above a
 /// gibibyte, at least one. `None` without a limit: the allocator decides, as before. It
 /// gives every thread an arena, which reserves 64 MiB of address space at a time: with
-/// twenty workers a compile under a limit of 2 GiB ended at random. mimalloc, the
-/// allocator of the code of `openvaf-r` itself, reserves a gibibyte where the limit has
-/// room, so the arenas may reserve a quarter of what is above that. Fewer cost time: two
+/// twenty workers a compile under a limit of 2 GiB ended at random. The rule leaves a
+/// gibibyte aside, so the arenas may reserve a quarter of what is above that: it was
+/// made when mimalloc, the allocator of the code of `openvaf-r` itself, reserved a
+/// gibibyte where the limit had room. `openvaf-r` now switches that reserve off under
+/// a limit, so there the gibibyte that the rule leaves aside is the compile's own; a
+/// program that uses this library with mimalloc keeps the reserve. Fewer cost time: two
 /// or three arenas under 3 GiB made some compiles with twenty workers a third longer.
 /// One arena, which a limit below 1,536 MiB gets, costs the most: two or more workers
 /// that share it are slower. The review of this rule measured a file of 24 modules with

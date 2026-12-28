@@ -25,6 +25,62 @@ static ARGS: Mutex<Option<Opts>> = Mutex::new(None);
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
+/// Under a limit of the address space (`ulimit -v`) mimalloc is told to reserve no
+/// address space ahead: the variable `MIMALLOC_ARENA_RESERVE` gets the value `0` in the
+/// environment of this process, unless the user has set it. With its first allocation
+/// mimalloc reserves a gibibyte, or 128 MiB where the gibibyte does not fit. That counts
+/// in full against the limit, and under some limits what was left was too little for
+/// LLVM, which allocates elsewhere: a model that compiled under 600 MiB got no library
+/// under 1,200 MiB.
+///
+/// mimalloc reads its options once, when it starts: in a function of `.init_array` of
+/// its own, or with the first allocation of the program where that is earlier. Both are
+/// before `main`. By the source of mimalloc, which was read, that function has no
+/// priority where gcc has compiled mimalloc and the priority 101 where clang has; only
+/// the build by gcc was run. So this function stands in `.init_array` with a priority
+/// below 101, calls the C library only and allocates nothing: an allocation of Rust
+/// here would start mimalloc before the variable is set. glibc hands such a function
+/// the arguments of `main` and the environment. A function in `.preinit_array` did not
+/// do it: its variable was not in the environment afterwards.
+///
+/// mimalloc finds its variables under any spelling of their names in small and capital
+/// letters, so a setting of the user is looked for in the same way: beside
+/// `mimalloc_arena_reserve=1GiB` nothing is set.
+///
+/// The linker that the compiler starts inherits the variable.
+///
+/// For Linux with glibc, as the rule for the arenas.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+unsafe extern "C" fn no_reserve_under_a_limit(
+    _argc: libc::c_int,
+    _argv: *const *const libc::c_char,
+    mut environment: *const *const libc::c_char,
+) {
+    const NAME: &[u8] = b"MIMALLOC_ARENA_RESERVE\0";
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    if libc::getrlimit(libc::RLIMIT_AS, &mut limit) != 0 || limit.rlim_cur == libc::RLIM_INFINITY {
+        return;
+    }
+    while !environment.is_null() && !(*environment).is_null() {
+        let variable = *environment;
+        let named = libc::strncasecmp(variable, NAME.as_ptr().cast(), NAME.len() - 1) == 0;
+        if named && *variable.add(NAME.len() - 1) == b'=' as libc::c_char {
+            return;
+        }
+        environment = environment.add(1);
+    }
+    libc::setenv(NAME.as_ptr().cast(), b"0\0".as_ptr().cast(), 0);
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[used]
+#[link_section = ".init_array.00090"]
+static NO_RESERVE_UNDER_A_LIMIT: unsafe extern "C" fn(
+    libc::c_int,
+    *const *const libc::c_char,
+    *const *const libc::c_char,
+) = no_reserve_under_a_limit;
+
 pub fn main() {
     let matches = main_command().get_matches();
     crash_report::install_panic_handler();

@@ -39,6 +39,10 @@ backtrace = "0.3.68"
 mimalloc = { version = "*", default-features = false}
 #llvm-sys = { version = "181.2.0", features = ["prefer-dynamic"] }
 
+# for `no_reserve_under_a_limit` of `src/main.rs`, under the same `cfg`
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 xshell = "0.2.3"
 mini_harness = { version = "0.0.1", path = "../../lib/mini_harness" }

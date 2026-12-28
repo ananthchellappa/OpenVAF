@@ -1125,6 +1125,7 @@ dependencies = [
  "clap",
  "directories-next",
  "env_logger",
+ "libc",
  "log",
  "mimalloc",
  "mini_harness",
