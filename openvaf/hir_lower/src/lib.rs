@@ -705,6 +705,15 @@ pub struct HirInterner {
     /// while the potential of zero holds) whether the hint makes one node of its nets in
     /// another instance or not.
     pub flow_read_ties: Vec<BranchWrite>,
+    /// The calls of the collapse hints, each with the branch whose potential of zero it
+    /// belongs to: where the statement stands, or at the end of the analog block
+    pub hint_calls: Vec<(BranchWrite, mir::Inst)>,
+    /// The branches whose collapse hint the set-up of an instance does not call wherever
+    /// the statement is reached: one of its calls stands in what runs in the evaluation (a
+    /// loop with a statement that depends on the operating point). Such a branch has its
+    /// equation as well, unless `left_as_before` of the topology takes it out. They are found
+    /// before the equations (`sim_back::Context::late_ties`): the lowering leaves the list empty.
+    pub late_ties: Vec<BranchWrite>,
     /// The branches with a potential of zero of their own (`V(br) <+ 0;`, and a flow probe,
     /// which has one): each has a collapse hint somewhere in the module. A branch between
     /// the same two nets that is not among them is beside the potential of zero where the
@@ -746,6 +755,8 @@ impl Default for HirInterner {
             indirect_branch_equations: Vec::default(),
             events: Vec::default(),
             flow_read_ties: Vec::default(),
+            hint_calls: Vec::default(),
+            late_ties: Vec::default(),
             ties: Vec::default(),
             setup_stmts: Vec::default(),
             setup_stmt_vars: Vec::default(),
@@ -1189,6 +1200,7 @@ impl<'a> MirBuilder<'a> {
             if !ctx.no_equations {
                 ctx.intern.callback_uses[hint].extend(call.get());
             }
+            ctx.intern.hint_calls.extend(call.get().map(|call| (branch, call)));
         }
 
         // `PlaceKind::CollapseFlow`, for the branches whose flow is read and that have no

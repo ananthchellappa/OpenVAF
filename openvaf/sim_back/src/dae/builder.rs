@@ -416,13 +416,15 @@ impl<'a> Builder<'a> {
     /// Whether a zero voltage contribution (`V(br) <+ 0` with a literal zero) to
     /// `branch` makes one node of its nets in every instance that reaches it: it emitted a
     /// collapse hint for them, it is not one of the potentials of zero that stay branches
-    /// for the flow into a port, and the flow of the branch itself is read nowhere (an
-    /// instance that reads it has no hint: `HirInterner::flow_read_ties`)
+    /// for the flow into a port, the flow of the branch itself is read nowhere (an
+    /// instance that reads it has no hint: `HirInterner::flow_read_ties`), and the set-up
+    /// calls the hint wherever the statement is reached (`HirInterner::late_ties`)
     fn has_collapse_hint(&self, branch: BranchWrite) -> bool {
         let node = |node: Node| (!node.is_gnd(self.db)).then_some(node);
         let (hi, lo) = branch.nodes(self.db);
         if self.port_flows.keeps_between(self.db, hi, lo)
             || self.intern.flow_read_ties.contains(&branch)
+            || self.intern.late_ties.contains(&branch)
         {
             return false;
         }

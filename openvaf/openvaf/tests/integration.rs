@@ -82,6 +82,7 @@ mod swrite;
 mod table_model;
 mod tie_flow;
 mod vector_branch;
+mod zero_volt_loop;
 
 fn absdelay_maxdelay_offset_test() -> Result<()> {
     const SRC: &str = r#"`include "constants.vams"
@@ -2942,6 +2943,11 @@ harness! {
         Test::new("port_flow_bus_ports", &port_flow::bus_ports),
         Test::new("switch_opens", &switch::opens),
         Test::new("switch_later", &switch::later),
+        Test::new("zero_volt_loop_in_a_loop", &zero_volt_loop::in_a_loop),
+        Test::new("zero_volt_loop_flow_read", &zero_volt_loop::flow_read),
+        Test::new("zero_volt_loop_controls", &zero_volt_loop::controls),
+        Test::new("zero_volt_loop_left_as_before", &zero_volt_loop::left_as_before),
+        Test::new("zero_volt_loop_terms", &zero_volt_loop::terms),
         Test::new("tie_flow_read", &tie_flow::read),
         Test::new("tie_flow_collapsible", &tie_flow::collapsible),
         Test::new("tie_flow_beside", &tie_flow::beside),

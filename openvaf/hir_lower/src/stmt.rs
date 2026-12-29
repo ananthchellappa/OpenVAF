@@ -713,6 +713,7 @@ impl BodyLoweringCtx<'_, '_, '_> {
             // TODO: make this a place instead?
             let call = self.ctx.call(CallBackKind::CollapseHint(hi, lo), &[]);
             self.ctx.hints.push((write, hi, lo, call));
+            self.ctx.intern.hint_calls.push((write, call));
             if !self.ctx.intern.ties.contains(&write) {
                 self.ctx.intern.ties.push(write);
             }

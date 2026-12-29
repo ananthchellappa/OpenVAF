@@ -1,6 +1,6 @@
 use ahash::{AHashMap, AHashSet};
 use bitset::{BitSet, SparseBitMatrix};
-use hir::{CompilationDB, StmtId, Variable};
+use hir::{BranchWrite, CompilationDB, StmtId, Variable};
 use hir_lower::{
     CallBackKind, CallTooDeep, EventKind, EventSite, HiddenStateKey, HirInterner, LoweredBlocks,
     MirBuilder, ParamKind, PlaceKind, SetupStatements,
@@ -12,8 +12,8 @@ use mir::{
 };
 use mir_opt::{
     aggressive_dead_code_elimination, aggressive_dead_code_elimination_with_param_edges,
-    dead_code_elimination, inst_combine, propagate_direct_taint, propagate_taint, simplify_cfg,
-    simplify_cfg_no_phi_merge, sparse_conditional_constant_propagation, GVN,
+    dead_code_elimination, inst_combine, loop_block_map, propagate_direct_taint, propagate_taint,
+    simplify_cfg, simplify_cfg_no_phi_merge, sparse_conditional_constant_propagation, GVN,
 };
 use stdx::packed_option::PackedOption;
 
@@ -859,6 +859,59 @@ impl<'a> Context<'a> {
                 crate::util::is_op_dependent(&self.func, val, &insts, &self.intern)
             })
             .collect()
+    }
+
+    /// The branches whose collapse hint the set-up of an instance will not call wherever
+    /// the statement is reached: the split leaves one of its calls to the evaluation, where
+    /// it is dropped (`ignore_if_op_dependent`), because the call depends on the solution
+    /// or stands in a loop that runs in the evaluation as a whole.
+    ///
+    /// The instructions are marked as `refresh_op_dependent_insts` will mark them. The
+    /// solution is what the topology takes for it (`op_dependent_before_topology`, with
+    /// the noise sources, which can be unknowns by then), not what an evaluation asks the
+    /// simulator (`CallBackKind::op_dependent`): a call that depends on that alone counts
+    /// in a loop only, and under a condition it is dropped as before.
+    pub fn late_ties(&self) -> Vec<BranchWrite> {
+        if self.intern.hint_calls.is_empty() {
+            return Vec::new();
+        }
+        let dfg = &self.func.dfg;
+        let placed = |inst: &Inst| self.func.layout.inst_block(*inst).is_some();
+        let marked = |asked: bool| {
+            let mut insts: BitSet<Inst> = BitSet::new_empty(dfg.num_insts());
+            let mut tainted: Vec<Value> = Vec::new();
+            for (cb, uses) in self.intern.callback_uses.iter_enumerated() {
+                let kind = &self.intern.callbacks[cb];
+                if kind.is_noise() || (asked && kind.op_dependent()) {
+                    for &inst in uses.iter().filter(|inst| placed(inst)) {
+                        insts.insert(inst);
+                        tainted.extend(dfg.inst_results(inst));
+                    }
+                }
+            }
+            for (param, &val) in self.intern.params.iter() {
+                if !dfg.value_dead(val) && param.op_dependent() {
+                    tainted.push(val)
+                }
+            }
+            let tainted = tainted.iter().copied();
+            propagate_taint(&self.func, &self.dom_tree, &self.cfg, tainted, &mut insts);
+            insts
+        };
+        let (solution, evaluation) = (marked(false), marked(true));
+        let (_, loop_of) = loop_block_map(&self.func, &self.cfg);
+        let in_loop = |inst: Inst| {
+            self.func.layout.inst_block(inst).is_some_and(|bb| loop_of.contains_key(&bb))
+        };
+
+        let mut late = Vec::new();
+        for &(branch, call) in &self.intern.hint_calls {
+            let lost = solution.contains(call) || (evaluation.contains(call) && in_loop(call));
+            if placed(&call) && lost && !late.contains(&branch) {
+                late.push(branch);
+            }
+        }
+        late
     }
 
     pub fn init_op_dependent_insts(&mut self, dom_frontiers: &mut SparseBitMatrix<Block, Block>) {

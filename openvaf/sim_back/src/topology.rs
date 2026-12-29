@@ -57,8 +57,9 @@ pub(crate) struct Tie {
     pub is_tie: Value,
     /// `PlaceKind::IsVoltageSrcOrTie`
     pub is_voltage_src_or_tie: Value,
-    /// the potential of zero stays a branch: for the flow into a port, or in the instances
-    /// that read the flow of the branch itself (`HirInterner::flow_read_ties`)
+    /// the potential of zero stays a branch: for the flow into a port, in the instances
+    /// that read the flow of the branch itself (`HirInterner::flow_read_ties`), or where
+    /// the set-up does not call its hint (`HirInterner::late_ties`)
     pub stays: bool,
 }
 
@@ -80,8 +81,8 @@ pub(crate) struct BranchInfo {
     /// There are three such potentials of zero. One that stays a branch for the flow into a
     /// port (see `PortFlows`). One whose own flow is read: the instances that reach a probe
     /// of it have no collapse hint (`HirInterner::flow_read_ties`). And one that is not
-    /// known at the set-up: its statement is under a condition that depends on the
-    /// solution, or on a variable that is kept from one evaluation to the next (with `-s`
+    /// known at the set-up: its statement is in a loop that runs in the evaluation, under a
+    /// condition that depends on the solution, or on a variable that is kept (with `-s`
     /// every variable that `@(initial_step)` assigns is one: the BSIM4 has its choices from
     /// there). Its collapse hint is no part of the set-up, so no simulator makes one node
     /// of its nets.
@@ -205,6 +206,61 @@ pub(crate) struct Topology {
     contributes: AHashMap<Value, ContributeKind>,
 }
 
+/// Whether the potential of zero of `branch`, whose hint the set-up does not call, is left
+/// as it was, with the hint alone and no equation. As a source of 0 V with its flow as an
+/// unknown it has no solution in three places where the instance was solved without it:
+/// beside another branch between the same two nets that is such a branch as well or a
+/// source of potential with an equation; where its nets are one node already, as the same
+/// net or through other potentials; and at a net of the module that has nothing else.
+fn left_as_before(ctx: &Context, later: &[BranchWrite], branch: BranchWrite) -> bool {
+    let nets = |branch: BranchWrite| {
+        let (hi, lo) = branch.nodes(ctx.db);
+        (Some(hi).filter(|net| !net.is_gnd(ctx.db)), lo.filter(|net| !net.is_gnd(ctx.db)))
+    };
+    let set = |kind: PlaceKind, unset: Value| {
+        let val = ctx.intern.outputs.get(&kind).and_then(|val| val.expand());
+        val.is_some_and(|val| strip_optbarrier_if_const(&ctx.func, val) != unset)
+    };
+    let contributes = |dst: BranchWrite, voltage_src: bool| {
+        let part = |reactive| set(PlaceKind::Contribute { dst, reactive, voltage_src }, F_ZERO);
+        part(false) || part(true)
+    };
+    // a potential of zero that an instance can reach: its hint is called, or its flow is read
+    let live = |hint: &&(BranchWrite, Inst)| ctx.func.layout.inst_block(hint.1).is_some();
+    let ties: Vec<_> = ctx.intern.hint_calls.iter().filter(live).map(|hint| hint.0).collect();
+    let stays = |it: BranchWrite| later.contains(&it) || ctx.intern.flow_read_ties.contains(&it);
+    let tie = |it: BranchWrite| ties.contains(&it) || stays(it);
+    let potential = |it: BranchWrite| tie(it) || set(PlaceKind::IsVoltageSrc(it), mir::FALSE);
+    // a source of potential with an equation of its own, or one that would have one here
+    let source = |it: BranchWrite| stays(it) || contributes(it, true);
+    let late = |it: BranchWrite| ctx.intern.late_ties.contains(&it) || (!tie(it) && potential(it));
+    let others = ctx.intern.outputs.iter().filter_map(|(kind, _)| match *kind {
+        PlaceKind::IsVoltageSrc(other) if other != branch => Some(other),
+        _ => None,
+    });
+    let others: Vec<BranchWrite> = others.collect();
+    let (hi, lo) = nets(branch);
+    let beside = |it: BranchWrite| nets(it) == (hi, lo) || nets(it) == (lo, hi);
+    let parallel = others.iter().any(|&it| beside(it) && (source(it) || late(it)));
+    // the nets that are one node with `hi` where every other potential holds
+    let ways = others.iter().filter(|&&it| !beside(it) && potential(it)).map(|&it| nets(it));
+    let ways: Vec<_> = ways.collect();
+    let mut one_node = vec![hi];
+    for _ in 0..ways.len() {
+        for &(from, to) in &ways {
+            if one_node.contains(&from) != one_node.contains(&to) {
+                one_node.extend([from, to]);
+            }
+        }
+    }
+    let ports = ctx.module.module.ports(ctx.db);
+    let holds = |it: BranchWrite| source(it) || contributes(it, false);
+    let at = |it: BranchWrite, net: hir::Node| nets(it).0 == Some(net) || nets(it).1 == Some(net);
+    let held = |net: hir::Node| others.iter().any(|&it| at(it, net) && holds(it));
+    let lone = [hi, lo].into_iter().flatten().any(|net| !ports.contains(&net) && !held(net));
+    parallel || one_node.contains(&lo) || lone
+}
+
 impl Topology {
     pub(crate) fn new(ctx: &mut Context) -> Self {
         let mut branches = TiMap::with_capacity(128);
@@ -248,6 +304,8 @@ impl Topology {
                 let flow = ParamKind::Current(CurrentKind::Port(port));
                 ctx.intern.is_param_live(&ctx.func, &flow)
             });
+        // the potentials of zero whose hint the set-up does not call
+        ctx.intern.late_ties = ctx.late_ties();
         // the potentials of zero that are not known at the set-up
         let later: Vec<BranchWrite> = {
             let ties: Vec<(BranchWrite, Value)> = ctx
@@ -271,6 +329,9 @@ impl Topology {
                     .collect()
             }
         };
+        // ... but for those that are left as they were, without an equation
+        let late = |branch: &BranchWrite| !left_as_before(ctx, &later, *branch);
+        ctx.intern.late_ties = ctx.intern.late_ties.iter().copied().filter(late).collect();
         for (kind, val) in &ctx.intern.outputs {
             if let Some(mut val) = val.expand() {
                 val = strip_optbarrier_if_const(&ctx.func, val);
@@ -296,7 +357,8 @@ impl Topology {
                         // a potential of zero that the simulator makes no node of, with a
                         // flow contributed to the branch behind it: see `BranchInfo::tie`
                         let stays = port_flows.keeps_between(ctx.db, hi, lo)
-                            || ctx.intern.flow_read_ties.contains(&branch);
+                            || ctx.intern.flow_read_ties.contains(&branch)
+                            || ctx.intern.late_ties.contains(&branch);
                         let tie = if stays || later.contains(&branch) {
                             let output = |kind: PlaceKind| {
                                 let val = ctx.intern.outputs.get(&kind)?.expand()?;
