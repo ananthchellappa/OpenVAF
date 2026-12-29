@@ -28,6 +28,7 @@ mod display;
 mod escaped;
 mod events;
 mod expressions;
+mod fatal_else;
 mod fatal_paths;
 mod file_tasks;
 mod first_value;
@@ -3076,6 +3077,15 @@ harness! {
         Test::new("fatal_paths_every_path_in_evaluation", &fatal_paths::every_path_in_evaluation),
         Test::new("fatal_paths_text_with_value", &fatal_paths::text_with_value),
         Test::new("fatal_paths_without_arguments", &fatal_paths::without_arguments),
+        Test::new("fatal_else_parameter_check", &fatal_else::parameter_check),
+        Test::new("fatal_else_two_tasks", &fatal_else::two_tasks),
+        Test::new("fatal_else_in_an_item", &fatal_else::in_an_item),
+        Test::new("fatal_else_nested", &fatal_else::nested),
+        Test::new("fatal_else_in_a_loop", &fatal_else::in_a_loop),
+        Test::new("fatal_else_in_a_function", &fatal_else::in_a_function),
+        Test::new("fatal_else_task_taken", &fatal_else::task_taken),
+        Test::new("fatal_else_on_a_potential", &fatal_else::on_a_potential),
+        Test::new("fatal_else_under_a_potential", &fatal_else::under_a_potential),
         Test::new("arrays_declaration", &arrays::declaration),
         Test::new("arrays_runtime_index", &arrays::runtime_index),
         Test::new("arrays_evaluation_order", &arrays::evaluation_order),

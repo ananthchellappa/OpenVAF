@@ -316,3 +316,35 @@ pub fn duplicate_phis_of_a_large_block() {
         assert_eq!(num_phis, classes);
     }
 }
+
+/// A branch with a destination that is nothing but `exit`, the block of a `$fatal` that
+/// the set-up has run, becomes the jump to the other destination, and the condition is
+/// no operand of the block any more: its list of uses is empty. Before, the jump was
+/// written over the branch, and the condition kept a use by an instruction that has no
+/// operands: the validation of the function read an operand that is not there ("index
+/// out of bounds: the len is 0 but the index is 0").
+#[test]
+pub fn branch_into_an_empty_exit() {
+    for (then_dst, else_dst) in [("block1", "block2"), ("block2", "block1")] {
+        let raw = format!(
+            r##"
+            function %f(v4, v5) {{
+            block0:
+                v6 = ilt v4, v5
+                br v6, {then_dst}, {else_dst}
+            block1:
+                exit
+            block2:
+                v7 = iadd v4, v5
+            }}
+        "##
+        );
+        let (mut func, _) = parse_function(&raw).unwrap();
+        let mut cfg = ControlFlowGraph::new();
+        cfg.compute(&func);
+        simplify_cfg(&mut func, &mut cfg);
+        let uses = func.dfg.uses(mir::Value::from(6u32)).count();
+        assert_eq!(uses, 0, "the uses of the condition:\n{func:?}");
+        assert!(func.validate());
+    }
+}

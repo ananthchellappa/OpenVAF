@@ -70,10 +70,14 @@ impl Initialization {
             builder.init.func.layout.make_block();
         }
         // A branch that depends on the operating point is a jump in init: to its else
-        // destination, to its then destination where that would not end
-        builder.jumps = Some(BranchJumps::plan(builder.func, &|_, inst| {
-            builder.op_dependent_insts.contains(inst)
-        }));
+        // destination, to its then destination where that would not end. It would not
+        // either in the block of a `$fatal` that the operating point decides: init has
+        // the `exit` of that block and not the task, which the evaluation runs.
+        builder.jumps = Some(BranchJumps::plan_for(
+            builder.func,
+            &|_, inst| builder.op_dependent_insts.contains(inst),
+            &|inst| !builder.op_dependent_insts.contains(inst),
+        ));
         // Start at first block of module MIR (cursor points to the first block with its next field)
         let mut blocks = builder.func.layout.blocks_cursor();
         // Traverse blocks in the module MIR

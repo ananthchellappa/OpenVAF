@@ -3,6 +3,9 @@ use mir::{Block, ControlFlowGraph, Function, Inst, InstructionData, Value, Value
 
 use crate::BranchJumps;
 
+#[cfg(test)]
+mod tests;
+
 pub type PostDominanceFrontiers = SparseBitMatrix<Block, Block>;
 
 pub fn aggressive_dead_code_elimination(
@@ -67,7 +70,8 @@ pub fn aggressive_dead_code_elimination_with_param_edges(
     }
 
     // The branch of a dead block becomes a jump to its else destination, to its then
-    // destination where the else destination leads back to the branch (see BranchJumps)
+    // destination where the else destination leads back to the branch or to the block of
+    // a `$fatal` that is dead, of which only the `exit` is left (see BranchJumps)
     let jumps = BranchJumps::plan(func, &|_, term| dead_instructions.contains(term));
     for bb in dead_blocks.iter() {
         if let Some(term) = func.layout.last_inst(bb) {

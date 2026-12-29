@@ -20,6 +20,18 @@
 //! ```
 //!
 //! There the else destination of `if (c)` leads around the loop to the same branch again.
+//!
+//! A function is also left by `exit`, which ends the block of a `$fatal`. Where the
+//! function does not run the task, because the set-up has run it or because the
+//! evaluation will, that block holds nothing but the `exit`, and it is the else
+//! destination of the check that a model has for a parameter:
+//!
+//! ```text
+//! if (r > 0.0) g = 1.0 / r; else $fatal(0, "r must be positive");
+//! ```
+//!
+//! As a jump to its else destination the branch ended the function there for every `r`,
+//! in front of all that stands behind the check.
 
 use bitset::BitSet;
 use mir::{Block, Function, Inst, InstructionData};
@@ -46,8 +58,25 @@ impl BranchJumps {
     /// path ends is in a loop that the function does not leave: it keeps its else
     /// destination.
     ///
-    /// For a function without such a loop no branch takes its then destination.
+    /// A block that ends with `exit` and holds nothing else is not such an end: a branch
+    /// whose then destination ends takes that. What only leads to such blocks takes them
+    /// as before, like a path that ends.
+    ///
+    /// For a function without such a loop and without such a block no branch takes its
+    /// then destination.
     pub fn plan(func: &Function, becomes_jump: &dyn Fn(Block, Inst) -> bool) -> BranchJumps {
+        Self::plan_for(func, becomes_jump, &|_| true)
+    }
+
+    /// [`plan`](Self::plan) for a function that gets the terminators of `func` and, of its
+    /// other instructions, those for which `is_kept` holds: a block that ends with
+    /// `exit` and holds nothing else that is kept is the block of a `$fatal` that this
+    /// function does not run.
+    pub fn plan_for(
+        func: &Function,
+        becomes_jump: &dyn Fn(Block, Inst) -> bool,
+        is_kept: &dyn Fn(Inst) -> bool,
+    ) -> BranchJumps {
         let num_blocks = func.layout.num_blocks();
         let mut take_then: BitSet<Block> = BitSet::new_empty(num_blocks);
         // The blocks that lead to a block: by a jump, or as the else destination of a
@@ -57,6 +86,8 @@ impl BranchJumps {
         let mut by_then: Vec<Vec<Block>> = vec![Vec::new(); num_blocks];
         let mut ends: BitSet<Block> = BitSet::new_empty(num_blocks);
         let mut queue: Vec<Block> = Vec::new();
+        // The blocks of the tasks that the function does not run
+        let mut left_out: Vec<Block> = Vec::new();
         for bb in func.layout.blocks() {
             let terminator = func.layout.block_terminator(bb);
             match terminator.map(|inst| (inst, &func.dfg.insts[inst])) {
@@ -71,7 +102,13 @@ impl BranchJumps {
                         by_then[usize::from(then_dst)].push(bb);
                     }
                 }
-                // the end of the function, or a branch that stays one
+                Some((exit, &InstructionData::Exit))
+                    if func.layout.block_insts(bb).all(|inst| inst == exit || !is_kept(inst)) =>
+                {
+                    left_out.push(bb)
+                }
+                // the end of the function, the block of a task that it runs, or a branch
+                // that stays one
                 _ => {
                     ends.insert(bb);
                     queue.push(bb);
@@ -92,10 +129,21 @@ impl BranchJumps {
             }
             // one branch at a time: what leads to it may end along its else destination
             waiting.retain(|&bb| !ends.contains(bb));
-            let Some(bb) = waiting.pop() else { break };
-            ends.insert(bb);
-            take_then.insert(bb);
-            queue.push(bb);
+            if let Some(bb) = waiting.pop() {
+                ends.insert(bb);
+                take_then.insert(bb);
+                queue.push(bb);
+            } else if left_out.is_empty() {
+                break;
+            } else {
+                // Nothing else comes to the end of the function. What is left leads only
+                // to the blocks of tasks that the function does not run: these paths end
+                // there, by the same rule
+                for bb in left_out.drain(..) {
+                    ends.insert(bb);
+                    queue.push(bb);
+                }
+            }
         }
         BranchJumps { take_then, ends }
     }
@@ -112,8 +160,8 @@ impl BranchJumps {
     }
 
     /// Whether the path from `bb` along the jumps comes to a block without a jump: the end
-    /// of the function, or a branch that stays one. It does not from a loop that the
-    /// function does not leave.
+    /// of the function, an `exit`, or a branch that stays one. It does not from a loop
+    /// that the function does not leave.
     pub fn ends(&self, bb: Block) -> bool {
         self.ends.contains(bb)
     }

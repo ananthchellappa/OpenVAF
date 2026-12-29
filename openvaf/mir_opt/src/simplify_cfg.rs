@@ -683,12 +683,15 @@ impl<'a> SimplifyCfg<'a> {
         // Blocks with Branch terminator that lead into an empty block with an Exit terminator.
         // The branch terminator is replaced with a Jump to the non-exit block
         // If both destinations are empty exit blocks, jump to else block
+        // The branch is zapped first: its condition is no operand of the jump. Written over
+        // in place, a branch that is live left its use in the list of the condition.
         if let Some(terminator) = self.func.layout.block_insts(bb).last() {
             if let InstructionData::Branch { then_dst, else_dst, .. } =
                 self.func.dfg.insts[terminator]
             {
                 if self.is_empty_exit_bb(then_dst) {
                     // Replace Branch with jump to else_dst
+                    self.func.dfg.zap_inst(terminator);
                     self.func.dfg.insts[terminator] =
                         InstructionData::Jump { destination: else_dst };
 
@@ -698,6 +701,7 @@ impl<'a> SimplifyCfg<'a> {
                     return;
                 } else if self.is_empty_exit_bb(else_dst) {
                     // Replace branch with jump to then_dst
+                    self.func.dfg.zap_inst(terminator);
                     self.func.dfg.insts[terminator] =
                         InstructionData::Jump { destination: then_dst };
 
