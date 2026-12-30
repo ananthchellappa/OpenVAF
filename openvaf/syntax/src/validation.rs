@@ -256,10 +256,9 @@ fn validate_literal(literal: ast::Literal, errors: &mut Vec<SyntaxError>) {
     {
         errors.push(SyntaxError::IllegalInfToken { range: literal.syntax().text_range() });
     }
-    if let ast::LiteralKind::StdRealNumber(number) = literal.kind() {
-        if number.checked_value().is_none() {
-            errors.push(SyntaxError::RealExponent { range: literal.syntax().text_range() });
-        }
+
+    if matches!(literal.kind(), LiteralKind::StdRealNumber(num) if num.has_empty_exponent()) {
+        errors.push(SyntaxError::EmptyExponent { range: literal.syntax().text_range() });
     }
     if let Some(Err(problem)) = literal.based_int() {
         errors.push(SyntaxError::BasedNumber { range: literal.syntax().text_range(), problem });

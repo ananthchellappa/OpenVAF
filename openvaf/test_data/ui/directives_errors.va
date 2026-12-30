@@ -8,13 +8,14 @@
 `unconnected_drive // error: invalid arguments of `unconnected_drive: expected pull0 or pull1
 `line 3 "file.va" // error: invalid arguments of `line: expected a line number, a file name and a level, as in `line 3 "file.va" 1
 `begin_keywords VAMS-2023 // error: invalid arguments of `begin_keywords: expected a version specifier, as in `begin_keywords "VAMS-2023"
-`define FIN `endif // error: the compiler directive `endif cannot be part of the text of a macro
+`define FIN `endif // error: the compiler directive `endif is not supported in the text or an argument of a macro
 `define line(x) x // error: `line is a compiler directive: it cannot be the name of a macro
 `default_transition -1n // error: invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n
 `default_transition // error: invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n
 `default_transition 1n 2n // error: invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n
 `default_transition tr // error: invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n
-`define DT `default_transition 1n // error: the compiler directive `default_transition cannot be part of the text of a macro
+`define DT `default_transition 1n // error: the compiler directive `default_transition is not supported in the text or an argument of a macro
+`define RST `resetall // error: the compiler directive `resetall is not supported in the text or an argument of a macro
 // the one that is read and reported with a warning
 `begin_keywords "1800-2017"
 // no message: the time of the transition() below

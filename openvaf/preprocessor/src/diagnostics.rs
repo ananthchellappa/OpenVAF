@@ -51,7 +51,7 @@ impl_display! {
         UnsupportedCompDir { name,.. } => "unsupported compiler directive {}",name;
         InvalidDirectiveArguments { name, expected, .. } => "invalid arguments of {}: expected {}", name, expected;
         UnknownKeywordsVersion { name, .. } => "unknown version specifier {} of `begin_keywords", name;
-        DirectiveInMacro { name, .. } => "the compiler directive {} cannot be part of the text of a macro", name;
+        DirectiveInMacro { name, .. } => "the compiler directive {} is not supported in the text or an argument of a macro", name;
         DirectiveInModule { name, .. } => "the compiler directive {} can be used only outside of module definitions", name;
         DirectiveAfterElse { name, .. } => "{} after `else in the same conditional", name;
         DirectiveWithoutIfdef { name, .. } => "{} without `ifdef", name;

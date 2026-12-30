@@ -34,11 +34,11 @@ error: invalid arguments of `begin_keywords: expected a version specifier, as in
 10 | `begin_keywords VAMS-2023 // error: invalid arguments of `begin_keywords: expected a version specifier, as in `begin_keywords "VAMS-2023"
    |                 ^^^^^^^^^ expected a version specifier, as in `begin_keywords "VAMS-2023"
 
-error: the compiler directive `endif cannot be part of the text of a macro
+error: the compiler directive `endif is not supported in the text or an argument of a macro
    --> /directives_errors.va:11:13
    |
-11 | `define FIN `endif // error: the compiler directive `endif cannot be part of the text of a macro
-   |             ^^^^^^ not allowed in the text of a macro
+11 | `define FIN `endif // error: the compiler directive `endif is not supported in the text or an argument of a macro
+   |             ^^^^^^ not supported here
 
 error: `line is a compiler directive: it cannot be the name of a macro
    --> /directives_errors.va:12:1
@@ -70,25 +70,31 @@ error: invalid arguments of `default_transition: expected a transition time that
 16 | `default_transition tr // error: invalid arguments of `default_transition: expected a transition time that is not negative, as in `default_transition 1n
    |                     ^^ expected a transition time that is not negative, as in `default_transition 1n
 
-error: the compiler directive `default_transition cannot be part of the text of a macro
+error: the compiler directive `default_transition is not supported in the text or an argument of a macro
    --> /directives_errors.va:17:12
    |
-17 | `define DT `default_transition 1n // error: the compiler directive `default_transition cannot be part of the text of a macro
-   |            ^^^^^^^^^^^^^^^^^^^ not allowed in the text of a macro
+17 | `define DT `default_transition 1n // error: the compiler directive `default_transition is not supported in the text or an argument of a macro
+   |            ^^^^^^^^^^^^^^^^^^^ not supported here
+
+error: the compiler directive `resetall is not supported in the text or an argument of a macro
+   --> /directives_errors.va:18:13
+   |
+18 | `define RST `resetall // error: the compiler directive `resetall is not supported in the text or an argument of a macro
+   |             ^^^^^^^^^ not supported here
 
 warning: unknown version specifier "1800-2017" of `begin_keywords
-   --> /directives_errors.va:19:17
+   --> /directives_errors.va:20:17
    |
-19 | `begin_keywords "1800-2017"
+20 | `begin_keywords "1800-2017"
    |                 ^^^^^^^^^^^ not a version of Verilog or Verilog-AMS
    |
    = the reserved words are those of Verilog-AMS, whatever the version
    = help: the versions are "1364-1995", "1364-2001", "1364-2005", "VAMS-2.3" and "VAMS-2023"
 
 error: the compiler directive `default_transition can be used only outside of module definitions
-   --> /directives_errors.va:26:1
+   --> /directives_errors.va:27:1
    |
-26 | `default_transition 1n // error: the compiler directive `default_transition can be used only outside of module definitions
+27 | `default_transition 1n // error: the compiler directive `default_transition can be used only outside of module definitions
    | ^^^^^^^^^^^^^^^^^^^ inside of a module
    |
    = help: put the directive in front of the module; it holds for the modules that follow it

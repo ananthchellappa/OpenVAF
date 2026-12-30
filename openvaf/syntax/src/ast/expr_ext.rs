@@ -438,17 +438,19 @@ fn without_underscores(src: &str) -> std::borrow::Cow<'_, str> {
 }
 
 impl ast::StdRealNumber {
-    /// The value of the number, if it has one. The lexer makes one token of digits and an
-    /// `e` also where no digit follows (`1e`, `1.5e+`), which is no number:
-    /// "unsigned_number [ . unsigned_number ] exp [ sign ] unsigned_number" (Verilog-AMS
-    /// 2023, Syntax 2-2). It is an error of the syntax.
-    pub fn checked_value(&self) -> Option<f64> {
-        without_underscores(self.syntax.text()).parse().ok()
+    /// The end of a number whose exponent has no digits (`1e`, `1.5e+`).
+    const EMPTY_EXPONENT: [char; 4] = ['e', 'E', '+', '-'];
+
+    /// Whether the exponent has no digits. The lexer accepts such a number and the validation
+    /// reports it.
+    pub fn has_empty_exponent(&self) -> bool {
+        without_underscores(self.syntax.text()).ends_with(Self::EMPTY_EXPONENT)
     }
 
-    /// The value of the number, 0 for one that has none.
+    /// The value of the number. An exponent without digits is ignored.
     pub fn value(&self) -> f64 {
-        self.checked_value().unwrap_or(0.0)
+        let src = without_underscores(self.syntax.text());
+        src.trim_end_matches(Self::EMPTY_EXPONENT).parse().unwrap()
     }
 }
 

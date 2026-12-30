@@ -300,8 +300,8 @@ fn parse_macro_token<'a>(
             }
             // A directive that is read and has no effect has none here either: nothing of
             // it becomes text of the macro. Its arguments may name those of the macro, so
-            // they are not checked.
-            CompilerDirective::Ignored => p.bump(),
+            // they are not checked. `resetall has an effect and is refused below.
+            CompilerDirective::Ignored if p.current_text() != "`resetall" => p.bump(),
             CompilerDirective::IgnoredLine(directive) => {
                 let name = p.current_text();
                 let span = p.current_span();
@@ -317,9 +317,9 @@ fn parse_macro_token<'a>(
                     });
                 }
             }
-            // `ifdef, `else, `elsif, `endif, `include, `undef: the text of a macro is not
-            // read for them. The directive is skipped. Left where it is, the loop of the
-            // caller came back to it for ever and filled the memory with its message.
+            // `ifdef, `else, `elsif, `endif, `include, `undef, `resetall: the text of a macro
+            // is not read for them. The directive is skipped: left where it is, the loop of
+            // the caller would come back to it for ever.
             _ => {
                 err.push(PreprocessorDiagnostic::DirectiveInMacro {
                     name: p.current_text().to_owned(),

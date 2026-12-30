@@ -411,9 +411,6 @@ impl<'a, FP: Arithmetic, M: Fn(Value, &Function) -> Value> SimplifyCtx<'a, FP, M
                 return Some(val);
             }
             // The result is the sum of the two products, where that is a value that exists.
-            // Their product stood here: `(2.0 + 2.0 * x) * 0.5` was `1.0 * x`, and
-            // `(2.0 * f + 0.0) * 0.5`, which is what the derivative of `0.5 * (2.0 * f + y)`
-            // by another potential than that of `y` looks like, was `f * 0.0`.
             self.simplify_add_inst::<A>(lhs_, rhs_)
         } else {
             None

@@ -5,7 +5,7 @@
 `define B `C
 `define C + 1 `B // error: macro '`B' was called recursively
 `define UNUSED `UNUSED
-`define FIN `endif // error: the compiler directive `endif cannot be part of the text of a macro
+`define FIN `endif // error: the compiler directive `endif is not supported in the text or an argument of a macro
 `define TS `timescale 1ns / 1ps
 `TS
 module preprocessor_errors(a, b);

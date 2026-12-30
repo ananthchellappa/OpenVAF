@@ -948,8 +948,8 @@ fn default_transition() {
     assert_eq!(res.default_transition(1000.into()), Some(2.0 * 1e-9));
 }
 
-/// The text of a macro is not read for directives. `ifdef, `else, `elsif, `endif, `include
-/// and `undef are an error where the macro is defined, once for each.
+/// The text of a macro is not read for directives. `ifdef, `else, `elsif, `endif, `include,
+/// `undef and `resetall are an error where the macro is defined, once for each.
 ///
 /// Before, the compiler did not come back from such a line: it filled the memory with
 /// copies of the message "encountered unexpected token!" until the system stopped it.
@@ -960,42 +960,85 @@ fn directive_in_macro() {
             "`define FIN `endif\n`define COND `ifdef FIN a `else b `endif\n`define INC(x) x `include \"constants.vams\" x\n`define UN `undef FIN\n`define ALT `elsif FIN\nlast\n"
         ),
         [
-            "the compiler directive `endif cannot be part of the text of a macro",
-            "the compiler directive `ifdef cannot be part of the text of a macro",
-            "the compiler directive `else cannot be part of the text of a macro",
-            "the compiler directive `endif cannot be part of the text of a macro",
-            "the compiler directive `include cannot be part of the text of a macro",
-            "the compiler directive `undef cannot be part of the text of a macro",
-            "the compiler directive `elsif cannot be part of the text of a macro",
+            "the compiler directive `endif is not supported in the text or an argument of a macro",
+            "the compiler directive `ifdef is not supported in the text or an argument of a macro",
+            "the compiler directive `else is not supported in the text or an argument of a macro",
+            "the compiler directive `endif is not supported in the text or an argument of a macro",
+            "the compiler directive `include is not supported in the text or an argument of a macro",
+            "the compiler directive `undef is not supported in the text or an argument of a macro",
+            "the compiler directive `elsif is not supported in the text or an argument of a macro",
         ]
     );
     // in an argument of the call of a macro as well
     assert_eq!(
         diagnostics("`define ID(x) x\n`define USE `ID(`endif)\nlast\n"),
-        ["the compiler directive `endif cannot be part of the text of a macro"]
+        ["the compiler directive `endif is not supported in the text or an argument of a macro"]
     );
+
+    // `resetall: a message for each one in a text, and what else the text has is the macro
+    let resetall =
+        "the compiler directive `resetall is not supported in the text or an argument of a macro";
+    assert_eq!(diagnostics("`define RST `resetall\n`RST\nlast\n"), [resetall]);
+    let (text, messages, _) = expanded("`define TWO a `resetall b `resetall c\n`TWO\nlast\n");
+    assert_eq!(messages, [resetall, resetall]);
+    assert_eq!(text.split_whitespace().collect::<Vec<_>>(), ["a", "b", "c", "last"]);
+    // where the macro is called, the time of a `default_transition is not set back
+    let (_, messages, res) =
+        expanded("`default_transition 1n\n`define RST `resetall\n`RST\nmodule m;\n");
+    assert_eq!(messages, [resetall]);
+    assert_eq!(res.default_transition(1000.into()), Some(1e-9));
 
     // A directive that is read and has no effect has none in the text of a macro either
     // (ignored_directives has what is left of such a macro: nothing). Its arguments may be
     // those of the macro.
     assert_eq!(
-        diagnostics(
-            "`define TS(unit) `timescale unit/1ps\n`define RST `resetall\n`TS(1ns)\n`RST\nlast\n"
-        ),
+        diagnostics("`define TS(unit) `timescale unit/1ps\n`TS(1ns)\nlast\n"),
         [] as [String; 0]
     );
+    // each of them
+    for directive in [
+        "`timescale 1ns / 1ps",
+        "`celldefine",
+        "`endcelldefine",
+        "`default_nettype none",
+        "`default_discipline electrical",
+        "`unconnected_drive pull1",
+        "`nounconnected_drive",
+        "`pragma protect",
+        "`line 3 \"file.va\" 1",
+        "`begin_keywords \"VAMS-2023\"",
+        "`end_keywords",
+    ] {
+        let (text, messages, _) = expanded(&format!("`define M {directive}\n`M\nlast\n"));
+        assert_eq!(messages, [] as [String; 0], "{directive}");
+        assert_eq!(text.trim(), "last", "{directive}");
+    }
     // `default_transition changes the modules that follow it: it is not dropped
     assert_eq!(
         diagnostics("`define DT `default_transition 1n\nlast\n"),
-        ["the compiler directive `default_transition cannot be part of the text of a macro"]
+        ["the compiler directive `default_transition is not supported in the text or an argument of a macro"]
+    );
+}
+
+/// The arguments of a call that stands in no text of a macro are not read for directives
+/// either: the message names the argument beside the text.
+#[test]
+fn directive_in_macro_argument() {
+    assert_eq!(
+        diagnostics("`define ID(x) x\n`ID(`endif)\nlast\n"),
+        ["the compiler directive `endif is not supported in the text or an argument of a macro"]
+    );
+    // `resetall as well: in a call in the file, and in a call in the text of a macro
+    let resetall =
+        "the compiler directive `resetall is not supported in the text or an argument of a macro";
+    assert_eq!(
+        diagnostics("`define ID(x) x\n`ID(`resetall)\n`define USE `ID(`resetall)\nlast\n"),
+        [resetall, resetall]
     );
 }
 
 /// A macro whose text calls the macro again, itself or by way of other macros, is an error
 /// where it is used, and the call gives no text.
-///
-/// Before, the compiler read such a macro until its stack was full ("thread 'main' has
-/// overflowed its stack").
 #[test]
 fn macro_recursion() {
     assert_eq!(
@@ -1030,10 +1073,8 @@ fn macro_recursion() {
     );
 }
 
-/// Files that include one another are read 100 deep (IEEE Std 1364-2005, 19.5 asks for no
-/// less than 15). A file that includes itself reaches the limit.
-///
-/// Before, the compiler read such a file until its stack was full.
+/// Files that include one another are read 100 deep. A file that includes itself reaches
+/// the limit.
 #[test]
 fn include_depth() {
     let sources = TestSourceProvider::new(vec![]);
@@ -1048,6 +1089,14 @@ fn include_depth() {
     // the file itself and 100 times as an included file: "first" and "last" of each
     let identifiers = ts.iter().filter(|token| format!("{:?}", token.kind) == "IDENT").count();
     assert_eq!(identifiers, 202);
+}
+
+/// A file that includes itself twice ends with one error. Without the stop at the first include
+/// that is too deep, the number of includes doubles at every level and this test does not end.
+#[test]
+fn include_self_twice() {
+    let include = "`include \"macro_expansion_test.va\"\n";
+    assert_eq!(diagnostics(&include.repeat(2)), ["files are included more than 100 deep"]);
 }
 
 /// The name of a compiler directive cannot be the name of a macro: with `` `define line(x) x ``,

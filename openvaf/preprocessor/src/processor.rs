@@ -29,6 +29,8 @@ pub(crate) struct Processor<'a> {
     active_macros: Vec<&'a str>,
     /// How many files deep the file that is being read is included
     include_depth: u32,
+    /// Whether an include was deeper than [`MAX_INCLUDE_DEPTH`]. No file is included after that.
+    include_limit_hit: bool,
     /// The conditionals, macro calls, parentheses and signs that are open at the place
     /// that is being read
     pub(crate) nesting: Nesting,
@@ -107,10 +109,6 @@ impl<'a> Input<'a> {
 pub(crate) fn is_file_or_line(name: &str) -> bool {
     matches!(name, "__FILE__" | "__LINE__")
 }
-
-/// How deep files may include one another. IEEE Std 1364-2005 (19.5) lets an implementation
-/// limit that to no less than 15 levels. A file that includes itself reaches any limit.
-pub(crate) const MAX_INCLUDE_DEPTH: u32 = 100;
 
 /// How many conditionals, calls of macros and parentheses and signs of the time of a
 /// `` `default_transition `` may be open at one place, all of them together. The
@@ -216,6 +214,9 @@ impl Nesting {
     }
 }
 
+/// How deep files may include one another. A file that includes itself reaches any limit.
+pub(crate) const MAX_INCLUDE_DEPTH: u32 = 100;
+
 impl<'a> Processor<'a> {
     pub fn new(
         storage: &'a ScopedTextArea,
@@ -244,6 +245,7 @@ impl<'a> Processor<'a> {
             include_dirs: sources.include_dirs(root_file),
             active_macros: Vec::new(),
             include_depth: 0,
+            include_limit_hit: false,
             nesting: Nesting::default(),
             default_transitions: Vec::new(),
             inputs: Vec::new(),
@@ -427,8 +429,14 @@ impl<'a> Processor<'a> {
             }
         };
         let (src, file) = found.ok_or((FileReadError::Io(io::ErrorKind::NotFound), None))?;
+        if self.include_limit_hit {
+            // The error is already reported. A file that includes itself twice would double the
+            // number of includes at every level
+            return Ok(());
+        }
         if self.include_depth == MAX_INCLUDE_DEPTH {
             // Without a limit a file that includes itself is read until the stack is full
+            self.include_limit_hit = true;
             errors.push(PreprocessorDiagnostic::IncludeTooDeep { limit: MAX_INCLUDE_DEPTH, span });
             return Ok(());
         }

@@ -143,7 +143,7 @@ impl Diagnostic for PreprocessorDiagnostic {
                     style: LabelStyle::Primary,
                     file_id: span.file,
                     range: span.range.into(),
-                    message: "not allowed in the text of a macro".to_owned(),
+                    message: "not supported here".to_owned(),
                 }])
             }
             PreprocessorDiagnostic::DirectiveInModule { span, .. } => {
